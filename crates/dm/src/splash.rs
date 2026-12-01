@@ -5,8 +5,8 @@
 //! That is done as gdm does it. Before the greeter starts, the splash is
 //! told to let go of the display (`plymouth deactivate`): it shows its
 //! end, stops drawing and leaves its last picture there. gevrek's theme
-//! ends in black (resources/plymouth), and black is what the login
-//! begins with. When the greeter has drawn, the splash is ended with its
+//! ends in its mark on black (resources/plymouth), and that is what the
+//! login's gevrek begins with (crates/backend-smithay/src/splash.rs). When the greeter has drawn, the splash is ended with its
 //! picture kept (`plymouth quit --retain-splash`): by then gevrek has
 //! the display's device open, so that the kernel's own console is not
 //! put back on the display when the splash closes it.

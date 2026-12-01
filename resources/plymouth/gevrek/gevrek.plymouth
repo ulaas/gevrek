@@ -1,6 +1,6 @@
 # gevrek's boot splash: the mark on black, five bars under it with one
-# lit, and at the end everything goes into black, which is what gevrek's
-# login begins with. See resources/plymouth/README.md.
+# lit, and at the end the bars go into black and the mark stays, which is
+# what gevrek's login begins with. See resources/plymouth/README.md.
 [Plymouth Theme]
 Name=gevrek
 Description=The gevrek mark on black, from the boot loader to gevrek's login without a seam.
@@ -26,7 +26,7 @@ ProgressBarForegroundColor=0xD9701F
 MessageBelowAnimation=true
 
 # Starting: when the login is ready the splash is told to end, and the
-# pictures named animation-* take the mark into black.
+# pictures named animation-* take the bars into black; the mark stays.
 [boot-up]
 UseEndAnimation=true
 

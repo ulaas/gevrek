@@ -293,8 +293,11 @@ under its person's own label.
 ### From the boot loader to the login without a seam
 
 gevrek has a boot splash of its own for plymouth: the mark on black, and
-when the login is ready the mark goes into black and the login comes out
-of it; no text console and no change of the display's mode in between.
+when the login is ready the mark stays, the login's gevrek takes the
+display with the same mark at the same place, and the login comes out of
+the black; no text console and no change of the display's mode in
+between. The pointer's picture is not drawn at the login until the login
+is there and the pointer is used, and goes away after ten seconds of rest.
 `scripts/install-plymouth.sh` installs it and says what else the machine
 needs for that (`--check` only says it, `--remove` takes it away);
 `resources/plymouth/README.md` has how it is made and what cannot be

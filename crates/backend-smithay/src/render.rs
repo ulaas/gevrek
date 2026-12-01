@@ -53,6 +53,7 @@ use crate::failing::Failing;
 static SOFT_PICTURE: Failing = Failing::new("drawing a soft picture");
 static VIGNETTE: Failing = Failing::new("drawing the vignette");
 static CURSOR: Failing = Failing::new("drawing the cursor");
+static SPLASH_MARK: Failing = Failing::new("drawing the mark of the boot splash");
 static EFFECTS: Failing = Failing::new("drawing the effects around a window");
 static BORDER_CORNER: Failing = Failing::new("drawing a border's corner");
 static STACKBAR: Failing = Failing::new("drawing a stackbar");
@@ -205,6 +206,42 @@ impl State {
     {
         let points: (i32, i32) = (screen.width.max(1), screen.height.max(1));
         if look.black > 0.0 {
+            // The mark of the boot splash on the black the login's
+            // gevrek begins in, where the splash left it (`splash.rs`).
+            if let Some((mark, told)) = &self.splash_mark {
+                let scale = self
+                    .desktop
+                    .outputs
+                    .iter()
+                    .find(|record| record.id == output)
+                    .map_or(1.0, |record| record.scale);
+                // (The display's own pixels, as the picture lies on it.)
+                let mode = (
+                    (f64::from(screen.width) * scale).round() as i32,
+                    (f64::from(screen.height) * scale).round() as i32,
+                );
+                let size_mm = self.output_mm.get(&output).copied().unwrap_or((0, 0));
+                let (left, top, side) =
+                    crate::splash::place(mode, crate::splash::device_scale(mode, size_mm, *told));
+                // (What is drawn here is made `scale` times as large
+                // afterwards: `scaled_elements`.)
+                let side_here = (f64::from(side) / scale).round() as i32;
+                match MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    (f64::from(left) / scale, f64::from(top) / scale),
+                    mark,
+                    Some(look.black),
+                    None,
+                    Some((side_here, side_here).into()),
+                    Kind::Unspecified,
+                ) {
+                    Ok(element) => {
+                        SPLASH_MARK.worked();
+                        elements.push(OutputElement::Memory(element))
+                    }
+                    Err(error) => SPLASH_MARK.failed(error),
+                }
+            }
             elements.push(OutputElement::Solid(SolidColorRenderElement::new(
                 smithay::backend::renderer::element::Id::new(),
                 Rectangle::new((0, 0).into(), points.into()),
@@ -428,7 +465,7 @@ impl State {
         // What is being dragged follows the pointer, under its picture.
         let drag_icon = self.drag_icon.as_ref().filter(|surface| surface.is_alive());
         let drag_at = self.drag_picture_place();
-        if !self.hide_pointer {
+        if !self.hide_pointer && self.pointer_is_there() {
             self.pointer_elements(renderer, output, pointer, false, &mut elements);
         }
         if let (Some(icon), Some(place)) = (drag_icon, drag_at) {

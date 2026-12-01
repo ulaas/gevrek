@@ -281,6 +281,10 @@ pub fn listen_for_leave() {
 /// A desktop whose bar is not there after this long comes out without it.
 const SHELL_LATE: std::time::Duration = std::time::Duration::from_millis(2500);
 
+/// In the login's gevrek, the pointer's picture goes away when the
+/// pointer has not been used for this long.
+pub const POINTER_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// A lock screen that shows nothing for this long is not waited for.
 const LOCK_SCREEN_LATE: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -374,9 +378,81 @@ impl State {
     /// splash that ended in black, or nothing) goes over into the login
     /// without gevrek's empty ground being seen in between. (Not where
     /// these changes are switched off: there it begins as it is.)
+    ///
+    /// On the black stands the mark of the boot splash, where gevrek's
+    /// splash left it (`splash.rs`), and goes with the black when the
+    /// login comes out of it.
     pub fn begin_in_black(&mut self) {
         if self.lock_change_length().is_some() {
             self.veiled = true;
+            let told = crate::splash::told_here();
+            self.splash_mark = crate::splash::mark().map(|mark| (mark, told));
+            log::debug!(
+                "the login begins in black, {} ({told:?})",
+                if self.splash_mark.is_some() {
+                    "with the mark of the boot splash on it"
+                } else {
+                    "without the mark of the boot splash"
+                }
+            );
+            self.desktop.needs_redraw = true;
+        }
+    }
+
+    /// The mark of the boot splash is on the black now (a check asks).
+    pub fn splash_mark_is_there(&self) -> bool {
+        self.splash_mark.is_some() && self.lock_look().is_some_and(|look| look.black > 0.0)
+    }
+
+    /// The login's gevrek: the pointer's picture stays away until the
+    /// login is there and the pointer is used, and goes away again when
+    /// it has not been used for [`POINTER_RESTS`].
+    pub fn keep_the_pointer_away(&mut self) {
+        log::debug!("the pointer's picture is there only while the pointer is used");
+        self.pointer_shy = true;
+        self.pointer_used = None;
+    }
+
+    /// Whether the pointer's picture is drawn.
+    pub fn pointer_is_there(&self) -> bool {
+        !self.pointer_shy || self.pointer_used.is_some()
+    }
+
+    /// The login is there, all of it: nothing of its coming or going is
+    /// being drawn.
+    fn login_is_there(&self) -> bool {
+        self.locked && !self.veiled && self.lock_change.is_none()
+    }
+
+    /// The pointer was moved, pressed or turned.
+    pub fn pointer_was_used(&mut self, now: std::time::Instant) {
+        if !self.pointer_shy || !self.login_is_there() {
+            return;
+        }
+        if self.pointer_used.is_none() {
+            log::debug!("the pointer is used: its picture is there");
+            self.desktop.needs_redraw = true;
+        }
+        self.pointer_used = Some(now);
+    }
+
+    /// The pointer's picture goes away when the pointer rests, and with
+    /// the login. Called with every tick of the host.
+    pub fn tick_shy_pointer(&mut self, now: std::time::Instant) {
+        let Some(used) = self.pointer_used else {
+            return;
+        };
+        let rested = now.saturating_duration_since(used) >= POINTER_RESTS;
+        if rested || !self.login_is_there() {
+            log::debug!(
+                "the pointer's picture goes away: {}",
+                if rested {
+                    "the pointer rests"
+                } else {
+                    "the login is not there"
+                }
+            );
+            self.pointer_used = None;
             self.desktop.needs_redraw = true;
         }
     }
@@ -426,7 +502,7 @@ impl State {
     /// Move the change on: every frame is drawn while it runs, the lock
     /// screen's coming out starts with its first picture, and the change
     /// is over when everything has arrived.
-    pub(crate) fn tick_lock_change(&mut self) {
+    pub fn tick_lock_change(&mut self) {
         if LEAVE_ASKED.swap(false, std::sync::atomic::Ordering::SeqCst) && !self.veiled {
             self.leave(false);
         }
@@ -452,6 +528,13 @@ impl State {
                 Some(shown) => {
                     if shown.elapsed() >= change.length {
                         self.lock_change = None;
+                        // (The login is there: the black it came out
+                        // of, and the mark on it, are not seen again.)
+                        if self.splash_mark.take().is_some() {
+                            log::debug!(
+                                "the login is there: the mark of the boot splash is let go of"
+                            );
+                        }
                     }
                 }
                 None => {

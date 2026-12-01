@@ -41,11 +41,14 @@ times gives the console back to a text login.
 
 A boot splash (plymouth) that is running when the service starts is taken
 over from, not cut off: the service tells it to let go of the display
-before the greeter starts, the greeter's gevrek begins in black and says
-when its login is drawn, and only then is the splash ended, with its
-picture kept. The unit takes the place of `plymouth-quit.service` for
-that. gevrek's own splash, which ends in black, is in
+before the greeter starts, the greeter's gevrek begins in black with the
+splash's mark where the splash left it, and says when its login is drawn,
+and only then is the splash ended, with its picture kept. The unit takes the place of `plymouth-quit.service` for
+that. gevrek's own splash, which ends in its mark on black, is in
 `resources/plymouth`.
+
+The pointer's picture is not drawn at the login until the login is there
+and the pointer is used, and goes away again after ten seconds of rest.
 
 The greeter types on the keyboard layout of the system
 (`localectl set-x11-keymap`, kept in `/etc/vconsole.conf`).
