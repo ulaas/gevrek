@@ -1470,6 +1470,13 @@ impl Outputs {
         found
     }
 
+    /// Let go of where each window was found (`window_places`): the
+    /// workspaces are about to change, or have, by a way that is not one
+    /// of this file's own methods.
+    pub(crate) fn forget_window_places(&mut self) {
+        self.window_places.get_mut().take();
+    }
+
     /// Find a window in any workspace on any monitor
     /// Returns Some((monitor_handle, workspace_index)) if found, None otherwise
     pub fn find_window(&self, handle: crate::WindowHandle) -> Option<(MonitorHandle, usize)> {

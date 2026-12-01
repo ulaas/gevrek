@@ -805,6 +805,13 @@ mod windows {
             .filter(|window| !window.is_invalid())
     }
 
+    /// # Safety
+    /// Called by Windows alone, on the thread that made the window, with the
+    /// window and what belongs to the message. With `WM_COPYDATA`, `lparam`
+    /// is nothing or the address of a `COPYDATASTRUCT` whose bytes Windows
+    /// copied into this program for the length of the call, as many as it
+    /// says: they are read as bytes, and nothing in them is taken for an
+    /// address.
     unsafe extern "system" fn procedure(
         window: HWND,
         message: u32,
@@ -812,6 +819,11 @@ mod windows {
         lparam: LPARAM,
     ) -> LRESULT {
         match message {
+            // (With nothing beside it, it is not read: passed on.)
+            WM_COPYDATA if lparam.0 == 0 => match real_taskbar(window) {
+                Some(real) => SendMessageW(real, message, wparam, lparam),
+                None => LRESULT(0),
+            },
             WM_COPYDATA => {
                 let data = &*(lparam.0 as *const COPYDATASTRUCT);
                 // What is told about an icon (the first kind of message;

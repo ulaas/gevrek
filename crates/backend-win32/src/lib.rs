@@ -12,6 +12,11 @@
 //! `gevrek-engine` with Windows state; it shrinks to a thin host as the
 //! engine takes ownership of that state.
 
+// Every `unsafe` block says why it holds, beside it (docs/ROADMAP.md,
+// section 2: read through on 2026-12-01). A new one without is refused
+// where warnings are (CI, `cargo xtask check`).
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 pub mod apply;
 pub mod conflicts;
 pub mod display_scale;

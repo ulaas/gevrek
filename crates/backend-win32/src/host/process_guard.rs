@@ -74,6 +74,9 @@ pub fn install(stop_flag: Arc<Mutex<bool>>) {
     spawn_session_watcher();
 }
 
+/// # Safety
+/// Called by Windows alone, on a thread of its own: nothing here is of one
+/// thread.
 unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
     match ctrl_type {
         CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT
@@ -112,6 +115,9 @@ fn install_console_handler() {
     }
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message.
 unsafe extern "system" fn session_window_proc(
     hwnd: HWND,
     message: u32,
@@ -156,6 +162,8 @@ unsafe extern "system" fn session_window_proc(
 fn spawn_session_watcher() {
     let spawned = std::thread::Builder::new()
         .name("gevrek-session-watch".into())
+        // SAFETY: a plain class with this module's procedure and a window of
+        // this thread, which takes its messages until the process ends.
         .spawn(|| unsafe {
             let class_name = windows::core::w!("Gevrek_Session_Watch");
             let class = WNDCLASSW {

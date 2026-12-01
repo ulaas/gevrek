@@ -21,6 +21,9 @@ pub struct FakeDesktopWindow {
     pub visible: bool,
     pub minimized: bool,
     pub maximized: bool,
+    /// The system maximized it its own way (a test sets it, as a double
+    /// press on a title bar does on Windows): `own_maximize_taken_back`.
+    pub system_maximized: bool,
     pub fullscreen: bool,
     pub always_on_top: bool,
     pub opacity: u8,
@@ -107,6 +110,7 @@ impl FakeDesktop {
                 visible: true,
                 minimized: false,
                 maximized: false,
+                system_maximized: false,
                 fullscreen: false,
                 always_on_top: false,
                 opacity: 255,
@@ -429,15 +433,19 @@ impl Desktop for FakeDesktop {
 
     fn output_of(&self, id: WindowHandle) -> Option<MonitorHandle> {
         let rect = self.get(id)?.rect;
-        let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+        // (In wide numbers: a window may lie as far out as numbers go.)
+        let (x, y) = (
+            i64::from(rect.x) + i64::from(rect.width / 2),
+            i64::from(rect.y) + i64::from(rect.height / 2),
+        );
         Some(
             self.more_outputs
                 .iter()
                 .find(|(_, screen)| {
-                    x >= screen.x
-                        && x < screen.x + screen.width
-                        && y >= screen.y
-                        && y < screen.y + screen.height
+                    x >= i64::from(screen.x)
+                        && x < i64::from(screen.x) + i64::from(screen.width)
+                        && y >= i64::from(screen.y)
+                        && y < i64::from(screen.y) + i64::from(screen.height)
                 })
                 .map_or(self.output, |(output, _)| *output),
         )
@@ -548,6 +556,15 @@ impl Desktop for FakeDesktop {
 
     fn window_for_native_handle(&self, raw: isize) -> WindowHandle {
         WindowHandle(raw)
+    }
+
+    fn own_maximize_taken_back(&mut self, id: WindowHandle) -> Option<bool> {
+        let window = self.windows.get_mut(&id)?;
+        if !window.system_maximized {
+            return None;
+        }
+        window.system_maximized = false;
+        Some(!window.maximized)
     }
 
     fn untrack_window(&mut self, id: WindowHandle) {

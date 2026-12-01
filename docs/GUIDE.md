@@ -86,6 +86,17 @@ configuration has for it, waits until it is done (by a key, the pointer
 or any other way), offers to show it after a while, and can be left at
 any step and taken up again there.
 
+After the tour come twelve lessons that are each taken by themselves:
+layouts and the scrolling strip, tabs, floating windows, several displays,
+scratchpads, the panel's messages and pictures of the screen, the pointer
+and the touchpad, the settings' pages, the automation graph, locking and
+switching off, gevrek from a terminal, and what to do when something goes
+wrong. `gevrek tutorial` (or "Go on with the tutorial" on gevrek studio's
+first page) offers the next one that was not taken yet. A lesson that
+needs what the machine has not got (a second display) is shown there and
+not done. Every lesson with its steps and keys is written out in
+[TUTORIAL.md](TUTORIAL.md), a page made from the lessons themselves.
+
 | | |
 |---|---|
 | `gevrek tutorial` | Begin the tutorial, or go on where it was left (also `Super`+`F2`, and in the launcher after a `>`) |
@@ -355,10 +366,11 @@ On Windows:
   out, from the configuration, and says where the panel is (top or bottom,
   with or without room around it, inside the edges you reserved); the
   shell puts the panel there, on every display the window manager uses.
-  With no panel on the screen the room goes back to the windows. Maximised
-  windows and windows gevrek does not manage lie under the panel, and it
-  stays above a fullscreen window: it is not registered with Windows as an
-  application bar.
+  With no panel on the screen the room goes back to the windows. The panel
+  is not registered with Windows as an application bar, so a window Windows
+  maximizes its own way lies under it: gevrek maximizes its windows itself
+  (below), and only a window gevrek does not manage is left so. A window
+  gevrek made fullscreen is above the panel while it has the keyboard.
 - The panel follows the window manager by its events and is drawn when
   what it shows changes; left alone it uses no processor time to speak of.
 - The keys' mode is shown while it is not the usual one.
@@ -416,6 +428,28 @@ with Super (the Windows key) held:
 | Super+Shift+O | an empty workspace |
 | Super+Shift+E | quit the session |
 | Super+Escape | take the keys back from a program that asked for all of them (a virtual machine, a nested gevrek), or hand them over again |
+
+**One window large.** Three keys, three sizes:
+
+- Super+F: the workspace shows one window at a time in the room the
+  windows have (the monocle layout); the others are behind it.
+- Super+M: the window is maximized. It fills the room the windows have on
+  its display, beside the panel, and keeps its frame; a tiled window keeps
+  its tile and is back in it when the key is pressed again, a floating one
+  goes back to where it was. A double press on a window's title bar, the
+  box in it and a drag to the top edge do the same on Windows, and the
+  same press again undoes it: gevrek takes the window out of Windows' own
+  maximizing (which would put it under the panel) and maximizes it this
+  way. A maximized window is moved like any other: dragged, by its title
+  bar or with the Windows key, it is maximized no longer and goes with
+  the pointer; with the Windows key it has the size it had before. A
+  program that opens its window maximized gets a window like any other.
+  A window without a title bar that Windows has maximized (many games fill
+  the display so) is left as it is.
+- Super+Shift+F: fullscreen. The window fills the whole display, without
+  its frame, over the panel. On Windows it is above the panel while it has
+  the keyboard; with another window of that display in front it is among
+  the windows, and the panel is seen again.
 
 **The overview of the windows.** Its key (`toggle_expose`) shows the windows
 of the workspace small, side by side, each in its own shape and all made

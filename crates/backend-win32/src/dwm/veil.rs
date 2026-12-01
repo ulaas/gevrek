@@ -142,6 +142,9 @@ pub unsafe fn window_opens(hwnd: HWND) {
     }
 }
 
+/// # Safety
+/// Nothing is asked of who calls: plain calls about a window that may be
+/// gone.
 unsafe fn cloak(hwnd: HWND, cloaked: bool) -> bool {
     let value: i32 = i32::from(cloaked);
     super::reach::dwm_set_window_attribute(

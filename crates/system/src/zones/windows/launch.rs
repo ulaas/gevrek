@@ -157,6 +157,10 @@ pub fn open_with(item: &ItemId, program: Option<&str>) -> Result<(), BackendErro
 /// selection; items the shell cannot take together (they lie in folders
 /// that have nothing to do with each other) get the menu of the first,
 /// which is the one under the pointer.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on. The lists outlive the calls that read them.
 unsafe fn menu_of(pidls: &[Pidl], owner: HWND) -> Option<IContextMenu> {
     let raw: Vec<*const ITEMIDLIST> = pidls.iter().map(Pidl::as_ptr).collect();
     if let Ok(together) = SHCreateShellItemArrayFromIDLists(&raw) {
@@ -227,6 +231,10 @@ thread_local! {
 /// to", "Open with" and what other programs add) ask their window to
 /// measure and draw them; the shell's menu object answers that, and the
 /// window only passes it on.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message.
 unsafe extern "system" fn menu_window(
     window: HWND,
     message: u32,
@@ -268,7 +276,15 @@ unsafe extern "system" fn menu_window(
 }
 
 /// Whether this thread has a window that can be seen, besides `own`.
+///
+/// # Safety
+/// Nothing is asked of who calls: the callback runs before the call returns,
+/// with the address of a local that outlives it.
 unsafe fn thread_has_other_windows(own: HWND) -> bool {
+    /// # Safety
+    /// Called by Windows alone, from inside the call that was given it, with
+    /// the number given beside it: the address of a `(HWND, bool)` that
+    /// outlives that call and is reached through nothing else meanwhile.
     unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
         let found = &mut *(found.0 as *mut (HWND, bool));
         if window != found.0 && IsWindowVisible(window).as_bool() {
@@ -287,6 +303,9 @@ unsafe fn thread_has_other_windows(own: HWND) -> bool {
 }
 
 /// The menu's own window: nothing to see, at the point the menu opens.
+///
+/// # Safety
+/// Called on the thread that takes the window's messages and destroys it.
 unsafe fn make_menu_window(owner: HWND, at: POINT) -> Option<HWND> {
     static CLASS: std::sync::Once = std::sync::Once::new();
     let class = w!("Gevrek_Zones_Menu");
@@ -344,6 +363,10 @@ pub fn show_menu(owner: isize, items: &[ItemId], at: (i32, i32)) -> Result<(), B
     })
 }
 
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on. The window and the menu made here are
+/// destroyed here.
 unsafe fn run_menu(owner: HWND, items: &[ItemId], at: POINT) {
     let pidls = lists(items);
     if pidls.is_empty() {

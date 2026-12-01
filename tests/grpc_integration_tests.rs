@@ -42,6 +42,11 @@ async fn start_test_server() -> TestServer {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("test listener should bind");
+    start_test_server_on(listener).await
+}
+
+/// As `start_test_server`, listening where `listener` does.
+async fn start_test_server_on(listener: tokio::net::TcpListener) -> TestServer {
     let address = listener
         .local_addr()
         .expect("test listener should have a local address");
@@ -2368,4 +2373,115 @@ async fn the_events_of_the_zones_are_one_json_object_a_line_as_they_happen() {
     assert_eq!(event["data"]["event"], "visibility_changed");
     assert!(event["data"]["quick_hidden"].is_boolean());
     assert_eq!(event["data"]["peeking"], false);
+}
+
+/// The next thing the line tells that says whether it is up, waited for.
+async fn line_is(link: &gevrek_link::Link, up: bool, when: &str) {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        for event in link.poll() {
+            match event {
+                gevrek_link::Event::Connected(_) if up => return,
+                gevrek_link::Event::Disconnected(_) if !up => return,
+                _ => {}
+            }
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the line did not say it is {} {when}",
+            if up { "up" } else { "down" }
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A window manager of its own, with everything that serves it: gone at
+/// once, with every line to it, when this is let go (as one that was
+/// ended, or fell). (`start_test_server` ends more gently: who is
+/// connected is waited for.)
+struct OwnServer {
+    runtime: Option<tokio::runtime::Runtime>,
+    server: Option<TestServer>,
+}
+
+impl OwnServer {
+    /// Listening at `place`, as soon as that can be listened at.
+    fn at(place: std::net::SocketAddr) -> Self {
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("a runtime of its own");
+            let server = runtime.block_on(async {
+                for _ in 0..300 {
+                    if let Ok(listener) = tokio::net::TcpListener::bind(place).await {
+                        return start_test_server_on(listener).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                panic!("nothing listens at {place} again");
+            });
+            Self {
+                runtime: Some(runtime),
+                server: Some(server),
+            }
+        })
+        .join()
+        .expect("the window manager started")
+    }
+
+    fn gone(mut self) {
+        // (Its file first; then everything it runs on.)
+        self.server.take();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// The line of the shell and the studio lives through the window manager
+/// not being there, going away without a word, and coming back: each
+/// time it says so, a question asked meanwhile is lost and ends nothing,
+/// and the same line answers again afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_line_lives_through_the_window_manager_going_and_coming_back() {
+    // A place to listen at, known before anything listens there.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a place");
+    let place = listener.local_addr().expect("its address");
+    drop(listener);
+
+    // Started before the window manager is: down, and asked all the same.
+    let link = gevrek_link::Link::start(format!("http://{place}"), || {});
+    line_is(&link, false, "before there is a window manager").await;
+    link.send(gevrek_link::Request::State);
+    link.send(gevrek_link::Request::Dispatch(
+        r#"{"command":"focus_next"}"#.to_string(),
+    ));
+
+    for round in 0..2 {
+        let server = OwnServer::at(place);
+        line_is(&link, true, &format!("in round {round}")).await;
+        // It answers: the state comes when it is asked for.
+        link.send(gevrek_link::Request::State);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let mut answered = false;
+        while !answered {
+            answered = link
+                .poll()
+                .iter()
+                .any(|event| matches!(event, gevrek_link::Event::State(_)));
+            assert!(
+                std::time::Instant::now() < until,
+                "the state was not answered in round {round}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Gone without a word.
+        server.gone();
+        line_is(&link, false, &format!("after round {round}")).await;
+        link.send(gevrek_link::Request::State);
+    }
 }

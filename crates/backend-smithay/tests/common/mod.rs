@@ -18,6 +18,9 @@ use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_v1,
 };
+use wayland_protocols::ext::workspace::v1::client::{
+    ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -98,6 +101,35 @@ impl Harness {
             lock.unlock_and_destroy();
         }
         self.pump();
+    }
+
+    /// The client listens for the workspaces as another panel does
+    /// (ext-workspace), and has heard of those there are.
+    pub fn watch_workspaces(&mut self, client: usize) {
+        let handle = self.clients[client].queue.handle();
+        let app = &mut self.clients[client].app;
+        let (registry, name) = app
+            .workspace_global
+            .clone()
+            .expect("the compositor has a workspace list");
+        app.workspace_manager = Some(registry.bind(name, 1, &handle, ()));
+        self.pump();
+        assert!(
+            self.clients[client].app.workspaces_done > 0,
+            "the workspaces were told to their end"
+        );
+    }
+
+    /// What the client was told of the workspaces that are there: each
+    /// one's name as a panel shows it, and whether it is the one shown.
+    pub fn workspaces_told(&self, client: usize) -> Vec<(String, bool)> {
+        self.clients[client]
+            .app
+            .workspaces
+            .iter()
+            .filter(|workspace| !workspace.removed)
+            .map(|workspace| (workspace.name.clone(), workspace.active))
+            .collect()
     }
 
     /// Let the clients and the compositor talk until nothing is left to say.
@@ -221,6 +253,15 @@ pub struct ClientBar {
     pub configured: Option<(u32, u32)>,
 }
 
+/// A workspace as a panel that listens for them is told of it.
+pub struct ClientWorkspace {
+    pub handle: ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+    pub removed: bool,
+}
+
 /// One toplevel as its client sees it.
 pub struct ClientWindow {
     pub surface: wl_surface::WlSurface,
@@ -258,6 +299,13 @@ pub struct ClientApp {
     /// The keys this client was sent: evdev code and whether it went down.
     pub keys: Vec<(u32, bool)>,
     pub windows: Vec<ClientWindow>,
+    /// Where the compositor's workspace list is to be had (the registry
+    /// and the global's number), for a client that asks (`watch_workspaces`).
+    pub workspace_global: Option<(wl_registry::WlRegistry, u32)>,
+    pub workspace_manager: Option<ext_workspace_manager_v1::ExtWorkspaceManagerV1>,
+    pub workspaces: Vec<ClientWorkspace>,
+    /// How often the compositor said it had told everything.
+    pub workspaces_done: u32,
     buffers: usize,
 }
 
@@ -449,6 +497,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientApp {
                 "wl_compositor" => {
                     state.compositor = Some(registry.bind(name, version.min(4), handle, ()));
                 }
+                "ext_workspace_manager_v1" => {
+                    state.workspace_global = Some((registry.clone(), name));
+                }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, handle, ())),
                 "xdg_wm_base" => {
                     state.wm_base = Some(registry.bind(name, version.min(2), handle, ()));
@@ -605,6 +656,65 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, usize> for ClientApp {
     }
 }
 
+impl Dispatch<ext_workspace_manager_v1::ExtWorkspaceManagerV1, ()> for ClientApp {
+    fn event(
+        state: &mut Self,
+        _: &ext_workspace_manager_v1::ExtWorkspaceManagerV1,
+        event: ext_workspace_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_workspace_manager_v1::Event::Workspace { workspace } => {
+                state.workspaces.push(ClientWorkspace {
+                    handle: workspace,
+                    id: String::new(),
+                    name: String::new(),
+                    active: false,
+                    removed: false,
+                });
+            }
+            ext_workspace_manager_v1::Event::Done => state.workspaces_done += 1,
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(ClientApp, ext_workspace_manager_v1::ExtWorkspaceManagerV1, [
+        ext_workspace_manager_v1::EVT_WORKSPACE_GROUP_OPCODE => (ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1, ()),
+        ext_workspace_manager_v1::EVT_WORKSPACE_OPCODE => (ext_workspace_handle_v1::ExtWorkspaceHandleV1, ()),
+    ]);
+}
+
+impl Dispatch<ext_workspace_handle_v1::ExtWorkspaceHandleV1, ()> for ClientApp {
+    fn event(
+        state: &mut Self,
+        handle: &ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+        event: ext_workspace_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use ext_workspace_handle_v1::Event;
+        let Some(workspace) = state
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.handle == *handle)
+        else {
+            return;
+        };
+        match event {
+            Event::Id { id } => workspace.id = id,
+            Event::Name { name } => workspace.name = name,
+            Event::State { state } => {
+                workspace.active = matches!(state, WEnum::Value(state) if state.contains(ext_workspace_handle_v1::State::Active));
+            }
+            Event::Removed => workspace.removed = true,
+            _ => {}
+        }
+    }
+}
+
 macro_rules! ignore_events {
     ($($interface:ty),* $(,)?) => {
         $(
@@ -631,4 +741,5 @@ ignore_events!(
     wl_surface::WlSurface,
     wl_seat::WlSeat,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
 );

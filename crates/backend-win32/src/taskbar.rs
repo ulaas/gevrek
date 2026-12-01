@@ -28,6 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// each other display.
 const CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
+/// # Safety
+/// Called by Windows alone, from inside the call that was given it, with the
+/// number given beside it: the address of a `Vec<isize>` that outlives that
+/// call and is reached through nothing else meanwhile.
 unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
     let found = &mut *(found.0 as *mut Vec<isize>);
     let mut name = [0u16; 64];
@@ -123,6 +127,7 @@ fn show(window: isize, shown: bool) {
 }
 
 fn visible(window: isize) -> bool {
+    // SAFETY: a plain question about a window that may be gone.
     unsafe { IsWindowVisible(HWND(window as *mut _)) }.as_bool()
 }
 

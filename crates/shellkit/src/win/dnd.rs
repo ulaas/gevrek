@@ -768,6 +768,13 @@ fn picture(object: &IDataObject, image: &DragImage) -> windows::core::Result<()>
             return Err(windows::core::Error::from_win32());
         }
         let pixels = dnd::premultiplied_bgra(&image.rgba);
+        // (No more is copied than the bitmap holds, whoever called.)
+        if pixels.len() != image.width as usize * image.height as usize * 4 {
+            let _ = DeleteObject(bitmap);
+            return Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ));
+        }
         std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
         let dragged = SHDRAGIMAGE {
             sizeDragImage: SIZE {
@@ -948,9 +955,15 @@ mod tests {
         // SAFETY (all calls below): the pointers are to places that live
         // through the call, as Windows' own would.
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe { target.DragEnter(&object, MK_LBUTTON, at, effect).unwrap() }),
             0
         );
+        // SAFETY: the target is called as Windows calls it, on the thread OLE
+        // was started on, with an object that lives through the call and a
+        // place of the test's to answer in.
         unsafe { target.DragLeave().unwrap() };
         told();
 
@@ -959,15 +972,24 @@ mod tests {
             DropAnswer::accept(DragActions::COPY_OR_MOVE),
         );
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe { target.DragEnter(&object, MK_LBUTTON, at, effect).unwrap() }),
             1
         );
         // Shift moves; Ctrl and Shift ask for a link, which is not taken.
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe { target.DragOver(MK_LBUTTON | MK_SHIFT, at, effect).unwrap() }),
             2
         );
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe {
                 target
                     .DragOver(MK_LBUTTON | MK_SHIFT | MK_CONTROL, at, effect)
@@ -982,12 +1004,18 @@ mod tests {
         );
         let moved = POINTL { x: 31, y: 40 };
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe { target.DragOver(MK_LBUTTON, moved, effect).unwrap() }),
             2
         );
         // Dropped as a move: the source is told to delete nothing, and
         // can read that it was a move.
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe {
                 target
                     .Drop(&object, MODIFIERKEYS_FLAGS(0), moved, effect)
@@ -1034,11 +1062,17 @@ mod tests {
         }
         // What was said of that drag is not held against the next.
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe { target.DragEnter(&object, MK_LBUTTON, at, effect).unwrap() }),
             1
         );
         // A drop where the keys ask for what is not taken is no drop.
         assert_eq!(
+            // SAFETY: the target is called as Windows calls it, on the thread
+            // OLE was started on, with an object that lives through the call
+            // and a place of the test's to answer in.
             ask(&|effect| unsafe {
                 target
                     .Drop(&object, MK_SHIFT | MK_CONTROL, at, effect)

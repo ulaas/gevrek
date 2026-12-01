@@ -362,7 +362,9 @@ impl StartupProcessManager {
         let Some(profile) = self.profiles.get(id).cloned() else {
             return;
         };
-        let record = self.records.get_mut(id).expect("record disappeared");
+        let Some(record) = self.records.get_mut(id) else {
+            return;
+        };
         let pid = record.child.as_ref().map(Child::id);
         record.child = None;
         match exit {

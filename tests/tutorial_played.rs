@@ -325,6 +325,12 @@ impl Desk {
                     Some(DispatchCommand::Shell {
                         action: ShellAction::ControlCenter,
                     }) => Some("gevrek-control-centre"),
+                    Some(DispatchCommand::Shell {
+                        action: ShellAction::NotificationCenter,
+                    }) => Some("gevrek-notification-centre"),
+                    Some(DispatchCommand::Shell {
+                        action: ShellAction::PowerMenu,
+                    }) => Some("gevrek-power"),
                     _ => None,
                 };
                 if let Some(surface) = surface {
@@ -423,8 +429,12 @@ fn play(
         let shown = match tutoring.shown(desk.now) {
             Shown::Setting(_) => None,
             Shown::Step {
-                at, step, state, ..
-            } => Some(Ok((at, step, state))),
+                at,
+                step,
+                state,
+                only_shown,
+                ..
+            } => Some(Ok((at, step, state, only_shown.is_some()))),
             Shown::Between { done, next, .. } => Some(Err((done.id, next.map(|next| next.id)))),
         };
         check(desk, lesson.id);
@@ -447,8 +457,13 @@ fn play(
                     break;
                 }
             }
-            Some(Ok((_, _, StepState::Done))) => waited = 0,
-            Some(Ok((at, step, StepState::Waiting))) => {
+            Some(Ok((_, _, StepState::Done, _))) => waited = 0,
+            // A lesson this desk cannot do by hand is read through.
+            Some(Ok((_, _, StepState::Waiting, true))) => {
+                waited = 0;
+                assert!(!desk.press(&mut tutoring, Input::Next));
+            }
+            Some(Ok((at, step, StepState::Waiting, false))) => {
                 if acted == Some((lesson.id, at)) {
                     waited += 1;
                     let stands = desk.facts();

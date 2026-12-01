@@ -29,6 +29,8 @@ pub struct Places {
 fn known(folder: &GUID) -> Option<PathBuf> {
     // SAFETY: the text is the shell's to give and ours to free.
     let path = unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, HANDLE::default()) }.ok()?;
+    // SAFETY: text the system handed over for this program to free: read and
+    // freed once, in `taken`.
     let path = unsafe { taken(path) };
     (!path.is_empty()).then(|| PathBuf::from(path))
 }

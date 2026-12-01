@@ -123,10 +123,17 @@ fn check() -> Result<()> {
             "tests (everything)",
             cargo().args(["test", "--workspace", "--all-targets", "--no-fail-fast"]),
         )?;
-        // As CI does: warnings pass, an error (a lint that denies) does not.
+        // As CI does: a warning does not pass.
         run(
-            "clippy (no errors)",
-            cargo().args(["clippy", "--workspace", "--all-targets"]),
+            "clippy (no warnings)",
+            cargo().args([
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ]),
         )?;
     } else {
         run(

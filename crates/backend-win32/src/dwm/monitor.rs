@@ -181,6 +181,8 @@ pub fn is_on_unmanaged_display(hwnd: HWND) -> bool {
     if handles.is_empty() {
         return false;
     }
+    // SAFETY: a plain question; a window that is gone is on the nearest
+    // display.
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     handles.contains(&(monitor.0 as isize))
 }
@@ -226,6 +228,8 @@ fn split_unmanaged(
 /// settings are asked and set by.
 pub fn all_displays() -> Vec<(String, MonitorInfo)> {
     let mut monitors: HashMap<MonitorHandle, MonitorInfo> = HashMap::new();
+    // SAFETY: the callback runs before the call returns and gets a pointer to
+    // `monitors`, which outlives it.
     unsafe {
         let _ = EnumDisplayMonitors(
             None,
@@ -265,6 +269,8 @@ pub fn all_displays() -> Vec<(String, MonitorInfo)> {
 /// Currently attached, active displays that gevrek uses.
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {
     let mut monitors: HashMap<MonitorHandle, MonitorInfo> = HashMap::new();
+    // SAFETY: the callback runs before the call returns and gets a pointer to
+    // `monitors`, which outlives it.
     unsafe {
         let _ = EnumDisplayMonitors(
             None,
@@ -353,6 +359,7 @@ impl MonitorManagerWin32 for MonitorManager {
     }
 
     fn get_monitor_at_point(&self, x: i32, y: i32) -> Option<MonitorInfo> {
+        // SAFETY: a plain question about a point.
         let hmonitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
         (!hmonitor.is_invalid())
             .then(|| {
@@ -363,6 +370,8 @@ impl MonitorManagerWin32 for MonitorManager {
     }
 
     fn get_monitor_for_window(&self, hwnd: HWND) -> Option<MonitorInfo> {
+        // SAFETY: a plain question; a window that is gone is on the nearest
+        // display.
         let hmonitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         (!hmonitor.is_invalid())
             .then(|| {
@@ -375,11 +384,17 @@ impl MonitorManagerWin32 for MonitorManager {
     fn get_monitor_at_cursor(&self) -> Option<MonitorInfo> {
         use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
         let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: a plain question; the point is ours.
         unsafe { GetCursorPos(&mut point) }.ok()?;
         self.get_monitor_at_point(point.x, point.y)
     }
 }
 
+/// # Safety
+/// Called by Windows alone, from inside the call that was given it, with the
+/// number given beside it: the address of a `HashMap<MonitorHandle,
+/// MonitorInfo>` that outlives that call and is reached through nothing else
+/// meanwhile.
 unsafe extern "system" fn enum_monitors_proc(
     hmonitor: HMONITOR,
     _hdc: HDC,

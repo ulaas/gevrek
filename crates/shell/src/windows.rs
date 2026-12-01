@@ -16,8 +16,11 @@
 //! one program, a second gevrek on the machine (the desktop checks) moves
 //! nobody else's windows, and the user's own reserved edges count as they
 //! do for everything else the window manager lays out. What is given up:
-//! maximised windows, and windows gevrek does not manage, lie under the
-//! panel, and it does not step down for a fullscreen window.
+//! a window Windows maximizes its own way lies under the panel (the window
+//! manager maximizes its windows itself, into the room beside the panel,
+//! so that is a window it does not manage), and the panel does not step
+//! down for a fullscreen window (one the window manager made fullscreen
+//! is put above it while it has the keyboard).
 //!
 //! The panel follows the window manager by its events: after one that
 //! can change what a panel shows, the state is asked for, and a panel is
@@ -2130,6 +2133,14 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
         if state.control_centre.is_some() {
             facts.surfaces.push("gevrek-control-centre".to_string());
         }
+        if state.centre.is_some() {
+            facts
+                .surfaces
+                .push("gevrek-notification-centre".to_string());
+        }
+        if state.power.is_some() {
+            facts.surfaces.push("gevrek-power".to_string());
+        }
         let still = state.settings.reduce_motion;
         let accent = state.accent;
         // (The panel of the display the tutorial is on: the first there
@@ -2158,6 +2169,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
                 state: step_state,
                 help,
                 paused,
+                only_shown,
             } => {
                 let keys = match (step.act, state.config.as_deref()) {
                     (gevrek_tutorial::lessons::Act::Command(command), Some(config)) => {
@@ -2177,6 +2189,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
                         help,
                         paused,
                         still,
+                        only_shown,
                     },
                 )
             }
@@ -2826,6 +2839,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     follow_look(&mut state);
                     let tell = state.link.teller();
                     crate::tutoring::welcome_if_due(&config, &mut state.welcome_asked, tell);
+                    crate::tutoring::tell_news_once(state.link.teller());
                     let bars = config.desktop.shell.panels.clone();
                     // Said once for each set of them, where the user
                     // looks when something is not there: the log.

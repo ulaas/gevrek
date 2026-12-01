@@ -622,8 +622,10 @@ impl Executor {
             // A window that comes with the size of a tile that filled
             // (nearly) the whole display would cover everything as a
             // floating window: it gets two thirds of the display instead.
-            let fills =
-                rect.width * 5 >= work_area.width * 4 && rect.height * 5 >= work_area.height * 4;
+            // (In wide numbers: a window may say it is as large as
+            // numbers go, and five times that is beyond them.)
+            let fills = i64::from(rect.width) * 5 >= i64::from(work_area.width) * 4
+                && i64::from(rect.height) * 5 >= i64::from(work_area.height) * 4;
             let (width, height) = if fills {
                 (work_area.width * 2 / 3, work_area.height * 2 / 3)
             } else {

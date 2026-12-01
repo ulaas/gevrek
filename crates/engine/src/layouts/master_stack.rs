@@ -96,19 +96,31 @@ impl Layout for MasterStackLayout {
         let master_n = self.master_count.min(n);
         let stack_n = n - master_n;
 
+        // The master's share, whatever it was set to: a share of nothing
+        // (or of everything) left one side without any width, and its
+        // windows with it.
+        let ratio = if self.master_ratio.is_finite() {
+            self.master_ratio.clamp(0.1, 0.9)
+        } else {
+            0.5
+        };
         // Split work area into master and stack regions
         let (master_rect, stack_rect) = match self.master_position {
-            MasterPosition::Left => work_area.split_horizontal(self.master_ratio),
+            MasterPosition::Left => work_area.split_horizontal(ratio),
             MasterPosition::Right => {
-                let (stack, master) = work_area.split_horizontal(1.0 - self.master_ratio);
+                let (stack, master) = work_area.split_horizontal(1.0 - ratio);
                 (master, stack)
             }
-            MasterPosition::Top => work_area.split_vertical(self.master_ratio),
+            MasterPosition::Top => work_area.split_vertical(ratio),
             MasterPosition::Bottom => {
-                let (stack, master) = work_area.split_vertical(1.0 - self.master_ratio);
+                let (stack, master) = work_area.split_vertical(1.0 - ratio);
                 (master, stack)
             }
         };
+        // With no window left for the stack (as many masters as there
+        // are windows), the masters have all the room: the stack's side
+        // stood empty.
+        let master_rect = if stack_n == 0 { work_area } else { master_rect };
 
         // Layout master windows
         let is_horizontal_master = matches!(
@@ -184,6 +196,33 @@ mod tests {
         layout.calculate(work_area, &mut containers, Padding::default());
 
         assert_eq!(containers[0].rect, work_area);
+    }
+
+    /// As many masters as there are windows: they share the whole room,
+    /// and no side stands empty. And a share that was set beyond what a
+    /// share can be leaves both sides with a width.
+    #[test]
+    fn masters_alone_have_all_the_room_and_no_side_is_without_width() {
+        let work_area = Rect::new(0, 0, 1000, 1000);
+        let mut layout = MasterStackLayout::with_master_count(5);
+        let mut containers = vec![Container::new(0), Container::new(1)];
+        layout.calculate(work_area, &mut containers, Padding::default());
+        assert_eq!(containers[0].rect, Rect::new(0, 0, 1000, 500));
+        assert_eq!(containers[1].rect, Rect::new(0, 500, 1000, 500));
+
+        for share in [0.0, -3.0, 1.0, 40.0, f32::NAN, f32::INFINITY] {
+            layout.master_count = 1;
+            layout.master_ratio = share;
+            let mut containers = vec![Container::new(0), Container::new(1), Container::new(2)];
+            layout.calculate(work_area, &mut containers, Padding::default());
+            for container in &containers {
+                assert!(
+                    container.rect.width >= 100 && container.rect.height > 0,
+                    "a share of {share}: {:?}",
+                    container.rect
+                );
+            }
+        }
     }
 
     #[test]

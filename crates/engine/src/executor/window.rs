@@ -857,6 +857,11 @@ impl Executor {
         let Adoption::Adopted { first, .. } = adoption else {
             return Ok(false);
         };
+        // (A program that opens its window maximized the system's way has
+        // a window like any other here: only what the person maximizes
+        // is maximized.)
+        self.window_state.get_mut(window).taken_at = Some(std::time::Instant::now());
+        let _ = window_manager.own_maximize_taken_back(window);
         if first {
             self.apply_initial_window_rules(window_manager, monitor_manager, window)?;
         }
@@ -868,6 +873,39 @@ impl Executor {
             );
         }
         Ok(true)
+    }
+
+    /// Maximize a window, or take that back: it fills the room its display
+    /// has for windows (the backend's to do, and to undo), whether it is
+    /// tiled or floats. A tiled one keeps its tile meanwhile and is back
+    /// in it afterwards.
+    pub(super) fn set_maximized(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        window: WindowHandle,
+        maximized: bool,
+    ) -> Result<()> {
+        effect(
+            window_manager,
+            Effect::State {
+                id: window,
+                change: StateChange::Maximized(maximized),
+            },
+        )?;
+        if !maximized {
+            if let Some((monitor, _)) = monitor_manager.find_window(window) {
+                self.mark_layout_dirty(monitor);
+            }
+        }
+        try_effect(
+            window_manager,
+            Effect::Border {
+                id: window,
+                change: BorderChange::Follow,
+            },
+        );
+        Ok(())
     }
 
     /// Carry out what a lifecycle step decided: apply its effects and queue
@@ -1151,14 +1189,28 @@ impl Executor {
             },
         )?;
         snap_zone_manager.assign_window_to_zone(active, monitor, zone_id);
-        effect(
-            window_manager,
-            Effect::SetVisible {
-                id: active,
-                visible: true,
-            },
-        )?;
-        effect(window_manager, Effect::Focus(Some(active)))?;
+        // (Only where its workspace is the one its display shows. A
+        // window can have the keyboard while it is out of sight, on a
+        // workspace that is not shown: its program asked for it. It has
+        // its zone, and is seen in it when its workspace is; shown here,
+        // it stood over the workspace that is.)
+        let shown = monitor_manager
+            .find_window(active)
+            .is_none_or(|(output, index)| {
+                monitor_manager
+                    .get_workspaces(output)
+                    .is_some_and(|workspaces| workspaces.focused_idx() == index)
+            });
+        if shown {
+            effect(
+                window_manager,
+                Effect::SetVisible {
+                    id: active,
+                    visible: true,
+                },
+            )?;
+            effect(window_manager, Effect::Focus(Some(active)))?;
+        }
         Ok(())
     }
 

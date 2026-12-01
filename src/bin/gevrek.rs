@@ -1913,6 +1913,11 @@ fn get_component_status(component: &Component) -> (bool, Option<u32>) {
     (!pids.is_empty(), pids.first().copied())
 }
 
+/// The process a component runs as, where it runs.
+fn running_as(component: &Component) -> Option<u32> {
+    component_pids(component).first().copied()
+}
+
 /// A component started to stay does not get this program's own input and
 /// output. On Windows a child inherits every handle that may be inherited,
 /// whatever is named as its own output; with ours among them, whoever
@@ -1943,18 +1948,12 @@ fn start_component(
     foreground: bool,
     address: &str,
 ) -> Result<Option<Child>> {
-    let (running, pid) = get_component_status(component);
-    if running {
+    if let Some(pid) = running_as(component) {
         log::debug!(
-            "{} is not started: process {} is it already",
+            "{} is not started: process {pid} is it already",
             component.name(),
-            pid.unwrap_or_default()
         );
-        println!(
-            "{} is already running (PID: {})",
-            component.name(),
-            pid.unwrap()
-        );
+        println!("{} is already running (PID: {pid})", component.name());
         return Ok(None);
     }
 
@@ -2722,9 +2721,8 @@ fn show_status() {
     println!("-------------------------");
 
     for component in Component::all() {
-        let (running, pid) = get_component_status(&component);
-        if running {
-            println!("  {} : running (PID: {})", component.name(), pid.unwrap());
+        if let Some(pid) = running_as(&component) {
+            println!("  {} : running (PID: {pid})", component.name());
         } else {
             println!("  {} : stopped", component.name());
         }

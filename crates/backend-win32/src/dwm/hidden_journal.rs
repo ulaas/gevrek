@@ -435,6 +435,8 @@ mod tests {
         // a hung app. A sent show would wait until that thread exits.
         let (sender, receiver) = std::sync::mpsc::channel();
         let owner = std::thread::spawn(move || {
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
             let hwnd = unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
@@ -454,6 +456,7 @@ mod tests {
             .expect("create window");
             sender.send(hwnd.0 as isize).unwrap();
             std::thread::sleep(std::time::Duration::from_secs(3));
+            // SAFETY: the window this test made, destroyed once.
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }

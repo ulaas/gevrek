@@ -259,6 +259,7 @@ mod windows {
         /// one that reads its messages, as a thread with windows does.
         /// `None` when Windows refuses, or when this is already kept.
         pub fn take(wake: impl Fn() + Send + 'static) -> Option<Self> {
+            // SAFETY: a plain question with no preconditions.
             let down = |key: i32| unsafe { GetAsyncKeyState(key) } < 0;
             {
                 let mut listening = LISTENING.lock().unwrap_or_else(|error| error.into_inner());
@@ -278,6 +279,9 @@ mod windows {
                     wake: Box::new(wake),
                 });
             }
+            // SAFETY: the procedure is a function of this program, called on
+            // this thread while it takes messages; the hook is held by what
+            // is given back and taken out once as that goes.
             match unsafe {
                 SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_heard), HINSTANCE::default(), 0)
             } {
@@ -304,6 +308,8 @@ mod windows {
 
     impl Drop for EveryKey {
         fn drop(&mut self) {
+            // SAFETY: the hook this put in, taken out once: it is not there
+            // after this.
             unsafe {
                 let _ = UnhookWindowsHookEx(HHOOK(self.hook as *mut _));
             }
@@ -317,6 +323,7 @@ mod windows {
     pub fn modifier_held() -> bool {
         [0x12, 0x11, 0x5B, 0x5C]
             .into_iter()
+            // SAFETY: a plain question with no preconditions.
             .any(|key| unsafe { GetAsyncKeyState(key) } < 0)
     }
 
@@ -382,6 +389,7 @@ mod windows {
 
     /// Whether Shift is held now.
     pub fn shift_held() -> bool {
+        // SAFETY: a plain question with no preconditions.
         let state = unsafe { GetAsyncKeyState(0x10) };
         state < 0
     }
@@ -389,12 +397,17 @@ mod windows {
     /// One of this program's windows has the keyboard.
     fn ours_in_front() -> bool {
         let mut process = 0u32;
+        // SAFETY: plain questions; the number is ours.
         unsafe {
             GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process));
             process == GetCurrentProcessId()
         }
     }
 
+    /// # Safety
+    /// Called by Windows alone, on the thread that put the hook in. With a
+    /// code that is not negative `lparam` is the address of a
+    /// `KBDLLHOOKSTRUCT`, good until this returns.
     unsafe extern "system" fn key_heard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 && ours_in_front() {
             let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);

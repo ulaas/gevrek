@@ -48,8 +48,13 @@ pub fn arrange(windows: &[(WindowId, Rect)], area: Rect) -> Moves {
         return Vec::new();
     }
     // From the top, and from the left where two are as high.
+    // (In wide numbers: a window may lie as far out as numbers go.)
     ordered.sort_by_key(|(window, rect)| {
-        (rect.y + rect.height / 2, rect.x + rect.width / 2, window.0)
+        (
+            i64::from(rect.y) + i64::from(rect.height / 2),
+            i64::from(rect.x) + i64::from(rect.width / 2),
+            window.0,
+        )
     });
     let margin = ((area.width / 14).max(24), (area.height / 14).max(24));
     let room = Rect::new(
@@ -136,7 +141,11 @@ pub fn arrange(windows: &[(WindowId, Rect)], area: Rect) -> Moves {
         // In a row, from the left.
         row.sort_by_key(|at| {
             let rect = ordered[*at].1;
-            (rect.x + rect.width / 2, rect.y, ordered[*at].0 .0)
+            (
+                i64::from(rect.x) + i64::from(rect.width / 2),
+                rect.y,
+                ordered[*at].0 .0,
+            )
         });
         let height = row_height(row);
         let width: i32 = row

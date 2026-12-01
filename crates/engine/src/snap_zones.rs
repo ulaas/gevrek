@@ -126,7 +126,7 @@ impl SnapZoneManager {
         let mut best_zone: Option<&SnapZone> = None;
         for zone in &layout.zones {
             if zone.contains_point(&work_area, cursor_x, cursor_y)
-                && (best_zone.is_none() || zone.priority > best_zone.unwrap().priority)
+                && best_zone.is_none_or(|best| zone.priority > best.priority)
             {
                 best_zone = Some(zone);
             }

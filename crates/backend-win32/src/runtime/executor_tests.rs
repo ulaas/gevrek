@@ -1629,6 +1629,8 @@ mod manual_trigger_tests {
             use windows::Win32::UI::WindowsAndMessaging::{
                 CreateWindowExW, WINDOW_EX_STYLE, WINDOW_STYLE,
             };
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
             let hwnd = unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
@@ -1652,6 +1654,7 @@ mod manual_trigger_tests {
 
     impl Drop for HiddenTestWindow {
         fn drop(&mut self) {
+            // SAFETY: the window this test made, destroyed once.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0.to_hwnd());
             }

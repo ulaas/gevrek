@@ -84,6 +84,9 @@ pub struct Run {
     /// It was shown how: the offer is not made again for this step.
     shown: bool,
     paused: Option<Instant>,
+    /// The machine lacks what the lesson needs to be done by hand (a
+    /// second display): every step is read, and gone on from by hand.
+    only_shown: bool,
 }
 
 impl Run {
@@ -100,6 +103,28 @@ impl Run {
             done: None,
             shown: false,
             paused: None,
+            only_shown: false,
+        }
+    }
+
+    /// The lesson is only shown (`on`), not done: the machine lacks what
+    /// it needs (`Lesson::lacks`).
+    pub fn only_shown(mut self, on: bool) -> Self {
+        self.only_shown = on;
+        self
+    }
+
+    pub fn is_only_shown(&self) -> bool {
+        self.only_shown
+    }
+
+    /// What the step that is shown waits for: nothing, where the lesson
+    /// is only shown.
+    fn goal(&self) -> Goal {
+        if self.only_shown {
+            Goal::Read
+        } else {
+            self.step().goal
         }
     }
 
@@ -131,7 +156,7 @@ impl Run {
     /// How much help the step shows now. A step that is only read, one
     /// that is done and a paused lesson show none.
     pub fn help(&self, now: Instant) -> Help {
-        if self.done.is_some() || self.paused.is_some() || self.step().goal == Goal::Read {
+        if self.done.is_some() || self.paused.is_some() || self.goal() == Goal::Read {
             return Help::Quiet;
         }
         let waited = now.saturating_duration_since(self.began);
@@ -151,7 +176,7 @@ impl Run {
         let Some(before) = &self.before else {
             return;
         };
-        if met(self.step().goal, before, &self.now, &self.carried_out) {
+        if met(self.goal(), before, &self.now, &self.carried_out) {
             log::debug!(
                 "the tutorial's step {} of {} is done",
                 self.at + 1,
@@ -203,7 +228,7 @@ impl Run {
             // On from a step that is read, or that is done; a step that
             // still waits is gone past with Skip, which says so.
             Input::Next => {
-                if self.step().goal == Goal::Read || self.done.is_some() {
+                if self.goal() == Goal::Read || self.done.is_some() {
                     vec![self.go(self.at + 1, now)]
                 } else {
                     Vec::new()
@@ -214,6 +239,9 @@ impl Run {
                 Some(to) => vec![self.go(to, now)],
                 None => Vec::new(),
             },
+            // (Nothing is carried out for a lesson that is only shown:
+            // what it would do is not there to be done.)
+            Input::ShowMe if self.only_shown => Vec::new(),
             Input::ShowMe => {
                 self.shown = true;
                 match self.step().act {
@@ -331,6 +359,28 @@ mod tests {
         // A practice window is asked of the one who draws.
         let mut run = Run::begin(lesson("tiling").expect("the lesson"), 3, start);
         assert_eq!(run.take(Input::ShowMe, start), [Effect::OpenPractice]);
+    }
+
+    /// A lesson the machine cannot do by hand is only shown: nothing
+    /// is waited for, nothing is carried out, and every step is gone on
+    /// from by hand to the lesson's end.
+    #[test]
+    fn a_lesson_that_is_only_shown_is_read_from_step_to_step() {
+        let start = Instant::now();
+        let focus = lesson("focus").expect("the lesson");
+        let mut run = Run::begin(focus, 0, start).only_shown(true);
+        assert!(run.is_only_shown());
+        run.take(Input::Facts(desk(1)), start);
+        // What would be the step done changes nothing, and no help comes.
+        run.take(Input::Facts(desk(2)), start + Duration::from_secs(1));
+        assert_eq!(run.state(), StepState::Waiting);
+        assert_eq!(run.help(start + OFFER_AFTER), Help::Quiet);
+        assert!(run.take(Input::ShowMe, start).is_empty());
+        for at in 0..focus.steps.len() - 1 {
+            assert_eq!(run.at(), at);
+            assert_eq!(run.take(Input::Next, start), [Effect::Step]);
+        }
+        assert_eq!(run.take(Input::Next, start), [Effect::Finished]);
     }
 
     #[test]

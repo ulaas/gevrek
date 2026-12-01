@@ -157,6 +157,35 @@ impl Progress {
     }
 }
 
+/// What a person is told once after an update, where lessons came with
+/// it: a title and, a line for each, the lessons that are new. The
+/// version that runs is written down as seen, so it is told once.
+/// Nothing for someone who was never here (they are welcomed instead),
+/// where the version is the one last seen, and where no lesson came.
+pub fn news_to_tell(path: &Path, running: &str) -> Option<(String, String)> {
+    let mut progress = Progress::load(path);
+    if progress.version.is_empty() || progress.version == running {
+        return None;
+    }
+    let news = progress.news(running);
+    progress.seen(running);
+    progress.save(path);
+    if news.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    for lesson in &news {
+        text.push_str(lesson.title);
+        text.push('\n');
+    }
+    text.push_str(if news.len() == 1 {
+        "A lesson of the tutorial shows it: gevrek tutorial"
+    } else {
+        "The tutorial has a lesson for each: gevrek tutorial"
+    });
+    Some((format!("New in gevrek {running}"), text))
+}
+
 /// (What spoils a file from outside: the engine's, taken in as it is.)
 #[cfg(test)]
 #[path = "../../engine/src/spoil.rs"]
@@ -224,6 +253,45 @@ mod tests {
         progress.seen("0.7.0");
         assert!(progress.news("0.7.0").is_empty());
         assert!(progress.news("0.6.0").is_empty());
+    }
+
+    /// After an update that brought lessons, a person is told of them
+    /// once: never one who was never here, not a second time, and
+    /// nothing where no lesson came.
+    #[test]
+    fn what_is_new_is_told_once_after_an_update() {
+        let folder =
+            std::env::temp_dir().join(format!("gevrek-tutorial-news-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let file = folder.join("tutorial.json");
+        // Never here: nothing, and nothing is written down.
+        assert_eq!(news_to_tell(&file, "0.7.0"), None);
+        assert!(Progress::load(&file).version.is_empty());
+        // Here since 0.6.0, and 0.7.0 runs (the tour came with it).
+        let mut progress = Progress::default();
+        progress.seen("0.6.0");
+        progress.save(&file);
+        let (title, text) = news_to_tell(&file, "0.7.0").expect("the tour is new");
+        assert_eq!(title, "New in gevrek 0.7.0");
+        let tour = crate::lessons::the_tour();
+        assert_eq!(text.lines().count(), tour.len() + 1, "{text}");
+        for lesson in tour {
+            assert!(text.lines().any(|line| line == lesson.title), "{text}");
+        }
+        assert!(text.ends_with("gevrek tutorial"));
+        // Told: not again, at this start or the next.
+        assert_eq!(news_to_tell(&file, "0.7.0"), None);
+        assert_eq!(Progress::load(&file).version, "0.7.0");
+        // An update that brought no lesson: nothing, and it is seen.
+        assert_eq!(news_to_tell(&file, "0.7.5"), None);
+        assert_eq!(Progress::load(&file).version, "0.7.5");
+        // The lessons after the tour, with the version they came with.
+        let chapters = crate::lessons::the_chapters();
+        let since = chapters[0].since;
+        assert!(chapters.iter().all(|lesson| lesson.since == since));
+        let (_, text) = news_to_tell(&file, since).expect("the chapters are new");
+        assert_eq!(text.lines().count(), chapters.len() + 1, "{text}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// The tutorial's memory is a file anyone may have written: with

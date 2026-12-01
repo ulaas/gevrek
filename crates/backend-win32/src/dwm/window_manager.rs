@@ -28,6 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// the taskbar. An input event of our own (a mouse movement of nothing)
 /// makes this process the one that received the last input, after which
 /// the call is honoured.
+///
+/// # Safety
+/// Nothing is asked of who calls: plain calls about a window that may be
+/// gone.
 unsafe fn take_foreground(hwnd: HWND) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
     // (A window of a program that runs as an administrator is given the
@@ -458,7 +462,30 @@ fn stackbar_tab_index_at(bar_width: i32, tab_count: usize, x: i32) -> Option<usi
         .position(|(offset, width)| x >= *offset && x < offset + width)
 }
 
+/// Give a window its shape; whether it took it. A region is the system's
+/// once a window has taken it; one that was not taken (the window is
+/// gone) is let go of here, and one that could not be made changes
+/// nothing.
+///
+/// # Safety
+/// `region` is a region nothing else holds or lets go of, or none. It is
+/// not the caller's after this, taken or not.
+pub(super) unsafe fn give_region(hwnd: HWND, region: HRGN) -> bool {
+    if region.is_invalid() {
+        return false;
+    }
+    let taken = SetWindowRgn(hwnd, region, true) != 0;
+    if !taken {
+        let _ = DeleteObject(region);
+    }
+    taken
+}
+
 /// A square ring region `thickness` pixels wide inside the given rect.
+///
+/// # Safety
+/// Nothing is asked of who calls: the region is theirs to give to a
+/// window or to let go of.
 unsafe fn rect_ring_region(x: i32, y: i32, width: i32, height: i32, thickness: i32) -> HRGN {
     let outer = CreateRectRgn(x, y, x + width, y + height);
     if thickness * 2 >= width || thickness * 2 >= height {
@@ -475,6 +502,11 @@ unsafe fn rect_ring_region(x: i32, y: i32, width: i32, height: i32, thickness: i
     outer
 }
 
+/// The shape of a border's window: the ring around its window.
+///
+/// # Safety
+/// `border_hwnd` is a border window of this thread, or was (one that is
+/// gone takes no shape, and the region made for it is let go of).
 unsafe fn apply_border_window_region(
     border_hwnd: HWND,
     width: i32,
@@ -507,7 +539,7 @@ unsafe fn apply_border_window_region(
             );
             let _ = CombineRgn(outer, outer, inner, RGN_DIFF);
             let _ = DeleteObject(inner);
-            let _ = SetWindowRgn(border_hwnd, outer, true);
+            let _ = give_region(border_hwnd, outer);
         }
         BorderStyle::Double => {
             // Two concentric square rings separated by a transparent gap.
@@ -526,7 +558,7 @@ unsafe fn apply_border_window_region(
                 let _ = CombineRgn(region, region, inner_ring, RGN_OR);
                 let _ = DeleteObject(inner_ring);
             }
-            let _ = SetWindowRgn(border_hwnd, region, true);
+            let _ = give_region(border_hwnd, region);
         }
         BorderStyle::Dashed => {
             // Dash segments along the four edges of the border band.
@@ -555,11 +587,11 @@ unsafe fn apply_border_window_region(
                 }
                 y += dash_len + gap_len;
             }
-            let _ = SetWindowRgn(border_hwnd, region, true);
+            let _ = give_region(border_hwnd, region);
         }
         _ => {
             let ring = rect_ring_region(0, 0, width, height, inset);
-            let _ = SetWindowRgn(border_hwnd, ring, true);
+            let _ = give_region(border_hwnd, ring);
         }
     }
 }
@@ -688,6 +720,15 @@ pub struct WindowManager {
     stackbar_click_queue: Arc<Mutex<Vec<(WindowHandle, usize)>>>,
     rule_engine: Option<Arc<Mutex<RuleEngine>>>, // Optional RuleEngine for filtering
     fullscreen_windows: HashMap<WindowHandle, FullscreenRestore>,
+    /// The windows gevrek maximized (`maximize_window`): each fills the
+    /// room its display has for windows, and is not maximized as Windows
+    /// maximizes (which knows nothing of the room kept for a panel, and
+    /// leaves a window that is not to be moved).
+    filled: RefCell<HashMap<WindowHandle, Filled>>,
+    /// The windows asked to leave Windows' own maximizing that were not
+    /// seen to have left it yet, and when they were asked
+    /// (`own_maximize_taken_back`).
+    unzooming: HashMap<WindowHandle, Instant>,
     /// Windows whose title bar (`WS_CAPTION`) Gevrek removed, keyed to the
     /// original style so it can be restored exactly.
     title_bar_hidden: HashMap<WindowHandle, i32>,
@@ -760,6 +801,22 @@ struct FullscreenRestore {
     was_maximized: bool,
 }
 
+/// A window gevrek maximized.
+#[derive(Debug, Clone, Copy, Default)]
+struct Filled {
+    /// Where it goes back to: where it was, and since then wherever it
+    /// was placed (a tiled window's tile). `None` until that is known (a
+    /// window Windows had maximized is asked once it has left that).
+    restore: Option<crate::dwm::container::Rect>,
+    /// The room it was given; `None` before it was given one.
+    at: Option<crate::dwm::container::Rect>,
+}
+
+/// How long a window asked to leave Windows' own maximizing is not asked
+/// again while it is still seen in it (a program that is busy carries the
+/// asking out when it gets to it).
+const UNZOOM_PATIENCE: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowAlphaAction {
     RestoreNative,
@@ -816,6 +873,10 @@ fn stackbar_color((r, g, b): (u8, u8, u8)) -> COLORREF {
 
 /// The titles' font: of `family`, or Segoe UI where none is named. (A
 /// family Windows does not have is given another by Windows itself.)
+///
+/// # Safety
+/// Nothing is asked of who calls. The font is theirs: to keep in a strip's
+/// data, which lets go of it, or to let go of.
 unsafe fn stackbar_create_font(bar_height: i32, family: &str) -> HFONT {
     let font_height = (bar_height - 16).clamp(10, 20);
     let family = if family.trim().is_empty() {
@@ -917,6 +978,8 @@ impl WindowManager {
             stackbar_click_queue: Arc::new(Mutex::new(Vec::new())),
             rule_engine: None,
             fullscreen_windows: HashMap::new(),
+            filled: RefCell::new(HashMap::new()),
+            unzooming: HashMap::new(),
             title_bar_hidden: HashMap::new(),
             window_alphas: HashMap::new(),
             gevrek_layered_windows: HashSet::new(),
@@ -963,6 +1026,8 @@ impl WindowManager {
             border_windows: HashMap::new(),
             rule_engine: Some(rule_engine),
             fullscreen_windows: HashMap::new(),
+            filled: RefCell::new(HashMap::new()),
+            unzooming: HashMap::new(),
             title_bar_hidden: HashMap::new(),
             window_alphas: HashMap::new(),
             gevrek_layered_windows: HashSet::new(),
@@ -1008,6 +1073,8 @@ impl WindowManager {
     pub fn refresh_window_list(&mut self) -> Result<()> {
         self.windows.clear();
 
+        // SAFETY: the callback runs before the call returns and gets a
+        // pointer to `context`, which outlives it.
         unsafe {
             let mut context = EnumContext {
                 windows: &mut self.windows,
@@ -1054,6 +1121,8 @@ impl WindowManager {
         if self.windows.contains_key(&handle) {
             return Ok(false);
         }
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         let Some(info) = (unsafe { eligible_window_info(handle.to_hwnd()) }) else {
             return Ok(false);
         };
@@ -1107,7 +1176,18 @@ impl WindowManager {
                     self.windows.remove(&handle);
                 }
             }
-            WindowEvent::Focused(_) | WindowEvent::DragStarted(_) => {}
+            // (A fullscreen window is above the panel while it has the
+            // keyboard, and among the others while another has it.)
+            WindowEvent::Focused(handle) => self.fullscreen_follows_keyboard(handle),
+            // A window gevrek maximized that is dragged is maximized no
+            // longer: it goes with the pointer, and stays where it is
+            // let go (a tiled one goes where a tiled window dropped
+            // there goes).
+            WindowEvent::DragStarted(handle) => {
+                if self.let_go_of_fill(handle).is_some() {
+                    self.animation_scheduler.cancel_rect(handle);
+                }
+            }
         }
     }
 
@@ -1117,6 +1197,7 @@ impl WindowManager {
     pub fn is_app_unmap(&self, handle: WindowHandle) -> bool {
         !super::hidden_journal::visibility_changed_by_wm(handle)
             && self.window_exists(handle)
+            // SAFETY: a plain question about a window that may be gone.
             && !unsafe { IsWindowVisible(handle.to_hwnd()) }.as_bool()
     }
 
@@ -1170,12 +1251,15 @@ impl WindowManager {
         }
         self.identities
             .borrow_mut()
+            // SAFETY: a plain question about a window that may be gone.
             .retain(|handle, _| unsafe { IsWindow(handle.to_hwnd()) }.as_bool());
         dead.len()
     }
 
     /// Update info for a single tracked window (efficient position/size update)
     pub fn update_window_info(&mut self, handle: WindowHandle) -> Result<bool> {
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
 
@@ -1196,7 +1280,9 @@ impl WindowManager {
                     info.width = rect.right - rect.left;
                     info.height = rect.bottom - rect.top;
                     info.is_minimized = IsIconic(hwnd).as_bool();
-                    info.is_maximized = IsZoomed(hwnd).as_bool();
+                    // (As gevrek maximizes, or as Windows does.)
+                    info.is_maximized =
+                        self.filled.borrow().contains_key(&handle) || IsZoomed(hwnd).as_bool();
                     info.is_visible = IsWindowVisible(hwnd).as_bool();
                 }
                 Ok(true)
@@ -1259,7 +1345,9 @@ impl WindowManager {
                     crate::dwm::MatchStrategy::Contains => value.contains(&pattern),
                     crate::dwm::MatchStrategy::StartsWith => value.starts_with(&pattern),
                     crate::dwm::MatchStrategy::EndsWith => value.ends_with(&pattern),
-                    crate::dwm::MatchStrategy::Regex => unreachable!(),
+                    crate::dwm::MatchStrategy::Regex => {
+                        unreachable!("a pattern is held against the text above")
+                    }
                 }
             })
             .copied()
@@ -1272,6 +1360,7 @@ impl WindowManager {
 
     /// Check if a window is minimized (iconified)
     pub fn is_window_minimized(&self, handle: WindowHandle) -> bool {
+        // SAFETY: a plain question about a window that may be gone.
         unsafe { IsIconic(handle.to_hwnd()).as_bool() }
     }
 
@@ -1279,6 +1368,8 @@ impl WindowManager {
     /// snapshot. Workspace switching and scratchpads can change this between
     /// metadata refreshes.
     pub fn is_window_visible(&self, handle: WindowHandle) -> bool {
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         unsafe {
             IsWindow(handle.to_hwnd()).as_bool()
                 && IsWindowVisible(handle.to_hwnd()).as_bool()
@@ -1301,6 +1392,8 @@ impl WindowManager {
 
         // CRITICAL: Always check for Gevrek internal windows FIRST, before any other logic
         // This ensures our own windows are NEVER managed, even if rules haven't been set up yet
+        // SAFETY: the buffer is ours and the call is told how long it is; a
+        // window that is gone has no class.
         unsafe {
             let hwnd = handle.to_hwnd();
             let mut class_name: [u16; 256] = [0; 256];
@@ -1415,6 +1508,7 @@ impl WindowManager {
     /// revalidated against the owning pid, so a reused HWND is resolved again.
     pub fn window_identity(&self, handle: WindowHandle) -> WindowIdentity {
         let hwnd = handle.to_hwnd();
+        // SAFETY: a plain question about a window that may be gone.
         let pid = unsafe {
             let mut pid = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -1504,6 +1598,7 @@ impl WindowManager {
 
     /// Query the process ID that owns a window.
     pub fn get_window_pid(&self, handle: WindowHandle) -> Option<u32> {
+        // SAFETY: a plain question about a window that may be gone.
         unsafe {
             let mut pid = 0;
             GetWindowThreadProcessId(handle.to_hwnd(), Some(&mut pid));
@@ -1519,6 +1614,8 @@ impl WindowManager {
     /// Get the current title of a window (live query, not cached).
     pub fn get_window_title_live(&self, handle: WindowHandle) -> String {
         use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+        // SAFETY: the buffer is ours and the call is told how long it is; the
+        // caption Windows keeps is read, the program is not asked.
         unsafe {
             let hwnd = handle.to_hwnd();
             let mut buf: [u16; 256] = [0; 256];
@@ -1582,11 +1679,14 @@ impl WindowManager {
             crate::dwm::MatchStrategy::Contains => value.contains(&pattern),
             crate::dwm::MatchStrategy::StartsWith => value.starts_with(&pattern),
             crate::dwm::MatchStrategy::EndsWith => value.ends_with(&pattern),
-            crate::dwm::MatchStrategy::Regex => unreachable!(),
+            crate::dwm::MatchStrategy::Regex => {
+                unreachable!("a pattern is held against the text above")
+            }
         }
     }
 
     pub fn get_active_window(&self) -> Option<WindowHandle> {
+        // SAFETY: a plain question.
         unsafe {
             let hwnd = GetForegroundWindow();
             if !hwnd.is_invalid() {
@@ -1598,6 +1698,9 @@ impl WindowManager {
     }
 
     pub fn move_window(&self, handle: WindowHandle, x: i32, y: i32) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -1640,6 +1743,8 @@ impl WindowManager {
     /// Frame insets go stale after DPI, style, or theme changes, so border
     /// positioning calls this instead of trusting a creation-time cache.
     fn query_frame_insets(&self, hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
+        // SAFETY: plain questions; the frame is written into a local RECT,
+        // whose size the call is told.
         unsafe {
             let mut window_rect = RECT::default();
             GetWindowRect(hwnd, &mut window_rect).ok()?;
@@ -1703,6 +1808,9 @@ impl WindowManager {
 
     /// Move and resize window in one operation (more efficient)
     /// Accounts for Windows' invisible window borders to ensure pixel-perfect positioning
+    ///
+    /// A window gevrek maximized stays as it is: the place is where it
+    /// goes back to.
     pub fn move_and_resize_window(
         &self,
         handle: WindowHandle,
@@ -1711,6 +1819,27 @@ impl WindowManager {
         width: i32,
         height: i32,
     ) -> Result<()> {
+        if self.keep_for_later(
+            handle,
+            crate::dwm::container::Rect::new(x, y, width, height),
+        ) {
+            return Ok(());
+        }
+        self.move_and_resize_now(handle, x, y, width, height)
+    }
+
+    /// As `move_and_resize_window`, of whatever window it is.
+    fn move_and_resize_now(
+        &self,
+        handle: WindowHandle,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -1779,6 +1908,8 @@ impl WindowManager {
         self.smallest_window_sizes.borrow_mut().remove(&handle);
         self.initial_window_metadata.remove(&handle);
         self.fullscreen_windows.remove(&handle);
+        self.let_go_of_fill(handle);
+        self.unzooming.remove(&handle);
         self.window_alphas.remove(&handle);
         self.window_border_colors.remove(&handle);
         self.window_caption_colors.remove(&handle);
@@ -1831,6 +1962,9 @@ impl WindowManager {
     fn close_window_immediate(&mut self, handle: WindowHandle) -> Result<()> {
         self.end_stand_in(handle);
         self.animation_scheduler.cancel_window(handle);
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -1901,10 +2035,7 @@ impl WindowManager {
                 }
                 match part {
                     Some((left, top, right, bottom)) => {
-                        let region = CreateRectRgn(left, top, right, bottom);
-                        if !region.is_invalid() && SetWindowRgn(hwnd, region, true) == 0 {
-                            let _ = DeleteObject(region);
-                        }
+                        let _ = give_region(hwnd, CreateRectRgn(left, top, right, bottom));
                     }
                     None => {
                         let _ = SetWindowRgn(hwnd, HRGN::default(), true);
@@ -2273,6 +2404,9 @@ impl WindowManager {
     /// Hide a window (for workspace switching)
     pub fn hide_window(&mut self, handle: WindowHandle) -> Result<()> {
         self.coming_into_sight.remove(&handle);
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -2335,6 +2469,10 @@ impl WindowManager {
         // dead handles. A window hidden by a cloak path (e.g. the graph's
         // workspace nodes) needs an uncloak; SW_SHOW alone leaves it invisible.
         let journaled = super::hidden_journal::record_shown(handle);
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -2518,6 +2656,9 @@ impl WindowManager {
     /// in its turn, and the border of the focused window went from one to
     /// the next before it came to the window that was to have it.
     pub fn restore_window(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() && IsIconic(hwnd).as_bool() {
@@ -2548,27 +2689,269 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Check if a window is maximized
+    /// Whether a window is maximized: as gevrek maximizes, or as Windows
+    /// does (a window in no workspace, which is left to Windows).
     pub fn is_window_maximized(&self, handle: WindowHandle) -> bool {
-        unsafe { IsZoomed(handle.to_hwnd()).as_bool() }
+        self.filled.borrow().contains_key(&handle)
+            // SAFETY: a plain question about a window that may be gone.
+            || unsafe { IsZoomed(handle.to_hwnd()).as_bool() }
     }
 
-    /// Restore a maximized window to its normal (tiled) state
-    /// Uses SW_RESTORE which properly restores from maximized state
-    pub fn unmaximize_window(&self, handle: WindowHandle) -> Result<()> {
+    /// Maximize a window as gevrek does it: it is to fill the room its
+    /// display has for windows, which it is given by `fill` (the room is
+    /// the window manager's to say: the panel's is taken off it). It is
+    /// not maximized as Windows maximizes, and is taken out of that where
+    /// it was: such a window lies under the panel, whose room Windows
+    /// knows nothing of, and is no window to move.
+    pub fn maximize_window(&mut self, handle: WindowHandle) -> Result<()> {
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone.
         unsafe {
-            let hwnd = handle.to_hwnd();
+            if !IsWindow(hwnd).as_bool() {
+                anyhow::bail!("Window {:?} no longer exists", handle);
+            }
+            if IsZoomed(hwnd).as_bool() && !self.is_window_fullscreen(handle) {
+                show_window_nonblocking(hwnd, SW_RESTORE);
+            }
+        }
+        self.filled.borrow_mut().entry(handle).or_default();
+        Ok(())
+    }
+
+    /// A window is maximized no longer, by gevrek or by Windows: one
+    /// gevrek maximized goes back to where it was (a tiled one to its
+    /// tile).
+    pub fn unmaximize_window(&mut self, handle: WindowHandle) -> Result<()> {
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone.
+        unsafe {
             if IsWindow(hwnd).as_bool() && IsZoomed(hwnd).as_bool() {
                 show_window_nonblocking(hwnd, SW_RESTORE);
                 log::debug!("Unmaximized window: {:?}", handle);
             }
         }
+        let Some(filled) = self.let_go_of_fill(handle) else {
+            return Ok(());
+        };
+        // (One that never got its room is where it was already.)
+        if let (Some(restore), Some(_)) = (filled.restore, filled.at) {
+            if !self.is_window_fullscreen(handle) {
+                self.move_for_fill(handle, restore);
+            }
+        }
         Ok(())
+    }
+
+    /// Where a window gevrek maximized is now (on its way into its room,
+    /// or in it); `None` for every other window.
+    pub fn place_while_maximized(
+        &self,
+        handle: WindowHandle,
+    ) -> Option<crate::dwm::container::Rect> {
+        if !self.filled.borrow().contains_key(&handle) {
+            return None;
+        }
+        self.get_window_rect(handle).ok()
+    }
+
+    /// The windows gevrek maximized.
+    pub fn maximized_windows(&self) -> Vec<WindowHandle> {
+        self.filled.borrow().keys().copied().collect()
+    }
+
+    /// A window gevrek maximized is given `room`, what its display has
+    /// for windows now, where it does not fill that already. Not while it
+    /// is minimized, fullscreen, or still maximized as Windows does it
+    /// (it is asked again). `true` when it was moved.
+    pub fn fill(&mut self, handle: WindowHandle, room: crate::dwm::container::Rect) -> bool {
+        let Some(filled) = self.filled.borrow().get(&handle).copied() else {
+            return false;
+        };
+        if filled.at == Some(room) || room.width <= 0 || room.height <= 0 {
+            return false;
+        }
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone.
+        let (there, waits) = unsafe {
+            (
+                IsWindow(hwnd).as_bool(),
+                IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool(),
+            )
+        };
+        if !there {
+            self.let_go_of_fill(handle);
+            return false;
+        }
+        if waits || self.is_window_fullscreen(handle) {
+            return false;
+        }
+        let Some(restore) = filled
+            .restore
+            .or_else(|| self.hidden_place(handle))
+            .or_else(|| self.get_window_rect(handle).ok())
+        else {
+            return false;
+        };
+        self.filled.borrow_mut().insert(
+            handle,
+            Filled {
+                restore: Some(restore),
+                at: Some(room),
+            },
+        );
+        self.tell_drag_of_fill(handle, Some(restore));
+        self.move_for_fill(handle, room);
+        true
+    }
+
+    /// Put a window where a maximizing, or the end of one, has it: over
+    /// time where it is seen and such movement is on, at once where not.
+    fn move_for_fill(&mut self, handle: WindowHandle, to: crate::dwm::container::Rect) {
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone.
+        let (seen, minimized) =
+            unsafe { (IsWindowVisible(hwnd).as_bool(), IsIconic(hwnd).as_bool()) };
+        // (A minimized window has no place to put it at: it is where it
+        // was when it comes back.)
+        if minimized {
+            return;
+        }
+        let moved = if seen {
+            self.animate_rectangles(&[(handle, to)], TransitionScope::Explicit)
+        } else {
+            self.move_and_resize_now(handle, to.x, to.y, to.width, to.height)
+        };
+        if let Err(error) = moved {
+            log::debug!("{handle:?} was not put at {to:?}: {error:#}");
+        }
+    }
+
+    /// A window is gevrek's to maximize no longer, and stays where it is
+    /// (it is dragged away, or gone). What was kept of it.
+    fn let_go_of_fill(&self, handle: WindowHandle) -> Option<Filled> {
+        let filled = self.filled.borrow_mut().remove(&handle)?;
+        self.tell_drag_of_fill(handle, None);
+        Some(filled)
+    }
+
+    /// Whether this window is one gevrek maximized; if so, `place` is
+    /// where it goes back to from now on (it is not put there).
+    fn keep_for_later(&self, handle: WindowHandle, place: crate::dwm::container::Rect) -> bool {
+        let news = {
+            let mut filled = self.filled.borrow_mut();
+            let Some(kept) = filled.get_mut(&handle) else {
+                return false;
+            };
+            let news = kept.restore != Some(place);
+            kept.restore = Some(place);
+            news
+        };
+        if news {
+            self.tell_drag_of_fill(handle, Some(place));
+        }
+        true
+    }
+
+    /// Of these placements, those that are carried out: a window gevrek
+    /// maximized stays as it is, and its place is kept for later.
+    fn without_filled(
+        &self,
+        operations: &[(WindowHandle, crate::dwm::container::Rect)],
+    ) -> Option<Vec<(WindowHandle, crate::dwm::container::Rect)>> {
+        if self.filled.borrow().is_empty() {
+            return None;
+        }
+        Some(
+            operations
+                .iter()
+                .copied()
+                .filter(|(handle, place)| !self.keep_for_later(*handle, *place))
+                .collect(),
+        )
+    }
+
+    /// Whether a window may be moved to `place` by what moves windows
+    /// (a layout, a frame of a motion): every window but one gevrek
+    /// maximized, which is moved only into its room.
+    fn may_be_moved(&self, handle: WindowHandle, place: &crate::dwm::container::Rect) -> bool {
+        match self.filled.borrow().get(&handle) {
+            None => true,
+            Some(filled) => filled.at.is_some_and(|room| {
+                room == *place || self.animation_scheduler.rect_target(handle) == Some(room)
+            }),
+        }
+    }
+
+    /// The hooks that drag windows with the Windows key are told how
+    /// large a window gevrek maximized is when it is dragged out of that
+    /// (its whole rectangle, with the edges Windows does not draw), or
+    /// that it is maximized no longer.
+    fn tell_drag_of_fill(
+        &self,
+        handle: WindowHandle,
+        restore: Option<crate::dwm::container::Rect>,
+    ) {
+        let hwnd = handle.to_hwnd();
+        let size = restore.map(|restore| {
+            let (left, top, right, bottom) = self.get_window_frame_offsets(hwnd);
+            (restore.width + left + right, restore.height + top + bottom)
+        });
+        crate::windows_key::set_maximized_size(hwnd.0 as isize, size);
+    }
+
+    /// A window Windows maximized its own way (the box in the title bar,
+    /// a double press on the title bar, a drag to the top edge) is taken
+    /// out of that. `Some(true)`: it is to be maximized as gevrek does
+    /// it; `Some(false)`: it was so already, and the press meant that it
+    /// is to be so no longer. `None`: Windows has not maximized it, or it
+    /// was asked to leave that a moment ago and has not got to it.
+    pub fn own_maximize_taken_back(&mut self, handle: WindowHandle) -> Option<bool> {
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone.
+        let zoomed = unsafe { IsWindow(hwnd).as_bool() && IsZoomed(hwnd).as_bool() };
+        if !zoomed {
+            self.unzooming.remove(&handle);
+            return None;
+        }
+        // (Fullscreen is its own state, with its own way back.)
+        if self.is_window_fullscreen(handle) {
+            return None;
+        }
+        // A window without a title bar of its own that Windows has
+        // maximized is one that fills its display on purpose (many games
+        // do so in place of a real fullscreen): nobody pressed its title
+        // bar, and it is left as it is. (Not one gevrek took the title
+        // bar from: that is an ordinary window.)
+        // SAFETY: a plain question about a window that is there.
+        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+        let titled = style & WS_CAPTION.0 as i32 == WS_CAPTION.0 as i32;
+        if !titled && !self.title_bar_hidden.contains_key(&handle) {
+            return None;
+        }
+        let now = Instant::now();
+        if self
+            .unzooming
+            .get(&handle)
+            .is_some_and(|asked| now.duration_since(*asked) < UNZOOM_PATIENCE)
+        {
+            return None;
+        }
+        show_window_nonblocking(hwnd, SW_RESTORE);
+        // SAFETY: a plain question.
+        if unsafe { IsZoomed(hwnd) }.as_bool() {
+            self.unzooming.insert(handle, now);
+        } else {
+            self.unzooming.remove(&handle);
+        }
+        Some(!self.filled.borrow().contains_key(&handle))
     }
 
     /// Remove minimize and maximize buttons from a window's title bar
     /// This is used by tiling WMs to prevent users from minimizing/maximizing
     pub fn remove_min_max_buttons(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             // A style change sends the window a message and waits for it.
@@ -2623,6 +3006,9 @@ impl WindowManager {
     /// Restore minimize and maximize buttons to a window's title bar
     /// Used when a window is unmanaged (e.g., becomes floating)
     pub fn restore_min_max_buttons(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() || is_hung(hwnd) {
@@ -2661,6 +3047,8 @@ impl WindowManager {
     }
 
     pub fn set_window_title(&self, handle: WindowHandle, title: &str) -> Result<()> {
+        // SAFETY: the title ends with a zero and outlives the call; a window
+        // that is gone is left.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -2683,6 +3071,9 @@ impl WindowManager {
             return Ok(false);
         }
 
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
                 GetWindowLongW, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -2808,6 +3199,9 @@ impl WindowManager {
             return Ok(());
         }
 
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
                 GetWindowLongW, GWL_EXSTYLE, WS_EX_LAYERED,
@@ -2867,6 +3261,10 @@ impl WindowManager {
         handle: WindowHandle,
         policy: ShadowPolicy,
     ) -> Result<bool> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -2956,6 +3354,9 @@ impl WindowManager {
     }
 
     pub fn bring_to_front(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -2976,6 +3377,9 @@ impl WindowManager {
     }
 
     pub fn focus_window(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -3004,6 +3408,9 @@ impl WindowManager {
     }
 
     pub fn send_to_back(&self, handle: WindowHandle) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -3024,6 +3431,9 @@ impl WindowManager {
     }
 
     pub fn set_always_on_top(&self, handle: WindowHandle, enabled: bool) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -3056,6 +3466,10 @@ impl WindowManager {
     /// without triggering minimize animations or focus changes.
     /// Perfect for workspace switching.
     pub fn cloak_window(&self, handle: WindowHandle, cloak: bool) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -3104,6 +3518,10 @@ impl WindowManager {
         handle: WindowHandle,
         color: RuleColor,
     ) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -3142,6 +3560,10 @@ impl WindowManager {
         handle: WindowHandle,
         color: RuleColor,
     ) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -3188,6 +3610,10 @@ impl WindowManager {
         handle: WindowHandle,
         backdrop_type: SystemBackdrop,
     ) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -3234,6 +3660,10 @@ impl WindowManager {
         handle: WindowHandle,
         corner: WindowCorner,
     ) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -3825,7 +4255,22 @@ impl WindowManager {
 
     /// Schedule a set of layout rectangles through the shared runtime
     /// animation profile. Disabled scopes are applied atomically immediately.
+    ///
+    /// A window gevrek maximized stays as it is: its rectangle is where
+    /// it goes back to.
     pub fn apply_animated_rectangles(
+        &mut self,
+        operations: &[(WindowHandle, crate::dwm::container::Rect)],
+        scope: TransitionScope,
+    ) -> Result<()> {
+        match self.without_filled(operations) {
+            Some(rest) => self.animate_rectangles(&rest, scope),
+            None => self.animate_rectangles(operations, scope),
+        }
+    }
+
+    /// As `apply_animated_rectangles`, of whatever windows they are.
+    fn animate_rectangles(
         &mut self,
         operations: &[(WindowHandle, crate::dwm::container::Rect)],
         scope: TransitionScope,
@@ -3941,10 +4386,13 @@ impl WindowManager {
         // longer going.
         self.going_out.expected = false;
         // (A window that is minimized comes nowhere and is moved by
-        // nothing: see `hide_window`.)
+        // nothing: see `hide_window`. Nor does one gevrek maximized: it
+        // is shown where it fills its room, and its place in the layout
+        // is where it goes back to.)
         let coming: Vec<(WindowHandle, crate::dwm::container::Rect)> = operations
             .iter()
             .copied()
+            .filter(|(handle, place)| !self.keep_for_later(*handle, *place))
             // SAFETY: a plain question about a window that may be gone.
             .filter(|(handle, _)| !unsafe { IsIconic(handle.to_hwnd()) }.as_bool())
             .collect();
@@ -4241,6 +4689,7 @@ impl WindowManager {
     /// Give the desktop the keyboard again, without counting it as asked
     /// for anew (`desktop_kept_just_now`).
     pub fn refocus_desktop(&self) -> bool {
+        // SAFETY: plain questions.
         unsafe {
             let shell = GetShellWindow();
             if shell.is_invalid() {
@@ -4500,7 +4949,15 @@ impl WindowManager {
             .iter()
             .filter_map(|(handle, rect)| {
                 let hwnd = handle.to_hwnd();
+                // SAFETY: a plain question about a window that may be gone.
                 if !unsafe { IsWindow(hwnd) }.as_bool() {
+                    return None;
+                }
+                // (A window gevrek maximized is moved into its room and
+                // by nothing else: not by a motion that was on its way
+                // when it was maximized, not out of sight with its
+                // workspace.)
+                if !self.may_be_moved(*handle, rect) {
                     return None;
                 }
                 let (left, top, right, bottom) = self.frame_offsets_in_motion(hwnd);
@@ -4552,6 +5009,9 @@ impl WindowManager {
                 "Window {} is not responding; positioning it asynchronously",
                 handle.0
             );
+            // SAFETY: the window may be gone, or another program's: Windows
+            // refuses each of these for a handle that names none, and nothing
+            // is read or written through the handle here.
             let posted = unsafe {
                 super::reach::set_window_pos(
                     *hwnd,
@@ -4585,6 +5045,9 @@ impl WindowManager {
                 continue;
             }
             // Async, so one hung window cannot block the rest of the layout.
+            // SAFETY: the window may be gone, or another program's: Windows
+            // refuses each of these for a handle that names none, and nothing
+            // is read or written through the handle here.
             match unsafe {
                 super::reach::set_window_pos(
                     *hwnd,
@@ -4654,6 +5117,9 @@ impl WindowManager {
             BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos,
         };
 
+        // SAFETY: the batch is Windows' own: ended once where every step
+        // took, and gone by itself with the step that failed (it is not ended
+        // then). A window that is gone fails its step.
         unsafe {
             let mut hdwp = BeginDeferWindowPos(targets.len() as i32).map_err(|error| {
                 log::warn!("BeginDeferWindowPos failed: {}", error);
@@ -4701,6 +5167,8 @@ impl WindowManager {
     }
 
     pub fn get_window_position(&self, handle: WindowHandle) -> Result<(i32, i32)> {
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -4715,6 +5183,8 @@ impl WindowManager {
     }
 
     pub fn get_window_size(&self, handle: WindowHandle) -> Result<(i32, i32)> {
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -4733,6 +5203,8 @@ impl WindowManager {
     }
 
     pub fn get_window_rect(&self, handle: WindowHandle) -> Result<crate::dwm::container::Rect> {
+        // SAFETY: plain questions about a window that may be gone: Windows
+        // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -4752,50 +5224,8 @@ impl WindowManager {
         }
     }
 
-    /// A maximised window is given `room` (what is seen of it; the edges
-    /// Windows hides of a maximised window stay hidden beyond it), and
-    /// stays maximised. For a window that Windows maximised over the room
-    /// the window manager keeps for a panel: Windows knows nothing of that
-    /// room. `true` when the window was moved.
-    pub fn keep_maximised_within(
-        &self,
-        handle: WindowHandle,
-        room: crate::dwm::container::Rect,
-    ) -> bool {
-        unsafe {
-            let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
-                return false;
-            }
-            let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_err() {
-                return false;
-            }
-            let (left, top, right, bottom) = self.get_window_frame_offsets(hwnd);
-            let seen = (
-                rect.left + left,
-                rect.top + top,
-                rect.right - right,
-                rect.bottom - bottom,
-            );
-            let wanted = (room.x, room.y, room.x + room.width, room.y + room.height);
-            if seen == wanted || room.width <= 0 || room.height <= 0 {
-                return false;
-            }
-            super::reach::set_window_pos(
-                hwnd,
-                None,
-                wanted.0 - left,
-                wanted.1 - top,
-                room.width + left + right,
-                room.height + top + bottom,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-            .is_ok()
-        }
-    }
-
     pub fn window_exists(&self, handle: WindowHandle) -> bool {
+        // SAFETY: a plain question about a window that may be gone.
         unsafe { IsWindow(handle.to_hwnd()).as_bool() }
     }
 
@@ -4900,6 +5330,8 @@ impl WindowManager {
             auras.remove(target_hwnd);
             return;
         };
+        // SAFETY: plain questions about a border of this thread's own and the
+        // window it is around; either may be gone.
         unsafe {
             let border_hwnd = info.border_hwnd.to_hwnd();
             let mut rect = RECT::default();
@@ -4994,6 +5426,7 @@ impl WindowManager {
         }
 
         // Also check by class name in case border_hwnd_set isn't populated yet
+        // SAFETY: the buffer is ours; a window that is gone has no class.
         unsafe {
             let hwnd = handle.to_hwnd();
             let mut class_name: [u16; 256] = [0; 256];
@@ -5007,6 +5440,11 @@ impl WindowManager {
             }
         }
 
+        // SAFETY: the class's name ends with a zero and outlives the calls
+        // that read it. The border is this thread's own window from here on:
+        // held in `border_windows`, or destroyed here where it could not be
+        // placed. Its region is given to it or let go of
+        // (`apply_border_window_region`).
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -5227,6 +5665,7 @@ impl WindowManager {
         }
 
         // Also check by class name in case border_hwnd_set isn't populated yet
+        // SAFETY: the buffer is ours; a window that is gone has no class.
         unsafe {
             let hwnd = handle.to_hwnd();
             let mut class_name: [u16; 256] = [0; 256];
@@ -5240,6 +5679,11 @@ impl WindowManager {
             }
         }
 
+        // SAFETY: the class's name ends with a zero and outlives the calls
+        // that read it. The border is this thread's own window from here on:
+        // held in `border_windows`, or destroyed here where it could not be
+        // placed. Its region is given to it or let go of
+        // (`apply_border_window_region`).
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -5412,6 +5856,9 @@ impl WindowManager {
             return Ok(()); // Skip this update, too soon
         }
 
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about.
         unsafe {
             let target_hwnd = target_handle.to_hwnd();
             let border_hwnd = border_hwnd_handle.to_hwnd();
@@ -5522,6 +5969,9 @@ impl WindowManager {
         });
 
         if let Some((border_hwnd_handle, border_width, border_offset, border_style)) = border_data {
+            // SAFETY: the border is a window of this thread's own
+            // (`border_windows`), which only gevrek destroys; one that is
+            // gone is left, and the window it is around is only asked about.
             unsafe {
                 let border_hwnd = border_hwnd_handle.to_hwnd();
                 let target_hwnd = target_handle.to_hwnd();
@@ -5697,6 +6147,10 @@ impl WindowManager {
             border_info.current_alpha = alpha;
         }
 
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about. What the
+        // border keeps is a colour (a number), never an address.
         unsafe {
             let border_hwnd = border_hwnd_handle.to_hwnd();
             if !IsWindow(border_hwnd).as_bool() {
@@ -5800,6 +6254,9 @@ impl WindowManager {
 
     /// Hide border window (when target window is hidden)
     pub fn hide_border(&self, target_handle: WindowHandle) -> Result<()> {
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about.
         unsafe {
             if let Some(border_info) = self.border_windows.get(&target_handle) {
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
@@ -5817,6 +6274,9 @@ impl WindowManager {
 
     /// Show border window (when target window is shown)
     pub fn show_border(&self, target_handle: WindowHandle) -> Result<()> {
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about.
         unsafe {
             if let Some(border_info) = self.border_windows.get(&target_handle) {
                 let target_hwnd = target_handle.to_hwnd();
@@ -5882,6 +6342,9 @@ impl WindowManager {
 
     /// Hide all border windows (used during expose mode)
     pub fn hide_all_borders(&self) {
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about.
         unsafe {
             for border_info in self.border_windows.values() {
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
@@ -5895,6 +6358,9 @@ impl WindowManager {
 
     /// Show all border windows (used when exiting expose mode)
     pub fn show_all_borders(&self) {
+        // SAFETY: the border is a window of this thread's own
+        // (`border_windows`), which only gevrek destroys; one that is gone is
+        // left, and the window it is around is only asked about.
         unsafe {
             for (target_handle, border_info) in &self.border_windows {
                 let target_hwnd = target_handle.to_hwnd();
@@ -5921,6 +6387,8 @@ impl WindowManager {
     /// Remove border when target window is destroyed
     pub fn remove_border(&mut self, target_handle: WindowHandle) -> Result<()> {
         self.auras.borrow_mut().remove(target_handle.to_hwnd());
+        // SAFETY: the border is this thread's own window and is taken out of
+        // `border_windows` with this: destroyed once, by who made it.
         unsafe {
             if let Some(border_info) = self.border_windows.remove(&target_handle) {
                 // Also remove from O(1) lookup set
@@ -5932,17 +6400,6 @@ impl WindowManager {
                     log::debug!("Removed border for destroyed window");
                 }
             }
-        }
-        Ok(())
-    }
-
-    pub fn maximize_window(&self, handle: WindowHandle) -> Result<()> {
-        unsafe {
-            let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
-                anyhow::bail!("Window {:?} no longer exists", handle);
-            }
-            show_window_nonblocking(hwnd, SW_MAXIMIZE);
         }
         Ok(())
     }
@@ -5983,6 +6440,9 @@ impl WindowManager {
     }
 
     fn minimize_window_at_once(&self, handle: WindowHandle) {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if IsWindow(hwnd).as_bool() {
@@ -6017,6 +6477,7 @@ impl WindowManager {
     }
 
     pub fn is_window_pinned(&self, handle: WindowHandle) -> bool {
+        // SAFETY: a plain question about a window that may be gone.
         unsafe {
             let ex_style = GetWindowLongW(handle.to_hwnd(), GWL_EXSTYLE);
             (ex_style & WS_EX_TOPMOST.0 as i32) != 0
@@ -6027,9 +6488,60 @@ impl WindowManager {
         self.fullscreen_windows.contains_key(&handle)
     }
 
+    /// A window got the keyboard: a window gevrek made fullscreen is above
+    /// everything (the panel too) while it is the one, and among the
+    /// other windows while another window of its display is, which would
+    /// lie under it and not be seen. With the keyboard on another display
+    /// it stays as it is: a film goes on filling its display while one
+    /// works beside it.
+    fn fullscreen_follows_keyboard(&self, focused: WindowHandle) {
+        for (window, restore) in &self.fullscreen_windows {
+            // (One that was kept above everything before stays so.)
+            if restore.ex_style & WS_EX_TOPMOST.0 as i32 != 0 {
+                continue;
+            }
+            let hwnd = window.to_hwnd();
+            let has_keyboard = *window == focused;
+            // SAFETY: plain questions about windows that may be gone.
+            unsafe {
+                if !has_keyboard
+                    && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                        != MonitorFromWindow(focused.to_hwnd(), MONITOR_DEFAULTTONEAREST)
+                {
+                    continue;
+                }
+                let above = GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0;
+                if above == has_keyboard {
+                    continue;
+                }
+                let level = if has_keyboard {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
+                let _ = super::reach::set_window_pos(
+                    hwnd,
+                    Some(level),
+                    0,
+                    0,
+                    0,
+                    0,
+                    nonblocking_swp(
+                        hwnd,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    ),
+                );
+            }
+        }
+    }
+
     /// Toggle a borderless, monitor-sized fullscreen state while preserving the
-    /// window's previous style, bounds, and maximized state.
+    /// window's previous style, bounds, and maximized state. The window
+    /// fills the whole display, over the panel.
     pub fn toggle_fullscreen(&mut self, handle: WindowHandle) -> Result<bool> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -6046,14 +6558,21 @@ impl WindowManager {
             if let Some(restore) = self.fullscreen_windows.remove(&handle) {
                 super::reach::set_window_long(hwnd, GWL_STYLE, restore.style);
                 super::reach::set_window_long(hwnd, GWL_EXSTYLE, restore.ex_style);
+                // (No longer above the panel, unless it was kept above
+                // everything before.)
+                let level = if restore.ex_style & WS_EX_TOPMOST.0 as i32 != 0 {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
                 super::reach::set_window_pos(
                     hwnd,
-                    None,
+                    Some(level),
                     restore.rect.left,
                     restore.rect.top,
                     restore.rect.right - restore.rect.left,
                     restore.rect.bottom - restore.rect.top,
-                    nonblocking_swp(hwnd, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED),
+                    nonblocking_swp(hwnd, SWP_NOOWNERZORDER | SWP_FRAMECHANGED),
                 )?;
                 if restore.was_maximized {
                     show_window_nonblocking(hwnd, SW_MAXIMIZE);
@@ -6098,9 +6617,19 @@ impl WindowManager {
                     | WS_MAXIMIZEBOX.0 as i32);
             super::reach::set_window_long(hwnd, GWL_STYLE, borderless);
             let bounds = monitor_info.rcMonitor;
+            // Above the panel while it has the keyboard: the panel is
+            // above every window and asks Windows for no room, so a
+            // window that fills the display lay under it. (With the
+            // keyboard elsewhere it is among the other windows:
+            // `fullscreen_follows_keyboard`.)
+            let level = if GetForegroundWindow() == hwnd {
+                HWND_TOPMOST
+            } else {
+                HWND_TOP
+            };
             super::reach::set_window_pos(
                 hwnd,
-                Some(HWND_TOP),
+                Some(level),
                 bounds.left,
                 bounds.top,
                 bounds.right - bounds.left,
@@ -6121,6 +6650,9 @@ impl WindowManager {
     /// original style so it can be restored exactly. This generalizes the
     /// style-stripping mechanism used by the borderless fullscreen path.
     pub fn set_title_bar_visible(&mut self, handle: WindowHandle, visible: bool) -> Result<()> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -6174,6 +6706,8 @@ impl WindowManager {
         let stale_targets = self
             .border_windows
             .iter()
+            // SAFETY: plain questions about a window that may be gone:
+            // Windows answers no for a handle that names none.
             .filter_map(|(target, border_info)| unsafe {
                 let target_valid = IsWindow(target.to_hwnd()).as_bool();
                 let border_valid = IsWindow(border_info.border_hwnd.to_hwnd()).as_bool();
@@ -6188,6 +6722,8 @@ impl WindowManager {
             .collect::<Vec<_>>();
 
         let mut removed = 0;
+        // SAFETY: the border is this thread's own window and is taken out of
+        // `border_windows` with this: destroyed once, by who made it.
         unsafe {
             for target in stale_targets {
                 self.auras.borrow_mut().remove(target.to_hwnd());
@@ -6230,6 +6766,8 @@ impl WindowManager {
         let borders = self.border_windows.drain().collect::<Vec<_>>();
         let mut destroyed = 0;
 
+        // SAFETY: the border is this thread's own window and is taken out of
+        // `border_windows` with this: destroyed once, by who made it.
         unsafe {
             for (_, border_info) in borders {
                 self.border_hwnd_set.remove(&border_info.border_hwnd);
@@ -6333,7 +6871,8 @@ impl WindowManager {
     /// corners are round as a window's are, its lower end is straight
     /// (and lies behind the window).
     fn round_stackbar(stackbar_hwnd: HWND, width: i32, height: i32, radius: i32) {
-        // SAFETY: the region is the window's once it is given to it.
+        // SAFETY: the region is made here and given away at once: the
+        // window's where it takes it, let go of where it does not.
         unsafe {
             let region = CreateRoundRectRgn(
                 0,
@@ -6343,9 +6882,7 @@ impl WindowManager {
                 radius * 2,
                 radius * 2,
             );
-            if !region.is_invalid() {
-                let _ = SetWindowRgn(stackbar_hwnd, region, true);
-            }
+            let _ = give_region(stackbar_hwnd, region);
         }
     }
 
@@ -6369,6 +6906,12 @@ impl WindowManager {
         focused_tab: usize,
         config: &StackbarProfile,
     ) -> Result<()> {
+        // SAFETY: the class's name ends with a zero and outlives the calls
+        // that read it. The strip is this thread's own window from here on:
+        // held in `stackbar_windows`, or destroyed here where it could not be
+        // placed. What it keeps is handed to it as a box's address, which its
+        // procedure makes a box of again once, as the window is destroyed
+        // (`WM_DESTROY`); the font goes with it there.
         unsafe {
             let key_hwnd = state.key.to_hwnd();
             if !IsWindow(key_hwnd).as_bool() {
@@ -6481,6 +7024,11 @@ impl WindowManager {
         if reframe {
             self.reframe(key);
         }
+        // SAFETY: `stackbar_data_of` gives an address only for a strip of
+        // this thread, whose procedure (the one that frees it) runs on this
+        // thread and not during this block. The font that is replaced is in
+        // no device context (the procedure takes it out after each paint) and
+        // is let go of once, when the new one is in its place.
         unsafe {
             let Some(info) = self.stackbar_windows.get(&key) else {
                 return Ok(());
@@ -6489,10 +7037,12 @@ impl WindowManager {
             if !IsWindow(stackbar_hwnd).as_bool() {
                 return Ok(());
             }
-            let data_ptr = GetWindowLongPtrW(stackbar_hwnd, GWLP_USERDATA) as *mut StackbarWndData;
-            if data_ptr.is_null() {
+            let Some(data_ptr) = stackbar_data_of(stackbar_hwnd) else {
                 return Ok(());
-            }
+            };
+            // (Nothing below runs the window's procedure, which reads
+            // the same: it is called by this thread's look at its
+            // messages alone.)
             let data = &mut *data_ptr;
             let changed = data.titles != titles
                 || data.focused_tab != focused_tab
@@ -6535,6 +7085,9 @@ impl WindowManager {
         width: i32,
         height: i32,
     ) -> Result<()> {
+        // SAFETY: the strip is a window of this thread's own
+        // (`stackbar_windows`), which only gevrek destroys; one that is gone
+        // is left. The window it belongs to is only asked about.
         unsafe {
             let Some(info) = self.stackbar_windows.get(&key) else {
                 return Ok(());
@@ -6579,6 +7132,9 @@ impl WindowManager {
 
     /// Destroy the stackbar keyed by `key`, if any.
     pub fn remove_stackbar(&mut self, key: WindowHandle) -> Result<()> {
+        // SAFETY: the strip is this thread's own window and is taken out of
+        // `stackbar_windows` with this: destroyed once, by who made it (what
+        // it keeps goes with it, in its procedure).
         unsafe {
             if let Some(info) = self.stackbar_windows.remove(&key) {
                 self.stackbar_hwnd_set.remove(&info.stackbar_hwnd);
@@ -6606,6 +7162,9 @@ impl WindowManager {
 
     /// Hide the stackbar keyed by `key` (coupled to `hide_window`).
     pub fn hide_stackbar(&self, key: WindowHandle) {
+        // SAFETY: the strip is a window of this thread's own
+        // (`stackbar_windows`), which only gevrek destroys; one that is gone
+        // is left.
         unsafe {
             if let Some(info) = self.stackbar_windows.get(&key) {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
@@ -6618,6 +7177,9 @@ impl WindowManager {
 
     /// Show the stackbar keyed by `key` (coupled to `show_window`).
     fn show_stackbar(&self, key: WindowHandle) {
+        // SAFETY: the strip is a window of this thread's own
+        // (`stackbar_windows`), which only gevrek destroys; one that is gone
+        // is left.
         unsafe {
             if let Some(info) = self.stackbar_windows.get(&key) {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
@@ -6630,6 +7192,9 @@ impl WindowManager {
 
     /// Hide every stackbar (used during expose mode).
     pub fn hide_all_stackbars(&self) {
+        // SAFETY: the strip is a window of this thread's own
+        // (`stackbar_windows`), which only gevrek destroys; one that is gone
+        // is left.
         unsafe {
             for info in self.stackbar_windows.values() {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
@@ -6642,6 +7207,9 @@ impl WindowManager {
 
     /// Show every stackbar whose key window is visible (expose mode exit).
     pub fn show_all_stackbars(&self) {
+        // SAFETY: the strip is a window of this thread's own
+        // (`stackbar_windows`), which only gevrek destroys; one that is gone
+        // is left.
         unsafe {
             for (key, info) in &self.stackbar_windows {
                 if !self.is_window_visible(*key) {
@@ -6661,6 +7229,8 @@ impl WindowManager {
         let stale_keys = self
             .stackbar_windows
             .iter()
+            // SAFETY: plain questions about a window that may be gone:
+            // Windows answers no for a handle that names none.
             .filter_map(|(key, info)| unsafe {
                 let key_valid = IsWindow(key.to_hwnd()).as_bool();
                 let bar_valid = IsWindow(info.stackbar_hwnd.to_hwnd()).as_bool();
@@ -6711,6 +7281,10 @@ impl WindowManager {
         g: u8,
         b: u8,
     ) -> Result<bool> {
+        // SAFETY: the window may be gone, or another program's: Windows
+        // refuses each of these for a handle that names none, and nothing is
+        // read or written through the handle here; the attribute's value is a
+        // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
             if !IsWindow(hwnd).as_bool() {
@@ -6776,6 +7350,8 @@ fn is_hung(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, WM_NULL,
     };
+    // SAFETY: plain questions about a window that may be gone: Windows
+    // answers no for a handle that names none.
     unsafe {
         if !IsWindow(hwnd).as_bool() {
             return false;
@@ -6802,6 +7378,8 @@ fn is_hung(hwnd: HWND) -> bool {
     if let Some(unresponsive) = cached {
         return unresponsive;
     }
+    // SAFETY: a message of nothing, with a time limit: the call comes back
+    // whether the window's program answers or not.
     let answered = unsafe {
         SendMessageTimeoutW(
             hwnd,
@@ -6814,6 +7392,7 @@ fn is_hung(hwnd: HWND) -> bool {
         )
     }
     .0 != 0;
+    // SAFETY: a plain question about a window that may be gone.
     let unresponsive = !answered && unsafe { IsWindow(hwnd) }.as_bool();
     RESPONSIVENESS.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -6987,6 +7566,10 @@ fn owned_windows_on_screen(owner: HWND) -> Vec<HWND> {
         owner: HWND,
         found: Vec<HWND>,
     }
+    /// # Safety
+    /// Called by Windows alone, from inside the call that was given it, with
+    /// the number given beside it: the address of a `Search` that outlives
+    /// that call and is reached through nothing else meanwhile.
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let search = &mut *(lparam.0 as *mut Search);
         // (Most windows belong to none: one question and on to the next.)
@@ -7051,6 +7634,10 @@ fn owners_of(window: HWND) -> Vec<HWND> {
 /// `window` (its thread), shown or not. None for the program that is the
 /// desktop itself.
 fn thread_windows(window: HWND) -> Vec<HWND> {
+    /// # Safety
+    /// Called by Windows alone, from inside the call that was given it, with
+    /// the number given beside it: the address of a `Vec<HWND>` that outlives
+    /// that call and is reached through nothing else meanwhile.
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let found = &mut *(lparam.0 as *mut Vec<HWND>);
         found.push(hwnd);
@@ -7265,6 +7852,10 @@ fn companions_on_screen(window: HWND, in_sight: impl Fn(HWND) -> bool) -> Vec<HW
         window: HWND,
         others: Vec<HWND>,
     }
+    /// # Safety
+    /// Called by Windows alone, from inside the call that was given it, with
+    /// the number given beside it: the address of a `Search` that outlives
+    /// that call and is reached through nothing else meanwhile.
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let search = &mut *(lparam.0 as *mut Search);
         if hwnd != search.window && IsWindowVisible(hwnd).as_bool() {
@@ -7337,6 +7928,7 @@ pub fn shell_panel_is_shown() -> bool {
     .encode_utf16()
     .chain(std::iter::once(0))
     .collect();
+    // SAFETY: plain calls on a window this test made.
     unsafe {
         let mut after = HWND::default();
         // One for each display; any that is shown counts.
@@ -7361,6 +7953,7 @@ const UWP_FRAME_CLASS: &str = "ApplicationFrameWindow";
 /// Process id of the app hosted by a UWP frame: the owner of its CoreWindow
 /// child, when that is a different process than the frame host.
 fn uwp_app_pid(frame: HWND) -> Option<u32> {
+    // SAFETY: plain calls on a window this test made.
     let core = unsafe {
         FindWindowExW(
             frame,
@@ -7373,6 +7966,7 @@ fn uwp_app_pid(frame: HWND) -> Option<u32> {
     .filter(|core| !core.is_invalid())?;
     let mut frame_pid = 0;
     let mut app_pid = 0;
+    // SAFETY: plain calls on a window this test made.
     unsafe {
         GetWindowThreadProcessId(frame, Some(&mut frame_pid));
         GetWindowThreadProcessId(core, Some(&mut app_pid));
@@ -7383,6 +7977,7 @@ fn uwp_app_pid(frame: HWND) -> Option<u32> {
 /// Window class name, read live.
 fn read_window_class(hwnd: HWND) -> String {
     let mut buf: [u16; 256] = [0; 256];
+    // SAFETY: plain calls on a window this test made.
     let len = unsafe { GetClassNameW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
@@ -7391,6 +7986,7 @@ fn read_window_class(hwnd: HWND) -> String {
 /// stored caption without sending it a message, so it cannot block.
 fn read_window_title(hwnd: HWND) -> String {
     let mut buf: [u16; 512] = [0; 512];
+    // SAFETY: plain calls on a window this test made.
     let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
@@ -7401,6 +7997,7 @@ fn process_image_path(pid: u32) -> String {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    // SAFETY: plain calls on a window this test made.
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return String::new();
@@ -7447,6 +8044,7 @@ impl WindowManager {
             .next()
             .unwrap_or_default()
             .to_string();
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             let parent = GetParent(hwnd);
             let has_parent = parent.is_ok_and(|parent| !parent.is_invalid());
@@ -7490,6 +8088,10 @@ impl WindowManager {
     }
 }
 
+/// # Safety
+/// Called by Windows alone, from inside the call that was given it, with the
+/// number given beside it: the address of a `EnumContext` that outlives that
+/// call and is reached through nothing else meanwhile.
 unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let context = &mut *(lparam.0 as *mut EnumContext);
     if let Some(info) = eligible_window_info(hwnd) {
@@ -7509,6 +8111,10 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 /// incremental tracking so both agree on which windows are tracked.
 /// Minimized windows are included (so they can be restored); invisible,
 /// tool, no-activate, cloaked, owned, untitled, and Gevrek windows are not.
+///
+/// # Safety
+/// Nothing is asked of who calls: plain calls about a window that may be
+/// gone.
 unsafe fn eligible_window_info(hwnd: HWND) -> Option<WindowInfo> {
     // CRITICAL: Skip our own border windows FIRST (before any other checks)
     {
@@ -7605,6 +8211,10 @@ unsafe fn eligible_window_info(hwnd: HWND) -> Option<WindowInfo> {
     })
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. What a border keeps is its colour,
+/// a number.
 unsafe extern "system" fn border_window_proc(
     hwnd: HWND,
     msg: u32,
@@ -7662,6 +8272,10 @@ unsafe extern "system" fn border_window_proc(
             }
             LRESULT(1)
         }
+        // Only gevrek takes a border away (it destroys the window): a
+        // border closed by another program was still held here, and its
+        // handle could come to name another window.
+        WM_CLOSE => LRESULT(0),
         WM_DESTROY => {
             // Clean up when border window is destroyed
             SetWindowLongW(hwnd, GWLP_USERDATA, 0);
@@ -7671,9 +8285,36 @@ unsafe extern "system" fn border_window_proc(
     }
 }
 
+/// What a strip's window keeps, for whoever is not its procedure. None
+/// unless the window is a strip of this thread: the number kept in a
+/// window is taken for an address only where this thread put it there
+/// (a strip that went, and whose handle names another window by now, is
+/// of another class or another thread).
+fn stackbar_data_of(hwnd: HWND) -> Option<*mut StackbarWndData> {
+    // SAFETY: plain questions about a window that may be gone; nothing
+    // is read through what the window keeps.
+    unsafe {
+        let own_thread = GetWindowThreadProcessId(hwnd, None)
+            == windows::Win32::System::Threading::GetCurrentThreadId();
+        if !own_thread || read_window_class(hwnd) != "Gevrek_Stackbar" {
+            return None;
+        }
+        let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut StackbarWndData;
+        (!data.is_null()).then_some(data)
+    }
+}
+
 /// Window procedure for stackbar tab strips. Paint/click state lives in a
 /// heap-allocated [`StackbarWndData`] whose pointer is stored in
 /// `GWLP_USERDATA` by `create_stackbar` and reclaimed here on `WM_DESTROY`.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. What a strip keeps is nought or
+/// the address `create_stackbar` put there, of a box that lives until
+/// `WM_DESTROY` here makes a box of it again and lets it go (nought is put in
+/// its place first). `update_stackbar` reaches the same on this thread, never
+/// while this runs.
 unsafe extern "system" fn stackbar_window_proc(
     hwnd: HWND,
     msg: u32,
@@ -7801,6 +8442,8 @@ unsafe extern "system" fn stackbar_window_proc(
             }
             LRESULT(0)
         }
+        // (As a border: only gevrek takes a strip away.)
+        WM_CLOSE => LRESULT(0),
         WM_DESTROY => {
             let data_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut StackbarWndData;
             if !data_ptr.is_null() {
@@ -8338,6 +8981,8 @@ mod exit_animation_tests {
 
     /// A real top-level window that is never shown.
     fn hidden_window() -> WindowHandle {
+        // SAFETY: a plain window of the test's own, made on this thread and
+        // destroyed by the test.
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -8380,6 +9025,7 @@ mod exit_animation_tests {
         assert!(window_manager.close_checks.is_empty());
         assert_eq!(window_manager.get_window_rect(survivor).unwrap(), target);
 
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(survivor.0 as _));
         }
@@ -8416,6 +9062,7 @@ mod exit_animation_tests {
         }
 
         assert_eq!(window_manager.get_window_rect(window).unwrap(), tile);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -8426,6 +9073,8 @@ mod exit_animation_tests {
         use windows::Win32::UI::WindowsAndMessaging::{
             WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
         };
+        // SAFETY: a plain window of the test's own, made on this thread and
+        // destroyed by the test.
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -8453,6 +9102,7 @@ mod exit_animation_tests {
         };
         let mut alpha = 0u8;
         let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             let layered = GetWindowLongW(HWND(window.0 as _), GWL_EXSTYLE) & WS_EX_LAYERED.0 as i32;
             if layered == 0 {
@@ -8525,6 +9175,7 @@ mod exit_animation_tests {
         assert_eq!(window_manager.stand_ins.count(), 0);
         assert_eq!(window_manager.get_window_rect(window).unwrap(), tile);
         assert_eq!(layered_alpha(window), Some(200));
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -8537,6 +9188,8 @@ mod exit_animation_tests {
             DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
         };
         let mut message = MSG::default();
+        // SAFETY: the messages of this thread, which the test's own windows
+        // are of.
         unsafe {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&message);
@@ -8561,6 +9214,7 @@ mod exit_animation_tests {
 
     fn is_shown(window: WindowHandle) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        // SAFETY: plain calls on a window this test made.
         unsafe { IsWindowVisible(HWND(window.0 as _)).as_bool() }
     }
 
@@ -8588,6 +9242,7 @@ mod exit_animation_tests {
         window_manager.hide_window(window).unwrap();
         messages_are_heard();
         assert!(!is_shown(window));
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             SetWindowPos(
                 hwnd,
@@ -8625,8 +9280,106 @@ mod exit_animation_tests {
         window_manager.show_window(window).unwrap();
         messages_are_heard();
         assert_eq!(window_manager.get_window_rect(window).unwrap(), tile);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// Let what is on its way arrive.
+    fn motions_are_over(window_manager: &mut WindowManager) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while window_manager.active_animation_count() > 0 && Instant::now() < deadline {
+            window_manager.tick_runtime_animations().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        messages_are_heard();
+    }
+
+    /// A window gevrek maximized fills the room it is given and follows
+    /// when the room changes; a place it is given meanwhile (its tile, by
+    /// a layout) is not where it is put but where it goes back to; hidden
+    /// and shown with its workspace it fills its room still.
+    #[test]
+    fn a_window_gevrek_maximized_fills_its_room_and_goes_back() {
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        use crate::dwm::TransitionScope;
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let mut window_manager = WindowManager::new();
+        let window = shown_window_out_of_sight();
+        let home = Rect::new(-30000, -30000, 600, 400);
+        window_manager.batch_move_resize(&[(window, home)]).unwrap();
+        assert!(!window_manager.is_window_maximized(window));
+        assert!(!window_manager.fill(window, home), "not one to fill");
+
+        let room = Rect::new(-30000, -30000, 900, 700);
+        window_manager.maximize_window(window).unwrap();
+        assert!(window_manager.is_window_maximized(window));
+        assert_eq!(window_manager.maximized_windows(), [window]);
+        assert!(window_manager.fill(window, room));
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), room);
+        assert!(!window_manager.fill(window, room), "it has its room");
+        // (The hooks know how large it is when it is dragged out.)
+        assert!(crate::windows_key::knows_maximized(window.0));
+
+        // A layout gives it its tile, by each of the ways windows are
+        // placed: it stays, and its border is around it, not the tile.
+        let tile = Rect::new(-29500, -29800, 500, 300);
+        window_manager
+            .apply_animated_rectangles(&[(window, tile)], TransitionScope::Layout)
+            .unwrap();
+        window_manager
+            .move_and_resize_window(window, tile.x, tile.y, tile.width, tile.height)
+            .unwrap();
+        window_manager.batch_move_resize(&[(window, tile)]).unwrap();
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), room);
+        assert_eq!(window_manager.place_while_maximized(window), Some(room));
+
+        // Away with its workspace and back.
+        window_manager.hide_window(window).unwrap();
+        messages_are_heard();
+        window_manager
+            .apply_animated_rectangles(&[(window, tile)], TransitionScope::Layout)
+            .unwrap();
+        window_manager.show_window(window).unwrap();
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), room);
+
+        // The panel comes: the room is smaller.
+        let less = Rect::new(-30000, -29960, 900, 660);
+        assert!(window_manager.fill(window, less));
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), less);
+
+        // Maximized no longer: it is in its tile.
+        window_manager.unmaximize_window(window).unwrap();
+        motions_are_over(&mut window_manager);
+        assert!(!window_manager.is_window_maximized(window));
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), tile);
+        assert!(!crate::windows_key::knows_maximized(window.0));
+        assert_eq!(window_manager.place_while_maximized(window), None);
+
+        // Dragged while it is maximized, it is let go of where it is.
+        window_manager.maximize_window(window).unwrap();
+        assert!(window_manager.fill(window, room));
+        motions_are_over(&mut window_manager);
+        window_manager.apply_window_event(&crate::dwm::WindowEvent::DragStarted(window));
+        assert!(!window_manager.is_window_maximized(window));
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), room);
+        // (And is a window to place again.)
+        window_manager
+            .move_and_resize_window(window, home.x, home.y, home.width, home.height)
+            .unwrap();
+        messages_are_heard();
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
+        // (Windows had not maximized it: there is nothing to take back.)
+        assert_eq!(window_manager.own_maximize_taken_back(window), None);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
         }
     }
 
@@ -8659,6 +9412,7 @@ mod exit_animation_tests {
         window_manager.show_window(window).unwrap();
         messages_are_heard();
         assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -8713,6 +9467,7 @@ mod exit_animation_tests {
         window_manager.tick_runtime_animations().unwrap();
         messages_are_heard();
         assert!(is_shown(window));
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -8730,6 +9485,7 @@ mod exit_animation_tests {
         assert!(super::companions_on_screen(own, |other| other == beside).is_empty());
         // Nothing goes with itself, and nothing that is not shown.
         assert!(super::companions_on_screen(beside, |_| false).is_empty());
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(own);
             let _ = DestroyWindow(beside);
@@ -8771,6 +9527,7 @@ mod exit_animation_tests {
         note_posted_move(hwnd, (-30000, -30000, 200, 150));
         assert!(!move_must_be_posted(hwnd));
         assert!(!move_must_be_posted(hwnd));
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -8806,10 +9563,12 @@ mod exit_animation_tests {
             let window = shown_window_out_of_sight();
             let hwnd = HWND(window.0 as _);
             window_manager.batch_move_resize(&[(window, home)]).unwrap();
+            // SAFETY: plain calls on a window this test made.
             unsafe {
                 let _ = ShowWindow(hwnd, SW_MINIMIZE);
             }
             messages_are_heard();
+            // SAFETY: plain calls on a window this test made.
             assert!(unsafe { IsIconic(hwnd) }.as_bool());
             if comes {
                 // Its workspace comes, with the place the system says
@@ -8818,6 +9577,7 @@ mod exit_animation_tests {
                 let said = window_manager.get_window_rect(window).unwrap();
                 assert_ne!(said, home);
                 let _ = window_manager.begin_workspace_transition(&[(window, said)], 800, 0);
+                // SAFETY: plain calls on a window this test made.
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                 }
@@ -8828,6 +9588,7 @@ mod exit_animation_tests {
                 window_manager.hide_window(window).unwrap();
                 let _ = window_manager.begin_workspace_transition(&[], 800, 0);
                 settle(&mut window_manager);
+                // SAFETY: plain calls on a window this test made.
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWNA);
                     let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -8839,6 +9600,7 @@ mod exit_animation_tests {
                 home,
                 "pictures: {pictures}, comes: {comes}"
             );
+            // SAFETY: the window this test made, destroyed once.
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
@@ -8856,6 +9618,7 @@ mod exit_animation_tests {
         window_manager
             .batch_move_resize(&[(going, home), (coming, tile)])
             .unwrap();
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             let _ = ShowWindow(HWND(coming.0 as _), SW_HIDE);
         }
@@ -8869,6 +9632,7 @@ mod exit_animation_tests {
         assert!(window_manager
             .begin_workspace_transition(&[(coming, tile)], 800, 0)
             .unwrap());
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             let _ = ShowWindow(HWND(coming.0 as _), SW_SHOWNA);
         }
@@ -8913,6 +9677,7 @@ mod exit_animation_tests {
         assert!(!is_shown(going));
         assert_eq!(layered_alpha(going), None);
         assert_eq!(window_manager.get_window_rect(going).unwrap(), home);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(going.0 as _));
             let _ = DestroyWindow(HWND(coming.0 as _));
@@ -8991,6 +9756,7 @@ mod exit_animation_tests {
             assert_eq!(layered_alpha(window), None);
             assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
         }
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(one.0 as _));
             let _ = DestroyWindow(HWND(two.0 as _));
@@ -9034,6 +9800,7 @@ mod exit_animation_tests {
 
         window_manager.show_window(window).unwrap();
         messages_are_heard();
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -9082,6 +9849,7 @@ mod exit_animation_tests {
         assert_eq!(layered_alpha(coming), None);
         assert_eq!(window_manager.get_window_rect(coming).unwrap(), tile);
         assert!(window_manager.coming_into_sight.is_empty());
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(coming.0 as _));
         }
@@ -9101,6 +9869,8 @@ mod exit_animation_tests {
             use windows::Win32::UI::WindowsAndMessaging::{
                 WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
             };
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_APPWINDOW,
@@ -9173,8 +9943,103 @@ mod exit_animation_tests {
         assert!(window_manager.coming_into_sight.is_empty());
 
         let _ = window_manager.remove_border(window);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// What gevrek holds of its own windows stays so (the reading of the
+    /// backend's `unsafe`, 2026-12-01): a border is not closed by
+    /// whoever asks it to, so its handle names it as long as gevrek
+    /// holds it; what a window keeps is taken for a strip's data only of
+    /// a strip; and a region made for a window that is gone is let go of.
+    #[test]
+    fn what_gevrek_made_is_its_own_to_take_away() {
+        use super::{give_region, stackbar_data_of};
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, RGN_ERROR};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsWindow, SendMessageW, SetWindowLongPtrW, GWLP_USERDATA, WM_CLOSE,
+        };
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        // (A program's own window, as only such a one has a border.)
+        let window = {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            };
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_APPWINDOW,
+                    windows::core::w!("STATIC"),
+                    windows::core::w!("gevrek border test window"),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    -30000,
+                    -30000,
+                    600,
+                    400,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("create shown test window");
+            WindowHandle(hwnd.0 as isize)
+        };
+        let home = Rect::new(-30000, -30000, 600, 400);
+        let look = gevrek_engine::workspace::BorderLook {
+            enabled: true,
+            width: 4,
+            offset: 0,
+            style: gevrek_model::graph::BorderStyle::Square,
+            active_color: (64, 224, 208),
+            inactive_color: (128, 128, 128),
+            active_alpha: 255,
+            inactive_alpha: 255,
+            floating: false,
+        };
+        window_manager
+            .decorate_window_at(window, home, &look, false)
+            .unwrap();
+        let border = window_manager.border_windows[&window].border_hwnd;
+        let border_hwnd = HWND(border.0 as _);
+        // SAFETY: plain calls on windows this test and its window manager
+        // made on this thread; the regions are made here and given away
+        // or let go of here.
+        unsafe {
+            // Asked to close, as any program may ask: still there.
+            SendMessageW(border_hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            assert!(IsWindow(border_hwnd).as_bool(), "a border was closed");
+
+            // The border keeps a number that is no address: nothing takes
+            // it for a strip's data, though it is this thread's window.
+            assert!(stackbar_data_of(border_hwnd).is_none());
+            let plain = HWND(window.0 as _);
+            SetWindowLongPtrW(plain, GWLP_USERDATA, 0x1234);
+            assert!(stackbar_data_of(plain).is_none());
+            SetWindowLongPtrW(plain, GWLP_USERDATA, 0);
+
+            // A region a window takes is the window's.
+            assert!(give_region(plain, CreateRectRgn(0, 0, 10, 10)));
+            let probe = CreateRectRgn(0, 0, 0, 0);
+            assert!(GetWindowRgn(plain, probe) != RGN_ERROR);
+            let _ = DeleteObject(probe);
+
+            // Gevrek's own way takes the border away, once.
+            window_manager.remove_border(window).unwrap();
+            assert!(!IsWindow(border_hwnd).as_bool());
+            assert!(!window_manager.border_windows.contains_key(&window));
+
+            // One made for a window that is gone is not taken, and so
+            // let go of there. (That it is gone cannot be asked: Windows
+            // keeps the handle of a region that was let go of for the
+            // next one, and answers for it as before.)
+            let _ = DestroyWindow(plain);
+            assert!(!give_region(plain, CreateRectRgn(0, 0, 10, 10)));
         }
     }
 
@@ -9188,6 +10053,7 @@ mod exit_animation_tests {
         // Nothing to show: no overview.
         let mut other = WindowManager::new();
         assert!(!other.toggle_window_overview(&[], area));
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(two.0 as _));
         }
@@ -9203,6 +10069,7 @@ mod exit_animation_tests {
         assert!(!window_manager.window_overview_is_shown());
         assert_eq!(window_manager.stand_ins.count(), 0);
         assert_eq!(layered_alpha(one), None);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(one.0 as _));
         }
@@ -9225,6 +10092,7 @@ mod exit_animation_tests {
         assert!(window_manager.effects_resting.is_empty());
         run_animations_out(&mut window_manager);
         assert_eq!(window_manager.get_window_rect(coming).unwrap(), tile);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(coming.0 as _));
         }
@@ -9254,6 +10122,7 @@ mod exit_animation_tests {
         assert_eq!(window_manager.get_window_rect(window).unwrap(), new_tile);
         // Solid again as it was: gevrek's see-through style is gone.
         assert_eq!(layered_alpha(window), None);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -9270,6 +10139,7 @@ mod exit_animation_tests {
             .start_configured_window_enter(window)
             .unwrap());
 
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
             let _ = ShowWindow(HWND(window.0 as _), SW_HIDE);
@@ -9280,6 +10150,7 @@ mod exit_animation_tests {
         assert_eq!(window_manager.get_window_rect(window).unwrap(), tile);
         run_animations_out(&mut window_manager);
         assert_eq!(window_manager.stand_ins.count(), 0);
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
@@ -9289,6 +10160,7 @@ mod exit_animation_tests {
     fn a_window_that_closed_is_simply_forgotten() {
         let mut window_manager = WindowManager::new();
         let closed = hidden_window();
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(closed.0 as _));
         }
@@ -9321,6 +10193,8 @@ mod registry_tests {
 
     impl HiddenWindow {
         fn create() -> Self {
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
             let hwnd = unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
@@ -9342,6 +10216,7 @@ mod registry_tests {
         }
 
         fn destroy(&self) {
+            // SAFETY: the window this test made, destroyed once.
             unsafe {
                 let _ = DestroyWindow(HWND(self.0 .0 as _));
             }
@@ -9377,6 +10252,7 @@ mod registry_tests {
         let window = HiddenWindow::create();
         register(&mut window_manager, window.0, "old title");
 
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             SetWindowTextW(HWND(window.0 .0 as _), windows::core::w!("new title")).unwrap();
         }
@@ -9460,6 +10336,8 @@ mod unresponsive_window_tests {
     fn frozen_window(stall: Duration) -> (WindowHandle, std::thread::JoinHandle<()>) {
         let (sender, receiver) = std::sync::mpsc::channel();
         let owner = std::thread::spawn(move || {
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
             let hwnd = unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
@@ -9479,6 +10357,7 @@ mod unresponsive_window_tests {
             .expect("create window");
             sender.send(hwnd.0 as isize).unwrap();
             std::thread::sleep(stall);
+            // SAFETY: the window this test made, destroyed once.
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }

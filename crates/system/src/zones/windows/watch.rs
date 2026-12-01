@@ -314,11 +314,17 @@ struct Listening {
     /// shell that is listened to, not one folder).
     whole: bool,
     types: Types,
+    /// What it is asked to listen to, in the order asked (`LISTEN` says
+    /// that something lies here).
+    asked: mpsc::Receiver<Asked>,
 }
 
 /// What the window's thread is handed to listen: what is known of the
 /// place, the one folder to listen to instead of the desktop, and where
-/// to say whether the shell agreed.
+/// to say whether the shell agreed. It goes by a channel; the message
+/// only says that it lies there. (It went as an address in the message,
+/// which the thread made a box of: any program can send a window a
+/// message, with any number in it.)
 type Asked = (Shared, Option<String>, mpsc::Sender<bool>);
 
 thread_local! {
@@ -329,6 +335,7 @@ thread_local! {
 pub struct Window {
     handle: isize,
     thread: Option<std::thread::JoinHandle<()>>,
+    asked: mpsc::Sender<Asked>,
 }
 
 impl Window {
@@ -336,6 +343,7 @@ impl Window {
     /// its displays changed.
     pub fn open(news: Arc<News>, types: Types) -> Result<Self, BackendError> {
         let (made, handle) = mpsc::channel();
+        let (ask, asked) = mpsc::channel::<Asked>();
         let thread = std::thread::Builder::new()
             .name("gevrek-zones-watch".to_string())
             .spawn(move || {
@@ -354,6 +362,7 @@ impl Window {
                         folders: Vec::new(),
                         whole: true,
                         types,
+                        asked,
                     });
                 });
                 let mut message = MSG::default();
@@ -376,6 +385,7 @@ impl Window {
             Ok(Some(handle)) => Ok(Self {
                 handle,
                 thread: Some(thread),
+                asked: ask,
             }),
             _ => Err(BackendError::Refused {
                 what: "no window to be told of changes by".to_string(),
@@ -383,17 +393,10 @@ impl Window {
         }
     }
 
-    fn post(&self, message: u32, with: isize) -> bool {
-        // SAFETY: a message to a window of this process.
-        unsafe {
-            PostMessageW(
-                HWND(self.handle as *mut _),
-                message,
-                WPARAM(0),
-                LPARAM(with),
-            )
-        }
-        .is_ok()
+    fn post(&self, message: u32) -> bool {
+        // SAFETY: a message to a window of this process, with nothing
+        // in it.
+        unsafe { PostMessageW(HWND(self.handle as *mut _), message, WPARAM(0), LPARAM(0)) }.is_ok()
     }
 
     /// Have the shell tell of the desktop from now on, measured against
@@ -416,11 +419,7 @@ impl Window {
             what: "the desktop cannot be watched".to_string(),
         };
         let (answer, answered) = mpsc::channel();
-        // (The window's thread takes it over and gives it back.)
-        let handed: *mut Asked = Box::into_raw(Box::new((Arc::clone(seen), only, answer)));
-        if !self.post(LISTEN, handed as isize) {
-            // SAFETY: the message was not sent; the box is still ours.
-            drop(unsafe { Box::from_raw(handed) });
+        if self.asked.send((Arc::clone(seen), only, answer)).is_err() || !self.post(LISTEN) {
             return Err(refused());
         }
         // The call returns when the shell has noted whom to tell: what
@@ -433,19 +432,21 @@ impl Window {
     }
 
     pub fn stop_listening_to_desktop(&self) {
-        self.post(DEAFEN, 0);
+        self.post(DEAFEN);
     }
 }
 
 impl Drop for Window {
     fn drop(&mut self) {
-        self.post(WM_CLOSE, 0);
+        self.post(WM_CLOSE);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
+/// # Safety
+/// Called on the thread that takes the window's messages and destroys it.
 unsafe fn make_window() -> Option<HWND> {
     static CLASS: std::sync::Once = std::sync::Once::new();
     let class = w!("Gevrek_Zones_Watch");
@@ -478,6 +479,11 @@ unsafe fn make_window() -> Option<HWND> {
     .ok()
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. Nothing that comes with a message
+/// is taken for an address here: what is asked of this thread comes by a
+/// channel.
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -490,9 +496,17 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         LISTEN => {
-            // SAFETY: the pointer is the box `Window::listen` gave.
-            let (seen, only, answer) = *Box::from_raw(lparam.0 as *mut Asked);
-            let _ = answer.send(listen(window, seen, only));
+            // (Taken out first: `listen` works with what this holds.)
+            let asked: Vec<Asked> = LISTENING.with(|listening| {
+                listening
+                    .borrow()
+                    .as_ref()
+                    .map(|listening| listening.asked.try_iter().collect())
+                    .unwrap_or_default()
+            });
+            for (seen, only, answer) in asked {
+                let _ = answer.send(listen(window, seen, only));
+            }
             LRESULT(0)
         }
         DEAFEN => {
@@ -527,6 +541,10 @@ fn displays_changed() {
 
 /// Ask the shell to tell this window of the desktop (or of the one
 /// folder `only`).
+///
+/// # Safety
+/// Called on the window's own thread, set up for the shell's objects. The
+/// lists that say what to listen to outlive the call that reads them.
 unsafe fn listen(window: HWND, seen: Shared, only: Option<String>) -> bool {
     deafen();
     let whole = only.is_none();
@@ -585,6 +603,9 @@ fn desktop_itself() -> Option<Pidl> {
     unsafe { Pidl::from_raw(ILClone(&empty)) }
 }
 
+/// # Safety
+/// Called on the window's own thread: the number the shell gave is given back
+/// once, and forgotten with that.
 unsafe fn deafen() {
     LISTENING.with(|listening| {
         if let Some((_, number)) = listening
@@ -599,6 +620,12 @@ unsafe fn deafen() {
 
 /// The shell told of a change: read what it was, measure it against
 /// what is known, tell the core.
+///
+/// # Safety
+/// Called on the window's own thread with what came with the shell's message:
+/// the shell is asked for what it stands for, and says no to what stands for
+/// nothing. The two lists are the shell's and are read while its lock is
+/// held; what is kept of them is copied.
 unsafe fn told(wparam: WPARAM, lparam: LPARAM) {
     let mut lists: *mut *mut ITEMIDLIST = std::ptr::null_mut();
     let mut what = 0i32;

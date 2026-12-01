@@ -42,7 +42,10 @@ pub mod place;
 #[cfg(any(windows, target_os = "linux"))]
 mod spare;
 pub mod stall;
+// (Every `unsafe` block of it says why it holds: read through on
+// 2026-12-01, docs/ROADMAP.md, section 2.)
 #[cfg(windows)]
+#[warn(clippy::undocumented_unsafe_blocks)]
 pub mod win;
 
 #[cfg(target_os = "linux")]

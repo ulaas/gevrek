@@ -139,6 +139,12 @@ pub fn exclude_from_capture(window: HWND, exclude: bool) -> bool {
 /// the desktop's compositor takes for "seen through" in a window whose
 /// frame reaches over all of it), takes no press, is never the active
 /// window, and stays directly under its surface whatever moves it.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. With the message that a window's
+/// place changes, `lparam` is the address of a `WINDOWPOS`, good until this
+/// returns.
 unsafe extern "system" fn procedure(
     window: HWND,
     message: u32,

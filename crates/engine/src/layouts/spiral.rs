@@ -114,28 +114,28 @@ impl SpiralLayout {
                     1 => (false, false), // bottom
                     2 => (true, true),   // left
                     3 => (false, true),  // top
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::TopRight => match phase {
                     0 => (false, false), // bottom
                     1 => (true, true),   // left
                     2 => (false, true),  // top
                     3 => (true, false),  // right
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::BottomRight => match phase {
                     0 => (true, true),   // left
                     1 => (false, true),  // top
                     2 => (true, false),  // right
                     3 => (false, false), // bottom
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::BottomLeft => match phase {
                     0 => (false, true),  // top
                     1 => (true, false),  // right
                     2 => (false, false), // bottom
                     3 => (true, true),   // left
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
             },
             SpiralDirection::CounterClockwise => match self.start {
@@ -144,28 +144,28 @@ impl SpiralLayout {
                     1 => (true, false),  // right
                     2 => (false, true),  // top
                     3 => (true, true),   // left
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::TopRight => match phase {
                     0 => (true, true),   // left
                     1 => (false, false), // bottom
                     2 => (true, false),  // right
                     3 => (false, true),  // top
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::BottomRight => match phase {
                     0 => (false, true),  // top
                     1 => (true, true),   // left
                     2 => (false, false), // bottom
                     3 => (true, false),  // right
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
                 SpiralStart::BottomLeft => match phase {
                     0 => (true, false),  // right
                     1 => (false, true),  // top
                     2 => (true, true),   // left
                     3 => (false, false), // bottom
-                    _ => unreachable!(),
+                    _ => unreachable!("a number counted in fours is 0 to 3"),
                 },
             },
         }

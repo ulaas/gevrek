@@ -60,8 +60,9 @@ jobs:
       # editor run their tests here as on Windows.
       - name: Test
         run: cargo test --workspace --exclude gevrek-win32 --no-fail-fast
-      - name: Clippy (no errors)
-        run: cargo clippy --workspace --exclude gevrek-win32 --all-targets
+      # (No warning passes: there was none on 2026-12-01, on either system.)
+      - name: Clippy (no warnings)
+        run: cargo clippy --workspace --exclude gevrek-win32 --all-targets -- -D warnings
       # End to end, with no display: gevrek-wl with outputs in memory, a real
       # terminal as its client, made-up keys and mouse input.
       - name: Nested checks
@@ -108,4 +109,4 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets --no-fail-fast
       - name: Clippy (no errors)
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings

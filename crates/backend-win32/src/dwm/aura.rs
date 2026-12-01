@@ -87,6 +87,10 @@ impl Default for Auras {
     }
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. What a tint keeps is its colour, a
+/// number.
 unsafe extern "system" fn plain_window_proc(
     hwnd: HWND,
     msg: u32,
@@ -109,6 +113,8 @@ unsafe extern "system" fn plain_window_proc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // (Only gevrek takes these away, as it does a border.)
+        WM_CLOSE => LRESULT(0),
         // Never take the mouse or the focus.
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -152,6 +158,8 @@ impl Auras {
         if self.classes_registered {
             return;
         }
+        // SAFETY: plain classes with this module's procedure; their names are
+        // constants.
         unsafe {
             for class in [AURA_CLASS, TINT_CLASS] {
                 let wc = WNDCLASSW {
@@ -282,6 +290,8 @@ impl Auras {
         }
         if !target.visible || target.frame.2 <= 0 || target.frame.3 <= 0 {
             if let Some(aura) = self.auras.get(&key) {
+                // SAFETY: the glow is a window of this thread's own
+                // (`auras`).
                 unsafe {
                     let _ = ShowWindow(aura.hwnd, SW_HIDE);
                 }
@@ -292,6 +302,8 @@ impl Auras {
         let spec = self.spec_for(target);
         let turns = self.spins();
         let position = (target.frame.0 - spec.margin, target.frame.1 - spec.margin);
+        // SAFETY: a window of this thread's own from here on: held in `auras`
+        // until `remove_aura` destroys it.
         let aura = self.auras.entry(key).or_insert_with(|| unsafe {
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -317,6 +329,8 @@ impl Auras {
         if aura.hwnd.is_invalid() {
             return;
         }
+        // SAFETY: the glow is a window of this thread's own; `present` lets
+        // go of all it makes. The window it lies behind is only named.
         unsafe {
             let redraw = match aura.look.as_mut() {
                 Some(look) if look.shows(&spec) => {
@@ -387,6 +401,8 @@ impl Auras {
         }
         if !target.visible || target.frame.2 <= 0 || target.frame.3 <= 0 {
             if let Some(existing) = self.tints.get(&key) {
+                // SAFETY: the tint is a window of this thread's own
+                // (`tints`).
                 unsafe {
                     let _ = ShowWindow(existing.hwnd, SW_HIDE);
                 }
@@ -398,10 +414,13 @@ impl Auras {
         let radius = self.effects.corner_radius.0 as i32;
         // A tint whose window went away with its owner is made anew.
         if let Some(existing) = self.tints.get(&key) {
+            // SAFETY: a plain question.
             if !unsafe { IsWindow(existing.hwnd).as_bool() } {
                 self.tints.remove(&key);
             }
         }
+        // SAFETY: a window of this thread's own from here on: held in `tints`
+        // until `remove_tint` destroys it.
         let entry = self.tints.entry(key).or_insert_with(|| unsafe {
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -428,6 +447,9 @@ impl Auras {
         if entry.hwnd.is_invalid() {
             return;
         }
+        // SAFETY: the tint is a window of this thread's own; what it keeps is
+        // a colour (a number). Its region is the window's once taken, or let
+        // go of (`give_region`). The window it lies over is only asked about.
         unsafe {
             if entry.color != color || entry.alpha != alpha {
                 let colorref = (color.2 as u32) << 16 | (color.1 as u32) << 8 | color.0 as u32;
@@ -459,7 +481,7 @@ impl Auras {
                 } else {
                     CreateRectRgn(0, 0, target.frame.2, target.frame.3)
                 };
-                let _ = SetWindowRgn(entry.hwnd, region, true);
+                let _ = super::window_manager::give_region(entry.hwnd, region);
                 entry.rect = target.frame;
             }
             // Right above its window and nowhere higher: a tint that came
@@ -489,6 +511,7 @@ impl Auras {
     pub fn set_visible(&self, target: HWND, visible: bool) {
         let key = target.0 as isize;
         let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        // SAFETY: windows of this thread's own (`auras`, `tints`).
         unsafe {
             if let Some(aura) = self.auras.get(&key) {
                 let _ = ShowWindow(aura.hwnd, command);
@@ -501,6 +524,7 @@ impl Auras {
 
     pub fn set_all_visible(&self, visible: bool) {
         let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        // SAFETY: windows of this thread's own (`auras`, `tints`).
         unsafe {
             for aura in self.auras.values() {
                 let _ = ShowWindow(aura.hwnd, command);
@@ -513,6 +537,8 @@ impl Auras {
 
     fn remove_aura(&mut self, key: isize) {
         if let Some(aura) = self.auras.remove(&key) {
+            // SAFETY: this thread's own window, taken out of `auras` with
+            // this: destroyed once.
             unsafe {
                 if IsWindow(aura.hwnd).as_bool() {
                     let _ = DestroyWindow(aura.hwnd);
@@ -523,6 +549,8 @@ impl Auras {
 
     fn remove_tint(&mut self, key: isize) {
         if let Some(tint) = self.tints.remove(&key) {
+            // SAFETY: this thread's own window, taken out of `tints` with
+            // this: destroyed once (or gone with its owner already).
             unsafe {
                 if IsWindow(tint.hwnd).as_bool() {
                     let _ = DestroyWindow(tint.hwnd);
@@ -580,6 +608,11 @@ impl Auras {
 }
 
 /// Put a picture into the layered window at `position`.
+///
+/// # Safety
+/// `hwnd` is a layered window of this thread, or was. What is made here
+/// (the two device contexts, the bitmap) is let go of here, the bitmap
+/// after it is taken out of its context.
 unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
     let width = look.spec().width();
     let height = look.spec().height();
@@ -587,6 +620,11 @@ unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
         return;
     }
     let pixels = look.pixels();
+    // (The picture is copied into a bitmap of this size below: one of
+    // another length is not shown, whatever made it so.)
+    if pixels.len() != width as usize * height as usize {
+        return;
+    }
     let screen = GetDC(None);
     let memory = CreateCompatibleDC(screen);
     let info = BITMAPINFO {

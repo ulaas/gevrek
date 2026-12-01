@@ -31,6 +31,11 @@ impl WindowMonitor {
 
         // Set up Windows event hook in a separate thread
         std::thread::spawn(move || {
+            // SAFETY: all of it is this thread's: the senders the procedures
+            // read (thread locals), the window that watches the displays, and
+            // the hooks, which are called from this thread's look at its
+            // messages below and taken out once when that ends (by Windows
+            // where the thread ends before).
             unsafe {
                 // The hook only transports OS facts. Rule decisions belong to
                 // the runtime thread, which owns window metadata and lifecycle.
@@ -87,7 +92,7 @@ impl WindowMonitor {
                 // question for an administrator's rights, the lock, and
                 // back): what was held when it went is not known when it
                 // comes back.
-                let _hook_desktop = SetWinEventHook(
+                let hook_desktop = SetWinEventHook(
                     EVENT_SYSTEM_DESKTOPSWITCH,
                     EVENT_SYSTEM_DESKTOPSWITCH,
                     None,
@@ -122,6 +127,9 @@ impl WindowMonitor {
                 let _ = UnhookWinEvent(hook_object);
                 if !hook_cloak.is_invalid() {
                     let _ = UnhookWinEvent(hook_cloak);
+                }
+                if !hook_desktop.is_invalid() {
+                    let _ = UnhookWinEvent(hook_desktop);
                 }
             }
         });
@@ -245,6 +253,9 @@ fn is_display_change(message: u32, wparam: WPARAM) -> bool {
     }
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message.
 unsafe extern "system" fn display_watch_proc(
     hwnd: HWND,
     message: u32,
@@ -265,6 +276,10 @@ unsafe extern "system" fn display_watch_proc(
 /// A hidden top-level window on the hook thread. These messages are
 /// broadcast to top-level windows only, so a message-only window would
 /// never see them.
+///
+/// # Safety
+/// Called on the thread that takes the window's messages. The window is that
+/// thread's, and goes with it.
 unsafe fn create_display_watch_window() -> Option<HWND> {
     let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()?;
     let class_name = windows::core::w!("Gevrek_DisplayWatch");
@@ -304,6 +319,7 @@ thread_local! {
 /// Focus is tracked per top-level window: a focus event on a child control
 /// is reported as its root window.
 fn root_window(hwnd: HWND) -> HWND {
+    // SAFETY: a plain question about a window that may be gone.
     let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
     if root.is_invalid() {
         hwnd
@@ -337,6 +353,7 @@ fn is_window_level_event(id_object: i32, id_child: i32) -> bool {
 }
 
 fn read_window_geometry(hwnd: HWND) -> Option<WindowGeometry> {
+    // SAFETY: a plain question about a window that may be gone.
     unsafe {
         let mut rect = RECT::default();
         GetWindowRect(hwnd, &mut rect).ok()?;
@@ -371,6 +388,10 @@ fn classify_geometry_change(
 /// Whether a window is one of gevrek's own implementation windows, by its
 /// class. The names are matched from their start, never anywhere inside:
 /// that would catch windows of other programs.
+///
+/// # Safety
+/// Nothing is asked of who calls: plain calls about a window that may be
+/// gone.
 unsafe fn is_own_window(hwnd: HWND) -> bool {
     let mut class_name: [u16; 256] = [0; 256];
     let class_len = GetClassNameW(hwnd, &mut class_name);
@@ -408,6 +429,10 @@ fn is_heard(event: u32) -> bool {
     )
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that put the hooks in, from its
+/// look at its messages. The window it is told of may be gone by then: it is
+/// only asked about.
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
     event: u32,

@@ -90,13 +90,7 @@ impl Executor {
                     .active_window()
                     .ok_or_else(|| anyhow::anyhow!("There is no active window"))?;
                 let maximized = !queries(window_manager).is_maximized(active);
-                effect(
-                    window_manager,
-                    Effect::State {
-                        id: active,
-                        change: StateChange::Maximized(maximized),
-                    },
-                )
+                self.set_maximized(window_manager, monitor_manager, active, maximized)
             }
             DispatchCommand::ToggleFullscreen => {
                 let active = queries(window_manager)

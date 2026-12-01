@@ -1323,3 +1323,66 @@ fn a_mouse_buttons_release_is_the_release_of_what_was_pressed() {
     key(&mut harness, KEY_LEFTALT, KeyState::Released);
     assert_eq!(harness.state.host.active_submap, "default");
 }
+
+/// Another panel's workspace list (ext-workspace) is told each workspace
+/// by what gevrek's own panel shows of it: its title, or its name where
+/// it has none. It hears of a workspace that is renamed and of the one
+/// that is shown, and what a workspace is known by from session to
+/// session is its display's name and its own, whatever its title.
+#[test]
+fn another_panels_workspace_list_is_told_the_titles() {
+    let mut config = Config::new();
+    let (first, second) = ("one".to_string(), "two".to_string());
+    config.desktop.workspaces = [(&first, Some("Mail")), (&second, None)]
+        .into_iter()
+        .map(|(name, title)| gevrek_model::settings::WorkspaceProfile {
+            name: name.clone(),
+            title: title.map(str::to_string),
+            ..Default::default()
+        })
+        .collect();
+    let mut harness = Harness::new(config);
+    let client = harness.connect();
+    harness.watch_workspaces(client);
+
+    let told = harness.workspaces_told(client);
+    assert_eq!(told[0], ("Mail".to_string(), true), "{told:?}");
+    assert_eq!(told[1], (second.clone(), false), "{told:?}");
+    assert_eq!(
+        harness.clients[client].app.workspaces[0].id,
+        format!("TEST-1:{first}")
+    );
+
+    // Renamed: the list hears the new name, and nothing of the others.
+    harness
+        .state
+        .run_command(DispatchCommand::RenameWorkspace {
+            selector: WorkspaceSelector::Index(1),
+            name: "Web".to_string(),
+        })
+        .expect("renamed");
+    harness.pump();
+    let told = harness.workspaces_told(client);
+    assert_eq!(told[0], ("Mail".to_string(), true), "{told:?}");
+    assert_eq!(told[1], ("Web".to_string(), false), "{told:?}");
+
+    // Another one shown.
+    harness
+        .state
+        .run_command(DispatchCommand::SwitchWorkspaceSelector {
+            selector: WorkspaceSelector::Index(1),
+        })
+        .expect("the second workspace");
+    harness.pump();
+    let told = harness.workspaces_told(client);
+    assert_eq!(
+        (told[0].1, told[1].1),
+        (false, true),
+        "the second is the one shown: {told:?}"
+    );
+
+    // A second panel that comes later is told the same.
+    let late = harness.connect();
+    harness.watch_workspaces(late);
+    assert_eq!(harness.workspaces_told(late), told);
+}

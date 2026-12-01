@@ -1226,6 +1226,7 @@ mod linux {
                         let mut state = state.borrow_mut();
                         let tell = state.link.teller();
                         crate::tutoring::welcome_if_due(&config, &mut state.welcome_asked, tell);
+                        crate::tutoring::tell_news_once(state.link.teller());
                     }
                     // A wallpaper asked for through the portal: written
                     // into the configuration that just came, and applied.
@@ -5361,6 +5362,14 @@ mod linux {
             if state.control_centre.is_some() {
                 facts.surfaces.push("gevrek-control-centre".to_string());
             }
+            if state.centre.is_some() {
+                facts
+                    .surfaces
+                    .push("gevrek-notification-centre".to_string());
+            }
+            if state.power.is_some() {
+                facts.surfaces.push("gevrek-power".to_string());
+            }
             let still = state.settings.reduce_motion;
             let Some((_, tutoring, _)) = state.tutorial.as_mut() else {
                 return Flow::Close;
@@ -5376,6 +5385,7 @@ mod linux {
                     state: step_state,
                     help,
                     paused,
+                    only_shown,
                 } => {
                     let keys = match (step.act, state.running.as_ref()) {
                         (gevrek_tutorial::lessons::Act::Command(command), Some((config, _))) => {
@@ -5395,6 +5405,7 @@ mod linux {
                             help,
                             paused,
                             still,
+                            only_shown,
                         },
                     )
                 }

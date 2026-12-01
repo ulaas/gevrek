@@ -504,6 +504,10 @@ mod real {
     /// desktop among its windows; from the window the way goes to its
     /// browser, from there to the view that is shown in it. All of it are
     /// objects in Explorer's process that this one only talks to.
+    ///
+    /// # Safety
+    /// Called on a thread that is set up for the shell's objects (`Com`),
+    /// which the objects made here stay on.
     unsafe fn view() -> Result<IFolderView2, BackendError> {
         let found = (|| {
             let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
@@ -530,6 +534,11 @@ mod real {
     }
 
     /// Every item of the view, as Explorer's own list for it.
+    ///
+    /// # Safety
+    /// Called on a thread that is set up for the shell's objects (`Com`),
+    /// which the objects made here stay on. Each list the view hands over is
+    /// taken over once, by a `Pidl`, which frees it.
     unsafe fn items(view: &IFolderView2) -> Result<Vec<Pidl>, BackendError> {
         let all: IEnumIDList = view
             .Items(SVGIO_ALLVIEW)
@@ -549,6 +558,10 @@ mod real {
     /// The parsing name of an item of the desktop's view. (The desktop
     /// is where the shell's names begin: an item's list within it is its
     /// whole name.)
+    ///
+    /// # Safety
+    /// Nothing is asked of who calls: the list is a `Pidl`'s, and the text
+    /// handed over is freed (`taken`).
     unsafe fn name(item: &Pidl, shown: bool) -> String {
         let which = if shown {
             SIGDN_NORMALDISPLAY

@@ -342,6 +342,10 @@ pub struct BeforeCentered {
 pub struct WindowState {
     /// The window's creation has been handled (it is adopted).
     pub known: bool,
+    /// When it was last taken into a workspace. A window that the system
+    /// maximizes just then is one whose program opens it so, not one the
+    /// person maximized (`Executor::handle_window_state_change`).
+    pub taken_at: Option<std::time::Instant>,
     /// Released from tiling, focus cycling and borders for this session
     ///.
     pub session_unmanaged: bool,

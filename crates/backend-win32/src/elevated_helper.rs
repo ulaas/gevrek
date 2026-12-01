@@ -718,8 +718,8 @@ pub mod server {
     /// The person this program runs for, as Windows writes them (`S-1-5-…`).
     pub fn own_user() -> anyhow::Result<String> {
         // SAFETY: the token is closed below; the buffer is as large as
-        // Windows says the answer is, and the text Windows makes of it is
-        // freed once it is copied.
+        // Windows says the answer is and outlives what is read of it, and
+        // the text Windows makes of it is freed once, copied or not.
         unsafe {
             let mut token = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
@@ -735,12 +735,18 @@ pub mod server {
             );
             let _ = CloseHandle(token);
             asked?;
-            let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+            anyhow::ensure!(
+                buffer.len() >= std::mem::size_of::<TOKEN_USER>(),
+                "Windows said too little of whose this program is"
+            );
+            // (Copied out: bytes need not lie as a structure must. What
+            // it points at is further on in the same bytes.)
+            let user = std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_USER);
             let mut text = PWSTR::null();
             ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-            let written = text.to_string()?;
+            let written = text.to_string();
             let _ = LocalFree(HLOCAL(text.0.cast()));
-            Ok(written)
+            Ok(written?)
         }
     }
 
@@ -1160,6 +1166,28 @@ pub mod client {
         line().is_some()
     }
 
+    /// One line of what the helper tells: a key or a press goes to the
+    /// input thread as one of this program's own hooks' would, a drag is
+    /// told of as one made here. A line that is none of them is left
+    /// (and said, where that is listened for): whatever is on the pipe,
+    /// nothing else comes of it. Returns whether the line was understood.
+    pub(super) fn take_heard(line: &str) -> bool {
+        match serde_json::from_str::<Heard>(line) {
+            Ok(Heard::Input(raw)) => crate::hotkey::heard_by_helper(raw),
+            Ok(Heard::DragStarted(window)) => {
+                crate::windows_key::push_event(crate::windows_key::DragEvent::Started(window))
+            }
+            Ok(Heard::DragEnded(window)) => {
+                crate::windows_key::push_event(crate::windows_key::DragEvent::Ended(window))
+            }
+            Err(error) => {
+                log::debug!("what the helper told was not understood: {error}");
+                return false;
+            }
+        }
+        true
+    }
+
     /// Hear what the helper hears: its second pipe, read on a thread of
     /// its own until the helper goes.
     fn hear(pipe: &str) -> bool {
@@ -1190,16 +1218,7 @@ pub mod client {
                         break;
                     }
                 };
-                match serde_json::from_str::<Heard>(&line) {
-                    Ok(Heard::Input(raw)) => crate::hotkey::heard_by_helper(raw),
-                    Ok(Heard::DragStarted(window)) => crate::windows_key::push_event(
-                        crate::windows_key::DragEvent::Started(window),
-                    ),
-                    Ok(Heard::DragEnded(window)) => {
-                        crate::windows_key::push_event(crate::windows_key::DragEvent::Ended(window))
-                    }
-                    Err(error) => log::debug!("what the helper told was not understood: {error}"),
-                }
+                take_heard(&line);
             }
             log::debug!("the helper's pipe of what it hears is closed");
             crate::hotkey::set_helper_answers(false);
@@ -1766,6 +1785,90 @@ mod tests {
                 wrong.push(format!("with {}: {why}", done.join(", ")));
             }
         }
+        wrong.truncate(20);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// What the helper tells the window manager, and what it answers, are
+    /// read by the program with fewer rights; a helper that is not
+    /// gevrek's is not spoken to at all (`served_by_the_helper`). All the
+    /// same: whatever comes over either pipe, the window manager lives,
+    /// and a line that is none of the three things a helper tells is
+    /// left.
+    #[test]
+    fn nothing_the_helper_tells_ends_the_window_manager() {
+        use crate::spoil::{harder, lived, places, spoil, Chance};
+        let key = |name: &str, down: bool| {
+            Heard::Input(gevrek_engine::input::RawInputEvent {
+                key: name.to_string(),
+                ctrl: false,
+                alt: true,
+                shift: false,
+                win: true,
+                device: crate::settings::BindingDevice::Keyboard,
+                down,
+                momentary: false,
+            })
+        };
+        let told = [
+            serde_json::to_value(key("J", true)).unwrap(),
+            serde_json::to_value(key("F13", false)).unwrap(),
+            serde_json::to_value(Heard::DragStarted(0x1234)).unwrap(),
+            serde_json::to_value(Heard::DragEnded(-1)).unwrap(),
+            serde_json::to_value(Answer::Hello {
+                version: VERSION,
+                hears: true,
+            })
+            .unwrap(),
+            serde_json::to_value(Answer::Done).unwrap(),
+            serde_json::to_value(Answer::Refused("no such window".to_string())).unwrap(),
+        ];
+        let whole = serde_json::Value::Array(told.to_vec());
+        let mut all = Vec::new();
+        places(&whole, &mut Vec::new(), &mut all);
+
+        let (times, seed) = harder();
+        let mut chance = Chance(0x1f83_d9ab_fb41_bd6b ^ seed.rotate_left(7) | 1);
+        let mut wrong: Vec<String> = Vec::new();
+        for _ in 0..2000 * times {
+            let mut document = whole.clone();
+            let mut done = Vec::new();
+            for _ in 0..1 + chance.below(4) {
+                done.push(spoil(&mut document, &all, &mut chance));
+            }
+            let mut lines: Vec<String> = match &document {
+                serde_json::Value::Array(told) => told.iter().map(|one| one.to_string()).collect(),
+                other => vec![other.to_string()],
+            };
+            // (Sometimes cut short, as by a helper that goes in the middle.)
+            if chance.below(6) == 0 {
+                if let Some(last) = lines.last_mut() {
+                    let mut end = chance.below(last.len() + 1);
+                    while !last.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    last.truncate(end);
+                }
+            }
+            let run = lived(move || {
+                for line in &lines {
+                    // As what it hears, and as an answer to what was asked.
+                    let understood = client::take_heard(line);
+                    if understood {
+                        assert!(
+                            serde_json::from_str::<Heard>(line).is_ok(),
+                            "taken, and nothing a helper tells: {line}"
+                        );
+                    }
+                    let _ = serde_json::from_str::<Answer>(line);
+                }
+            });
+            if let Err(why) = run {
+                wrong.push(format!("with {}: {why}", done.join(", ")));
+            }
+        }
+        // (The drags told of here are nobody's.)
+        let _ = crate::windows_key::take_events();
         wrong.truncate(20);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }

@@ -3635,3 +3635,172 @@ fn one_floating_window_of_a_workspace_is_kept_on_top() {
     assert!(tiled(&core).contains(&viewer));
     assert_eq!(on_top(&desktop), [false, false, false]);
 }
+
+/// The system maximizes a window its own way (a double press on its title
+/// bar), and the desktop tells of it as moved.
+fn system_maximizes(core: &mut WmCore, desktop: &mut FakeDesktop, window: WindowHandle) {
+    desktop.windows.get_mut(&window).unwrap().system_maximized = true;
+    core.handle_window_event(desktop, WindowEvent::Resized(window, 1920, 1080))
+        .expect("resized");
+    core.flush_pending_layouts(desktop).expect("layout");
+}
+
+/// A window the system maximized its own way is taken out of that and
+/// maximized as gevrek maximizes, whether it is tiled or floats; the same
+/// press again undoes it. (A tiled one was put back in its tile and a
+/// floating one left as the system had it: under the panel, and not to be
+/// moved with the Windows key.)
+#[test]
+fn a_window_the_system_maximized_is_maximized_gevreks_way() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let notes = desktop.open_at("notes", Rect::new(300, 200, 500, 400));
+    desktop.windows.get_mut(&notes).unwrap().floats = true;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(notes))
+        .expect("created");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(core.monitor_manager.is_window_floating(notes));
+    // (Both have been there for a while.)
+    for window in [editor, notes] {
+        core.executor.window_state.get_mut(window).taken_at = None;
+    }
+
+    for window in [editor, notes] {
+        system_maximizes(&mut core, &mut desktop, window);
+        assert!(!desktop.window(window).system_maximized, "taken back");
+        assert!(
+            desktop.window(window).maximized,
+            "and maximized gevrek's way"
+        );
+        // The same press again.
+        system_maximizes(&mut core, &mut desktop, window);
+        assert!(!desktop.window(window).system_maximized);
+        assert!(!desktop.window(window).maximized, "no longer maximized");
+    }
+    assert!(tiled(&core).contains(&editor), "it kept its tile");
+}
+
+/// A program that opens its window maximized has a window like any other:
+/// the system's maximizing is taken back, and nothing is maximized.
+#[test]
+fn a_window_that_opens_maximized_is_taken_as_any_other() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = desktop.open("editor", "app.exe");
+    desktop.windows.get_mut(&editor).unwrap().system_maximized = true;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(editor))
+        .expect("created");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(!desktop.window(editor).system_maximized);
+    assert!(!desktop.window(editor).maximized);
+
+    // Its program does so a moment after it showed the window.
+    system_maximizes(&mut core, &mut desktop, editor);
+    assert!(!desktop.window(editor).system_maximized);
+    assert!(!desktop.window(editor).maximized);
+    assert!(tiled(&core).contains(&editor));
+}
+
+/// A window in no workspace (one gevrek leaves alone) is the system's to
+/// maximize.
+#[test]
+fn a_window_in_no_workspace_is_the_systems_to_maximize() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    // (Never told of as created: it is in no workspace.)
+    let editor = desktop.open("editor", "app.exe");
+    assert!(core.monitor_manager.find_window(editor).is_none());
+    system_maximizes(&mut core, &mut desktop, editor);
+    assert!(desktop.window(editor).system_maximized, "left as it is");
+    assert!(!desktop.window(editor).maximized);
+}
+
+/// The key that maximizes does so for a tiled window too, and takes it
+/// back: the window keeps its tile.
+#[test]
+fn a_tiled_window_is_maximized_and_back_by_the_command() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let browser = open(&mut core, &mut desktop, "browser");
+    focus(&mut core, &mut desktop, browser);
+    command(&mut core, &mut desktop, DispatchCommand::ToggleMaximized);
+    assert!(desktop.window(browser).maximized);
+    // What is told of it as moved while it is so changes nothing.
+    core.handle_window_event(&mut desktop, WindowEvent::Moved(browser, 0, 0))
+        .expect("moved");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.window(browser).maximized);
+    command(&mut core, &mut desktop, DispatchCommand::ToggleMaximized);
+    assert!(!desktop.window(browser).maximized);
+    assert_eq!(tiled(&core), [editor, browser]);
+}
+
+/// A window that lies, or says it is as large, as far out as numbers go
+/// (its program may put it anywhere, and a command may name any place)
+/// is lived with: opened floating, moved by its program, shown in the
+/// overview of the windows. (The sums of where it lies were made in the
+/// windows' own numbers, and each of these ended the program.)
+#[test]
+fn a_window_as_far_out_as_numbers_go_is_lived_with() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    second_display(&mut core, &mut desktop, &["side"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    for rect in [
+        Rect::new(i32::MAX - 10, i32::MAX - 10, 500, 400),
+        Rect::new(i32::MIN + 10, i32::MIN + 10, 500, 400),
+        Rect::new(100, 100, i32::MAX, i32::MAX),
+        Rect::new(i32::MAX, 0, i32::MAX, 1),
+    ] {
+        let far = desktop.open_at("far", rect);
+        desktop.windows.get_mut(&far).unwrap().floats = true;
+        core.handle_window_event(&mut desktop, WindowEvent::Created(far))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        // Its program puts it there (again).
+        desktop.windows.get_mut(&far).unwrap().rect = rect;
+        core.handle_window_event(&mut desktop, WindowEvent::Moved(far, rect.x, rect.y))
+            .expect("moved");
+        core.settle_moved_windows(
+            &mut desktop,
+            std::time::Instant::now() + std::time::Duration::from_secs(1),
+        );
+        // The overview of the windows, and away again.
+        focus(&mut core, &mut desktop, editor);
+        command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+        command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+        assert!(core.monitor_manager.find_window(far).is_some());
+        desktop.close(far);
+        core.handle_window_event(&mut desktop, WindowEvent::Destroyed(far))
+            .expect("gone");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+    }
+    assert!(tiled(&core).contains(&editor));
+}
+
+/// A window can have the keyboard while it is out of sight, on a
+/// workspace that is not shown (its program asked for it). Put into a
+/// zone then, it has its zone and stays out of sight with its workspace.
+/// (It was shown, and stood over the workspace that is.)
+#[test]
+fn a_window_of_a_hidden_workspace_put_into_a_zone_stays_out_of_sight() {
+    let (mut core, mut desktop) = setup(&["main", "two"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    switch_to(&mut core, &mut desktop, "two");
+    let browser = open(&mut core, &mut desktop, "browser");
+    assert!(desktop.window(editor).hidden_by_wm);
+    // Its program takes the keyboard for it.
+    desktop.focused = Some(editor);
+    core.handle_window_event(&mut desktop, WindowEvent::Focused(editor))
+        .expect("focused");
+    // (Whether there are zones to go through or not.)
+    let _ = core.dispatch(&mut desktop, DispatchCommand::CycleActiveZoneNext);
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(
+        desktop.window(editor).hidden_by_wm,
+        "it is out of sight with its workspace"
+    );
+    assert!(!desktop.window(browser).hidden_by_wm);
+    assert_eq!(
+        core.monitor_manager.find_window(editor).map(|(_, at)| at),
+        Some(0),
+        "and on its own workspace still"
+    );
+}

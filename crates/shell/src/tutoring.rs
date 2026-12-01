@@ -118,6 +118,28 @@ pub fn welcome_if_due(
     }
 }
 
+/// After an update that brought lessons, the person is told of them,
+/// once: a message of gevrek's own (it stays in the notification centre
+/// to be read again), with a line for each lesson. Asked once for each
+/// run of the shell, when the window manager's configuration is first
+/// taken in; never at a first launch, where the welcome comes instead.
+pub fn tell_news_once(tell: impl Fn(gevrek_link::Request) + Send + 'static) {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let told = gevrek_tutorial::news_to_tell(
+        &gevrek_tutorial::progress::file(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    if let Some((title, text)) = told {
+        log::info!("what is new after the update is told: {title}");
+        tell(gevrek_link::Request::Dispatch(
+            serde_json::json!({"command": "notify", "title": title, "text": text}).to_string(),
+        ));
+    }
+}
+
 /// Open the welcome: the settings program beside this one shows it. When
 /// it ends with the tour asked for, the tour is begun: after the
 /// welcome's program is gone, and its window with it.

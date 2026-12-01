@@ -252,6 +252,12 @@ fn broken(core: &WmCore, desktop: &FakeDesktop) -> Option<String> {
             return Some(format!("the display worked on ({focused:?}) is not there"));
         }
     }
+    // The keyboard is with a window that is there.
+    if let Some(focused) = desktop.focused {
+        if !desktop.exists_window(focused) {
+            return Some(format!("the keyboard is with {focused:?}, which has gone"));
+        }
+    }
     let mut seen: BTreeSet<WindowHandle> = BTreeSet::new();
     for monitor in core.monitor_manager.get_all_monitors() {
         let Some(ring) = core.monitor_manager.get_workspaces(monitor.handle) else {
@@ -419,6 +425,7 @@ fn desktop_broken(
     desktop: &FakeDesktop,
     shown_before: bool,
     away_before: &[WindowHandle],
+    hidden_last: &BTreeSet<WindowHandle>,
 ) -> Option<String> {
     let in_sight = |window: WindowHandle| {
         desktop
@@ -465,6 +472,12 @@ fn desktop_broken(
         else {
             continue;
         };
+        // (One that was shown again and then hidden in the same step
+        // was hidden by something that came after: a graph that runs
+        // when a window gets the keyboard may put that window away.)
+        if hidden_last.contains(window) {
+            continue;
+        }
         let shows_it = crate::workspaces::reveal_of(workspace)
             .shown
             .contains(window);
@@ -477,6 +490,117 @@ fn desktop_broken(
         }
     }
     None
+}
+
+/// A command that names a window by a selector, for the window `id` (or
+/// for whichever window the selector happens to name).
+fn by_selector(
+    chance: &mut Chance,
+    window: &crate::testing::fake_desktop::FakeDesktopWindow,
+    id: WindowHandle,
+) -> DispatchCommand {
+    use gevrek_model::command::{MonitorTarget, WindowSelector as By, WorkspaceSelector};
+    let selector = match chance.below(12) {
+        0 | 1 => By::Handle(id.0 as i64),
+        2 => By::Title(window.title.clone()),
+        3 => By::InitialTitle(window.title.clone()),
+        4 => By::Class(window.class.clone()),
+        5 => By::Executable(window.exe.clone()),
+        6 => By::Active,
+        7 => By::Floating,
+        8 => By::Tiled,
+        9 => By::Tag("work".to_string()),
+        // (No window's, and no pattern.)
+        10 => By::Handle(i64::MAX),
+        _ => By::Title("re:(".to_string()),
+    };
+    let target = [
+        MonitorTarget::Next,
+        MonitorTarget::Previous,
+        MonitorTarget::Primary,
+        MonitorTarget::Index(7),
+    ][chance.below(4)]
+    .clone();
+    let workspace = [
+        WorkspaceSelector::Index(chance.below(4)),
+        WorkspaceSelector::Name("two".to_string()),
+    ][chance.below(2)]
+    .clone();
+    let on = chance.below(2) == 0;
+    let far = [0, 1, -40, 300, i32::MAX, i32::MIN][chance.below(6)];
+    match chance.below(28) {
+        0 => DispatchCommand::FocusWindow { selector },
+        1 => DispatchCommand::ForceFocusWindow { selector },
+        2 => DispatchCommand::MoveWindow {
+            selector,
+            x: far,
+            y: 20,
+            relative: on,
+        },
+        3 => DispatchCommand::ResizeWindow {
+            selector,
+            width: far,
+            height: 300,
+            relative: on,
+        },
+        4 => DispatchCommand::CloseWindow { selector },
+        5 => DispatchCommand::ToggleWindowFullscreen { selector },
+        6 => DispatchCommand::ToggleWindowPinned { selector },
+        7 => DispatchCommand::ToggleWindowFloating { selector },
+        8 => DispatchCommand::SetWindowPinned {
+            selector,
+            enabled: on,
+        },
+        9 => DispatchCommand::SetWindowFloating {
+            selector,
+            enabled: on,
+        },
+        10 => DispatchCommand::CenterWindow { selector },
+        11 => DispatchCommand::RaiseWindow { selector },
+        12 => DispatchCommand::LowerWindow { selector },
+        13 => DispatchCommand::ClearSelectedWindowTags { selector },
+        14 => DispatchCommand::AddSelectedWindowTag {
+            selector,
+            tag: "work".to_string(),
+        },
+        15 => DispatchCommand::ToggleSelectedWindowTag {
+            selector,
+            tag: "work".to_string(),
+        },
+        16 => DispatchCommand::MoveWindowToWorkspace {
+            window: selector,
+            workspace,
+        },
+        17 => DispatchCommand::MoveWindowToWorkspaceAndFollow {
+            window: selector,
+            workspace,
+        },
+        18 => DispatchCommand::MoveWindowToMonitor {
+            window: selector,
+            target,
+        },
+        19 => DispatchCommand::MoveWindowToMonitorAndFollow {
+            window: selector,
+            target,
+        },
+        20 => DispatchCommand::ToggleWindowCentered {
+            window: selector,
+            target,
+        },
+        21 => DispatchCommand::ToggleWindowTitleBar { selector },
+        22 => DispatchCommand::ManageWindow { selector },
+        23 => DispatchCommand::UnmanageWindow { selector },
+        24 => DispatchCommand::ToggleWindowPseudotile { selector },
+        25 => DispatchCommand::ToggleWindowGroup { selector },
+        26 => DispatchCommand::CycleWindowGroup {
+            selector,
+            forward: on,
+        },
+        _ => DispatchCommand::MoveWindowInGroup {
+            selector,
+            forward: on,
+        },
+    }
 }
 
 /// One run of `steps` steps. Returns what went wrong, with the steps that
@@ -515,7 +639,7 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
             .ids_where(|state| state.away_for_desktop);
         let windows: Vec<WindowHandle> = desktop.windows.keys().copied().collect();
         let some = |chance: &mut Chance| windows.get(chance.below(windows.len())).copied();
-        let said = match chance.below(23) {
+        let said = match chance.below(26) {
             // A window opens (not for ever more of them).
             0..=3 if windows.len() < 12 => {
                 opened += 1;
@@ -585,7 +709,9 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
                 }
                 None => "nothing".to_string(),
             },
-            7 => match some(&mut chance) {
+            // (A window that is in sight: nobody takes hold of one that
+            // is hidden.)
+            7 => match some(&mut chance).filter(|id| !desktop.window(*id).hidden_by_wm) {
                 Some(id) => {
                     // Dragged somewhere, to some size.
                     let rect = Rect::new(
@@ -727,6 +853,29 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
                 }
                 None => "nothing".to_string(),
             },
+            // A window that is out of sight gets the keyboard: no system
+            // gives it one, but its program may ask (a window on another
+            // workspace that calls for attention, a tab behind another).
+            23 => match some(&mut chance).filter(|id| desktop.window(*id).hidden_by_wm) {
+                Some(id) => {
+                    desktop.focused = Some(id);
+                    let _ = core.handle_window_event(&mut desktop, WindowEvent::Focused(id));
+                    format!("{id:?} gets the keyboard while it is out of sight")
+                }
+                None => "nothing".to_string(),
+            },
+            // A command that names its window: by what the window is (its
+            // number, title, class, program), by how it stands, by a tag,
+            // and by what names none or is no pattern at all.
+            24 | 25 => match some(&mut chance) {
+                Some(id) => {
+                    let command = by_selector(&mut chance, desktop.window(id), id);
+                    let said = serde_json::to_string(&command).unwrap_or_default();
+                    let _ = core.dispatch(&mut desktop, command);
+                    said
+                }
+                None => "nothing".to_string(),
+            },
             // The desktop is shown, or the windows brought back (more
             // often than a command of chance would ask for it).
             12 => {
@@ -763,8 +912,27 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
             }
         }
         let _ = core.flush_pending_layouts(&mut desktop);
+        // (With `GEVREK_TRACE`: what was shown and hidden in this step.)
+        let mut seen: Vec<String> = Vec::new();
+        // The windows that were shown in this step and hidden after.
+        let mut hidden_last: BTreeSet<WindowHandle> = BTreeSet::new();
+        let mut shown_here: BTreeSet<WindowHandle> = BTreeSet::new();
+        for effect in &desktop.applied {
+            if let crate::contract::Effect::SetVisible { id, visible } = effect {
+                seen.push(format!("{}{}", if *visible { "+" } else { "-" }, id.0));
+                if *visible {
+                    shown_here.insert(*id);
+                    hidden_last.remove(id);
+                } else if shown_here.contains(id) {
+                    hidden_last.insert(*id);
+                }
+            }
+        }
         desktop.applied.clear();
         if std::env::var_os("GEVREK_TRACE").is_some() {
+            if !seen.is_empty() {
+                println!("      shown and hidden: {}", seen.join(" "));
+            }
             // (With `GEVREK_SEED`: where every window is after each step.)
             let mut places = Vec::new();
             for monitor in core.monitor_manager.get_all_monitors() {
@@ -804,7 +972,7 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
         }
         trail.push(said);
         let what = broken(&core, &desktop)
-            .or_else(|| desktop_broken(&core, &desktop, shown_before, &away_before));
+            .or_else(|| desktop_broken(&core, &desktop, shown_before, &away_before, &hidden_last));
         if let Some(what) = what {
             let from = trail.len().saturating_sub(12);
             return Err(format!(
@@ -1613,6 +1781,35 @@ fn a_minimized_window_is_given_no_place_and_a_lost_one_is_found() {
         assert_eq!(desktop.window(*window).rect, *was);
     }
     assert_eq!(broken(&core, &desktop), None);
+}
+
+/// The runs that went wrong once, each for another reason (what they
+/// found is mended, and held by tests of its own where one could be
+/// written): played again as they were.
+#[test]
+fn the_runs_that_went_wrong_once_are_clean() {
+    let commands = commands();
+    for seed in [
+        // A window as far out as numbers go, held against the displays.
+        0xc37d_6e4a_ceb7_5932_u64,
+        // A window of a hidden workspace put into a zone.
+        0x3c5b_5530_cbe1_4986,
+        0x08bd_9029_4414_9e6d,
+        // A window as large as numbers go that floats as it comes.
+        0xfada_6c82_6ced_5ee3,
+        // Where a window is, asked after a display went.
+        0x910c_3f78_db89_c217,
+        0xf13d_b66e_900a_dda2,
+        // A window whose opening was not carried out to its end, and
+        // the desktop shown.
+        0x9f50_71ac_e135_e16f,
+        // The overview with a window as far out as numbers go.
+        0xbc56_9fe9_c759_0f3c,
+    ] {
+        if let Err(what) = run(seed, 400, &commands) {
+            panic!("{what}");
+        }
+    }
 }
 
 #[test]

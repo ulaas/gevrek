@@ -11,6 +11,14 @@ pub struct Rect {
     pub height: i32,
 }
 
+/// How far out a window lies, and how large it is, at the most: a
+/// million pixels and a little, each way. No desktop is as large, and
+/// sums of a few such numbers (and their squares, counted wide) stay
+/// within what numbers hold. A command may name any place, and a program
+/// may say anything of its window: both are held within this
+/// (`Rect::within_reach`) where they come in.
+pub const REACH: i32 = 1 << 20;
+
 impl Rect {
     pub fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
         Self {
@@ -18,6 +26,17 @@ impl Rect {
             y,
             width,
             height,
+        }
+    }
+
+    /// This rectangle no further out and no larger than [`REACH`]: as it
+    /// is for every window of a real desktop.
+    pub fn within_reach(self) -> Self {
+        Self {
+            x: self.x.clamp(-REACH, REACH),
+            y: self.y.clamp(-REACH, REACH),
+            width: self.width.clamp(0, REACH),
+            height: self.height.clamp(0, REACH),
         }
     }
 

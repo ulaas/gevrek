@@ -59,8 +59,10 @@ pub enum Effect {
         alpha: u8,
     },
     /// Put the window into, or take it out of, a state without placing it
-    /// (a rule or a command maximizes; a tiled window that maximized itself
-    /// is taken back).
+    /// (a rule or a command maximizes). A maximized window fills the room
+    /// its display has for windows, tiled or floating, and the place it is
+    /// given meanwhile is where it goes back to; a fullscreen one fills
+    /// the display.
     State {
         id: WindowId,
         change: StateChange,
@@ -290,7 +292,9 @@ pub trait WindowQueries {
     }
     /// Every window the backend tracks.
     fn windows(&self) -> Vec<gevrek_model::window::WindowInfo>;
-    /// The window's frame on the desktop.
+    /// The window's frame on the desktop. No further out and no larger
+    /// than a desktop reaches (`Rect::within_reach`), where the system
+    /// lets a program put its window at any number.
     fn rect(&self, id: WindowId) -> Result<Rect, String>;
     fn is_minimized(&self, id: WindowId) -> bool;
     fn is_maximized(&self, id: WindowId) -> bool;
@@ -492,6 +496,18 @@ pub trait Desktop: WindowQueries {
     /// The window a native handle value names now (on Windows an HWND; a
     /// reused HWND is a different window id than the destroyed one had).
     fn window_for_native_handle(&self, raw: isize) -> WindowId;
+    /// A window the system maximized its own way (on Windows: the box in
+    /// the title bar, a double press on the title bar, a drag to the top
+    /// edge) is taken back out of that, and what was meant is told:
+    /// `Some(true)`, it is to be maximized as gevrek maximizes
+    /// (`StateChange::Maximized`); `Some(false)`, it was maximized so
+    /// already and is to be so no longer. `None`: the system has not
+    /// maximized it, or the desktop has no maximizing of its own beside
+    /// gevrek's. (The system's way knows nothing of the room gevrek keeps
+    /// for a panel, and a window in it is no window to move.)
+    fn own_maximize_taken_back(&mut self, _id: WindowId) -> Option<bool> {
+        None
+    }
     /// Stop tracking a window that is gone.
     fn untrack_window(&mut self, id: WindowId);
     /// Show again the windows the WM had hidden when it last stopped.

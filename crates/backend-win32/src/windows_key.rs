@@ -193,6 +193,57 @@ fn dragged(start: Edges, way: Way, by: (i32, i32)) -> Edges {
     (left, top, right, bottom)
 }
 
+/// The windows gevrek maximized (they fill their display's room, and are
+/// not maximized as Windows maximizes), each with the size it has when it
+/// is dragged out of that: its whole rectangle's, with the edges Windows
+/// does not draw. The window manager says (`set_maximized_size`); the
+/// hooks ask as a drag begins.
+static MAXIMIZED: Mutex<Vec<(isize, (i32, i32))>> = Mutex::new(Vec::new());
+
+/// A window gevrek maximized has this size when it is dragged out of
+/// that; `None`: it is maximized no longer.
+pub fn set_maximized_size(window: isize, size: Option<(i32, i32)>) {
+    let mut all = MAXIMIZED.lock().unwrap_or_else(|error| error.into_inner());
+    all.retain(|(known, _)| *known != window);
+    if let Some(size) = size {
+        all.push((window, size));
+    }
+}
+
+/// The size a window gevrek maximized goes back to, if it is one.
+fn maximized_size(window: isize) -> Option<(i32, i32)> {
+    // (Not waited for: this is asked in a hook.)
+    let all = MAXIMIZED.try_lock().ok()?;
+    all.iter()
+        .find(|(known, _)| *known == window)
+        .map(|(_, size)| *size)
+}
+
+/// Whether this window is known here as one gevrek maximized.
+#[cfg(test)]
+pub fn knows_maximized(window: isize) -> bool {
+    maximized_size(window).is_some()
+}
+
+/// Where a maximized window is as a drag takes it out of that: as large
+/// as it was before (`size`), and under the pointer where the pointer was
+/// on it. Across, the pointer keeps its share of the width (pressed in the
+/// middle of the title bar, it holds the middle of the smaller one); down,
+/// it stays as far below the top as it was, unless that is beyond the
+/// smaller window, which is then held by its middle.
+fn shrunk_under(at: (i32, i32), window: Edges, size: (i32, i32)) -> Edges {
+    let (left, top, right, _) = window;
+    let width = i64::from((right - left).max(1));
+    let share = i64::from(at.0 - left) * i64::from(size.0) / width;
+    let new_left = at.0 - share as i32;
+    let new_top = if at.1 - top < size.1 {
+        top
+    } else {
+        at.1 - size.1 / 2
+    };
+    (new_left, new_top, new_left + size.0, new_top + size.1)
+}
+
 /// Whether a window of this class is one a drag may take: not the desktop,
 /// the taskbar, or anything of gevrek's own.
 fn may_be_dragged(class: &str) -> bool {
@@ -222,9 +273,9 @@ mod system {
         VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
-        SetWindowPos, WindowFromPoint, GA_ROOT, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE,
-        SWP_NOZORDER,
+        GetAncestor, GetClassNameW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible,
+        IsZoomed, SetWindowPos, ShowWindowAsync, WindowFromPoint, GA_ROOT, SWP_ASYNCWINDOWPOS,
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WINDOWPLACEMENT,
     };
 
     /// A drag that is going on.
@@ -233,6 +284,9 @@ mod system {
         /// The button that began it: true the left one.
         left_button: bool,
         way: Way,
+        /// The window was maximized, and is dragged out of that: it is
+        /// given its size as well as its place (`shrunk_under`).
+        sized: bool,
         from: (i32, i32),
         start: Edges,
     }
@@ -309,8 +363,16 @@ mod system {
             if window.is_invalid()
                 || !IsWindowVisible(window).as_bool()
                 || IsIconic(window).as_bool()
-                || IsZoomed(window).as_bool()
             {
+                return false;
+            }
+            // A window Windows maximized is moved out of that (below),
+            // as a drag by its title bar takes it out; it is not resized
+            // from a corner. (It was not moved either, and a window
+            // maximized by a double press on its title bar seemed to
+            // hear nothing.)
+            let zoomed = IsZoomed(window).as_bool();
+            if zoomed && !left_button {
                 return false;
             }
             let mut name = [0u16; 96];
@@ -322,7 +384,37 @@ mod system {
             if GetWindowRect(window, &mut rect).is_err() {
                 return false;
             }
-            let start = (rect.left, rect.top, rect.right, rect.bottom);
+            let mut start = (rect.left, rect.top, rect.right, rect.bottom);
+            // A maximized window that is moved goes back to the size it
+            // had, under the pointer: one Windows maximized (it is asked
+            // to leave that, by post: a hook waits for no program), and
+            // one gevrek maximized, which the window manager lets go of
+            // as it hears of the drag.
+            let mut sized = false;
+            if left_button {
+                let size = if zoomed {
+                    let mut placement = WINDOWPLACEMENT {
+                        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                        ..Default::default()
+                    };
+                    if GetWindowPlacement(window, &mut placement).is_err() {
+                        return false;
+                    }
+                    let normal = placement.rcNormalPosition;
+                    Some((normal.right - normal.left, normal.bottom - normal.top))
+                } else {
+                    maximized_size(window.0 as isize)
+                };
+                if let Some(size) = size.filter(|size| size.0 > 0 && size.1 > 0) {
+                    if zoomed {
+                        let _ = ShowWindowAsync(window, SW_RESTORE);
+                    }
+                    start = shrunk_under(at, start, size);
+                    sized = true;
+                } else if zoomed {
+                    return false;
+                }
+            }
             let way = if left_button {
                 Way::Move
             } else {
@@ -333,9 +425,19 @@ mod system {
                 window: window.0 as isize,
                 left_button,
                 way,
+                sized,
                 from: at,
                 start,
             });
+            // (At once, not with the pointer's first move: the window is
+            // maximized no longer from here on.)
+            if sized {
+                want(Wanted {
+                    window: window.0 as isize,
+                    edges: start,
+                    only_moved: false,
+                });
+            }
             DRAGGING.store(true, Ordering::Relaxed);
             EVENTS
                 .lock()
@@ -369,7 +471,7 @@ mod system {
         want(Wanted {
             window: drag.window,
             edges,
-            only_moved: drag.way == Way::Move,
+            only_moved: drag.way == Way::Move && !drag.sized,
         });
     }
 
@@ -551,6 +653,44 @@ mod tests {
         );
         // Upper right.
         assert_eq!(corner((850, 120), WINDOW), (1, -1));
+    }
+
+    #[test]
+    fn a_maximized_window_is_dragged_out_at_its_size_under_the_pointer() {
+        // It fills 0..1920 by 40..1080 and goes back to 800 by 600.
+        let room: Edges = (0, 40, 1920, 1080);
+        // Pressed in the middle of its title bar: the pointer holds the
+        // middle of the smaller window, as far below its top as before.
+        assert_eq!(
+            shrunk_under((960, 50), room, (800, 600)),
+            (560, 40, 1360, 640)
+        );
+        // At its left and right edges: those edges stay under the pointer.
+        assert_eq!(shrunk_under((0, 50), room, (800, 600)), (0, 40, 800, 640));
+        assert_eq!(
+            shrunk_under((1920, 50), room, (800, 600)),
+            (1120, 40, 1920, 640)
+        );
+        // Far down in it (the Windows key drags from anywhere): the
+        // smaller window would end above the pointer, and is held by its
+        // middle.
+        assert_eq!(
+            shrunk_under((960, 900), room, (800, 600)),
+            (560, 600, 1360, 1200)
+        );
+        // A drag that follows moves all of it.
+        let start = shrunk_under((960, 50), room, (800, 600));
+        assert_eq!(dragged(start, Way::Move, (10, 20)), (570, 60, 1370, 660));
+    }
+
+    #[test]
+    fn the_size_of_a_maximized_window_is_kept_until_it_is_so_no_longer() {
+        set_maximized_size(4242, Some((800, 600)));
+        set_maximized_size(4242, Some((640, 480)));
+        assert_eq!(maximized_size(4242), Some((640, 480)));
+        assert_eq!(maximized_size(4243), None);
+        set_maximized_size(4242, None);
+        assert_eq!(maximized_size(4242), None);
     }
 
     #[test]

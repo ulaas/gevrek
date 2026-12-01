@@ -167,7 +167,9 @@ impl GestureRecognizer {
             .unwrap_or(0.18);
 
         let registrations = &self.registrations;
-        let active = self.active.as_mut().expect("active gesture initialized");
+        let Some(active) = self.active.as_mut() else {
+            return events;
+        };
         active.last_frame_ms = timestamp_ms;
         active.delta_x = centroid_x - active.start_x;
         active.delta_y = centroid_y - active.start_y;

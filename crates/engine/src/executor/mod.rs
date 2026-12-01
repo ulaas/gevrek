@@ -456,13 +456,31 @@ pub struct Executor {
 /// happen to a window as an `Effect`; only `crate::apply` turns that into
 /// Win32 calls.
 fn effect(window_manager: &mut dyn Desktop, effect: Effect) -> Result<()> {
-    window_manager.apply(&effect)
+    window_manager.apply(&within_reach(effect))
+}
+
+/// A window is placed no further out than a desktop reaches
+/// (`geometry::REACH`), whatever was asked for: a command may move a
+/// window by, or to, a number as large as numbers get, and a window that
+/// stood there ended the program at the next sum that was made of where
+/// it lies (which display it is on, which window is beside it, where it
+/// goes in the overview).
+fn within_reach(effect: Effect) -> Effect {
+    match effect {
+        Effect::Configure { id, rect, states } => Effect::Configure {
+            id,
+            rect: rect.within_reach(),
+            states,
+        },
+        other => other,
+    }
 }
 
 /// An effect whose failure stops nothing that follows: what went wrong is
 /// said (at trace for a border that follows its window, which is asked
 /// for with each move), and the rest goes on.
 fn try_effect(window_manager: &mut dyn Desktop, effect: Effect) {
+    let effect = within_reach(effect);
     if let Err(error) = window_manager.apply(&effect) {
         let level = if matches!(
             effect,
@@ -493,9 +511,25 @@ fn monitor_of(
 /// Whether enough of a window lies on a display to take hold of it there:
 /// 32 across and 16 down at the least.
 fn reaches(display: &gevrek_model::geometry::Rect, window: &gevrek_model::geometry::Rect) -> bool {
-    let wide = (window.x + window.width).min(display.x + display.width) - window.x.max(display.x);
-    let high = (window.y + window.height).min(display.y + display.height) - window.y.max(display.y);
+    let (wide, high) = shared(
+        (window.x, window.y, window.width, window.height),
+        (display.x, display.y, display.width, display.height),
+    );
     wide >= 32 && high >= 16
+}
+
+/// How much two rectangles (x, y, width, height) have in common, across
+/// and down; nothing or less where they do not meet. Counted in numbers
+/// wide enough for a window that lies, or is as large, as far out as
+/// numbers go (a program may put its window anywhere, and a command may
+/// name any place): the sums were made in the windows' own numbers, and
+/// such a window ended the program.
+fn shared(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i64, i64) {
+    let along = |a_from: i32, a_long: i32, b_from: i32, b_long: i32| {
+        let (a_from, b_from) = (i64::from(a_from), i64::from(b_from));
+        (a_from + i64::from(a_long)).min(b_from + i64::from(b_long)) - a_from.max(b_from)
+    };
+    (along(a.0, a.2, b.0, b.2), along(a.1, a.3, b.1, b.3))
 }
 
 /// The display a window that lies at `rect` has gone to from `home`: the
@@ -514,9 +548,11 @@ fn display_gone_to(
         return None;
     }
     let part = |display: &crate::outputs::MonitorInfo| {
-        let wide = (rect.x + rect.width).min(display.x + display.width) - rect.x.max(display.x);
-        let high = (rect.y + rect.height).min(display.y + display.height) - rect.y.max(display.y);
-        i64::from(wide.max(0)) * i64::from(high.max(0))
+        let (wide, high) = shared(
+            (rect.x, rect.y, rect.width, rect.height),
+            (display.x, display.y, display.width, display.height),
+        );
+        wide.max(0) * high.max(0)
     };
     let displays = outputs.get_all_monitors_ordered();
     if displays
@@ -525,16 +561,19 @@ fn display_gone_to(
     {
         return None;
     }
-    let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let (x, y) = (
+        i64::from(rect.x) + i64::from(rect.width / 2),
+        i64::from(rect.y) + i64::from(rect.height / 2),
+    );
     displays
         .iter()
         .find(|display| part(display) * 2 > whole)
         .or_else(|| {
             displays.iter().find(|display| {
-                x >= display.x
-                    && x < display.x + display.width
-                    && y >= display.y
-                    && y < display.y + display.height
+                x >= i64::from(display.x)
+                    && x < i64::from(display.x) + i64::from(display.width)
+                    && y >= i64::from(display.y)
+                    && y < i64::from(display.y) + i64::from(display.height)
             })
         })
         .map(|display| display.handle)

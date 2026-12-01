@@ -218,7 +218,7 @@ impl Executor {
         }
 
         let mut matches = match selector {
-            WindowSelector::Active => unreachable!(),
+            WindowSelector::Active => unreachable!("answered above"),
             WindowSelector::Floating => queries(window_manager)
                 .windows()
                 .into_iter()
@@ -287,7 +287,7 @@ impl Executor {
                     .map(|window| window.handle)
                     .collect()
             }
-            WindowSelector::Handle(_) => unreachable!(),
+            WindowSelector::Handle(_) => unreachable!("answered above"),
         };
         matches.sort_by_key(|handle| handle.0);
         matches

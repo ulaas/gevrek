@@ -516,6 +516,8 @@ impl<M> Sender<M> {
         }
         // The loop sleeps until Windows has something for it: this is
         // something. (Lost when the loop is gone, as the message is.)
+        // SAFETY: a message with nothing in it to a thread of this program;
+        // lost where the thread is gone.
         let _ = unsafe { PostThreadMessageW(self.thread, WAKE, WPARAM(0), LPARAM(0)) };
         true
     }
@@ -537,6 +539,8 @@ impl<M: 'static> Shell<M> {
         // this, Windows stretches the picture on a scaled one. (For the
         // whole program where nothing has decided yet, and for this
         // thread's windows in any case.)
+        // SAFETY: no pointers: how this program and this thread are told of
+        // sizes.
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -555,6 +559,7 @@ impl<M: 'static> Shell<M> {
         let see_through = descriptor.backends == wgpu::Backends::DX12
             && descriptor.backend_options.dx12.presentation_system
                 == wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        // SAFETY: a plain question: this program's own module.
         let module = unsafe { GetModuleHandleW(None) }.context("this program's module")?;
         let mut host = Host {
             surfaces: Vec::new(),
@@ -582,6 +587,9 @@ impl<M: 'static> Shell<M> {
         // change (such news is for top-level windows only), and so that
         // this thread can be sent messages from the start.
         let class = host.class(place::CLASS_PREFIX)?;
+        // SAFETY: the class's name ends with a zero and outlives the call;
+        // the window is this thread's own, held by the host and destroyed
+        // with it (`Window`).
         let watcher = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -611,6 +619,7 @@ impl<M: 'static> Shell<M> {
             messages,
             sender: Sender {
                 channel,
+                // SAFETY: a plain question with no preconditions.
                 thread: unsafe { GetCurrentThreadId() },
             },
             watch: crate::stall::Watch::start(),
@@ -706,6 +715,8 @@ impl<M: 'static> Shell<M> {
                     drawn_again
                 }
             };
+            // SAFETY: the messages of this thread, whose windows' procedures
+            // (and, while a popup is open, its hooks) are called from inside.
             unsafe {
                 MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 self.host.frames.pass();
@@ -879,6 +890,7 @@ thread_local! {
 }
 
 fn hear(window: isize, message: u32, wparam: usize, lparam: isize) {
+    // SAFETY: a plain question with no preconditions.
     let held = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
         GetKeyState(i32::from(key.0)) < 0
     };
@@ -941,6 +953,12 @@ fn bar_data(window: HWND) -> APPBARDATA {
 
 /// The procedure of every window of the shell: it answers what must be
 /// answered at once and keeps the rest for the loop.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message. With the two messages of a
+/// window's place, `lparam` is the address of a `WINDOWPOS`, good until this
+/// returns; it is looked at for no other.
 unsafe extern "system" fn procedure(
     window: HWND,
     message: u32,
@@ -1067,6 +1085,11 @@ unsafe extern "system" fn procedure(
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// While a popup is open: a press of a mouse button, wherever it is.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that put the hook in. With a code
+/// that is not negative `lparam` is the address of a `MSLLHOOKSTRUCT`, good
+/// until this returns.
 unsafe extern "system" fn mouse_heard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0
         && matches!(
@@ -1088,6 +1111,11 @@ static ESCAPE_IS_A_POPUPS: std::sync::atomic::AtomicBool =
 
 /// While a popup is open: Escape, whichever window has the keyboard (a
 /// popup never has it). The key goes no further, as with a menu.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that put the hook in. With a code
+/// that is not negative `lparam` is the address of a `KBDLLHOOKSTRUCT`, good
+/// until this returns.
 unsafe extern "system" fn keys_heard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -1104,6 +1132,10 @@ unsafe extern "system" fn keys_heard(code: i32, wparam: WPARAM, lparam: LPARAM) 
 }
 
 /// While a popup is open: another window comes to the front.
+///
+/// # Safety
+/// Called by Windows alone, on the thread that put the hook in, from its look
+/// at its messages. The window is only named, never asked.
 unsafe extern "system" fn front_heard(
     _: HWINEVENTHOOK,
     _: u32,
@@ -1201,6 +1233,10 @@ struct Hooks {
 
 impl Hooks {
     fn new(module: HINSTANCE) -> Option<Self> {
+        // SAFETY: the procedures are functions of this program, called on
+        // this thread while it takes messages; what could be put in is held
+        // by `Hooks` and taken out once as it goes (the first here, where the
+        // second could not be).
         unsafe {
             let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_heard), module, 0).ok()?;
             let keys = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_heard), module, 0) {
@@ -1226,6 +1262,8 @@ impl Hooks {
 
 impl Drop for Hooks {
     fn drop(&mut self) {
+        // SAFETY: the hooks this put in, taken out once: it is not there
+        // after this.
         unsafe {
             let _ = UnhookWindowsHookEx(self.mouse);
             let _ = UnhookWindowsHookEx(self.keys);
@@ -1260,6 +1298,10 @@ fn display_is_covered(display: Area) -> bool {
         display: Area,
         covered: bool,
     }
+    /// # Safety
+    /// Called by Windows alone, from inside the call that was given it, with
+    /// the number given beside it: the address of a `Search` that outlives
+    /// that call and is reached through nothing else meanwhile.
     unsafe extern "system" fn each(window: HWND, lparam: LPARAM) -> BOOL {
         let search = &mut *(lparam.0 as *mut Search);
         if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
@@ -1337,6 +1379,10 @@ fn rect_of(area: Area) -> RECT {
     }
 }
 
+/// # Safety
+/// Called by Windows alone, from inside the call that was given it, with the
+/// number given beside it: the address of a `Vec<Display>` that outlives that
+/// call and is reached through nothing else meanwhile.
 unsafe extern "system" fn each_display(
     monitor: HMONITOR,
     _: HDC,
@@ -1376,6 +1422,8 @@ unsafe extern "system" fn each_display(
 /// The displays there are now.
 fn displays() -> Vec<Display> {
     let mut list: Vec<Display> = Vec::new();
+    // SAFETY: the callback runs before the call returns and gets a pointer to
+    // `list`, which outlives it.
     unsafe {
         let _ = EnumDisplayMonitors(
             None,
@@ -1391,6 +1439,7 @@ fn displays() -> Vec<Display> {
 /// is.
 fn display_at_pointer(all: &[Display]) -> Option<&Display> {
     let mut at = POINT::default();
+    // SAFETY: plain questions; the point is ours.
     let found = unsafe {
         let _ = GetCursorPos(&mut at);
         MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY)
@@ -1416,6 +1465,9 @@ impl Drop for Window {
             // (Before the window goes: Windows holds the target for it.)
             dnd::revoke(self.handle);
         }
+        // SAFETY: the window is this thread's own and is destroyed here,
+        // once, by who made it: after the room it kept is given back and its
+        // drop target is taken away.
         unsafe {
             if self.reserved {
                 // The room it kept is given back.
@@ -1513,6 +1565,8 @@ impl egui::accesskit::ActivationHandler for AccessHears {
         self.0
             .wanted
             .store(true, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: a message with nothing in it to a thread of this program;
+        // lost where the thread is gone.
         let _ = unsafe { PostThreadMessageW(self.0.thread, WAKE, WPARAM(0), LPARAM(0)) };
         None
     }
@@ -1525,6 +1579,8 @@ impl egui::accesskit::ActionHandler for AccessHears {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(request);
+        // SAFETY: a message with nothing in it to a thread of this program;
+        // lost where the thread is gone.
         let _ = unsafe { PostThreadMessageW(self.0.thread, WAKE, WPARAM(0), LPARAM(0)) };
     }
 }
@@ -1533,12 +1589,14 @@ impl Access {
     /// For a window that was not shown yet (the bridge takes its place
     /// in the window's handling of messages before the first showing).
     fn new(window: HWND) -> Option<Self> {
+        // SAFETY: a plain question about a window of this thread.
         if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(window) }.as_bool() {
             return None;
         }
         let shared = std::sync::Arc::new(AccessShared {
             wanted: std::sync::atomic::AtomicBool::new(false),
             asked: std::sync::Mutex::new(Vec::new()),
+            // SAFETY: a plain question with no preconditions.
             thread: unsafe { GetCurrentThreadId() },
         });
         Some(Self {
@@ -1806,10 +1864,12 @@ impl Host {
         };
         let surface = self.by_id(from)?;
         // SAFETY (both): a point of ours; no other pointers.
+        // SAFETY: a plain question with no preconditions.
         let held = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
             GetKeyState(i32::from(key.0)) < 0
         };
         let mut pointer = POINT::default();
+        // SAFETY: a point of ours; no other pointers.
         unsafe {
             let _ = GetCursorPos(&mut pointer);
             let _ = ReleaseCapture();
@@ -1920,6 +1980,8 @@ impl Host {
                 lpszClassName: PCWSTR(wide.as_ptr()),
                 ..Default::default()
             };
+            // SAFETY: the class's name ends with a zero and outlives the
+            // call; the procedure is this module's.
             if unsafe { RegisterClassExW(&class) } == 0 {
                 anyhow::bail!(
                     "the window class {name}: {}",
@@ -2150,6 +2212,9 @@ impl Host {
             // No picture of the window's own behind the layer drawn on.
             style |= WS_EX_NOREDIRECTIONBITMAP;
         }
+        // SAFETY: the class's name and the title end with a zero and outlive
+        // the call; the window is this thread's own, held by its surface and
+        // destroyed with it (`Window`).
         let handle = unsafe {
             CreateWindowExW(
                 style,
@@ -2215,6 +2280,9 @@ impl Host {
             style |= WS_EX_NOREDIRECTIONBITMAP;
         }
         // Owned by its surface's window: above it, and gone with it.
+        // SAFETY: the class's name ends with a zero and outlives the call;
+        // the window is this thread's own, held by its surface and destroyed
+        // with it (`Window`).
         let handle = unsafe {
             CreateWindowExW(
                 style,
@@ -2240,6 +2308,8 @@ impl Host {
         if hint {
             // (A window of this kind is not shown until it is said how
             // much of it is seen: all of it.)
+            // SAFETY: a window of this thread's own (the surface's), which
+            // the loop alone destroys.
             unsafe {
                 let _ = SetLayeredWindowAttributes(handle, COLORREF(0), 255, LWA_ALPHA);
             }
@@ -2426,6 +2496,9 @@ impl Host {
                     matches!(&surface.role, Role::Placed(place) if place.level == Level::Above);
                 if listens && !surface.window.reserved {
                     let mut data = bar_data(window);
+                    // SAFETY: the structure is ours and says how large it is;
+                    // Windows keeps nothing of it. The window is this
+                    // thread's own.
                     unsafe {
                         SHAppBarMessage(ABM_NEW, &mut data);
                     }
@@ -2519,6 +2592,8 @@ impl Host {
         surface.display = display;
         if surface.area != area {
             surface.area = area;
+            // SAFETY: a window of this thread's own (the surface's), which
+            // the loop alone destroys.
             unsafe {
                 let _ = SetWindowPos(
                     window,
@@ -2653,6 +2728,8 @@ impl Host {
     fn show(&mut self, index: usize) {
         let surface = &self.surfaces[index];
         let window = surface.window.handle;
+        // SAFETY: a window of this thread's own (the surface's), which the
+        // loop alone destroys.
         unsafe {
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         }
@@ -3003,6 +3080,8 @@ impl Host {
             let pointer = input::pointer_of(wanted).map_or(0, load_pointer);
             change_facts(surface.window.handle, |facts| facts.pointer = pointer);
             if self.pointer_on == Some(surface.id) {
+                // SAFETY: a pointer of the system's, by its number (or none);
+                // nothing is read through it here.
                 unsafe {
                     SetCursor(HCURSOR(pointer as *mut _));
                 }
@@ -3121,6 +3200,8 @@ impl Host {
 /// window of a program with more rights has the keyboard), a click on the
 /// surface gives it the keyboard.
 fn take_keyboard(window: HWND) -> isize {
+    // SAFETY: plain calls; the input is ours and the call is told how large
+    // it is. The window is this thread's own.
     unsafe {
         let before = GetForegroundWindow();
         if !(SetForegroundWindow(window).as_bool() && GetForegroundWindow() == window) {
@@ -3153,6 +3234,8 @@ fn give_back(window: HWND, before: isize) {
     if before == 0 {
         return;
     }
+    // SAFETY: plain calls about a window that may be gone, which is asked
+    // first.
     unsafe {
         let before = HWND(before as *mut _);
         if GetForegroundWindow() == window && IsWindow(before).as_bool() {
@@ -3176,6 +3259,8 @@ fn keep_clear(
     depth: i32,
 ) -> Area {
     let mut data = bar_data(window);
+    // SAFETY: the structure is ours and says how large it is; Windows keeps
+    // nothing of it. The window is this thread's own.
     unsafe {
         if !registered {
             SHAppBarMessage(ABM_NEW, &mut data);
@@ -3196,6 +3281,8 @@ fn keep_clear(
 /// The system's pointer of this number, as a number itself.
 fn load_pointer(number: u16) -> isize {
     // A system pointer is named by a number in place of a name.
+    // SAFETY: a system pointer is named by a number in the place of a name's
+    // address, as Windows asks; nothing is read through it.
     unsafe { LoadCursorW(None, PCWSTR(number as usize as *const u16)) }
         .map_or(0, |pointer| pointer.0 as isize)
 }

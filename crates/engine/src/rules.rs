@@ -587,18 +587,17 @@ impl RuleEngine {
 
     pub fn set_rule_enabled(&mut self, name: &str, enabled: bool) -> Result<bool, String> {
         self.forget();
-        let matches = self
+        let mut matches = self
             .declarative_rules
             .iter_mut()
-            .filter(|rule| rule.name.eq_ignore_ascii_case(name))
-            .collect::<Vec<_>>();
-        if matches.is_empty() {
+            .filter(|rule| rule.name.eq_ignore_ascii_case(name));
+        let Some(rule) = matches.next() else {
             return Err(format!("No rule named '{name}' exists"));
-        }
-        if matches.len() > 1 {
+        };
+        if matches.next().is_some() {
             return Err(format!("Rule name '{name}' is ambiguous"));
         }
-        matches.into_iter().next().unwrap().enabled = enabled;
+        rule.enabled = enabled;
         Ok(enabled)
     }
 
@@ -873,7 +872,7 @@ impl RuleEngine {
                     actual.len() >= expected.len()
                         && actual[actual.len() - expected.len()..].eq_ignore_ascii_case(expected)
                 }
-                MatchStrategy::Regex => unreachable!(),
+                MatchStrategy::Regex => unreachable!("a pattern is held against the text above"),
             };
         }
         Self::strategy_matches(&actual.to_lowercase(), &expected.to_lowercase(), strategy)
@@ -885,7 +884,11 @@ impl RuleEngine {
             MatchStrategy::Contains => actual.contains(expected),
             MatchStrategy::StartsWith => actual.starts_with(expected),
             MatchStrategy::EndsWith => actual.ends_with(expected),
-            MatchStrategy::Regex => unreachable!(),
+            MatchStrategy::Regex => {
+                unreachable!(
+                    "only the plain ways of matching are asked for here (`string_matches`)"
+                )
+            }
         }
     }
 
@@ -1373,7 +1376,7 @@ mod tests {
                 MatchStrategy::Contains => actual.contains(&expected),
                 MatchStrategy::StartsWith => actual.starts_with(&expected),
                 MatchStrategy::EndsWith => actual.ends_with(&expected),
-                MatchStrategy::Regex => unreachable!(),
+                MatchStrategy::Regex => unreachable!("not among the ways tried below"),
             }
         };
         let texts = [

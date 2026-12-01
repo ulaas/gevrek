@@ -76,6 +76,9 @@ pub enum Shown<'a> {
         state: StepState,
         help: Help,
         paused: bool,
+        /// The lesson is only shown here, and why (the machine lacks
+        /// what it needs to be done by hand): every step is read.
+        only_shown: Option<&'static str>,
     },
     /// A lesson is done; the one that would follow.
     Between {
@@ -104,6 +107,10 @@ pub struct Tutoring {
     /// When the workspace beside the tutorial's was last asked for.
     beside_asked: Option<Instant>,
 }
+
+/// What the card says of a lesson that is only shown, where nothing
+/// more is known of why.
+const ONLY_SHOWN: &str = "This machine lacks what the lesson needs: here it is only shown.";
 
 /// How thick the ring around what a step is about is, and how far
 /// outside it the ring stands.
@@ -277,7 +284,9 @@ impl Tutoring {
     /// step is done.
     pub fn spot(&self) -> crate::Spot {
         match &self.phase {
-            Phase::Running(run) if run.state() == StepState::Waiting && !run.paused() => {
+            Phase::Running(run)
+                if run.state() == StepState::Waiting && !run.paused() && !run.is_only_shown() =>
+            {
                 run.step().spot
             }
             _ => crate::Spot::None,
@@ -520,7 +529,10 @@ impl Tutoring {
                     return Vec::new();
                 }
                 if now.saturating_duration_since(*since) >= AIMED {
-                    let mut run = Run::begin(self.lesson, self.from, now);
+                    // (Only shown where the machine lacks what the
+                    // lesson needs: a second display.)
+                    let lacks = self.lesson.lacks(self.facts.displays).is_some();
+                    let mut run = Run::begin(self.lesson, self.from, now).only_shown(lacks);
                     let effects = run.take(Input::Facts(self.facts.clone()), now);
                     self.phase = Phase::Running(Box::new(run));
                     return self.after(effects, now);
@@ -569,6 +581,11 @@ impl Tutoring {
                 state: run.state(),
                 help: run.help(now),
                 paused: run.paused(),
+                only_shown: run
+                    .is_only_shown()
+                    .then(|| self.lesson.lacks(self.facts.displays))
+                    .flatten()
+                    .or(run.is_only_shown().then_some(ONLY_SHOWN)),
             },
             Phase::Between(next) => Shown::Between {
                 done: self.lesson,

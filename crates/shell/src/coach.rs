@@ -28,6 +28,9 @@ pub struct View<'a> {
     pub paused: bool,
     /// Nothing moves by itself (the desktop's setting, or the system's).
     pub still: bool,
+    /// The lesson is only shown on this machine, and why: nothing is
+    /// waited for, and the card says so where the keys would stand.
+    pub only_shown: Option<&'static str>,
 }
 
 /// The windows of a small drawing: where each is before and after, in
@@ -342,8 +345,16 @@ pub fn draw(ui: &mut egui::Ui, palette: &theme::Palette, view: &View<'_>) -> Vec
                         .wrap(),
                     );
                     // The keys, or the button that does it.
-                    let waits = view.step.goal != gevrek_tutorial::Goal::Read;
-                    if view.state == StepState::Done {
+                    let waits =
+                        view.only_shown.is_none() && view.step.goal != gevrek_tutorial::Goal::Read;
+                    if let Some(why) = view.only_shown {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(why).size(13.5).color(palette.accent),
+                            )
+                            .wrap(),
+                        );
+                    } else if view.state == StepState::Done {
                         ui.label(
                             egui::RichText::new(format!("{}  That's it.", icons::CHECK_CIRCLE))
                                 .size(14.0)
@@ -405,7 +416,8 @@ pub fn draw(ui: &mut egui::Ui, palette: &theme::Palette, view: &View<'_>) -> Vec
                     {
                         asked.push(Input::Back);
                     }
-                    let waits = view.step.goal != gevrek_tutorial::Goal::Read
+                    let waits = view.only_shown.is_none()
+                        && view.step.goal != gevrek_tutorial::Goal::Read
                         && view.state == StepState::Waiting;
                     if waits && widgets::text_button(ui, "", "Skip this step").clicked() {
                         asked.push(Input::Skip);
@@ -586,6 +598,7 @@ mod tests {
             help: Help::Quiet,
             paused: false,
             still: false,
+            only_shown: None,
         }
     }
 

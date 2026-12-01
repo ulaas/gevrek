@@ -250,15 +250,21 @@ pub fn restored(world: &mut World, id: WindowId, fallback: Option<OutputId>) -> 
         })
         .map(|(output, _)| output);
     let target = visible_origin.or(fallback);
-    match target.and_then(|output| world.outputs.get_focused_workspace_mut(output)) {
-        Some(workspace) => {
+    let joined = target.and_then(|output| {
+        world
+            .outputs
+            .get_focused_workspace_mut(output)
+            .map(|workspace| (output, workspace))
+    });
+    match joined {
+        Some((output, workspace)) => {
             workspace.add_window(id, true);
             log::debug!(
                 "Restored window {:?} rejoined workspace '{}'",
                 id,
                 workspace.name
             );
-            Restore::Rejoined(target.expect("a workspace was found for it"))
+            Restore::Rejoined(output)
         }
         None => Restore::StillMember,
     }

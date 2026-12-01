@@ -105,6 +105,11 @@ impl Outputs {
             log::warn!("Display change reported no monitors; keeping the current model");
             return changes;
         }
+        // (Workspaces go from display to display below, and windows from
+        // workspace to workspace: where each window was is not kept. It
+        // was: a window asked for after a display went was found on the
+        // display that had gone, or not at all.)
+        self.forget_window_places();
 
         let old_monitors = std::mem::take(&mut self.monitors);
         let mut old_by_key: std::collections::HashMap<String, MonitorInfo> = old_monitors
@@ -185,6 +190,7 @@ impl Outputs {
         if changes.topology_changed() {
             changes.geometry_changed = true;
         }
+        self.forget_window_places();
         changes
     }
 
@@ -442,6 +448,46 @@ mod tests {
             Some((MonitorHandle(12), 1))
         );
         assert!(changes.windows_to_show.is_empty());
+    }
+
+    /// Where a window is, asked before a display goes and after: the
+    /// answer is where it is then, each time (what was found before is
+    /// not kept across the change).
+    #[test]
+    fn a_window_is_found_where_it_is_after_a_display_went_and_came() {
+        let mut manager = docked();
+        for window in [1, 2, 3] {
+            assert_eq!(
+                manager.find_window(WindowHandle(window)).map(|(on, _)| on),
+                Some(MonitorHandle(2))
+            );
+        }
+        manager.reconcile_with(vec![display(1, LAPTOP, true, 0)]);
+        for window in [1, 2, 3] {
+            assert_eq!(
+                manager.find_window(WindowHandle(window)),
+                Some((MonitorHandle(1), 0)),
+                "window {window} after the display went"
+            );
+        }
+        manager.reconcile_with(vec![
+            display(1, LAPTOP, true, 0),
+            display(2, EXTERNAL, false, 1920),
+        ]);
+        assert_eq!(
+            manager.find_window(WindowHandle(2)),
+            Some((MonitorHandle(2), 1)),
+            "after it came back"
+        );
+        // And under another handle for the same display.
+        manager.reconcile_with(vec![
+            display(1, LAPTOP, true, 0),
+            display(12, EXTERNAL, false, 1920),
+        ]);
+        assert_eq!(
+            manager.find_window(WindowHandle(2)),
+            Some((MonitorHandle(12), 1))
+        );
     }
 
     #[test]

@@ -143,7 +143,7 @@ mod windows_keeper {
     use super::{remember, Keeper};
     use std::sync::{mpsc, Arc, Mutex};
     use windows::core::w;
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::DataExchange::{
         AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
         IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -179,6 +179,9 @@ mod windows_keeper {
         }
     }
 
+    /// # Safety
+    /// Called by Windows alone, on the thread that made the window, with the
+    /// window and what belongs to the message.
     unsafe extern "system" fn proc(
         window: HWND,
         message: u32,
@@ -280,6 +283,11 @@ mod windows_keeper {
     }
 
     /// The text on the clipboard, if it has one.
+    ///
+    /// # Safety
+    /// `window` is a window of this thread, for which the clipboard is
+    /// opened; it is closed again here. What lies there is the system's: read
+    /// while it is locked, no further than it reaches, and not kept.
     unsafe fn read(window: HWND) -> Option<String> {
         IsClipboardFormatAvailable(TEXT).ok()?;
         OpenClipboard(window).ok()?;
@@ -305,6 +313,11 @@ mod windows_keeper {
     }
 
     /// Put a text on the clipboard. Whether the system took it.
+    ///
+    /// # Safety
+    /// `window` is a window of this thread, for which the clipboard is
+    /// opened; it is closed again here. The memory made here is the system's
+    /// once the clipboard took it, and freed here where it did not.
     unsafe fn write(window: HWND, text: &str) -> bool {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         if OpenClipboard(window).is_err() {
@@ -315,12 +328,17 @@ mod windows_keeper {
             let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).ok()?;
             let to = GlobalLock(memory) as *mut u16;
             if to.is_null() {
+                let _ = GlobalFree(memory);
                 return None;
             }
             std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
             let _ = GlobalUnlock(memory);
-            // (The system owns the memory from here on.)
-            SetClipboardData(TEXT, HANDLE(memory.0)).ok()?;
+            // (The system's once it took it; ours to free where it did
+            // not.)
+            if SetClipboardData(TEXT, HANDLE(memory.0)).is_err() {
+                let _ = GlobalFree(memory);
+                return None;
+            }
             Some(())
         })()
         .is_some();

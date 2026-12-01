@@ -548,6 +548,19 @@ impl Card {
 mod tests {
     use super::*;
 
+    /// The tutorial's lessons send a person to pages by their names
+    /// ("the page Key bindings of gevrek studio"): each of those is a
+    /// page there is, called so.
+    #[test]
+    fn the_pages_the_tutorial_names_are_there() {
+        for named in gevrek_tutorial::lessons::STUDIO_PAGES {
+            assert!(
+                Page::ALL.iter().any(|page| page.title() == named),
+                "the tutorial names a page {named}, and no page is called so"
+            );
+        }
+    }
+
     #[test]
     fn every_setting_is_on_exactly_one_page() {
         let settings = gevrek_schema::catalogue();

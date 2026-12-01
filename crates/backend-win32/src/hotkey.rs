@@ -232,6 +232,9 @@ fn mouse_button_is_down(name: &str) -> Option<bool> {
 /// started again.
 const HOOKS_RENEWED_EVERY: Duration = Duration::from_secs(30);
 
+/// How soon a hook that could not be put in is tried again.
+const HOOKS_TRIED_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
 /// Something happened after which what is held is not known any more
 /// (the desktop went away for Windows' own question or the lock, and
 /// came back): the input thread forgets what it holds and renews its
@@ -463,36 +466,25 @@ pub fn run_helper_hooks(heard: impl Fn(RawInputEvent) + Send + 'static) -> Resul
     ROLE.store(ROLE_HELPER, std::sync::atomic::Ordering::Relaxed);
     let (started_sender, started) = channel::<Result<(), String>>();
     std::thread::spawn(move || {
-        // SAFETY: the hooks are this thread's, which runs the loop of
-        // messages they are called from until the process ends.
-        unsafe {
-            let keyboard = SetWindowsHookExW(
-                WH_KEYBOARD_LL,
-                Some(keyboard_hook_proc),
-                HINSTANCE::default(),
-                0,
-            );
-            let mouse =
-                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0);
-            match (&keyboard, &mouse) {
-                (Ok(_), Ok(_)) => {
-                    let _ = started_sender.send(Ok(()));
-                }
-                (keyboard, mouse) => {
-                    let _ = started_sender.send(Err(format!(
-                        "the helper's hooks were not installed: {:?} {:?}",
-                        keyboard.as_ref().err(),
-                        mouse.as_ref().err()
-                    )));
-                    return;
-                }
+        // (The hooks are this thread's, which runs the loop of messages
+        // they are called from until the process ends.)
+        let mut hooks = match Hooks::put_in() {
+            Ok(hooks) => {
+                let _ = started_sender.send(Ok(()));
+                hooks
             }
+            Err(error) => {
+                let _ = started_sender.send(Err(format!(
+                    "the helper's hooks were not installed: {error}"
+                )));
+                return;
+            }
+        };
+        // SAFETY: a timer and the messages of this thread, which has no
+        // window: the timer wakes its loop, and ends with the thread.
+        unsafe {
             // (Renewed now and then, as the window manager's own are:
             // a timer of this thread wakes its loop for it.)
-            let (mut keyboard, mut mouse) = match (keyboard, mouse) {
-                (Ok(keyboard), Ok(mouse)) => (keyboard, mouse),
-                _ => return,
-            };
             let timer = SetTimer(None, 0, HOOKS_RENEWED_EVERY.as_millis() as u32, None);
             use crate::input_watch::{part, Part};
             crate::input_watch::renewed();
@@ -504,25 +496,14 @@ pub fn run_helper_hooks(heard: impl Fn(RawInputEvent) + Send + 'static) -> Resul
             } {
                 if message.message == WM_TIMER && message.wParam.0 == timer {
                     part(Part::Renewing);
-                    let _ = UnhookWindowsHookEx(keyboard);
-                    let _ = UnhookWindowsHookEx(mouse);
-                    if let Ok(renewed) = SetWindowsHookExW(
-                        WH_KEYBOARD_LL,
-                        Some(keyboard_hook_proc),
-                        HINSTANCE::default(),
-                        0,
-                    ) {
-                        keyboard = renewed;
+                    match hooks.renew() {
+                        Ok(()) => crate::input_watch::renewed(),
+                        // (What is missing is tried again with the next
+                        // of the timer.)
+                        Err(error) => log::error!(
+                            "The helper's input hooks could not be renewed ({error}); gevrek's keys may not answer over elevated windows"
+                        ),
                     }
-                    if let Ok(renewed) = SetWindowsHookExW(
-                        WH_MOUSE_LL,
-                        Some(mouse_hook_proc),
-                        HINSTANCE::default(),
-                        0,
-                    ) {
-                        mouse = renewed;
-                    }
-                    crate::input_watch::renewed();
                     continue;
                 }
                 part(Part::Messages);
@@ -568,6 +549,92 @@ pub fn run_helper_hooks(heard: impl Fn(RawInputEvent) + Send + 'static) -> Resul
     Ok(())
 }
 
+/// The two hooks of a thread that hears the keyboard and the mouse.
+/// Each is there or not: one that was taken out is not held any more
+/// (its handle may name another hook by then), and one that could not
+/// be put in is tried again.
+struct Hooks {
+    keyboard: Option<HHOOK>,
+    mouse: Option<HHOOK>,
+}
+
+impl Hooks {
+    /// Both, or what went wrong (then neither is left in).
+    fn put_in() -> Result<Self, String> {
+        let mut hooks = Self {
+            keyboard: None,
+            mouse: None,
+        };
+        hooks.fill()?;
+        Ok(hooks)
+    }
+
+    /// Put in what is not there. What went wrong where one is missing
+    /// afterwards.
+    fn fill(&mut self) -> Result<(), String> {
+        let mut wrong = Vec::new();
+        if self.keyboard.is_none() {
+            // SAFETY: the procedure is a function of this program, called
+            // on this thread while it takes messages; the hook is taken
+            // out by `take_out` (and by Windows when the thread ends).
+            match unsafe {
+                SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(keyboard_hook_proc),
+                    HINSTANCE::default(),
+                    0,
+                )
+            } {
+                Ok(hook) => self.keyboard = Some(hook),
+                Err(error) => wrong.push(format!("keyboard: {error}")),
+            }
+        }
+        if self.mouse.is_none() {
+            // SAFETY: as the keyboard's.
+            match unsafe {
+                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0)
+            } {
+                Ok(hook) => self.mouse = Some(hook),
+                Err(error) => wrong.push(format!("mouse: {error}")),
+            }
+        }
+        if wrong.is_empty() {
+            Ok(())
+        } else {
+            Err(wrong.join(", "))
+        }
+    }
+
+    fn take_out(&mut self) {
+        for hook in [self.keyboard.take(), self.mouse.take()]
+            .into_iter()
+            .flatten()
+        {
+            // SAFETY: a hook this thread put in and has not taken out:
+            // it is not held after this.
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+        }
+    }
+
+    /// Taken out and put in anew, on the thread they are called on,
+    /// between two of its looks at its messages: no key is told to
+    /// neither, and none to both.
+    fn renew(&mut self) -> Result<(), String> {
+        self.take_out();
+        self.fill()
+    }
+
+    fn complete(&self) -> bool {
+        self.keyboard.is_some() && self.mouse.is_some()
+    }
+}
+
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        self.take_out();
+    }
+}
+
 fn input_suspended() -> bool {
     INPUT_SUSPENDED.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -585,6 +652,10 @@ struct TouchpadDeviceParser {
 }
 
 impl TouchpadDeviceParser {
+    /// # Safety
+    /// `device` is a device raw input told of. The description Windows writes
+    /// is as long as Windows says, and is kept beside the capabilities read
+    /// from it.
     unsafe fn load(device: HANDLE) -> Result<Self, String> {
         let mut preparsed_size = 0u32;
         let query = GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, None, &mut preparsed_size);
@@ -628,6 +699,10 @@ impl TouchpadDeviceParser {
         })
     }
 
+    /// # Safety
+    /// `self` is as `load` made it: `preparsed_data` is the description the
+    /// capabilities were read from. The reports are ours and are read no
+    /// further than they are long.
     unsafe fn parse_reports(&self, raw_data: &[u8], report_size: usize) -> TouchpadFrame {
         let preparsed = PHIDP_PREPARSED_DATA(self.preparsed_data.as_ptr() as isize);
         let mut contact_count = None;
@@ -711,6 +786,9 @@ fn clear_touchpad_context() {
     *context = None;
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message.
 unsafe extern "system" fn touchpad_window_proc(
     hwnd: HWND,
     message: u32,
@@ -759,6 +837,11 @@ unsafe extern "system" fn touchpad_window_proc(
     DefWindowProcW(hwnd, message, wparam, lparam)
 }
 
+/// # Safety
+/// `lparam` is that of the `WM_INPUT` being handled (the handle of its input,
+/// good for that long). The input is read into words of ours, so that it lies
+/// as its structure must, and what its header says of its length is held
+/// against what was read.
 unsafe fn parse_touchpad_input(
     lparam: LPARAM,
     context: &mut TouchpadContext,
@@ -797,22 +880,32 @@ unsafe fn parse_touchpad_input(
     if data_len == 0 {
         return Ok(());
     }
+    // (What the header says lies there has to lie within what was read.)
+    let begins = hid.bRawData.as_ptr() as usize - raw_words.as_ptr() as usize;
+    if begins
+        .checked_add(data_len)
+        .is_none_or(|ends| ends > read as usize)
+    {
+        return Err("Raw touchpad input says it is longer than it is".to_string());
+    }
     let data = std::slice::from_raw_parts(hid.bRawData.as_ptr(), data_len);
     let device_key = raw.header.hDevice.0 as isize;
-    if let std::collections::hash_map::Entry::Vacant(entry) = context.parsers.entry(device_key) {
-        entry.insert(TouchpadDeviceParser::load(raw.header.hDevice)?);
-    }
-    let frame = context
-        .parsers
-        .get(&device_key)
-        .expect("touchpad parser inserted")
-        .parse_reports(data, hid.dwSizeHid as usize);
+    let parser = match context.parsers.entry(device_key) {
+        std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
+        std::collections::hash_map::Entry::Vacant(new) => {
+            new.insert(TouchpadDeviceParser::load(raw.header.hDevice)?)
+        }
+    };
+    let frame = parser.parse_reports(data, hid.dwSizeHid as usize);
     context
         .frame_sender
         .send(frame)
         .map_err(|error| format!("Gesture frame receiver was dropped: {error}"))
 }
 
+/// # Safety
+/// Nothing is asked of who calls: the lists are ours, each as long as Windows
+/// said.
 unsafe fn precision_touchpad_device_count() -> Result<u32, String> {
     let mut count = 0u32;
     let list_size = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
@@ -851,6 +944,9 @@ unsafe fn precision_touchpad_device_count() -> Result<u32, String> {
     Ok(touchpads)
 }
 
+/// # Safety
+/// Called on the thread that takes the window's messages and destroys it.
+/// Where an error is given back no window is left.
 unsafe fn create_touchpad_input_window(
     frame_sender: Sender<TouchpadFrame>,
     status: Arc<Mutex<GestureBackendStatus>>,
@@ -903,7 +999,13 @@ unsafe fn create_touchpad_input_window(
             "Could not register the Precision Touchpad HID collection: {error}"
         ));
     }
-    let device_count = precision_touchpad_device_count()?;
+    // (Not counted: none for now. The window is there and hears of a
+    // device that comes; given up here, it stayed without anyone to
+    // destroy it.)
+    let device_count = precision_touchpad_device_count().unwrap_or_else(|error| {
+        log::warn!("{error}");
+        0
+    });
     let mut status = status
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -978,35 +1080,19 @@ fn run_input_loop(
         });
     }
 
-    let mut keyboard_hook = match unsafe {
-        SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(keyboard_hook_proc),
-            HINSTANCE::default(),
-            0,
-        )
-    } {
-        Ok(hook) => hook,
+    // (One of the two alone is taken out again as `hooks` goes.)
+    let mut hooks = match Hooks::put_in() {
+        Ok(hooks) => hooks,
         Err(error) => {
-            let error = format!("Failed to install keyboard hook: {error}");
-            let _ = startup_sender.send(Err(error.clone()));
-            clear_hook_context();
-            return Err(error);
-        }
-    };
-    let mut mouse_hook = match unsafe {
-        SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0)
-    } {
-        Ok(hook) => hook,
-        Err(error) => {
-            let _ = unsafe { UnhookWindowsHookEx(keyboard_hook) };
-            let error = format!("Failed to install mouse hook: {error}");
+            let error = format!("Failed to install the input hooks ({error})");
             let _ = startup_sender.send(Err(error.clone()));
             clear_hook_context();
             return Err(error);
         }
     };
 
+    // SAFETY: on the thread that takes this window's messages below, and
+    // destroys it when its loop ends.
     let touchpad_window = match unsafe {
         create_touchpad_input_window(touchpad_frame_sender, Arc::clone(&gesture_backend_status))
     } {
@@ -1040,8 +1126,11 @@ fn run_input_loop(
     use crate::input_watch::{part, Part};
     let mut running = true;
     let mut hooks_renewed = Instant::now();
+    let mut hooks_tried = Instant::now();
+    let mut hooks_missing_said = false;
     // (From here on another thread can wake this one.)
     INPUT_THREAD.store(
+        // SAFETY: a plain question.
         unsafe { windows::Win32::System::Threading::GetCurrentThreadId() },
         std::sync::atomic::Ordering::Release,
     );
@@ -1062,41 +1151,36 @@ fn run_input_loop(
         if forget || hooks_renewed.elapsed() >= HOOKS_RENEWED_EVERY {
             hooks_renewed = Instant::now();
             part(Part::Renewing);
-            // (Taken out and put in on the thread they are called on,
-            // between two of its looks at its messages: no key is told
-            // to neither, and none to both.)
-            // SAFETY: the hooks are this thread's own.
-            unsafe {
-                let _ = UnhookWindowsHookEx(keyboard_hook);
-                let _ = UnhookWindowsHookEx(mouse_hook);
-                match (
-                    SetWindowsHookExW(
-                        WH_KEYBOARD_LL,
-                        Some(keyboard_hook_proc),
-                        HINSTANCE::default(),
-                        0,
-                    ),
-                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0),
-                ) {
-                    (Ok(keyboard), Ok(mouse)) => {
-                        keyboard_hook = keyboard;
-                        mouse_hook = mouse;
-                        crate::input_watch::renewed();
-                    }
-                    (keyboard, mouse) => {
-                        log::error!(
-                            "The input hooks could not be renewed (keyboard: {:?}, mouse: {:?}); gevrek's keys may not answer",
-                            keyboard.as_ref().err(),
-                            mouse.as_ref().err()
-                        );
-                        if let Ok(keyboard) = keyboard {
-                            keyboard_hook = keyboard;
-                        }
-                        if let Ok(mouse) = mouse {
-                            mouse_hook = mouse;
-                        }
-                    }
+            match hooks.renew() {
+                Ok(()) => {
+                    crate::input_watch::renewed();
+                    hooks_missing_said = false;
                 }
+                Err(error) => {
+                    log::error!(
+                        "The input hooks could not be renewed ({error}); gevrek's keys may not answer"
+                    );
+                    hooks_missing_said = true;
+                    hooks_tried = Instant::now();
+                }
+            }
+        } else if !hooks.complete() && hooks_tried.elapsed() >= HOOKS_TRIED_AGAIN_AFTER {
+            // One could not be put in: tried again soon, not with the
+            // next renewal (gevrek's keys did nothing until then). Said
+            // once when it stays so, and once when it is over.
+            hooks_tried = Instant::now();
+            part(Part::Renewing);
+            match hooks.fill() {
+                Ok(()) => {
+                    log::info!("The input hooks are in again");
+                    crate::input_watch::renewed();
+                    hooks_missing_said = false;
+                }
+                Err(error) if !hooks_missing_said => {
+                    log::error!("The input hooks are still not in ({error})");
+                    hooks_missing_said = true;
+                }
+                Err(_) => {}
             }
         }
         part(Part::Control);
@@ -1261,6 +1345,8 @@ fn run_input_loop(
         // is in the channels after it, and is handled by the next pass
         // before the thread sleeps.)
         let mut more = false;
+        // SAFETY: the messages of this thread; its windows' procedures
+        // and its hooks are called from inside.
         unsafe {
             let mut message = MSG::default();
             while PeekMessageW(&mut message, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
@@ -1282,11 +1368,13 @@ fn run_input_loop(
         part(Part::Waiting);
         let more = more || INPUT_HEARD.swap(false, std::sync::atomic::Ordering::AcqRel);
         let held = !pressed.is_empty() || gesture_recognizer.is_active();
-        let wait = input_wait(
-            more,
-            held,
-            HOOKS_RENEWED_EVERY.saturating_sub(hooks_renewed.elapsed()),
-        );
+        let next_look_at_hooks = if hooks.complete() {
+            HOOKS_RENEWED_EVERY.saturating_sub(hooks_renewed.elapsed())
+        } else {
+            HOOKS_TRIED_AGAIN_AFTER.saturating_sub(hooks_tried.elapsed())
+        };
+        let wait = input_wait(more, held, next_look_at_hooks);
+        // SAFETY: the call only waits (for a message, with no handle).
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
                 MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT,
@@ -1296,9 +1384,9 @@ fn run_input_loop(
     }
     INPUT_THREAD.store(0, std::sync::atomic::Ordering::Release);
 
-    let _ = unsafe { UnhookWindowsHookEx(mouse_hook) };
-    let _ = unsafe { UnhookWindowsHookEx(keyboard_hook) };
+    drop(hooks);
     if let Some(hwnd) = touchpad_window {
+        // SAFETY: the window this thread made above, destroyed once.
         let _ = unsafe { DestroyWindow(hwnd) };
     }
     clear_touchpad_context();
@@ -1365,6 +1453,10 @@ fn elapsed_ms_u64(started: Instant) -> u64 {
     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that put the hook in. With a code
+/// that is not negative `lparam` is the address of a `KBDLLHOOKSTRUCT`, good
+/// until this returns: it is copied, and not looked at for any other code.
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // (Counted and timed, so that hooks that stopped hearing are said:
     // `input_watch`.)
@@ -1501,12 +1593,17 @@ fn mask_modifier_release(raw: &RawInputEvent) {
         },
     };
     let inputs = [key_input(KEYBD_EVENT_FLAGS(0)), key_input(KEYEVENTF_KEYUP)];
+    // SAFETY: the inputs are ours, and the call is told how large one is.
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
         log::debug!("Modifier mask key injection was blocked ({sent} of 2 sent)");
     }
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that put the hook in. With a code
+/// that is not negative `lparam` is the address of a `MSLLHOOKSTRUCT`, good
+/// until this returns: it is copied, and not looked at for any other code.
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let _inside = crate::input_watch::MOUSE.enter();
     if code < 0 || input_suspended() {
@@ -1636,6 +1733,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 }
 
 fn current_modifiers() -> (bool, bool, bool, bool) {
+    // SAFETY: plain questions with no preconditions.
     unsafe {
         let down = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
         (

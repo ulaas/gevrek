@@ -60,6 +60,8 @@ impl TestWindow {
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
         };
+        // SAFETY: a plain window of the test's own, made on this thread and
+        // destroyed by the test.
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -86,6 +88,7 @@ impl TestWindow {
 
 impl Drop for TestWindow {
     fn drop(&mut self) {
+        // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0.to_hwnd());
         }

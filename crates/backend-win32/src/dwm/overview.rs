@@ -106,6 +106,10 @@ fn point_of(lparam: LPARAM, origin: (i32, i32)) -> (i32, i32) {
     (x + origin.0, y + origin.1)
 }
 
+/// # Safety
+/// `hwnd` is the overview's window, on its thread, while it is asked to
+/// paint. The brush and the font made here are let go of here, the font after
+/// it is taken out of the device context.
 unsafe fn paint(hwnd: HWND) {
     let mut painted = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut painted);
@@ -183,6 +187,9 @@ unsafe fn paint(hwnd: HWND) {
     let _ = EndPaint(hwnd, &painted);
 }
 
+/// # Safety
+/// Called by Windows alone, on the thread that made the window, with the
+/// window and what belongs to the message.
 unsafe extern "system" fn procedure(
     hwnd: HWND,
     message: u32,

@@ -72,6 +72,9 @@ impl StandIns {
         if self.class_registered {
             return;
         }
+        /// # Safety
+        /// Called by Windows alone, on the thread that made the window, with
+        /// the window and what belongs to the message.
         unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             DefWindowProcW(hwnd, msg, wp, lp)
         }

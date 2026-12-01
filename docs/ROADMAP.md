@@ -142,6 +142,22 @@ person at the machine.
       middle of a lesson: the practice windows gone, the workspace
       closed, the one of before shown.
 
+Written on 2026-12-01, tested without a desktop, to be seen once:
+
+- [ ] **person, W** Maximizing is gevrek's own (`docs/GUIDE.md`, "One
+      window large"). A double press on a title bar, the box in it and a
+      drag to the top edge: the window fills the room beside the panel,
+      tiled or floating, and the same press undoes it. Super+M does the
+      same. A maximized window dragged with the Windows key goes with the
+      pointer at the size it had; dragged by its title bar it goes at the
+      size it has. A program that opens maximized (a browser that was
+      closed so) is tiled as any other. A window gevrek does not manage,
+      maximized by Windows, is moved with the Windows key too.
+- [ ] **person, W** Fullscreen (Super+Shift+F) is over the panel while
+      the window has the keyboard, under it again with another window of
+      that display in front, and stays over it with the keyboard on
+      another display.
+
 Written on 2026-11-25, tested without a desktop, to be seen once:
 
 - [ ] **person, any** The tour from the welcome to its last step, on
@@ -228,7 +244,12 @@ Written and tested (the log has what). Still open:
       its display and name (by its place only where it has no name),
       and it and the window switcher show a workspace's title.
       (2026-11-17, tested, not committed yet)
-- [ ] **L** The compositor's workspace protocol tells the title.
+- [x] **L** The compositor's workspace protocol tells the title: a
+      client that listens as another panel does is told each workspace
+      by its title (its name where it has none), hears of one that is
+      renamed and of the one shown, and a second panel that comes later
+      is told the same (`another_panels_workspace_list_is_told_the_titles`,
+      in WSL). (2026-12-01, tested, not committed yet)
 - [x] **any** A saved session finds its display by what it is known as
       (its device path, or its name) where its handle is another, and
       the workspace each display showed by its name. Older sessions are
@@ -567,17 +588,101 @@ nothing broken on the way. Nothing new is built in this pass.
       `OverlayData::metrics` ("can be added later",
       `runtime/mod.rs`): the time of a pass could go there, or the
       field could go.
-- [ ] **W** The `unsafe` of the Windows backend read through (most of
-      the 507 in the tree are there): every handle closed once and by
+- [x] **W** The `unsafe` of the Windows backend (`crates/backend-win32`)
+      read through, all 362 places: every handle closed once and by
       whoever owns it, nothing used after its window is gone, a line
-      beside each block saying why it holds.
+      beside each block saying why it holds (159 had none), and beside
+      each `unsafe fn` what it asks of who calls it (31 had none). A
+      block without its line is a warning now
+      (`clippy::undocumented_unsafe_blocks`, in the crate's `lib.rs`),
+      which CI and `cargo xtask check` refuse. Found and mended:
+      a region made for a window that did not take it (it was gone) was
+      left, in the borders' shapes, the strips' corners and the tints
+      (`give_region`);
+      what a strip's window keeps was taken for an address of whatever
+      window its handle named (`stackbar_data_of`: of a strip of this
+      thread only), and a border, a strip, a glow or a tint could be
+      closed by any program that asked, while gevrek went on holding
+      its handle: they refuse `WM_CLOSE` now
+      (`what_gevrek_made_is_its_own_to_take_away`);
+      an input hook that could not be put in again at its renewal left
+      the old, taken-out handle to be taken out a second time, and
+      gevrek's keys dead for half a minute: a hook is there or not
+      (`Hooks`), and a missing one is tried again after a second;
+      the touchpad's window was left without anyone to destroy it
+      where its devices could not be counted;
+      what raw input says of its own length is held against what was
+      read; a glow's picture is copied only where it is as large as
+      the bitmap; the person's name was read out of bytes as a
+      structure that need not lie so, and its text was not freed where
+      it could not be read; the hook for a desktop that changes was
+      never taken out. Nothing wrong found in: the pipes and tokens of
+      the helper, the batches of moves, the pictures that stand in for
+      windows, the overview, the wallpaper's objects, the night light.
+      (2026-12-01, tested, not committed yet)
+      Left as it is, on purpose (a note, nothing to do): a window of
+      gevrek's own is held by its handle alone, as a Windows program
+      holds its windows. For a handle to name another program's window,
+      something other than gevrek would have to destroy the border
+      (only its own thread can, and it refuses to be closed), Windows
+      would have to give the same number out again (after tens of
+      thousands of windows in that place), and gevrek would have to
+      use it before `cleanup_stale_borders` saw the border gone. No
+      way to that is known; asking each window what it is before each
+      of some hundred calls was weighed and not done.
+- [ ] **person, W** The same seen: the keys and the mouse answer as
+      before with the hooks held in the new way (they are renewed
+      every half minute), and borders, strips and tints come and go as
+      before.
+- [x] **W** The `unsafe` outside the backend that is Windows' too,
+      read through as the backend's was: `crates/shellkit/src/win` (91
+      places) and the Windows parts of `crates/system` (some 190 of its
+      259). Most of it said why it holds already; 62 blocks and 37
+      `unsafe fn` did not, and do now. A block without its line is a
+      warning there too (for shellkit's `win` module, in its `lib.rs`;
+      for the system crate where it is built for Windows). Found and
+      mended:
+      what the thread that watches the desktop is asked to listen to
+      went to it as an address in a window's message, and the thread
+      made a box of whatever number came: any program can send that
+      window a message. It goes by a channel now, and the message says
+      only that something lies there (`zones/windows/watch.rs`);
+      memory made for a text on the clipboard was left where the
+      clipboard did not take it;
+      the tray's host read what comes with `WM_COPYDATA` without asking
+      whether anything came;
+      a dragged picture is copied only where it is as large as its
+      bitmap, whoever calls; and what sets a thread up for the shell's
+      objects (`Com`) cannot leave its thread any more, which is what
+      its undoing always assumed. Nothing wrong found in: drag and
+      drop's memory and objects, the popups' hooks, the application
+      bars, the wireless service's lists, the pictures of windows and
+      icons, the shell's item lists (`Pidl`), the menus, the file
+      operations, the sound's objects.
+      (2026-12-01, tested, not committed yet)
+- [ ] **M, L** The `unsafe` of the other systems, not read: the macOS
+      halves of `crates/shellkit` and `crates/system` and
+      `crates/backend-macos` (some 250 places), and the few of Linux
+      (the compositor, the session, the lock). The lint that refuses a
+      block without its line is on for Windows only until they are.
 - [ ] **any** The 71 places that sleep: each one waits for something
       that could be waited for itself (an event, an answer, a time
       limit), or says why it cannot.
-- [ ] **any** What can end the program outside the tests (`unwrap`,
-      `expect`, an index, a lock that was poisoned): on the paths that
-      run while the desktop does, each becomes a fault that is logged
-      and lived through, or says why it cannot happen.
+- [x] **any** What can end the program outside the tests (`unwrap`,
+      `expect`, `unreachable`, `panic`): gone through, all of them (some
+      hundred outside the tests' own files; the tool that lists them is
+      a few lines of Python, not kept). None can happen as the code
+      stands. Seven were written so that nothing is left to go wrong
+      (the touchpad's parser, a gesture, a restored window's workspace,
+      a rule switched on or off, a startup program's record, the
+      process number `gevrek status` and `gevrek start` print, a snap
+      zone's priority); every bare `unreachable!()` says why now. Left
+      as they are, each with its reason beside it: what was just made
+      or just put in, the built-in examples' graphs (held by their
+      tests), and the checks of a graph's wires. (2026-12-01, tested, not committed yet)
+- [ ] **any** The same for an index (`list[i]`) and a lock that was
+      poisoned, on the paths that run while the desktop does: not gone
+      through.
 - [x] **any** No configuration and no saved session from outside ends
       the program (`engine/src/outside_input.rs`): each of the examples
       and a saved session, cut short at a hundred places and spoilt
@@ -644,11 +749,16 @@ nothing broken on the way. Nothing new is built in this pass.
       `texts_from_outside_are_lived_with`). Nothing found. (The
       wallpaper has no file of its own: what it shows is in the
       configuration.)
-- [ ] **any** Left of what is read from outside, looked at and not
+- [x] **W** What the helper tells the window manager, and what it
+      answers (the reader has fewer rights than the writer, and a
+      helper that is not gevrek's is not spoken to): spoilt and cut
+      short, each line is taken as one of the three things a helper
+      tells or left, and the window manager lives
+      (`nothing_the_helper_tells_ends_the_window_manager`; the reading
+      of a line is `client::take_heard` now). Nothing found. (2026-12-01, tested, not committed yet)
+- [ ] **L** Left of what is read from outside, looked at and not
       spoilt: the session's worker (it reads its order from the
-      service, which is root as it is, and what follows is PAM), and
-      what the helper tells the window manager (the reader has fewer
-      rights than the writer).
+      service, which is root as it is, and what follows is PAM).
 - [x] **any** The engine driven by long runs of chance
       (`engine/src/random_runs.rs`): the commands the examples bind
       keys to, more with numbers beyond their edges, and windows that
@@ -763,11 +873,39 @@ nothing broken on the way. Nothing new is built in this pass.
       they may be part of what was reported there (windows not where
       they belong after a move to the other display; borders around
       nothing).
-- [ ] **any** Not yet in the runs: a window given the keyboard while
-      it is out of sight (none of the systems does it, but a program
-      may ask), commands that name a window by a selector, the graph's
-      nodes, a reload in the middle. And not yet held: the focus on a
-      window that is there.
+- [x] **any** In the runs now: a window given the keyboard while it
+      is out of sight, and commands that name a window by a selector
+      (28 commands, by handle, title, class, program, tag, how it
+      stands, a handle no window has and a pattern that is none), with
+      numbers as large as numbers get; the graph's nodes and a reload
+      in the middle were there. Held too: the keyboard is with a window
+      that is there. A window that is hidden is no longer dragged (no
+      system lets one be), and a window a graph hides after the desktop
+      ended is not asked to be in sight. 3,800 runs clean in the end.
+      Found and mended, each with a test of its own:
+      a window moved or resized to a number as large as numbers get
+      ended the program at the next sum made of where it lies (which
+      display it is on, which window is beside it, the overview, a
+      window that floats as it comes, floating windows put aside): a
+      window is placed no further out than a desktop reaches now
+      (`geometry::REACH`, a million pixels; `within_reach`), the
+      Windows backend reads no window as lying further out, and the
+      sums that met such a window are made in wide numbers
+      (`a_window_as_far_out_as_numbers_go_is_lived_with`);
+      a window of a workspace that is not shown, put into a snap zone
+      while it had the keyboard, was shown over the workspace that is
+      (`a_window_of_a_hidden_workspace_put_into_a_zone_stays_out_of_sight`);
+      where a window is was kept across a display that went or came,
+      and the window was then found on the display that had gone
+      (`a_window_is_found_where_it_is_after_a_display_went_and_came`);
+      a window whose rules or scratchpad could not be carried out as it
+      opened stayed "the window that is opening", and was left in sight
+      each time the desktop was shown; the master layout left its
+      stack's side empty with as many masters as windows, and one side
+      without any width with a share set beyond what a share can be
+      (`masters_alone_have_all_the_room_and_no_side_is_without_width`).
+      The seeds that found them are played again by
+      `the_runs_that_went_wrong_once_are_clean`. (2026-12-01, tested, not committed yet)
 - [ ] **W** What happens around the edges, each with a test or a
       `person` item: a display taken away and put back, another scale,
       sleep and waking, the Explorer started anew, a window of an
@@ -780,11 +918,20 @@ nothing broken on the way. Nothing new is built in this pass.
 - [ ] **L** The same for the compositor without a display (headless):
       clients that come and go by the thousand, surfaces and buffers
       counted.
-- [ ] **any** Every answer on the line has a time limit, and each side
-      lives through the other going away and coming back (the shell
-      without the window manager, the studio without either).
-- [ ] **any** The compositor's workspace protocol tells the title:
-      written, and without a test (section 2b).
+- [x] **any** Every answer on the line has a time limit (five
+      seconds for a question, twelve for what the runtime carries out;
+      looked at: only the two calls that stay open, the events and the
+      zones, have none, and they end with the line), and the line of
+      the shell and the studio lives through the window manager not
+      being there, going away without a word and coming back, twice:
+      it says so each time, what is asked meanwhile ends nothing, and
+      it answers again afterwards
+      (`the_line_lives_through_the_window_manager_going_and_coming_back`).
+      (2026-12-01, tested, not committed yet)
+- [ ] **person, any** The same seen: `gevrek stop wm` and `gevrek start
+      wm` with the panel up and the studio open; both say so and go on.
+- [x] **any** The compositor's workspace protocol tells the title:
+      held by a test now (section 2b). (2026-12-01, tested, not committed yet)
 - [ ] **person, W** Reported by the person (2026-11-17): with another
       scale chosen for a display, what the panel shows grew and the
       panel did not, so it was cut off. Found: the window manager says
@@ -905,8 +1052,12 @@ By what step 0 measured; the order below is a guess until then.
       its tests with it; nothing changed in the same commit.
 - [ ] **any** One way to do a thing where there are two (found on the
       way through steps 1 and 2, listed here as they are found).
-- [ ] **any** The warnings: clippy without any on both systems (two
-      are known in the shell), then CI refuses new ones.
+- [ ] **any** The warnings: clippy without any on both systems, then
+      CI refuses new ones. There is none (2026-12-01: `cargo clippy
+      --workspace --all-targets -- -D warnings` on Windows, and without
+      the Windows backend in WSL), and both CI jobs and `cargo xtask
+      check` on Windows are told to refuse one. To tick: a run of CI
+      (it needs a push).
 - [ ] **any** What the log says at each level read through once: a
       fault says what was being done and to which window; nothing is
       said a hundred times a second. Known already: the server writes
@@ -1119,32 +1270,72 @@ code: `crates/tutorial`, `shell/src/tutoring.rs`, `shell/src/coach.rs`,
 Only the tour's lessons are written (`lessons.rs`). Each of these is a
 lesson or a few and lands by itself, in this order:
 
-- [ ] **any** The layouts and the scrolling strip.
-- [ ] **any** Groups and tabs.
-- [ ] **any** Floating and snap zones.
-- [ ] **any** Several displays (only shown where there is one).
-- [ ] **any** Scratchpads.
-- [ ] **any** The panel, the control centre, notifications, screenshots.
-- [ ] **any** The pointer and the touchpad.
-- [ ] **any** Key bindings, window rules and the look, in the studio
-      with its own marks.
-- [ ] **any** The automation graph.
-- [ ] **any** Session, lock and power (shown, not carried out).
-- [ ] **any** The command line.
-- [ ] **any** When something goes wrong.
+Written on 2026-12-01 (`lessons::chapters`), each a lesson of its own
+that `gevrek tutorial` offers after the tour, in this order. Every one
+is played by the test that plays the tour, each step done by its own
+command and seen done (`every_lesson_is_played_by_itself`), and drawn
+on the card (`every_step_of_every_lesson_draws_and_asks_nothing_by_itself`).
+**None was seen on a desktop.**
+
+- [x] **any** The layouts and the scrolling strip (`layouts`). (2026-12-01, tested, not committed yet)
+- [x] **any** Groups and tabs (`tabs`). (2026-12-01, tested, not committed yet)
+- [x] **any** Floating and snap zones (`floating`: floating, the
+      middle, maximized, kept on top; dragging and snap zones are
+      read). (2026-12-01, tested, not committed yet)
+- [x] **any** Several displays (`displays`). A lesson says what it
+      needs (`Need`), and where the machine lacks it the lesson is only
+      shown: every step is read, nothing is waited for or carried out,
+      and the card says why (`Lesson::lacks`, `Run::only_shown`). With
+      two displays it is not played by a test: the desk the lessons
+      are played on has one. (2026-12-01, tested, not committed yet)
+- [ ] **any** Scratchpads: written as two steps that are read
+      (`scratchpads`). Nothing is done in it: gevrek starts with no
+      scratchpad. To tick: one of the tutorial's own, called and put
+      away by its key.
+- [x] **any** The panel, notifications, screenshots (`shell`; the
+      control centre is in the tour). The shells tell the tutorial of
+      the notification centre and the power menu now, as of the
+      launcher. (2026-12-01, tested, not committed yet)
+- [x] **any** The pointer and the touchpad (`pointer`). (2026-12-01, tested, not committed yet)
+- [ ] **any** Key bindings, window rules and the look: written as steps
+      that are read (`settings`). The studio's own marks are not there.
+- [x] **any** The automation graph (`graph`: read). (2026-12-01, tested, not committed yet)
+- [x] **any** Session, lock and power (`session`: the power menu
+      shown and put away, the rest read). (2026-12-01, tested, not committed yet)
+- [x] **any** The command line (`terminal`: read). (2026-12-01, tested, not committed yet)
+- [x] **any** When something goes wrong (`trouble`). (2026-12-01, tested, not committed yet)
+- [ ] **person, any** The chapters taken on a desktop, on each system:
+      each step can be done as the card says, and what the card says
+      is so (the names of the studio's pages are held by a test; the
+      rest is words).
+- [ ] **any** A way to take one chapter by its name (`gevrek tutorial
+      <lesson>`, a list in the studio): the shell is told "the
+      tutorial" and no more, so the next one not taken is all that is
+      offered.
 
 ### Stage 3: around it
 
-- [ ] **any** What is new after an update: one card on the first start
-      after it, a line for each thing with its lesson; never on a first
-      launch. (A lesson has the version it came with, `since`; nothing
-      reads it yet.)
+- [x] **any** What is new after an update: on the first start of the
+      shell after it, one message of gevrek's own (a notification, which
+      stays in the notification centre to be read again) with a line
+      for each lesson that came with the version, and how to take them;
+      never on a first launch, not a second time, and nothing where no
+      lesson came (`news_to_tell`, read from `since`;
+      `what_is_new_is_told_once_after_an_update`). The chapters say
+      they came with 0.7.10: the version after this one, whatever it is
+      called. (2026-12-01, tested, not committed yet)
+- [ ] **person, any** The same seen: a shell started after an update
+      that brought lessons shows the message once, and it reads well.
 - [ ] **any** The person's own keys on one page, made from their
       configuration: at the tour's end and from the studio.
 - [ ] **any** "How do I": after a `?` the launcher finds lessons and
       keys by what they do.
-- [ ] **any** The documentation made from the lessons, so that the two
-      say the same.
+- [x] **any** The documentation made from the lessons, so that the two
+      say the same: `docs/TUTORIAL.md` is the lessons written out
+      (`lessons::written_out`), with the keys gevrek starts with, and a
+      test holds the file against them
+      (`the_documentation_says_what_the_lessons_say`; `GEVREK_BLESS=1`
+      writes it anew). (2026-12-01, tested, not committed yet)
 
 ## 4. Waiting for the person
 
@@ -1559,3 +1750,6 @@ What the pass could not do on this machine, and is the person's:
 | 2026-11-22, evening | macOS 27.2 (Windows and Linux type-checked) | Everything open for macOS but the release workflow (asked for). `gevrek_system`: Core Audio's volume and its changes, the clipboard, network, battery, wifi's radio, bluetooth, brightness (483d4d4). The macOS surface host: the desktop soft behind a surface, drag and drop both ways with the shell's pass made inside AppKit's drag loop (b943d78); input methods and the clipboard (4def974); screen readers (ff2fe68). Double and dashed borders (243980d). Letters by the keyboard's layout, for bindings and the panels (63279bf). Touchpad gestures through MultitouchSupport, and the handling of a recognised gesture moved into the shared host, which Windows uses too (4a1c077). What macOS keeps from the shell written down with its reasons | Every check passes; Windows and Linux check. Tried: the system's numbers printed; a volume change heard once; soft parts made; the example's file dragged onto itself as a move, a copy and with Option a copy; a, Option-E E, s, Backspace, d typed "aéd"; copied and pasted twice "xyzxyz" (the pasteboard put back); the label and the field seen by the AX tree; each border style captured; German, French, Turkish F layouts read. Not tried: a swipe (nobody at the trackpad), bluetooth (only from the bundle), a real input method's list. Committed and pushed |
 | 2026-11-22, night | macOS 27.2 (Windows and Linux type-checked) | Asked for: what is left of macOS, and every shell feature technically possible; Spaces left independent (decided). Windows in macOS's own full screen leave the layout and come back, and a border once hidden comes back (6305865); the border's corner measured, 17 points for every kind of window (e9ffa64); the zones' flaky test found and fixed (70ab792). Pictures of windows (923de54), the tray from the menu bar's items (e90daeb), the wifi's networks once the location may be known, and programs started as their own responsible process; build-app.sh fixed (c91529a). What plays not done: the only way is to get past Apple's check, left to the person | Every check passes; CI green to e9ffa64. Tried: full screen in and out with Dictionary; corners measured in captures; a Calculator window pictured; four menu bar items found, pictured, one pressed (its menu opened and was closed); the location question posted for Gevrek (locationd), not answered; the shell responsible for itself. The touchpad tried by the person: 399 frames, five fingers. Committed and pushed |
 | 2026-11-25, night | Windows 11 and WSL (Fedora 44) | Speed and the panels, on the branch `perf-and-panels` (section 2e says what, item by item). Speed: a still desktop wakes less (input thread, state, idle loop, the shell's watch), the state once in a pass and handed out shared, keys by their key, a motion's frames asking for less, the thread that draws kept free of fonts, starts and icons. Panels: a list of them with their own displays, edges and looks (schema 27), words turned down a side, the studio's Panels page, the panel's own menu and `gevrek panel`, out of sight and blur, the modules `load`, `media`, `custom`, `separator`, the month under the clock | The whole workspace's tests pass on Windows and, without the Windows backend, in WSL; clippy says nothing on either; the macOS target type-checks. Panels down a side and the studio's page were drawn into pictures and looked at. **Nothing was seen on a desktop and nothing of a still desktop or a motion was measured.** Committed on the branch, not pushed |
+| 2026-12-01 | Windows 11 and WSL (Fedora 44) | Reported by the person: a window maximized by a double press on its title bar went under the panel and was not moved with the Windows key. Maximizing is gevrek's own now (the engine takes a window out of the system's maximizing, `own_maximize_taken_back`; the Windows backend fills the room beside the panel and keeps where the window goes back to; the Windows key drags a maximized window out at the size it had), tiled and floating alike, and Super+M does it for a tiled window too; fullscreen is above the panel while it has the keyboard. Then, asked for: what of the roadmap can be done without a desktop. The runs of chance with selectors and a hidden window given the keyboard (five faults found and mended: windows as far out as numbers go, a zone for a hidden workspace's window, where a window is after a display went, the window that is opening, the master layout); what the helper tells; the line through the window manager going and coming; what can end the program, gone through; the workspace protocol's title held by a test; the tutorial's twelve chapters, lessons that are only shown where the machine lacks what they need, the page made from the lessons (`docs/TUTORIAL.md`) and the message after an update; CI and `cargo xtask check` told to refuse a warning | The whole workspace's tests pass on Windows and, without the Windows backend, in WSL; clippy says nothing on either with warnings refused; the tree is as `cargo fmt` writes it; 3,800 runs of chance clean. **Nothing was seen on a desktop** (the items of 2026-12-01 in section 2 say what to look at), and macOS was not type-checked. Not committed |
+| 2026-12-01 | Windows 11 | Asked for: the `unsafe` of the Windows backend read through. All 362 places of `crates/backend-win32` read; a line beside each block (159 had none) and beside each `unsafe fn` (31), and the lint that refuses a block without one. Mended: regions left when their window was gone, a strip's data read of any window, gevrek's own windows closed by whoever asked, input hooks taken out twice and not tried again, the touchpad's window left, raw input's length taken on its word, and smaller things (the item in section 2 lists them) | The backend's tests and the workspace's pass on Windows; clippy says nothing with warnings refused. The hooks' new way is **not held by a test** (a test that put them in would stand between the person and their keyboard) and was not seen on a desktop. Not committed |
+| 2026-12-01 | Windows 11 | Asked for: the same reading for shellkit and the system crate. `crates/shellkit/src/win` and the Windows parts of `crates/system` read; the lines that were missing written (62 blocks, 37 `unsafe fn`) and the lint switched on for both. Mended: an address taken out of a window's message by the thread that watches the desktop (a channel now), clipboard memory left when it was not taken, `WM_COPYDATA` read without asking whether anything came, and two smaller things | The workspace's tests pass on Windows (those of the desktop's watching among them, which go through the new channel); clippy says nothing with warnings refused. The clipboard's and the tray's mending have no test of their own. Not seen on a desktop; macOS's and Linux's `unsafe` not read. Not committed |

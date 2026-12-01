@@ -991,6 +991,10 @@ mod endpoint {
     }
 
     /// A text the system allocated for us: copied, and given back.
+    ///
+    /// # Safety
+    /// `text` is text the system handed over for this program to free (not
+    /// nothing): it is freed here, once, and not to be used after.
     unsafe fn taken(text: windows::core::PWSTR) -> String {
         let copy = text.to_string().unwrap_or_default();
         CoTaskMemFree(Some(text.0 as *const c_void));

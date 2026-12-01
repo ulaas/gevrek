@@ -782,6 +782,10 @@ pub mod system {
     }
 
     /// Text the system handed over, read and given back to it.
+    ///
+    /// # Safety
+    /// `text` is nothing, or text the system handed over for this program to
+    /// free: it is freed here, once, and not to be used after.
     unsafe fn taken(text: PWSTR) -> String {
         if text.is_null() {
             return String::new();

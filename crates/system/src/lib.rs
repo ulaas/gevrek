@@ -11,6 +11,11 @@
 //! (the battery and the network), and [`every_key`] (the keyboard for one
 //! program while a binding's keys are recorded, on Windows).
 
+// On Windows every `unsafe` block says why it holds, beside it
+// (docs/ROADMAP.md, section 2: read through on 2026-12-01); one without
+// is refused where warnings are. (The other systems' are not read yet.)
+#![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
+
 pub mod apps;
 pub mod bluetooth;
 pub mod brightness;
@@ -45,21 +50,27 @@ pub(crate) mod com {
 
     /// The thread may use the shell's objects while this lives. A thread
     /// that was set up already, in whichever way, stays as it is.
-    pub struct Com(bool);
+    /// (It stays on the thread it was made on: what it undoes as it goes
+    /// is that thread's.)
+    pub struct Com(bool, std::marker::PhantomData<*const ()>);
 
     impl Com {
         pub fn new() -> Self {
             let asked =
+                // SAFETY: no pointers; where it says yes it is told once that
+                // we are done, in `drop` on the same thread.
                 unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             // Every time it says yes (also "it was already"), it wants to
             // be told once that we are done.
-            Self(asked.is_ok())
+            Self(asked.is_ok(), std::marker::PhantomData)
         }
     }
 
     impl Drop for Com {
         fn drop(&mut self) {
             if self.0 {
+                // SAFETY: the one telling for the one setting up in `new`, on
+                // the same thread (this cannot leave its thread).
                 unsafe { CoUninitialize() };
             }
         }

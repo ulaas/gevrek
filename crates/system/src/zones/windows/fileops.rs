@@ -251,6 +251,10 @@ impl FileOperations {
         match operation {
             FileOperation::Copy { from, to_folder } => {
                 let (from, to_folder) = (existing(from)?, existing_folder(to_folder)?);
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let made = self.run(&from, collide(), |shell, listener| unsafe {
                     shell.CopyItem(&item(&from)?, &item(&to_folder)?, PCWSTR::null(), listener)
                 })?;
@@ -266,6 +270,10 @@ impl FileOperations {
                     // collision and give it another name.
                     return Ok(FileOperation::Move { from, to_folder });
                 }
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let made = self.run(&from, collide(), |shell, listener| unsafe {
                     shell.MoveItem(&item(&from)?, &item(&to_folder)?, PCWSTR::null(), listener)
                 })?;
@@ -291,6 +299,10 @@ impl FileOperations {
                     });
                 }
                 let name = HSTRING::from(new_name.as_str());
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let made = self.run(&path, collide(), |shell, listener| unsafe {
                     shell.RenameItem(&item(&path)?, &name, listener)
                 })?;
@@ -302,6 +314,10 @@ impl FileOperations {
             FileOperation::NewFolder { parent, name } => {
                 let parent = existing_folder(parent)?;
                 let wide = HSTRING::from(name.as_str());
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let made = self.run(&parent, collide(), |shell, listener| unsafe {
                     shell.NewItem(
                         &item(&parent)?,
@@ -318,6 +334,10 @@ impl FileOperations {
                 // Into the Recycle Bin; and where that cannot be, the
                 // shell asks before it deletes.
                 let how = FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let lies_at = self.run(&path, how, |shell, listener| unsafe {
                     shell.DeleteItem(&item(&path)?, listener)
                 });
@@ -356,6 +376,10 @@ impl FileOperations {
                     what: format!("{folder}: {error}"),
                 })?;
                 let name = HSTRING::from(paths::file_name(&path));
+                // SAFETY: the operation and its listener are objects of this
+                // thread, set up for the shell's objects (`_com`); the items
+                // are made here and live through the call, the name ends with
+                // a zero.
                 let made = self.run(&path, collide(), |shell, listener| unsafe {
                     shell.MoveItem(&item(&lies_at)?, &item(&folder)?, &name, listener)
                 })?;
@@ -425,6 +449,10 @@ fn collide() -> FILEOPERATION_FLAGS {
 }
 
 /// The shell's item of a path.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on.
 unsafe fn item(path: &str) -> ComResult<IShellItem> {
     shell_item(path).ok_or_else(|| windows::core::Error::from(HRESULT(0x8007_0002u32 as i32)))
 }

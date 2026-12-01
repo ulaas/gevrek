@@ -32,7 +32,7 @@ pub mod tutoring;
 
 pub use facts::{Facts, Goal, Window};
 pub use lessons::{lessons, Chapter, Demo, Lesson, Need, Scene, Spot, Step};
-pub use progress::Progress;
+pub use progress::{news_to_tell, Progress};
 pub use run::{Effect, Help, Input, Run, StepState};
 
 /// The name of the workspace the tutorial practises on. It is the

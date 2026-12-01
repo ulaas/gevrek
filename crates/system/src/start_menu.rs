@@ -496,6 +496,10 @@ mod shell {
     }
 
     /// A text Windows made room for itself; the room is given back.
+    ///
+    /// # Safety
+    /// `text` is nothing, or text the system handed over for this program to
+    /// free: it is freed here, once, and not to be used after.
     unsafe fn taken(text: PWSTR) -> String {
         if text.is_null() {
             return String::new();
@@ -506,7 +510,10 @@ mod shell {
     }
 
     fn folder(id: &GUID) -> Option<PathBuf> {
+        // SAFETY: a plain question; the text handed over is freed below.
         let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+        // SAFETY: text the system handed over for this program to free: read
+        // and freed once, in `taken`.
         let path = unsafe { taken(path) };
         (!path.is_empty()).then(|| PathBuf::from(path))
     }
@@ -550,6 +557,8 @@ mod shell {
     /// the user's language where the folder gives one.
     fn shown_name(file: &HSTRING) -> String {
         let mut info = SHFILEINFOW::default();
+        // SAFETY: the name ends with a zero; the structure is ours and the
+        // call is told how large it is.
         let answered = unsafe {
             SHGetFileInfoW(
                 PCWSTR(file.as_ptr()),
@@ -570,6 +579,9 @@ mod shell {
     /// which can take long and can ask the user.
     fn read_shortcut(relative: &str, file: &Path) -> Option<Shortcut> {
         let wide = HSTRING::from(file.as_os_str());
+        // SAFETY: objects of this thread, set up for the shell's objects by
+        // who calls; the file's name ends with a zero, and each buffer is
+        // ours and as long as the call is told.
         unsafe {
             let link: IShellLinkW =
                 CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -625,6 +637,8 @@ mod shell {
     }
 
     fn name_of(item: &IShellItem, which: SIGDN) -> String {
+        // SAFETY: text the system handed over for this program to free: read
+        // and freed once, in `taken`.
         unsafe { item.GetDisplayName(which).map(|text| taken(text)) }.unwrap_or_default()
     }
 
@@ -634,6 +648,8 @@ mod shell {
     pub fn read_packaged() -> Vec<Packaged> {
         let _com = Com::new();
         let mut found = Vec::new();
+        // SAFETY: objects of this thread, set up for the shell's objects
+        // above (`_com`); one item at a time into a place for one.
         unsafe {
             let Ok(folder) =
                 SHGetKnownFolderItem::<_, IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
@@ -742,6 +758,9 @@ mod shell {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
+        // SAFETY: the structure is ours, says how large it is, and its texts
+        // end with a zero and outlive the call; the handle of the process
+        // Windows gives is closed here, once.
         unsafe {
             ShellExecuteExW(&mut info).map_err(std::io::Error::other)?;
             if info.hProcess.is_invalid() {

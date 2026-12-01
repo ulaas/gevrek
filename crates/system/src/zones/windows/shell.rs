@@ -54,6 +54,10 @@ const LINK_TARGET: PROPERTYKEY = PROPERTYKEY {
 };
 
 /// A text Windows made room for itself; the room is given back.
+///
+/// # Safety
+/// `text` is nothing, or text the system handed over for this program to
+/// free: it is freed here, once, and not to be used after.
 pub(super) unsafe fn taken(text: PWSTR) -> String {
     if text.is_null() {
         return String::new();
@@ -209,11 +213,19 @@ fn missing(what: &str) -> BackendError {
 }
 
 /// The shell's item of a parsing name.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on.
 pub(super) unsafe fn shell_item(id: &str) -> Option<IShellItem> {
     SHCreateItemFromParsingName(&HSTRING::from(plain(id)), None).ok()
 }
 
 /// The shell's folder of a location.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on.
 unsafe fn folder_of(location: &Location) -> Result<IShellFolder, BackendError> {
     match location {
         Location::Desktop => SHGetDesktopFolder().map_err(|_| missing("the desktop")),
@@ -239,6 +251,11 @@ fn hidden_shown() -> bool {
 }
 
 /// What is in a folder of the shell, each as a list relative to it.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on. Each list the folder hands over is taken
+/// over once, by a `Pidl`, which frees it.
 unsafe fn children(folder: &IShellFolder) -> Vec<Pidl> {
     let mut wanted = SHCONTF_FOLDERS.0 | SHCONTF_NONFOLDERS.0;
     if hidden_shown() {
@@ -314,6 +331,8 @@ pub fn desktop_folders() -> Vec<String> {
             // SAFETY: the text is the shell's to give and ours to free.
             let path =
                 unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, HANDLE::default()) }.ok()?;
+            // SAFETY: text the system handed over for this program to free:
+            // read and freed once, in `taken`.
             let path = unsafe { taken(path) };
             (!path.is_empty()).then_some(path)
         })
@@ -417,6 +436,10 @@ pub fn item_by_pidl(pidl: &Pidl, types: &mut Types) -> Option<Item> {
 }
 
 /// An item as the core knows it, of the shell's item.
+///
+/// # Safety
+/// Called on a thread that is set up for the shell's objects (`Com`), which
+/// the objects made here stay on.
 unsafe fn item_of(shell_item: &IShellItem, types: &mut Types) -> Option<Item> {
     let id = taken(
         shell_item

@@ -345,6 +345,10 @@ pub fn from_system() -> Vec<Found> {
         .collect()
 }
 
+/// # Safety
+/// Called by Windows alone, from inside the call that was given it, with the
+/// number given beside it: the address of a `Vec<Seen>` that outlives that
+/// call and is reached through nothing else meanwhile.
 unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, seen: LPARAM) -> BOOL {
     let seen = &mut *(seen.0 as *mut Vec<Seen>);
     let mut said = MONITORINFOEXW {

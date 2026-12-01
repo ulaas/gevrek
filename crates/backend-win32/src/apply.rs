@@ -21,8 +21,9 @@ pub fn apply(window_manager: &mut WindowManager, effects: &[Effect]) {
 /// Apply one effect and report whether the window accepted it.
 pub fn apply_one(window_manager: &mut WindowManager, effect: &Effect) -> Result<()> {
     match effect {
-        // Placement only: the executor still applies maximize and fullscreen
-        // itself, so `states` is not read here yet.
+        // Placement only: maximize and fullscreen come as `Effect::State`,
+        // so `states` is not read here yet. (A window gevrek maximized
+        // stays as it is: the place is where it goes back to.)
         Effect::Configure { id, rect, .. } => {
             window_manager.move_and_resize_window(*id, rect.x, rect.y, rect.width, rect.height)
         }
@@ -181,7 +182,11 @@ impl gevrek_engine::contract::WindowQueries for WindowManager {
         if let Some(place) = self.hidden_place(id) {
             return Ok(place);
         }
+        // (Within what a desktop reaches: a program may put its window
+        // at any number, and the engine's sums of where windows lie are
+        // made for the numbers of a desktop.)
         self.get_window_rect(id)
+            .map(gevrek_model::geometry::Rect::within_reach)
             .map_err(|error| format!("{error:#}"))
     }
 
@@ -313,6 +318,7 @@ impl gevrek_engine::contract::Desktop for WindowManager {
             use windows::Win32::Foundation::POINT;
             use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
             let (x, y) = crate::windows_key::pressed_just_now()?;
+            // SAFETY: a plain question about a point.
             let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
             return (!monitor.is_invalid())
                 .then(|| crate::dwm::MonitorHandle::from_hmonitor(monitor));
@@ -416,6 +422,9 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         look: &gevrek_engine::workspace::BorderLook,
         is_focused: bool,
     ) -> Result<()> {
+        // (A window gevrek maximized has its border where it is: `at`
+        // is its tile, which it goes back to.)
+        let at = self.place_while_maximized(id).unwrap_or(at);
         WindowManager::decorate_window_at(self, id, at, look, is_focused)
     }
 
@@ -427,6 +436,13 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         width: i32,
         height: i32,
     ) -> Result<()> {
+        // (As in `decorate_window_at`: the border of a window gevrek
+        // maximized is around the window, not around its tile.)
+        if let Some(at) = self.place_while_maximized(id) {
+            return WindowManager::update_border_position_explicit(
+                self, id, at.x, at.y, at.width, at.height,
+            );
+        }
         WindowManager::update_border_position_explicit(self, id, x, y, width, height)
     }
 
@@ -454,6 +470,10 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         crate::dwm::WindowHandle(crate::dwm::hwnd_map::id_for(crate::dwm::hwnd_map::hwnd_of(
             raw,
         )))
+    }
+
+    fn own_maximize_taken_back(&mut self, id: crate::dwm::WindowHandle) -> Option<bool> {
+        WindowManager::own_maximize_taken_back(self, id)
     }
 
     fn untrack_window(&mut self, id: crate::dwm::WindowHandle) {

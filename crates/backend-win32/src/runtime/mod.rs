@@ -500,6 +500,7 @@ impl Runtime {
         // Prevent Windows from ghosting our windows as "Not Responding".
         // Window managers routinely block the message loop during layout/event
         // processing, which would otherwise trigger the ghost-window mechanism.
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             windows::Win32::UI::WindowsAndMessaging::DisableProcessWindowsGhosting();
         }
@@ -1101,11 +1102,6 @@ impl Runtime {
                     crate::dwm::WindowEvent::Focused(window) => Some(*window),
                     _ => None,
                 };
-                let changed_size = match &event {
-                    crate::dwm::WindowEvent::Moved(window, _, _)
-                    | crate::dwm::WindowEvent::Resized(window, _, _) => Some(*window),
-                    _ => None,
-                };
                 // A window dropped on a display the configuration switches
                 // off is let go there: that display, and what is on it, is
                 // left alone.
@@ -1169,9 +1165,6 @@ impl Runtime {
                         }
                     }
                 }
-                if let Some(window) = changed_size {
-                    self.keep_maximised_clear_of_panel(window);
-                }
                 // Only when the window really left the layout: one that
                 // gevrek hid itself (another tab chosen, a scratchpad put
                 // away) is still there, and gevrek has seen to the focus.
@@ -1211,6 +1204,8 @@ impl Runtime {
             if let Err(e) = self.core.flush_pending_layouts(&mut self.window_manager) {
                 log::error!("Error flushing pending layouts: {}", e);
             }
+            // (After the layouts: a maximized window's tile is known.)
+            self.fill_maximized_windows();
             if let Err(e) = self.window_manager.tick_runtime_animations() {
                 log::error!("Error advancing runtime animations: {}", e);
             }
@@ -1334,6 +1329,8 @@ impl Runtime {
             // Pump Windows messages for any HWNDs owned by this thread
             // (e.g., expose overlay windows). Without this, Windows will ghost them
             // as "Not Responding" after ~5 seconds of unprocessed messages.
+            // SAFETY: the messages of this thread, which the test's own
+            // windows are of.
             unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{
                     DispatchMessageW, PeekMessageW, TranslateMessage, PM_REMOVE,
@@ -1993,28 +1990,35 @@ impl Runtime {
         true
     }
 
-    /// A window of gevrek's that was maximised (a floating one: a tiled
-    /// one is put back in its tile) is given the room the windows have on
-    /// its display, not the one Windows knows of: the panel's room is the
-    /// window manager's to keep, no application bar asks Windows for it,
-    /// and the window would lie under the panel. Windows gevrek does not
-    /// manage are left where Windows puts them.
-    fn keep_maximised_clear_of_panel(&mut self, window: crate::dwm::WindowHandle) {
-        let Some((monitor, _)) = self.core.monitor_manager.find_window(window) else {
-            return;
-        };
-        if !self.core.monitor_manager.bar_is_kept(&self.window_manager) {
-            return;
-        }
-        let Some(room) = self
-            .core
-            .monitor_manager
-            .get_adjusted_work_area(monitor, &self.window_manager)
-        else {
-            return;
-        };
-        if self.window_manager.keep_maximised_within(window, room) {
-            log::debug!("A maximised window was given the room the panel leaves: {room:?}");
+    /// The windows gevrek maximized fill the room the windows have on
+    /// their display: what is left of it beside the panel and what else
+    /// the window manager keeps free, which is the window manager's to
+    /// say (no application bar asks Windows for the panel's room, and a
+    /// window Windows maximizes lies under the panel). Looked at with
+    /// every pass: a window just maximized gets its room, and one that
+    /// has it follows when the room changes (the panel comes or goes, the
+    /// window is sent to another display).
+    fn fill_maximized_windows(&mut self) {
+        use gevrek_engine::contract::Desktop;
+        for window in self.window_manager.maximized_windows() {
+            // (Its workspace's display; for a window on no workspace, a
+            // scratchpad, the display it lies on.)
+            let display = self
+                .core
+                .monitor_manager
+                .find_window(window)
+                .map(|(display, _)| display)
+                .or_else(|| self.window_manager.output_of(window));
+            let Some(room) = display.and_then(|display| {
+                self.core
+                    .monitor_manager
+                    .get_adjusted_work_area(display, &self.window_manager)
+            }) else {
+                continue;
+            };
+            if self.window_manager.fill(window, room) {
+                log::debug!("A maximized window was given the room of its display: {room:?}");
+            }
         }
     }
 
@@ -2373,6 +2377,7 @@ impl Runtime {
         use windows::Win32::Foundation::POINT;
         use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
 
+        // SAFETY: plain calls on a window this test made.
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
             if GetCursorPos(&mut pt).is_ok() {

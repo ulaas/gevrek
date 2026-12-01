@@ -3,10 +3,15 @@
 
 use super::*;
 
+/// How long after a window was taken into a workspace a maximizing by the
+/// system is its program's (it opens its window so), not the person's.
+const OPENS_MAXIMIZED_WITHIN: Duration = Duration::from_secs(2);
+
 impl Executor {
     /// Window-state guards shared by the `Moved` and `Resized` handlers
-    /// (a maximize or restore can surface as either event). Reverts a
-    /// maximize of a tiled window, and retiles when a minimized window has
+    /// (a maximize or restore can surface as either event). Takes a window
+    /// the system maximized its own way into gevrek's maximizing, and
+    /// retiles when a minimized window has
     /// come back without a MINIMIZEEND event. Returns true when the event was
     /// fully handled. Callers skip it while the workspace is in expose mode.
     pub(super) fn handle_window_state_change(
@@ -15,44 +20,39 @@ impl Executor {
         monitor_manager: &mut MonitorManager,
         handle: WindowHandle,
     ) -> Result<bool> {
-        // TILING WM: Prevent maximize for tiled windows
-        // Check if window became maximized and revert it immediately
-        if queries(window_manager).is_maximized(handle) {
-            // (Only a window that has a tile: one in no workspace at all,
-            // a scratchpad or one gevrek leaves alone, is as free to be
-            // maximised as a floating one.)
-            let is_floating = monitor_manager.is_window_floating(handle)
-                || monitor_manager.find_window(handle).is_none();
-            if !is_floating {
-                log::debug!("🗖 Tiled window maximize detected - unmaximizing immediately");
-                effect(
-                    window_manager,
-                    Effect::State {
-                        id: handle,
-                        change: StateChange::Maximized(false),
-                    },
-                )?;
-
-                // Retile the workspace to restore proper positioning
-                if let Some((monitor_handle, _)) = monitor_manager.find_window(handle) {
-                    if let Some(work_area) =
-                        monitor_manager.get_adjusted_work_area(monitor_handle, window_manager)
-                    {
-                        if let Some(workspace) =
-                            monitor_manager.get_focused_workspace_mut(monitor_handle)
-                        {
-                            self.apply_workspace_layout_and_position(
-                                workspace,
-                                work_area,
-                                window_manager,
-                            )?;
-                            log::debug!("✅ Workspace retiled - maximize prevented");
+        // A window of a workspace that the system maximized its own way
+        // (a double press on its title bar, the box in it) is taken back
+        // out of that and maximized as gevrek maximizes, tiled or
+        // floating; or, where it was maximized so already, is so no
+        // longer: the press that maximizes is the press that undoes it.
+        // (The system's way puts it under the panel, whose room the
+        // system knows nothing of, and leaves a window that is not to be
+        // moved. One in no workspace at all, a scratchpad or one gevrek
+        // leaves alone, is the system's to maximize.)
+        if let Some((monitor, _)) = monitor_manager.find_window(handle) {
+            if let Some(wanted) = window_manager.own_maximize_taken_back(handle) {
+                // (Just taken in: its program opened it so. It is a
+                // window like any other, in its tile or where it floats.)
+                let opens_so = self
+                    .window_state
+                    .get(handle)
+                    .taken_at
+                    .is_some_and(|at| at.elapsed() < OPENS_MAXIMIZED_WITHIN);
+                if wanted && opens_so {
+                    log::debug!("{handle:?} opened maximized: it is taken as any other window");
+                    self.mark_layout_dirty(monitor);
+                } else {
+                    log::debug!(
+                        "{handle:?} was maximized the system's way: it is {} as gevrek does it",
+                        if wanted {
+                            "maximized"
+                        } else {
+                            "no longer maximized"
                         }
-                    }
+                    );
+                    self.set_maximized(window_manager, monitor_manager, handle, wanted)?;
                 }
                 return Ok(true);
-            } else {
-                log::trace!("Floating window {:?} maximized - allowing", handle);
             }
         }
 
@@ -110,17 +110,10 @@ impl Executor {
             handle,
             &mut changes,
         );
-        if let Some((_, tiled)) = settled {
-            if tiled && queries(window_manager).is_maximized(handle) {
-                log::debug!("🗖 Tiled window was maximized during restore - unmaximizing");
-                effect(
-                    window_manager,
-                    Effect::State {
-                        id: handle,
-                        change: StateChange::Maximized(false),
-                    },
-                )?;
-            }
+        if settled.is_some() {
+            // (One that comes back maximized the system's way is taken
+            // out of that; one gevrek maximized comes back as it was.)
+            let _ = window_manager.own_maximize_taken_back(handle);
             try_effect(
                 window_manager,
                 Effect::Border {
@@ -694,14 +687,26 @@ impl Executor {
             return Err(error);
         }
 
-        self.apply_initial_window_rules(window_manager, monitor_manager, handle)?;
-        self.arm_initial_focus_suppression(window_manager, monitor_manager, focus_manager, handle)?;
-        self.adopt_pending_scratchpad(window_manager, monitor_manager, handle)?;
-        let adopted = if self.scratchpads.is_scratchpad_window(handle) {
-            Ok(false)
-        } else {
-            self.adopt_new_window(window_manager, monitor_manager, handle)
-        };
+        // (Whatever comes of taking it, it is the window that is opening
+        // no longer. Where its rules or its scratchpad could not be
+        // carried out it stayed that for good, or until the next window
+        // opened: a window that is opening is left in sight when the
+        // desktop is shown, and so was this one, every time.)
+        let adopted = (|| {
+            self.apply_initial_window_rules(window_manager, monitor_manager, handle)?;
+            self.arm_initial_focus_suppression(
+                window_manager,
+                monitor_manager,
+                focus_manager,
+                handle,
+            )?;
+            self.adopt_pending_scratchpad(window_manager, monitor_manager, handle)?;
+            if self.scratchpads.is_scratchpad_window(handle) {
+                Ok(false)
+            } else {
+                self.adopt_new_window(window_manager, monitor_manager, handle)
+            }
+        })();
         self.opening = None;
         if adopted? {
             // The rules were applied above, before the window was in a
