@@ -308,7 +308,9 @@ pub fn run(
                         smithay::input::pointer::CursorImageStatus::Surface(_)
                             | smithay::input::pointer::CursorImageStatus::Hidden
                     );
-                backend.window().set_cursor_visible(!own);
+                backend
+                    .window()
+                    .set_cursor_visible(!own && state.pointer_is_there());
                 state.desktop.needs_redraw = false;
                 state.send_frame_callbacks();
                 state.presented_now();

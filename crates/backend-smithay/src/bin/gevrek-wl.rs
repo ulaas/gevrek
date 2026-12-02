@@ -270,6 +270,9 @@ fn main() -> anyhow::Result<()> {
             gevrek_smithay::lock::listen_for_leave();
             // And it begins in black, as a boot splash before it ends.
             state.begin_in_black();
+            // The pointer's picture is not there until the login is and
+            // the pointer is used.
+            state.keep_the_pointer_away();
         }
         if let Some((name, args)) = program.split_first() {
             state.pending_program = Some(gevrek_model::settings::LaunchProfile {

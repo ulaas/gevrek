@@ -303,6 +303,21 @@ pub struct State {
     pub(crate) lock_change: Option<crate::lock::LockChange>,
     /// This gevrek has left the display: all of it is under its veil.
     pub(crate) veiled: bool,
+    /// The login's gevrek, until its login is there: the mark of the
+    /// boot splash on the black it begins in (`splash.rs`), and what
+    /// plymouth was told about its scale.
+    pub(crate) splash_mark: Option<(
+        smithay::backend::renderer::element::memory::MemoryRenderBuffer,
+        crate::splash::Told,
+    )>,
+    /// How large each display says it is, in millimetres.
+    pub(crate) output_mm: std::collections::HashMap<MonitorHandle, (i32, i32)>,
+    /// The login's gevrek: the pointer's picture is there only while
+    /// the pointer is used ([`State::keep_the_pointer_away`]).
+    pub(crate) pointer_shy: bool,
+    /// When the pointer was last used with the login there; `None`: its
+    /// picture is away.
+    pub(crate) pointer_used: Option<std::time::Instant>,
     /// The dark at the edges of that change (small; drawn large).
     pub(crate) vignette: smithay::backend::renderer::element::memory::MemoryRenderBuffer,
     pub(crate) lock_warning: u8,
@@ -853,6 +868,10 @@ impl State {
             frames_shown: Default::default(),
             lock_change: None,
             veiled: false,
+            splash_mark: None,
+            output_mm: Default::default(),
+            pointer_shy: false,
+            pointer_used: None,
             vignette: crate::render::vignette(),
             lock_warning: 0,
             lock_warning_id: smithay::backend::renderer::element::Id::new(),
@@ -1284,7 +1303,7 @@ impl State {
             output.change_current_state(Some(mode), None, None, None);
             output.set_preferred(mode);
         }
-        let _ = size_mm;
+        self.output_mm.insert(id, size_mm);
     }
 
     /// `width` and `height` are device pixels.

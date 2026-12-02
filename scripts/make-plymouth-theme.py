@@ -13,8 +13,9 @@ What plymouth's two-step module makes of them:
 
     throbber-NNNN.png   shown in a loop while the system starts
     animation-NNNN.png  shown once when the splash is told to end: the
-                        picture goes into black, which is what the login
-                        begins with
+                        bars go into black and the mark stays, which is
+                        what the login begins with (gevrek draws the same
+                        mark at the same place until its login is there)
     lock, entry, bullet, capslock
                         the field for a disk's password
 """
@@ -30,6 +31,10 @@ from PIL import Image, ImageDraw
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BRAND = REPO / "assets" / "brand"
 OUT = REPO / "resources" / "plymouth" / "gevrek"
+# The mark alone, as it is in every picture here: what the login's gevrek
+# shows where the splash left it (crates/backend-smithay/src/splash.rs,
+# which knows the numbers below: change them there as well).
+MARK_ALONE = REPO / "crates" / "backend-smithay" / "assets" / "splash-mark.png"
 
 # The brand's colours (assets/brand/USAGE.md).
 CRUST = (0xD9, 0x70, 0x1F)
@@ -97,14 +102,14 @@ def bars(place: float) -> Image.Image:
 
 
 def frame(mark: Image.Image, step: int, there: float = 1.0) -> Image.Image:
-    """One picture: the mark, the bars at this step, `there` of both."""
+    """One picture: the mark, and `there` of the bars at this step."""
     picture = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     picture.alpha_composite(mark, (CLEAR, 0))
     row = bars(BARS * step / LOOP)
-    picture.alpha_composite(row, ((WIDTH - row.width) // 2, MARK + BARS_BELOW))
     if there < 1.0:
-        alpha = picture.getchannel("A").point(lambda value: round(value * there))
-        picture.putalpha(alpha)
+        alpha = row.getchannel("A").point(lambda value: round(value * there))
+        row.putalpha(alpha)
+    picture.alpha_composite(row, ((WIDTH - row.width) // 2, MARK + BARS_BELOW))
     return picture
 
 
@@ -155,9 +160,12 @@ def main() -> int:
     for old in OUT.glob("*.png"):
         old.unlink()
     mark = raster(BRAND / "logo" / "mark" / "gevrek-mark-on-dark.svg", MARK)
+    assert mark.size == (MARK, MARK), mark.size
+    MARK_ALONE.parent.mkdir(parents=True, exist_ok=True)
+    mark.save(MARK_ALONE, optimize=True)
     for step in range(LOOP):
         frame(mark, step).save(OUT / f"throbber-{step + 1:04}.png", optimize=True)
-    # The end goes on from where the loop stops, into nothing.
+    # The end goes on from where the loop stops: the bars into nothing.
     for step in range(END):
         there = 1.0 - eased((step + 1) / END)
         frame(mark, LOOP + step, there).save(OUT / f"animation-{step + 1:04}.png", optimize=True)

@@ -165,6 +165,7 @@ impl State {
                 );
             }
             InputEvent::PointerAxis { event } => {
+                self.pointer_was_used(std::time::Instant::now());
                 // A binding on the wheel runs instead of scrolling.
                 let turned = event
                     .amount(Axis::Vertical)
@@ -371,6 +372,7 @@ impl State {
     /// resizes it; otherwise a press focuses what is under the pointer and
     /// the button goes to the client.
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
+        self.pointer_was_used(std::time::Instant::now());
         // The end of a move or resize: the button that started it is not
         // the client's.
         if !pressed && self.drag.as_ref().is_some_and(|drag| drag.button == button) {
@@ -1327,6 +1329,7 @@ impl State {
     }
 
     pub fn pointer_moved(&mut self, location: Point<f64, Logical>, time: u32) {
+        self.pointer_was_used(std::time::Instant::now());
         self.pointer_exact = (location.x, location.y);
         if self.drag.is_some() {
             self.desktop.pointer = (location.x as i32, location.y as i32);

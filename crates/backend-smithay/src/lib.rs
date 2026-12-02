@@ -39,6 +39,7 @@ mod session;
 pub mod session_env;
 pub mod sharing;
 pub mod soft;
+pub mod splash;
 pub mod stackbar;
 pub mod state;
 pub mod surface;
