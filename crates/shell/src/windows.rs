@@ -228,6 +228,9 @@ struct State {
     own_preset: gevrek_ui::theme::Preset,
     asked_look: (bool, bool),
     accent: egui::Color32,
+    /// The wallpaper's colour, where the window manager says the desktop
+    /// has its accent from there.
+    wallpaper_accent: Option<(u8, u8, u8)>,
     /// The displays' rooms as of the window manager's last state.
     rooms: Vec<panel::Room>,
     /// What gevrek has told: what is shown now, and what arrived.
@@ -403,6 +406,7 @@ pub fn run() -> anyhow::Result<()> {
         own_preset: gevrek_ui::Settings::load(&appearance).preset,
         asked_look: (false, false),
         accent: egui::Color32::from_rgb(64, 224, 208),
+        wallpaper_accent: None,
         rooms: Vec::new(),
         notes: {
             // What arrived before the shell was started anew is still
@@ -2827,10 +2831,16 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
             }
             Event::Configuration(config, revision) => {
                 log::debug!("the configuration of revision {revision} is taken in");
-                let (red, green, blue) = config.desktop.appearance.active_border_color;
                 {
                     let mut state = state.borrow_mut();
                     state.revision = revision;
+                    // (The colour around the focused window as it is
+                    // drawn: the theme's, where the theme gives it. The
+                    // wallpaper's colour, where the window manager says
+                    // the desktop has it, comes first.)
+                    let (red, green, blue) = state.wallpaper_accent.unwrap_or_else(|| {
+                        gevrek_model::theme::accent_of(&config.desktop.appearance, None)
+                    });
                     state.accent = egui::Color32::from_rgb(red, green, blue);
                     state.asked_look = (
                         config.desktop.animations.reduce_motion,
@@ -2908,6 +2918,18 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         for one in state.panels.values() {
                             control.redraw(one.surface);
                         }
+                    }
+                    // The accent the desktop has from its wallpaper.
+                    let from_wallpaper = panel::accent(&wm);
+                    if from_wallpaper != state.wallpaper_accent {
+                        state.wallpaper_accent = from_wallpaper;
+                        let own = state.config.as_ref().map(|config| {
+                            gevrek_model::theme::accent_of(&config.desktop.appearance, None)
+                        });
+                        if let Some((red, green, blue)) = from_wallpaper.or(own) {
+                            state.accent = egui::Color32::from_rgb(red, green, blue);
+                        }
+                        control.redraw_all();
                     }
                     state.rooms = panel::rooms(&wm);
                     state.windows = panel::windows(&wm);

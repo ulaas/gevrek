@@ -30,7 +30,8 @@ impl ShortcutsWindow {
         for event in self.link.poll() {
             match event {
                 Event::Configuration(config, _) => {
-                    let (red, green, blue) = config.desktop.appearance.active_border_color;
+                    let (red, green, blue) =
+                        gevrek_model::theme::accent_of(&config.desktop.appearance, None);
                     self.accent = egui::Color32::from_rgb(red, green, blue);
                     self.listing = Ok(shortcuts_of(&config));
                 }

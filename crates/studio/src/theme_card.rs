@@ -18,6 +18,52 @@ use gevrek_ui::widgets;
 use serde_json::Value;
 
 const PLACE: &str = "/desktop/appearance/theme";
+const APPEARANCE: &str = "/desktop/appearance";
+
+/// The colours a theme gives, as long as they are not set by hand: what
+/// its accent gives, and what its palette gives besides.
+const OF_THE_ACCENT: &[&str] = &["/active_border_color", "/stackbar/active_text_color"];
+const OF_THE_PALETTE: &[&str] = &[
+    "/active_border_color",
+    "/stackbar/active_text_color",
+    "/inactive_border_color",
+];
+
+/// Whether one of `given` is set by hand (the theme does not give it then).
+fn set_by_hand(document: &Document, given: &[&str]) -> bool {
+    given
+        .iter()
+        .any(|at| document.differs_from_default(&format!("{APPEARANCE}{at}")))
+}
+
+/// A choice in this card: the theme's `key` becomes `new` (none: the
+/// theme stays), and the colours in `given` are let go of where they
+/// were set by hand, so that what was chosen last is what is seen. One
+/// step to take back.
+fn choose(document: &mut Document, change: Option<(&str, Value)>, given: &[&str]) {
+    let defaults: Vec<(&str, Value)> = given
+        .iter()
+        .filter_map(|at| {
+            let default = document.default_at(&format!("{APPEARANCE}{at}"))?;
+            Some((*at, default.clone()))
+        })
+        .collect();
+    document.edit(APPEARANCE, |appearance| {
+        if let (Some((key, new)), Some(appearance)) = (change, appearance.as_object_mut()) {
+            let theme = appearance
+                .entry("theme")
+                .or_insert_with(|| Value::Object(Default::default()));
+            if let Some(theme) = theme.as_object_mut() {
+                theme.insert(key.to_string(), new);
+            }
+        }
+        for (at, default) in defaults {
+            if let Some(place) = appearance.pointer_mut(at) {
+                *place = default;
+            }
+        }
+    });
+}
 
 fn colour((red, green, blue): (u8, u8, u8)) -> Color32 {
     Color32::from_rgb(red, green, blue)
@@ -172,7 +218,11 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
                 let chosen = palette.is_some_and(|palette| palette.name == known.name);
                 if palette_tile(ui, Some(known), chosen).clicked() {
                     if !chosen {
-                        document.set(&palette_at, Value::String(known.name.to_string()));
+                        choose(
+                            document,
+                            Some(("palette", Value::String(known.name.to_string()))),
+                            OF_THE_PALETTE,
+                        );
                     }
                     open = false;
                 }
@@ -230,7 +280,11 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
                     .clicked()
                     && !is
                 {
-                    document.set(&accent_at, Value::String(name));
+                    choose(
+                        document,
+                        Some(("accent", Value::String(name))),
+                        OF_THE_ACCENT,
+                    );
                 }
             }
         } else {
@@ -265,16 +319,47 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
             &options,
             false,
         ) {
-            document.set(
-                &accent_at,
-                if picked == 1 {
-                    Value::String(WALLPAPER_ACCENT.to_string())
-                } else {
-                    Value::Null
-                },
+            let new = if picked == 1 {
+                Value::String(WALLPAPER_ACCENT.to_string())
+            } else {
+                Value::Null
+            };
+            // (Without a palette and without the wallpaper's colour the
+            // theme gives nothing: the colours set by hand stay.)
+            let gives = picked == 1 || palette.is_some();
+            choose(
+                document,
+                Some(("accent", new)),
+                if gives { OF_THE_ACCENT } else { &[] },
             );
         }
     });
+    // Colours set by hand hold over the theme: said here, where a theme
+    // that changes nothing would be looked at.
+    let given = if palette.is_some() {
+        OF_THE_PALETTE
+    } else if from_wallpaper {
+        OF_THE_ACCENT
+    } else {
+        &[]
+    };
+    if set_by_hand(document, given) {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(
+                    "Colours of the borders or the stack bar are set by hand below: they hold                      over the theme.",
+                )
+                .color(p.muted),
+            );
+            if widgets::text_button(ui, gevrek_ui::icons::CARET_DOWN, "Take the theme's")
+                .on_hover_text("Lets go of the colours set by hand, so the theme gives them.")
+                .clicked()
+            {
+                choose(document, None, given);
+            }
+        });
+    }
     // An accent the file names that is no slot.
     if let Some(name) = accent
         .as_deref()
@@ -306,6 +391,45 @@ mod tests {
         for palette in BASE16_PALETTES {
             assert!(find_palette(palette.name).is_some(), "{}", palette.name);
         }
+    }
+
+    #[test]
+    fn a_choice_lets_go_of_the_colours_set_by_hand_in_one_step() {
+        let mut config = gevrek_model::Config::default();
+        config.desktop.appearance.active_border_color = (181, 0, 125);
+        config.desktop.appearance.inactive_border_color = (172, 167, 91);
+        let mut document = Document::new(&config);
+        assert!(set_by_hand(&document, OF_THE_PALETTE));
+        // An accent: the focused border's colour is the theme's again,
+        // the other border's stays as it was set.
+        choose(
+            &mut document,
+            Some(("accent", Value::String("base08".into()))),
+            OF_THE_ACCENT,
+        );
+        let appearance = document.config().expect("read").desktop.appearance.clone();
+        let defaults = gevrek_model::settings::AppearanceProfile::default();
+        assert_eq!(appearance.theme.accent.as_deref(), Some("base08"));
+        assert_eq!(appearance.active_border_color, defaults.active_border_color);
+        assert_eq!(appearance.inactive_border_color, (172, 167, 91));
+        // A palette: both, and the desktop's accent is the palette's.
+        choose(
+            &mut document,
+            Some(("palette", Value::String("Ocean".into()))),
+            OF_THE_PALETTE,
+        );
+        let appearance = document.config().expect("read").desktop.appearance.clone();
+        assert!(!set_by_hand(&document, OF_THE_PALETTE));
+        assert_eq!(
+            gevrek_model::theme::accent_of(&appearance, None),
+            (0xbf, 0x61, 0x6a)
+        );
+        // Each choice is one step back.
+        assert!(document.undo());
+        assert!(document.undo());
+        let appearance = document.config().expect("read").desktop.appearance.clone();
+        assert_eq!(appearance.active_border_color, (181, 0, 125));
+        assert_eq!(appearance.theme.palette, None);
     }
 
     #[test]

@@ -1242,7 +1242,10 @@ mod linux {
                             client_id: "gevrek-shell".to_string(),
                         });
                     }
-                    let (red, green, blue) = config.desktop.appearance.active_border_color;
+                    // (The colour around the focused window as it is
+                    // drawn: the theme's, where the theme gives it.)
+                    let (red, green, blue) =
+                        gevrek_model::theme::accent_of(&config.desktop.appearance, None);
                     {
                         let mut state = state.borrow_mut();
                         state.own_accent = egui::Color32::from_rgb(red, green, blue);

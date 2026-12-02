@@ -1031,7 +1031,7 @@ impl Studio {
             .or_else(|| {
                 self.document
                     .config()
-                    .map(|config| config.desktop.appearance.active_border_color)
+                    .map(|config| gevrek_model::theme::accent_of(&config.desktop.appearance, None))
             })
             .map_or(Color32::from_rgb(64, 224, 208), |(red, green, blue)| {
                 Color32::from_rgb(red, green, blue)
@@ -1630,7 +1630,9 @@ impl Studio {
             _ => {
                 if page == Page::Appearance {
                     if let Some(config) = self.document.config() {
-                        let appearance = config.desktop.appearance.clone();
+                        // (As the desktop draws it: with its theme.)
+                        let appearance =
+                            gevrek_model::theme::dressed(&config.desktop.appearance, None);
                         widgets::card(ui, "As it will look", |ui| {
                             self.appearance_preview.show(ui, &appearance);
                         });

@@ -311,6 +311,15 @@ pub fn dressed(
     dressed
 }
 
+/// The accent of a desktop: the colour around the window with the
+/// keyboard as it is drawn (the theme's where the theme gives it, the
+/// wallpaper's where that is asked for and known). The panel, the
+/// settings program and the lock take theirs from here, so that they
+/// agree with the borders.
+pub fn accent_of(appearance: &AppearanceProfile, wallpaper: Option<(u8, u8, u8)>) -> (u8, u8, u8) {
+    dressed(appearance, wallpaper).active_border_color
+}
+
 /// The borders of a desktop in high contrast: drawn, at least so wide,
 /// white around the window with the keyboard and grey around the others.
 pub const HIGH_CONTRAST_WIDTH: i32 = 3;
@@ -488,6 +497,22 @@ mod tests {
         let mut plain = AppearanceProfile::default();
         apply_theme_with_wallpaper(&mut plain, Some((230, 40, 40)));
         assert_eq!(plain.active_border_color, defaults.active_border_color);
+    }
+
+    #[test]
+    fn the_desktops_accent_is_the_themes_where_the_theme_gives_it() {
+        let mut appearance = AppearanceProfile::default();
+        let own = appearance.active_border_color;
+        assert_eq!(accent_of(&appearance, None), own);
+        appearance.theme.palette = Some("Ocean".to_string());
+        appearance.theme.accent = Some("base08".to_string());
+        assert_eq!(accent_of(&appearance, None), (0xbf, 0x61, 0x6a));
+        // The wallpaper's, where that is asked for and known.
+        appearance.theme.accent = Some(WALLPAPER_ACCENT.to_string());
+        assert_eq!(accent_of(&appearance, Some((230, 40, 40))), (230, 40, 40));
+        // A colour set by hand holds.
+        appearance.active_border_color = (1, 2, 3);
+        assert_eq!(accent_of(&appearance, Some((230, 40, 40))), (1, 2, 3));
     }
 
     #[test]

@@ -390,7 +390,7 @@ mod linux {
             .or_else(|| {
                 config
                     .as_ref()
-                    .map(|config| config.desktop.appearance.active_border_color)
+                    .map(|config| gevrek_model::theme::accent_of(&config.desktop.appearance, None))
             })
             .map_or(
                 egui::Color32::from_rgb(64, 224, 208),

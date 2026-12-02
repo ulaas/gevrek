@@ -67,7 +67,7 @@ pub fn taken(config: &gevrek_model::Config, home: &Path) -> Taken {
     let accent = if gevrek_model::theme::follows_wallpaper(&desktop.appearance.theme) {
         "wallpaper".to_string()
     } else {
-        let (red, green, blue) = desktop.appearance.active_border_color;
+        let (red, green, blue) = gevrek_model::theme::accent_of(&desktop.appearance, None);
         format!("{red:02x}{green:02x}{blue:02x}")
     };
     Taken {

@@ -736,10 +736,9 @@ impl State {
         );
         // And the accent the desktop has now (the wallpaper's colour
         // where the theme takes it from there).
-        let (red, green, blue) = self
-            .core
-            .wallpaper_accent
-            .unwrap_or(self.config.desktop.appearance.active_border_color);
+        let (red, green, blue) = self.core.wallpaper_accent.unwrap_or_else(|| {
+            gevrek_model::theme::accent_of(&self.config.desktop.appearance, None)
+        });
         environment.insert(
             "GEVREK_LOCK_ACCENT".to_string(),
             format!("{red:02x}{green:02x}{blue:02x}"),

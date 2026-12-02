@@ -306,7 +306,7 @@ impl LayoutPreview {
             Color32::from_rgb(214, 218, 228)
         };
         painter.rect_filled(stage, 6.0, desktop);
-        let (red, green, blue) = config.desktop.appearance.active_border_color;
+        let (red, green, blue) = gevrek_model::theme::accent_of(&config.desktop.appearance, None);
         let accent = Color32::from_rgb(red, green, blue);
         let radius = config.desktop.appearance.effects.corner_radius.0 as f32 * scale;
         // (From the last to the first: where windows lie on one another,
