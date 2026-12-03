@@ -40,6 +40,9 @@ windows = { workspace = true, features = [
     "Win32_System_Memory",
     # (The frame of a window, for what lies behind a surface: look.rs.)
     "Win32_UI_Controls",
+    # (The graphics device taken away, to try getting over that:
+    # `GEVREK_LOSE_GRAPHICS_DEVICE`, win/mod.rs.)
+    "Win32_Graphics_Direct3D12",
 ] }
 # The same crate `windows` is built on, by its own name: the drop target
 # and the drag source are written with a macro that names it so.

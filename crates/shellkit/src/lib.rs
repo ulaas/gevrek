@@ -36,6 +36,10 @@ pub mod layer;
 pub mod look;
 #[cfg(target_os = "macos")]
 pub mod mac;
+// The pictures a surface draws with, for the device that comes after one
+// that is gone (where this crate gets over that: Windows).
+#[cfg(windows)]
+mod pictures;
 pub mod place;
 // What draws a surface, kept for the next one (where surfaces are drawn
 // with the graphics card by this crate itself).

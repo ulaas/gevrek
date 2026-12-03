@@ -545,17 +545,7 @@ impl<M: 'static> Shell<M> {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
-        // Direct3D, with the picture given to the desktop's compositor
-        // as a layer of its own: only so can a surface be seen through
-        // where nothing is drawn (rounded corners, a notification's
-        // shadow). The environment can ask for something else
-        // (`WGPU_BACKEND`, `WGPU_DX12_PRESENTATION_SYSTEM`), and then
-        // surfaces are opaque.
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::DX12;
-        descriptor.backend_options.dx12.presentation_system =
-            wgpu::Dx12SwapchainKind::DxgiFromVisual;
-        let descriptor = descriptor.with_env();
+        let descriptor = instance_descriptor();
         let see_through = descriptor.backends == wgpu::Backends::DX12
             && descriptor.backend_options.dx12.presentation_system
                 == wgpu::Dx12SwapchainKind::DxgiFromVisual;
@@ -567,6 +557,15 @@ impl<M: 'static> Shell<M> {
             gpu: None,
             gpu_coming: None,
             instance: wgpu::Instance::new(descriptor),
+            lost: Default::default(),
+            mending: None,
+            mended: None,
+            looking: None,
+            looked: None,
+            lose_at: std::env::var(LOSE_THE_DEVICE)
+                .ok()
+                .and_then(|seconds| seconds.parse().ok())
+                .map(|seconds: f64| started + Duration::from_secs_f64(seconds.max(0.0))),
             see_through,
             module: module.into(),
             classes: Vec::new(),
@@ -668,6 +667,12 @@ impl<M: 'static> Shell<M> {
         }
         loop {
             if std::mem::take(&mut self.host.displays_changed) {
+                // (A driver that is replaced changes the displays: the
+                // device is looked at before anything is drawn with it,
+                // and a better one looked for where a lesser one stood
+                // in.)
+                self.host.look_at_the_device();
+                self.host.look_now();
                 // Whatever changed, every surface finds its place again;
                 // those of a display that is gone are closed.
                 self.host.settle_all();
@@ -700,6 +705,7 @@ impl<M: 'static> Shell<M> {
                     .surfaces
                     .iter()
                     .filter_map(|surface| surface.again_at)
+                    .chain(self.host.device_due())
                     .min()
                     .map_or(u32::MAX, |at| {
                         // Rounded up: woken a moment early, the loop
@@ -793,6 +799,7 @@ fn turn<M>(
     watch.during(Part::Other("looking at the covered surfaces"), || {
         host.look_at_the_covered()
     });
+    watch.during(Part::Other("the graphics device"), || host.mend());
     let now = Instant::now();
     for index in 0..host.surfaces.len() {
         let surface = &mut host.surfaces[index];
@@ -1484,6 +1491,142 @@ impl Drop for Window {
     }
 }
 
+/// How the graphics side is asked for, at the start and each time the
+/// device is made again.
+///
+/// Direct3D, with the picture given to the desktop's compositor as a
+/// layer of its own: only so can a surface be seen through where nothing
+/// is drawn (rounded corners, a notification's shadow). The environment
+/// can ask for something else (`WGPU_BACKEND`,
+/// `WGPU_DX12_PRESENTATION_SYSTEM`), and then surfaces are opaque.
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::DX12;
+    descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    descriptor.with_env()
+}
+
+/// Hear what the device says: what goes wrong on it, and that it is gone
+/// (the answer is set then, and the loop of this thread woken).
+fn listen(device: &wgpu::Device) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    device.on_uncaptured_error(std::sync::Arc::new(|error| {
+        log::warn!("the graphics device: {error}");
+    }));
+    let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = std::sync::Arc::clone(&lost);
+    // SAFETY: a plain question with no preconditions.
+    let thread = unsafe { GetCurrentThreadId() };
+    device.set_device_lost_callback(move |reason, message| {
+        // (Let go of by ourselves: nothing to get over.)
+        if reason == wgpu::DeviceLostReason::Destroyed {
+            return;
+        }
+        log::warn!("the graphics device is gone: {message}");
+        told.store(true, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: a message with nothing in it to a thread of this program;
+        // lost where the thread is gone.
+        let _ = unsafe { PostThreadMessageW(thread, WAKE, WPARAM(0), LPARAM(0)) };
+    });
+    lost
+}
+
+/// Whether Direct3D says the device is no more: its driver was replaced
+/// or stopped, the card was taken out. (Asked of Direct3D itself: a
+/// surface that cannot be made the right size on such a device says only
+/// that it could not.) `false` where the device is not Direct3D's.
+fn is_removed(device: &wgpu::Device) -> bool {
+    // SAFETY: the device is only asked a question, through the handle it
+    // lends; nothing of it is changed or kept.
+    let raw = unsafe { device.as_hal::<wgpu::hal::api::Dx12>() };
+    // SAFETY: a call on a live device of Direct3D's, without arguments.
+    raw.is_some_and(|raw| unsafe { raw.raw_device().GetDeviceRemovedReason() }.is_err())
+}
+
+/// To try what `Host::mend` does without replacing a driver: with a
+/// number of seconds in this, Direct3D is told that long after the start
+/// to take the device away, as it does by itself then.
+const LOSE_THE_DEVICE: &str = "GEVREK_LOSE_GRAPHICS_DEVICE";
+
+/// Tell Direct3D to take the device away (see [`LOSE_THE_DEVICE`]).
+fn remove(device: &wgpu::Device) {
+    use windows::core::Interface as _;
+    use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Device5};
+    // SAFETY: the device is reached through the handle it lends, and
+    // nothing of it is kept.
+    let Some(lent) = (unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }) else {
+        log::warn!("the graphics device cannot be taken away: it is not Direct3D's");
+        return;
+    };
+    // (What draws is built on another version of the `windows` crate than
+    // this one is: the device is taken over as the pointer it is.)
+    let theirs = lent.raw_device();
+    if std::mem::size_of_val(theirs) != std::mem::size_of::<*mut std::ffi::c_void>() {
+        return;
+    }
+    // SAFETY: in every version of that crate an interface is the COM
+    // pointer and nothing else (the size was looked at above); it is read,
+    // not taken, and `lent` keeps the device alive meanwhile.
+    let pointer: *mut std::ffi::c_void = unsafe { std::mem::transmute_copy(theirs) };
+    // SAFETY: the pointer is a live device of Direct3D's (see above),
+    // borrowed for these lines only.
+    let Some(newer) = (unsafe { ID3D12Device::from_raw_borrowed(&pointer) })
+        .and_then(|device| device.cast::<ID3D12Device5>().ok())
+    else {
+        log::warn!("the graphics device cannot be taken away: this Windows has no call for it");
+        return;
+    };
+    // SAFETY: a call on a live device of Direct3D's, without arguments;
+    // what is drawn with it afterwards is refused, which is the point.
+    unsafe { newer.RemoveDevice() };
+}
+
+/// The device is gone and another is being made.
+struct Mending {
+    began: Instant,
+    /// How often it was tried without one being had.
+    tries: u32,
+    /// When it is tried next.
+    at: Instant,
+    /// The adapter that was drawn with.
+    was: Option<String>,
+    /// Whether a better adapter is looked for when the device that comes
+    /// is another adapter's.
+    look_after: bool,
+}
+
+/// After mending, the device is another adapter's than before (a driver
+/// that is being replaced leaves Windows' own software one, or the other
+/// card, for a while): the one that would be chosen at a start is looked
+/// for a few times, and taken when it is another than the one in use.
+struct Looking {
+    /// How often it was looked.
+    looks: usize,
+    at: Instant,
+}
+
+/// When a better adapter is looked for, counted from the mending.
+const LOOKS: [Duration; 6] = [
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+];
+
+/// What an adapter is called in the log, and known again by.
+fn adapter_name(info: &wgpu::AdapterInfo) -> String {
+    format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
+}
+
+/// What draws on one window.
+struct Paint {
+    target: wgpu::Surface<'static>,
+    renderer: egui_wgpu::Renderer,
+    format: wgpu::TextureFormat,
+    alpha: wgpu::CompositeAlphaMode,
+}
+
 /// The graphics device every surface draws with.
 /// Make the graphics device beside the shell, from its start on: the
 /// first surface that opens takes it. (It was made when the first surface
@@ -1615,11 +1758,12 @@ struct Surface {
     id: SurfaceId,
     /// What it shows, as screen readers and other aids are told it.
     access: Option<Access>,
-    // Dropped first: it draws on the window below.
-    target: wgpu::Surface<'static>,
-    renderer: egui_wgpu::Renderer,
+    // Dropped first: it draws on the window below. (Both are missing
+    // only while the graphics device is gone and none has come yet.)
+    target: Option<wgpu::Surface<'static>>,
+    renderer: Option<egui_wgpu::Renderer>,
     /// The pictures the renderer holds: given to it and not taken away.
-    textures: std::collections::HashSet<egui::TextureId>,
+    textures: crate::pictures::Pictures,
     format: wgpu::TextureFormat,
     alpha: wgpu::CompositeAlphaMode,
     window: Window,
@@ -1671,7 +1815,10 @@ impl Surface {
         if width <= 0 || height <= 0 {
             return;
         }
-        self.target.configure(
+        let Some(target) = &self.target else {
+            return;
+        };
+        target.configure(
             device,
             &wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1758,6 +1905,19 @@ struct Host {
     /// The device on its way, made beside the shell (`gpu_ahead`).
     gpu_coming: Option<std::sync::mpsc::Receiver<Gpu>>,
     instance: wgpu::Instance,
+    /// Set by the device in use when it is gone (`listen`).
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The device is gone, and another is being made.
+    mending: Option<Mending>,
+    /// When a device was last made in place of one that was gone.
+    mended: Option<Instant>,
+    /// A better adapter than the one in use is looked for.
+    looking: Option<Looking>,
+    /// When the device is taken away to try the mending
+    /// ([`LOSE_THE_DEVICE`]).
+    lose_at: Option<Instant>,
+    /// When the device was last asked whether it is still there.
+    looked: Option<Instant>,
     /// Surfaces are layers of the desktop's compositor: what is not
     /// drawn on is seen through.
     see_through: bool,
@@ -2016,7 +2176,9 @@ impl Host {
                     textures,
                     ..
                 } = surface;
-                self.spares.keep(format, renderer, textures);
+                if let Some(renderer) = renderer {
+                    self.spares.keep(format, renderer, textures.ids());
+                }
             }
             if self.pointer_on == Some(id) {
                 self.pointer_on = None;
@@ -2324,18 +2486,13 @@ impl Host {
         )
     }
 
-    /// The graphics side of a surface that has its window.
-    fn finish(
-        &mut self,
-        id: SurfaceId,
-        window: Window,
-        role: Role,
-        display: String,
-        draw: Draw,
-    ) -> anyhow::Result<Surface> {
+    /// What draws on a window: its graphics surface and what draws egui
+    /// on it, with the device every surface draws with (made here where
+    /// there is none).
+    fn paint(&mut self, window: HWND) -> anyhow::Result<Paint> {
         let handle =
             raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(
-                std::num::NonZeroIsize::new(window.handle.0 as isize).context("the window")?,
+                std::num::NonZeroIsize::new(window.0 as isize).context("the window")?,
             ));
         // SAFETY: the window lives as long as `Surface`, whose graphics
         // surface is its first field and so is dropped before the window
@@ -2367,9 +2524,7 @@ impl Host {
                     info.backend,
                     info.device_type
                 );
-                gpu.device.on_uncaptured_error(std::sync::Arc::new(|error| {
-                    log::warn!("the graphics device: {error}");
-                }));
+                self.lost = listen(&gpu.device);
                 self.gpu = Some(gpu);
             }
         }
@@ -2397,9 +2552,7 @@ impl Host {
                 info.backend,
                 info.device_type
             );
-            device.on_uncaptured_error(std::sync::Arc::new(|error| {
-                log::warn!("the graphics device: {error}");
-            }));
+            self.lost = listen(&device);
             self.gpu = Some(Gpu {
                 device,
                 queue,
@@ -2431,12 +2584,35 @@ impl Host {
         };
         // (One a closed surface drew with, where one was kept.)
         let renderer = self.spares.take(&gpu.device, format);
+        Ok(Paint {
+            target,
+            renderer,
+            format,
+            alpha,
+        })
+    }
+
+    /// The graphics side of a surface that has its window.
+    fn finish(
+        &mut self,
+        id: SurfaceId,
+        window: Window,
+        role: Role,
+        display: String,
+        draw: Draw,
+    ) -> anyhow::Result<Surface> {
+        let Paint {
+            target,
+            renderer,
+            format,
+            alpha,
+        } = self.paint(window.handle)?;
         let access = Access::new(window.handle);
         Ok(Surface {
             id,
             access,
-            target,
-            renderer,
+            target: Some(target),
+            renderer: Some(renderer),
             textures: Default::default(),
             format,
             alpha,
@@ -2996,13 +3172,279 @@ impl Host {
         surface.redraw = true;
     }
 
+    /// When the loop is to wake for the device's sake: to try again to
+    /// make one, or to look for a better one.
+    fn device_due(&self) -> Option<Instant> {
+        let mending = self.mending.as_ref().map(|mending| mending.at);
+        let looking = self.looking.as_ref().map(|looking| looking.at);
+        // (Gone, and not yet looked after: at once.)
+        let gone = (self.mending.is_none()
+            && self.gpu.is_some()
+            && self.lost.load(std::sync::atomic::Ordering::Relaxed))
+        .then(Instant::now);
+        mending
+            .into_iter()
+            .chain(looking)
+            .chain(self.lose_at)
+            .chain(gone)
+            .min()
+    }
+
+    /// Ask the device whether it is still there (it says so by itself
+    /// only when something is drawn with it).
+    fn look_at_the_device(&mut self) {
+        if let Some(gpu) = &self.gpu {
+            if is_removed(&gpu.device) {
+                self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Look for a better adapter now, where one is looked for at all.
+    fn look_now(&mut self) {
+        if let Some(looking) = &mut self.looking {
+            looking.at = Instant::now();
+        }
+    }
+
+    /// Get over a graphics device that is gone: its driver was replaced
+    /// or stopped, the card was taken out. Nothing that was made with it
+    /// draws any more, so all of it is made again, with a device asked
+    /// for anew: every surface's picture on its window, what draws egui
+    /// on it, and the pictures egui gave it. The surfaces themselves (the
+    /// windows, what egui knows, who draws them) stay as they are. Tried
+    /// again until there is a device: while a driver is being replaced
+    /// there may be none for a while.
+    fn mend(&mut self) {
+        let now = Instant::now();
+        if self.lose_at.is_some_and(|at| now >= at) {
+            if let Some(gpu) = &self.gpu {
+                self.lose_at = None;
+                log::warn!("the graphics device is taken away, as {LOSE_THE_DEVICE} asks");
+                // (Found out as it is when Direct3D does it by itself:
+                // at the next frame, or when the displays change.)
+                remove(&gpu.device);
+            } else {
+                // (Not made yet: when it is.)
+                self.lose_at = Some(now + Duration::from_millis(100));
+            }
+        }
+        // (Asked now and then too, whenever the loop is awake: surfaces
+        // on which nothing changes draw nothing, and would not find out.)
+        if self
+            .looked
+            .is_none_or(|looked| now.duration_since(looked) >= Duration::from_secs(1))
+        {
+            self.looked = Some(now);
+            self.look_at_the_device();
+        }
+        if self.mending.is_none()
+            && self.gpu.is_some()
+            && self.lost.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            let was = self.let_go();
+            log::warn!(
+                "the graphics device{} is gone: everything drawn with it is made again",
+                was.as_deref()
+                    .map(|was| format!(" {was}"))
+                    .unwrap_or_default()
+            );
+            // (One that goes straight after it was made is not asked for
+            // again at once: something is still being put in place.)
+            let soon = self
+                .mended
+                .is_some_and(|mended| now.duration_since(mended) < Duration::from_secs(2));
+            self.looking = None;
+            self.mending = Some(Mending {
+                began: now,
+                tries: 0,
+                at: if soon {
+                    now + Duration::from_secs(1)
+                } else {
+                    now
+                },
+                was,
+                look_after: true,
+            });
+        }
+        if self
+            .mending
+            .as_ref()
+            .is_some_and(|mending| now >= mending.at)
+        {
+            match self.make_again() {
+                Ok(()) => {
+                    let Some(mending) = self.mending.take() else {
+                        return;
+                    };
+                    let name = self
+                        .gpu
+                        .as_ref()
+                        .map(|gpu| adapter_name(&gpu.adapter.get_info()));
+                    log::info!(
+                        "drawing again after {:.1} s, with {}",
+                        mending.began.elapsed().as_secs_f64(),
+                        name.as_deref()
+                            .unwrap_or("a device made when a surface opens")
+                    );
+                    let done = Instant::now();
+                    self.mended = Some(done);
+                    // Another adapter than before: the one from before
+                    // may come back (its new driver), and is looked for.
+                    if mending.look_after && name.is_some() && name != mending.was {
+                        self.looking = Some(Looking {
+                            looks: 0,
+                            at: done + LOOKS[0],
+                        });
+                    }
+                }
+                Err(error) => {
+                    self.let_go();
+                    let Some(mending) = &mut self.mending else {
+                        return;
+                    };
+                    if mending.tries == 0 {
+                        log::warn!(
+                            "no graphics device yet, tried again until there is one: {error:#}"
+                        );
+                    } else {
+                        log::debug!("still no graphics device: {error:#}");
+                    }
+                    mending.tries += 1;
+                    let wait = Duration::from_millis(250 << mending.tries.min(3));
+                    mending.at = Instant::now() + wait;
+                }
+            }
+            return;
+        }
+        if self.mending.is_none()
+            && self
+                .looking
+                .as_ref()
+                .is_some_and(|looking| now >= looking.at)
+        {
+            self.look_for_a_better();
+        }
+    }
+
+    /// Let go of everything that was made with the device, and of the
+    /// device. The answer is the adapter it was.
+    fn let_go(&mut self) -> Option<String> {
+        self.spares.clear();
+        for surface in &mut self.surfaces {
+            surface.renderer = None;
+            surface.target = None;
+            surface.configured = (0, 0);
+            surface.failing = false;
+        }
+        self.gpu_coming = None;
+        self.gpu
+            .take()
+            .map(|gpu| adapter_name(&gpu.adapter.get_info()))
+    }
+
+    /// Make the graphics side of every surface again, from nothing.
+    fn make_again(&mut self) -> anyhow::Result<()> {
+        // (Asked anew for what there is: what was asked before knows the
+        // adapters as they were.)
+        self.instance = wgpu::Instance::new(instance_descriptor());
+        for index in 0..self.surfaces.len() {
+            let Paint {
+                target,
+                mut renderer,
+                format,
+                alpha,
+            } = self.paint(self.surfaces[index].window.handle)?;
+            let gpu = self.gpu.as_ref().context("the graphics device")?;
+            let surface = &mut self.surfaces[index];
+            for (id, picture) in surface.textures.whole() {
+                renderer.update_texture(&gpu.device, &gpu.queue, id, picture);
+            }
+            surface.target = Some(target);
+            surface.renderer = Some(renderer);
+            surface.format = format;
+            surface.alpha = alpha;
+            surface.configure_target(&gpu.device);
+            surface.again_at = None;
+            surface.redraw = true;
+        }
+        // (It may be gone again already.)
+        if self.lost.load(std::sync::atomic::Ordering::Relaxed) {
+            anyhow::bail!("the device that was made is gone too");
+        }
+        Ok(())
+    }
+
+    /// Whether the adapter that would be chosen now is another than the
+    /// one in use: then everything is made again with it, as after a
+    /// device that is gone.
+    fn look_for_a_better(&mut self) {
+        let Some(looking) = &mut self.looking else {
+            return;
+        };
+        looking.looks += 1;
+        let Some(gpu) = &self.gpu else {
+            self.looking = None;
+            return;
+        };
+        let mended = self.mended.unwrap_or_else(Instant::now);
+        let next = LOOKS.get(looking.looks).map(|after| mended + *after);
+        let instance = wgpu::Instance::new(instance_descriptor());
+        let chosen =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .ok()
+                .map(|adapter| adapter_name(&adapter.get_info()));
+        let in_use = adapter_name(&gpu.adapter.get_info());
+        match chosen {
+            Some(chosen) if chosen != in_use => {
+                log::info!(
+                    "the adapter {chosen} is there (drawing with {in_use}): it is drawn with from now on"
+                );
+                self.looking = None;
+                self.let_go();
+                let now = Instant::now();
+                // (Whatever comes of it, it is not looked again: the
+                // adapter a surface is given may be another than the one
+                // asked for without a surface, each time.)
+                self.mending = Some(Mending {
+                    began: now,
+                    tries: 0,
+                    at: now,
+                    was: None,
+                    look_after: false,
+                });
+                self.mend();
+            }
+            _ => match next {
+                Some(at) => {
+                    if let Some(looking) = &mut self.looking {
+                        looking.at = at.max(Instant::now() + Duration::from_secs(1));
+                    }
+                }
+                None => self.looking = None,
+            },
+        }
+    }
+
     fn draw(&mut self, index: usize) {
         let began = Instant::now();
+        let surface = &mut self.surfaces[index];
+        surface.redraw = false;
+        // (No device: it is gone and another is on its way, after which
+        // every surface is drawn again.)
         let Some(gpu) = &self.gpu else {
             return;
         };
-        let surface = &mut self.surfaces[index];
-        surface.redraw = false;
+        let (Some(target), Some(renderer)) = (&surface.target, &mut surface.renderer) else {
+            return;
+        };
+        // Gone since the last frame (its driver was replaced): nothing is
+        // drawn with it, and what happened on the surface waits for the
+        // device that comes (`mend`, at the loop's next pass).
+        if self.lost.load(std::sync::atomic::Ordering::Relaxed) || is_removed(&gpu.device) {
+            self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
         if surface.area.width <= 0 || surface.area.height <= 0 {
             return;
         }
@@ -3050,11 +3492,9 @@ impl Host {
         // The pictures egui made or changed (its font atlas first of
         // all) are taken in whatever becomes of this frame.
         for (id, deltas) in &output.textures_delta.set {
-            surface.textures.insert(*id);
             for delta in deltas {
-                surface
-                    .renderer
-                    .update_texture(&gpu.device, &gpu.queue, *id, delta);
+                surface.textures.take_in(*id, delta);
+                renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
             }
         }
         output.textures_delta.set.clear();
@@ -3108,7 +3548,7 @@ impl Host {
         // is not counted as the frame's time (the Linux half waits for
         // the compositor outside its drawing, and does not count it).
         let asked = Instant::now();
-        let acquired = surface.target.get_current_texture();
+        let acquired = target.get_current_texture();
         let waited = asked.elapsed().as_secs_f64() * 1000.0;
         let frame = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -3131,11 +3571,23 @@ impl Host {
                     );
                     surface.failing = true;
                 }
-                surface.configure_target(&gpu.device);
+                // What egui let go of is let go of, drawn or not.
+                for id in &freed {
+                    renderer.free_texture(id);
+                    surface.textures.forget(id);
+                }
                 // Not at once: a window that cannot be drawn on now (the
                 // session is locked, the device is being reset) would
                 // keep the loop turning.
                 surface.again_at = Some(Instant::now() + Duration::from_millis(100));
+                // Gone for good (its driver was replaced): no surface is
+                // made to fit a device that is no more. Another is made
+                // at the loop's next pass (`mend`).
+                if self.lost.load(std::sync::atomic::Ordering::Relaxed) || is_removed(&gpu.device) {
+                    self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                surface.configure_target(&gpu.device);
                 return;
             }
         };
@@ -3145,10 +3597,23 @@ impl Host {
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let before =
-            surface
-                .renderer
-                .update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+        // (What draws egui gives up, and takes the program with it, when
+        // the device goes away under it: between the look at the device
+        // above and here, that is a matter of a millisecond, and no
+        // reason to end.)
+        let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen)
+        }));
+        let before = match prepared {
+            Ok(before) => before,
+            Err(why) => {
+                if self.lost.load(std::sync::atomic::Ordering::Relaxed) || is_removed(&gpu.device) {
+                    self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                std::panic::resume_unwind(why);
+            }
+        };
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3165,13 +3630,13 @@ impl Host {
                     ..Default::default()
                 })
                 .forget_lifetime();
-            surface.renderer.render(&mut pass, &jobs, &screen);
+            renderer.render(&mut pass, &jobs, &screen);
         }
         gpu.queue
             .submit(before.into_iter().chain(std::iter::once(encoder.finish())));
         for id in &freed {
-            surface.renderer.free_texture(id);
-            surface.textures.remove(id);
+            renderer.free_texture(id);
+            surface.textures.forget(id);
         }
         gpu.queue.present(frame);
 
