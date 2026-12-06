@@ -13,6 +13,7 @@ use gevrek_host::process_manager;
 mod characterization_tests;
 mod held;
 mod pass_times;
+use pass_times::Look;
 mod reload;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -719,8 +720,10 @@ impl Runtime {
                     self.publish_state(None);
                 }
             }
+            pass_times.looked(Look::State, std::time::Instant::now());
 
             self.apply_configuration_changes();
+            pass_times.looked(Look::Configuration, std::time::Instant::now());
 
             // Display topology/work-area/DPI/resume notifications arrive in
             // bursts (a dock sends several over a few hundred ms); reconcile
@@ -746,6 +749,7 @@ impl Runtime {
                 log::warn!("The new display settings were not kept: going back to the ones before");
                 self.answer_display_trial(gevrek_model::command::TrialAnswer::Revert);
             }
+            pass_times.looked(Look::Displays, std::time::Instant::now());
 
             // A theme that takes its accent from the wallpaper follows the
             // system's picture, as soon as that has been read.
@@ -755,6 +759,7 @@ impl Runtime {
             {
                 self.wallpaper_looked = Some(std::time::Instant::now());
                 self.follow_wallpaper_colour();
+                pass_times.looked(Look::WallpaperAccent, std::time::Instant::now());
                 // At the same pace: the night light's hours come and go,
                 // and Windows gives a display its usual colours back when
                 // it likes.
@@ -764,9 +769,11 @@ impl Runtime {
                 ) {
                     self.refresh_notices();
                 }
+                pass_times.looked(Look::NightLight, std::time::Instant::now());
                 // And the wallpaper the configuration names, which the
                 // system draws (a slideshow's next picture comes so too).
                 self.follow_wallpaper();
+                pass_times.looked(Look::Wallpaper, std::time::Instant::now());
                 // And Windows' taskbar, where it is to be put away
                 // (Windows shows it again now and then).
                 // (Only while gevrek's own panel is there to take its
@@ -775,11 +782,13 @@ impl Runtime {
                 // as an administrator: found when it comes, missed when
                 // it goes.)
                 self.follow_elevated_helper();
+                pass_times.looked(Look::ElevatedHelper, std::time::Instant::now());
                 // (And the Windows key, as the configuration has it now.)
                 crate::windows_key::configure(
                     self.config.desktop.platform.windows.own_windows_key,
                     self.config.desktop.platform.windows.drag_with_windows_key,
                 );
+                pass_times.looked(Look::WindowsKey, std::time::Instant::now());
                 let hide = self.config.desktop.platform.windows.hide_taskbar
                     && self.core.monitor_manager.bar_is_kept(&self.window_manager);
                 self.taskbar.follow(hide);
@@ -794,6 +803,7 @@ impl Runtime {
                     // Its strip is room for windows, or no longer.
                     self.display_change_pending = Some(std::time::Instant::now());
                 }
+                pass_times.looked(Look::Taskbar, std::time::Instant::now());
             }
 
             // Now and then: is there something to tell the person?
@@ -803,6 +813,7 @@ impl Runtime {
             {
                 self.notices_checked = Some(std::time::Instant::now());
                 self.refresh_notices();
+                pass_times.looked(Look::Notices, std::time::Instant::now());
                 // And: did Windows' own settings for movement and contrast
                 // change? What follows them is carried out again.
                 if crate::system_look::refresh() {
@@ -817,6 +828,7 @@ impl Runtime {
                     );
                     self.apply_appearance_profile();
                 }
+                pass_times.looked(Look::MotionAndContrast, std::time::Instant::now());
             }
 
             pass_times.mark(std::time::Instant::now());

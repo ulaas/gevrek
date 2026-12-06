@@ -219,6 +219,8 @@ mod windows_main {
             .init();
 
         log::info!("=== Gevrek Window Manager Runtime Starting ===");
+        // (Keys and drags are answered while a build takes every core.)
+        gevrek_system::priority::for_the_desktop("gevrek-wm");
         // `gevrek stop` of another instance must not take this one for its own.
         gevrek_model::paths::claim_process("wm");
 

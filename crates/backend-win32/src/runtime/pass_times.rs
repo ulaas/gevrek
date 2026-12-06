@@ -31,21 +31,88 @@ pub const PARTS: [&str; 6] = [
     "state and effects",
 ];
 
+/// The steps of "looking around", in the order they come in: each is
+/// timed by itself, since one of them has been seen to take tens of
+/// seconds, and which one is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// The state looked at once a second, and told where it changed.
+    State,
+    /// The configuration's changes carried out.
+    Configuration,
+    /// The displays' changes, and new display settings nobody kept.
+    Displays,
+    /// The accent the wallpaper gives.
+    WallpaperAccent,
+    /// The night light.
+    NightLight,
+    /// The wallpaper the configuration names.
+    Wallpaper,
+    /// The helper for the windows of elevated programs.
+    ElevatedHelper,
+    /// The Windows key, as the configuration has it.
+    WindowsKey,
+    /// Windows' taskbar put away, and the transitions with it.
+    Taskbar,
+    /// Something to tell the person.
+    Notices,
+    /// Windows' own settings for movement and contrast.
+    MotionAndContrast,
+}
+
+/// The steps' names, in the order of [`Look`].
+const LOOKS: [&str; 11] = [
+    "the state",
+    "the configuration",
+    "the displays",
+    "the wallpaper's accent",
+    "the night light",
+    "the wallpaper",
+    "the elevated helper",
+    "the Windows key",
+    "the taskbar",
+    "notices",
+    "Windows' movement and contrast",
+];
+
+/// Where the steps of "looking around" are told: after that part.
+const LOOKING_AROUND: usize = 1;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pass {
     pub whole: Duration,
     pub parts: [Duration; PARTS.len()],
+    pub looks: [Duration; LOOKS.len()],
+}
+
+/// Long enough to be told: a tenth of a millisecond.
+fn told(took: Duration) -> bool {
+    took >= Duration::from_micros(100)
 }
 
 impl Pass {
-    /// `events 3.1 ms, layout and motion 14.0 ms`: the parts that took
-    /// a tenth of a millisecond or more.
+    /// `looking around 40.2 ms (the wallpaper 40.0 ms), events 3.1 ms`:
+    /// the parts that took a tenth of a millisecond or more, and so of
+    /// the steps of looking around.
     pub fn in_words(&self) -> String {
         let parts: Vec<String> = PARTS
             .iter()
             .zip(self.parts)
-            .filter(|(_, took)| *took >= Duration::from_micros(100))
-            .map(|(name, took)| format!("{name} {}", millis(took)))
+            .enumerate()
+            .filter(|(_, (_, took))| told(*took))
+            .map(|(index, (name, took))| {
+                let looks: Vec<String> = LOOKS
+                    .iter()
+                    .zip(self.looks)
+                    .filter(|(_, took)| index == LOOKING_AROUND && told(*took))
+                    .map(|(name, took)| format!("{name} {}", millis(took)))
+                    .collect();
+                if looks.is_empty() {
+                    format!("{name} {}", millis(took))
+                } else {
+                    format!("{name} {} ({})", millis(took), looks.join(", "))
+                }
+            })
             .collect();
         if parts.is_empty() {
             "nothing that took time".to_string()
@@ -63,6 +130,8 @@ fn millis(time: Duration) -> String {
 pub struct PassTimes {
     began: Instant,
     last_mark: Instant,
+    // The end of the last step of looking around (or of the last part).
+    last_look: Instant,
     now: Pass,
     next_part: usize,
     // Since the last summing up.
@@ -78,6 +147,7 @@ impl PassTimes {
         Self {
             began: now,
             last_mark: now,
+            last_look: now,
             now: Pass::default(),
             next_part: 0,
             passes: 0,
@@ -93,6 +163,7 @@ impl PassTimes {
     pub fn begin(&mut self, now: Instant) {
         self.began = now;
         self.last_mark = now;
+        self.last_look = now;
         self.now = Pass::default();
         self.next_part = 0;
     }
@@ -104,6 +175,14 @@ impl PassTimes {
         }
         self.next_part += 1;
         self.last_mark = now;
+        self.last_look = now;
+    }
+
+    /// A step of looking around has ended: the time since the last step
+    /// (or since the part began) is its. A step that comes twice adds up.
+    pub fn looked(&mut self, step: Look, now: Instant) {
+        self.now.looks[step as usize] += now.saturating_duration_since(self.last_look);
+        self.last_look = now;
     }
 
     /// The pass has ended (before the loop waits for work). Returns the
@@ -170,6 +249,36 @@ mod tests {
             "commands 1.0 ms, events 3.0 ms, layout and motion 14.0 ms, state and effects 1.0 ms"
         );
         assert_eq!(summary, None, "not yet time to sum up");
+    }
+
+    #[test]
+    fn the_steps_of_looking_around_are_timed_and_told_after_it() {
+        let start = Instant::now();
+        let mut times = PassTimes::new(start);
+        times.begin(start);
+        times.mark(start + ms(1));
+        // The state 2 ms, the wallpaper 40 ms, the taskbar nothing, the
+        // state again 1 ms.
+        times.looked(Look::State, start + ms(3));
+        times.looked(Look::Wallpaper, start + ms(43));
+        times.looked(Look::Taskbar, start + ms(43));
+        times.looked(Look::State, start + ms(44));
+        times.mark(start + ms(45));
+        times.mark(start + ms(48));
+        let (slow, _) = times.end(start + ms(48));
+        let pass = slow.expect("longer than a frame");
+        assert_eq!(pass.looks[Look::State as usize], ms(3));
+        assert_eq!(pass.looks[Look::Wallpaper as usize], ms(40));
+        assert_eq!(
+            pass.in_words(),
+            "commands 1.0 ms, looking around 44.0 ms (the state 3.0 ms, the wallpaper 40.0 ms), events 3.0 ms"
+        );
+        // A step in another part is not its: the clock begins at the part.
+        times.begin(start + ms(100));
+        times.mark(start + ms(150));
+        times.looked(Look::Notices, start + ms(151));
+        let (slow, _) = times.end(start + ms(151));
+        assert_eq!(slow.expect("slow").looks[Look::Notices as usize], ms(1));
     }
 
     #[test]

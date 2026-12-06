@@ -31,6 +31,7 @@ mod macos_cf;
 pub mod pictures;
 pub mod playing;
 pub mod power_profile;
+pub mod priority;
 pub mod session;
 pub mod sound;
 #[cfg(target_os = "linux")]

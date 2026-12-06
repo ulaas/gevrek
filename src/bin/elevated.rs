@@ -12,6 +12,7 @@
 fn main() {
     use gevrek_win32::elevated_helper::{pipe_name, server};
     gevrek_logging::Logging::new("gevrek-elevated", log::LevelFilter::Info).init();
+    gevrek_system::priority::for_the_desktop("gevrek-elevated");
     // `--instance <name>`: which gevrek it is for (the default: main).
     let mut arguments = std::env::args().skip(1);
     // `--for <person>`: who it is for, where it runs as another (an

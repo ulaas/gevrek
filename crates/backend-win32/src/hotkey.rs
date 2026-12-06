@@ -468,6 +468,8 @@ pub fn run_helper_hooks(heard: impl Fn(RawInputEvent) + Send + 'static) -> Resul
     std::thread::spawn(move || {
         // (The hooks are this thread's, which runs the loop of messages
         // they are called from until the process ends.)
+        // (Every key and movement of the mouse waits for it.)
+        gevrek_system::priority::for_input();
         let mut hooks = match Hooks::put_in() {
             Ok(hooks) => {
                 let _ = started_sender.send(Ok(()));
@@ -1059,6 +1061,9 @@ fn run_input_loop(
     startup_sender: Sender<Result<(), String>>,
     gesture_backend_status: Arc<Mutex<GestureBackendStatus>>,
 ) -> Result<(), String> {
+    // (The hooks are put in on this thread, and every key and movement of
+    // the mouse waits for it.)
+    gevrek_system::priority::for_input();
     let (raw_sender, raw_receiver) = channel();
     let (touchpad_frame_sender, touchpad_frame_receiver) = channel();
     let mut registrations = HashMap::<i32, Hotkey>::new();

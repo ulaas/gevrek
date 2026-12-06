@@ -356,6 +356,8 @@ pub fn run() -> anyhow::Result<()> {
     let args = Args::parse();
     // `gevrek stop` of another instance must not take this one for its own.
     gevrek_model::paths::claim_process("shell");
+    // (The panel and the launcher answer while a build takes every core.)
+    gevrek_system::priority::for_the_desktop("gevrek-shell");
     // Said at the start, so that whoever is about to ask for a lock in a
     // check can see first that this shell will not carry it out.
     if gevrek_system::session::is_dry_run() {
