@@ -643,6 +643,20 @@ type FrameInsets = (i32, i32, i32, i32);
 /// motion before Windows is asked again.
 const INSETS_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The longest a window's first border waits for the window to be drawn
+/// (`borders_after_first_paint`): a program that is slow to draw, or
+/// never says it has, still gets its border.
+const FIRST_PAINT_LONGEST: Duration = Duration::from_millis(500);
+
+/// A window whose first border waits for the window to be drawn.
+#[derive(Debug, Clone, Copy)]
+struct FirstPaint {
+    since: Instant,
+    /// Where the window was at the last look: it is drawn where it
+    /// stays, not on its way there.
+    rect: Option<(i32, i32, i32, i32)>,
+}
+
 #[derive(Clone)]
 pub struct WindowManager {
     windows: HashMap<WindowHandle, WindowInfo>,
@@ -673,6 +687,10 @@ pub struct WindowManager {
     /// The windows gevrek has asked to be shown again that Windows does
     /// not call visible yet (`borders_come_into_sight`).
     coming_into_sight: HashSet<WindowHandle>,
+    /// The windows that have a border for the first time and have not
+    /// been drawn yet: the border is not seen before the window is
+    /// (`borders_after_first_paint`).
+    first_paint: HashMap<WindowHandle, FirstPaint>,
     /// The overview of a workspace's windows, while it is shown.
     overview: OverviewShown,
     /// The windows of an overview that is over, whose pictures are on
@@ -961,6 +979,7 @@ impl WindowManager {
             pictures_going: HashMap::new(),
             effects_resting: HashSet::new(),
             coming_into_sight: HashSet::new(),
+            first_paint: HashMap::new(),
             overview: OverviewShown::default(),
             overview_leaving: HashSet::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
@@ -1009,6 +1028,7 @@ impl WindowManager {
             pictures_going: HashMap::new(),
             effects_resting: HashSet::new(),
             coming_into_sight: HashSet::new(),
+            first_paint: HashMap::new(),
             overview: OverviewShown::default(),
             overview_leaving: HashSet::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
@@ -1061,6 +1081,7 @@ impl WindowManager {
             + self.going_out.waiting.len()
             + self.going_out.leaving.len()
             + self.effects_resting.len()
+            + self.first_paint.len()
     }
 
     pub fn is_animation_event_suppressed(&self, handle: WindowHandle) -> bool {
@@ -1230,6 +1251,7 @@ impl WindowManager {
         self.identities.borrow_mut().remove(&handle);
         self.hidden_places.borrow_mut().remove(&handle);
         self.coming_into_sight.remove(&handle);
+        self.first_paint.remove(&handle);
     }
 
     /// Remove registry entries whose window no longer exists (a destroy
@@ -2382,6 +2404,84 @@ impl WindowManager {
         }
     }
 
+    /// A window that gets its first border waits for it until the window
+    /// is drawn.
+    ///
+    /// A window is put in its tile the moment it opens, and its program
+    /// draws it at that size when it gets to it: a moment later, and a
+    /// program that is only starting takes longer. A border shown at
+    /// once stood around nothing until then. So the first border is
+    /// left hidden while the window is cloaked, still has something to
+    /// draw (Windows keeps what is to be drawn again of any window, and
+    /// tells it to anybody), or was somewhere else at the last look
+    /// (moved by a pass, it is drawn again where it stays); and no
+    /// longer than `FIRST_PAINT_LONGEST`.
+    fn borders_after_first_paint(&mut self) {
+        if self.first_paint.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let waiting: Vec<(WindowHandle, FirstPaint)> = self
+            .first_paint
+            .iter()
+            .map(|(handle, wait)| (*handle, *wait))
+            .collect();
+        for (handle, wait) in waiting {
+            let hwnd = handle.to_hwnd();
+            // SAFETY: plain questions about a window that may be gone; the
+            // rectangle and the number are ours.
+            let (exists, rect, drawn) = unsafe {
+                let exists = IsWindow(hwnd).as_bool();
+                let mut window_rect = RECT::default();
+                let rect = (exists && GetWindowRect(hwnd, &mut window_rect).is_ok()).then_some((
+                    window_rect.left,
+                    window_rect.top,
+                    window_rect.right,
+                    window_rect.bottom,
+                ));
+                let mut cloaked: u32 = 0;
+                let is_cloaked = DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWINDOWATTRIBUTE(14), // DWMWA_CLOAKED
+                    &mut cloaked as *mut _ as *mut _,
+                    std::mem::size_of::<u32>() as u32,
+                )
+                .is_ok()
+                    && cloaked != 0;
+                let drawn = exists
+                    && IsWindowVisible(hwnd).as_bool()
+                    && !is_cloaked
+                    && !GetUpdateRect(hwnd, None, false).as_bool();
+                (exists, rect, drawn)
+            };
+            let still = rect.is_some() && rect == wait.rect;
+            let too_long = now.saturating_duration_since(wait.since) >= FIRST_PAINT_LONGEST;
+            if exists && !(drawn && still) && !too_long {
+                if let Some(wait) = self.first_paint.get_mut(&handle) {
+                    wait.rect = rect;
+                }
+                continue;
+            }
+            self.first_paint.remove(&handle);
+            // (One on its way is given its border with its next step, and
+            // the borders are put away for an overview.)
+            if !exists
+                || self.animation_scheduler.rect_target(handle).is_some()
+                || self.overview_holds(handle)
+                || self.overview_leaving.contains(&handle)
+            {
+                continue;
+            }
+            if too_long && !drawn {
+                log::debug!(
+                    "Window {} was not seen drawn in time; its border is shown all the same",
+                    handle.0
+                );
+            }
+            let _ = self.show_border(handle);
+        }
+    }
+
     /// Whether gevrek has hidden this window, or has asked for it to be
     /// and Windows has not done so yet. A window is hidden by a message it
     /// answers when it gets to it, and until then Windows still calls it
@@ -2392,6 +2492,9 @@ impl WindowManager {
     /// with its workspace keeps its border on the way; it is hidden with
     /// the window (`stop_going_out`).
     fn kept_out_of_sight(&self, handle: WindowHandle) -> bool {
+        if self.first_paint.contains_key(&handle) {
+            return true;
+        }
         super::hidden_journal::is_hidden(handle)
             && !self.going_out.leaving.contains_key(&handle)
             && !self
@@ -4897,6 +5000,7 @@ impl WindowManager {
         self.settle_stand_ins();
         self.settle_resting_effects();
         self.borders_come_into_sight();
+        self.borders_after_first_paint();
         self.tick_window_overview();
         Ok(())
     }
@@ -5451,6 +5555,7 @@ impl WindowManager {
                 return Ok(());
             }
 
+            let first_border = !self.border_windows.contains_key(&handle);
             // Remove existing border if any (must remove from HashMap to prevent double borders)
             if let Some(old_border_info) = self.border_windows.remove(&handle) {
                 // CRITICAL: Remove from border_hwnd_set BEFORE destroying.
@@ -5464,6 +5569,20 @@ impl WindowManager {
                     log::trace!("Removed old border before creating new one");
                 }
             }
+
+            // A window that gets its first border is shown it once it is
+            // drawn (`borders_after_first_paint`); until then the border
+            // is made hidden, as it is for a window that is out of sight.
+            if first_border {
+                self.first_paint.insert(
+                    handle,
+                    FirstPaint {
+                        since: Instant::now(),
+                        rect: None,
+                    },
+                );
+            }
+            let in_sight = !self.kept_out_of_sight(handle);
 
             // Compute invisible frame insets and the border rect around the
             // visible window area. The insets are stored as the initial
@@ -5521,7 +5640,11 @@ impl WindowManager {
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, // Layered for performance, transparent to mouse, not in taskbar
                 windows::core::PCWSTR(class_name_wide.as_ptr()),
                 windows::core::w!(""),
-                WS_POPUP | WS_VISIBLE, // Popup window, always visible
+                if in_sight {
+                    WS_POPUP | WS_VISIBLE
+                } else {
+                    WS_POPUP
+                },
                 border_x,
                 border_y,
                 border_width_total,
@@ -5553,7 +5676,11 @@ impl WindowManager {
                 border_y,
                 border_width_total,
                 border_height_total,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS,
+                if in_sight {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS
+                } else {
+                    SWP_NOACTIVATE | SWP_NOCOPYBITS
+                },
             ) {
                 // (Nobody knows of the window yet: left as it was,
                 // it stayed on the screen until gevrek ended.)
@@ -5571,7 +5698,9 @@ impl WindowManager {
             );
 
             // Force window to show and redraw
-            let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
+            if in_sight {
+                let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
+            }
             let _ = UpdateWindow(border_hwnd);
 
             // Verify window was created
@@ -5690,6 +5819,7 @@ impl WindowManager {
                 return Ok(());
             }
 
+            let first_border = !self.border_windows.contains_key(&handle);
             // Remove existing border if any
             if let Some(old_border_info) = self.border_windows.remove(&handle) {
                 // CRITICAL: Clean up border_hwnd_set to prevent stale HWND entries
@@ -5699,6 +5829,20 @@ impl WindowManager {
                     let _ = DestroyWindow(old_border_hwnd);
                 }
             }
+
+            // A window that gets its first border is shown it once it is
+            // drawn (`borders_after_first_paint`); until then the border
+            // is made hidden, as it is for a window that is out of sight.
+            if first_border {
+                self.first_paint.insert(
+                    handle,
+                    FirstPaint {
+                        since: Instant::now(),
+                        rect: None,
+                    },
+                );
+            }
+            let in_sight = !self.kept_out_of_sight(handle);
 
             // Initial last-known-good frame insets; refreshed at position time.
             let cached_frame_offsets = self.query_frame_insets(hwnd).unwrap_or((0, 0, 0, 0));
@@ -5751,7 +5895,11 @@ impl WindowManager {
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 windows::core::PCWSTR(class_name_wide.as_ptr()),
                 windows::core::w!(""),
-                WS_POPUP | WS_VISIBLE,
+                if in_sight {
+                    WS_POPUP | WS_VISIBLE
+                } else {
+                    WS_POPUP
+                },
                 border_x,
                 border_y,
                 border_width_total,
@@ -5782,7 +5930,11 @@ impl WindowManager {
                 border_y,
                 border_width_total,
                 border_height_total,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS,
+                if in_sight {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS
+                } else {
+                    SWP_NOACTIVATE | SWP_NOCOPYBITS
+                },
             ) {
                 // (Nobody knows of the window yet: left as it was,
                 // it stayed on the screen until gevrek ended.)
@@ -5799,7 +5951,9 @@ impl WindowManager {
                 style,
             );
 
-            let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
+            if in_sight {
+                let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
+            }
             let _ = UpdateWindow(border_hwnd);
 
             // Store the border window info
@@ -6208,7 +6362,12 @@ impl WindowManager {
                     border_y,
                     border_w,
                     border_h,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    // (A border that is kept out of sight stays so.)
+                    if self.kept_out_of_sight(target_handle) {
+                        SWP_NOACTIVATE | SWP_FRAMECHANGED
+                    } else {
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED
+                    },
                 );
 
                 apply_border_window_region(
@@ -6386,6 +6545,7 @@ impl WindowManager {
 
     /// Remove border when target window is destroyed
     pub fn remove_border(&mut self, target_handle: WindowHandle) -> Result<()> {
+        self.first_paint.remove(&target_handle);
         self.auras.borrow_mut().remove(target_handle.to_hwnd());
         // SAFETY: the border is this thread's own window and is taken out of
         // `border_windows` with this: destroyed once, by who made it.
@@ -9218,6 +9378,168 @@ mod exit_animation_tests {
         unsafe { IsWindowVisible(HWND(window.0 as _)).as_bool() }
     }
 
+    /// A shown window of the test's own (a program's own window, as only
+    /// such a one has a border), far off every display, with its first
+    /// border; and where it is.
+    fn bordered_test_window(window_manager: &mut WindowManager) -> (WindowHandle, Rect) {
+        let window = {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            };
+            // SAFETY: a plain window of the test's own, made on this thread
+            // and destroyed by the test.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_APPWINDOW,
+                    windows::core::w!("STATIC"),
+                    windows::core::w!("gevrek border test window"),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    -30000,
+                    -30000,
+                    600,
+                    400,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("create shown test window");
+            WindowHandle(hwnd.0 as isize)
+        };
+        let home = Rect::new(-30000, -30000, 600, 400);
+        window_manager.batch_move_resize(&[(window, home)]).unwrap();
+        let look = gevrek_engine::workspace::BorderLook {
+            enabled: true,
+            width: 4,
+            offset: 0,
+            style: gevrek_model::graph::BorderStyle::Square,
+            active_color: (64, 224, 208),
+            inactive_color: (128, 128, 128),
+            active_alpha: 255,
+            inactive_alpha: 255,
+            floating: false,
+        };
+        window_manager
+            .decorate_window_at(window, home, &look, false)
+            .unwrap();
+        (window, home)
+    }
+
+    /// Cloak a window of the test's own, or uncloak it: nothing of it is
+    /// drawn meanwhile. (The test's windows are far off every display,
+    /// where Windows keeps nothing of them to be drawn: they count as
+    /// drawn but for this.)
+    fn cloak(window: WindowHandle, cloaked: bool) {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+        let value: u32 = cloaked.into();
+        // SAFETY: a window this test made; the number is ours.
+        unsafe {
+            DwmSetWindowAttribute(
+                HWND(window.0 as _),
+                DWMWINDOWATTRIBUTE(13), // DWMWA_CLOAK
+                &value as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            )
+        }
+        .expect("cloak the test's window");
+    }
+
+    /// A first border is not seen while its window is still to be drawn,
+    /// whoever places it meanwhile, and is seen once the window is drawn
+    /// and stays where it is.
+    fn border_is_seen_once_drawn(window_manager: &mut WindowManager, border: WindowHandle) {
+        assert!(!is_shown(border), "no border around a window not drawn");
+        let window = border_target(window_manager, border);
+        cloak(window, true);
+        for _ in 0..3 {
+            window_manager.tick_runtime_animations().unwrap();
+        }
+        let _ = window_manager.update_border_position(window);
+        assert!(!is_shown(border), "no border around a window not drawn");
+        cloak(window, false);
+        messages_are_heard();
+        for _ in 0..3 {
+            window_manager.tick_runtime_animations().unwrap();
+        }
+        assert!(is_shown(border), "the border is there with its window");
+        assert!(window_manager.first_paint.is_empty());
+    }
+
+    fn border_target(window_manager: &WindowManager, border: WindowHandle) -> WindowHandle {
+        *window_manager
+            .border_windows
+            .iter()
+            .find(|(_, info)| info.border_hwnd == border)
+            .expect("a border of the window manager's")
+            .0
+    }
+
+    /// A window that is not drawn in time has its border all the same.
+    #[test]
+    fn a_window_not_drawn_in_time_has_its_border_all_the_same() {
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(workspace_slide_profile(false, false));
+        let (window, _) = bordered_test_window(&mut window_manager);
+        let border = window_manager.border_windows[&window].border_hwnd;
+        // (Cloaked, the window is never drawn.)
+        cloak(window, true);
+        window_manager.tick_runtime_animations().unwrap();
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!is_shown(border));
+        assert_eq!(
+            window_manager.active_animation_count(),
+            1,
+            "the loop comes round"
+        );
+        std::thread::sleep(super::FIRST_PAINT_LONGEST);
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(is_shown(border));
+        assert!(window_manager.first_paint.is_empty());
+
+        let _ = window_manager.remove_border(window);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// A border made again for a window that had one is seen at once: only
+    /// the first one waits for its window to be drawn.
+    #[test]
+    fn only_a_first_border_waits_for_its_window() {
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(workspace_slide_profile(false, false));
+        let (window, home) = bordered_test_window(&mut window_manager);
+        let border = window_manager.border_windows[&window].border_hwnd;
+        border_is_seen_once_drawn(&mut window_manager, border);
+        let look = gevrek_engine::workspace::BorderLook {
+            enabled: true,
+            width: 6,
+            offset: 0,
+            style: gevrek_model::graph::BorderStyle::Square,
+            active_color: (64, 224, 208),
+            inactive_color: (128, 128, 128),
+            active_alpha: 255,
+            inactive_alpha: 255,
+            floating: false,
+        };
+        window_manager
+            .decorate_window_at(window, home, &look, true)
+            .unwrap();
+        let again = window_manager.border_windows[&window].border_hwnd;
+        assert!(is_shown(again));
+        assert!(window_manager.first_paint.is_empty());
+
+        let _ = window_manager.remove_border(window);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
     /// A window that was moved behind gevrek's back while it was hidden
     /// (by a move its program got to late: one sent by post, which Windows
     /// carries out after every move sent the plain way since) is where it
@@ -9864,50 +10186,9 @@ mod exit_animation_tests {
         let _alone = crate::runtime::test_support::alone_with_the_journal();
         let mut window_manager = WindowManager::new();
         window_manager.set_animation_profile(workspace_slide_profile(false, false));
-        // (A program's own window, as only such a one has a border.)
-        let window = {
-            use windows::Win32::UI::WindowsAndMessaging::{
-                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
-            };
-            // SAFETY: a plain window of the test's own, made on this thread
-            // and destroyed by the test.
-            let hwnd = unsafe {
-                CreateWindowExW(
-                    WS_EX_TOOLWINDOW | WS_EX_APPWINDOW,
-                    windows::core::w!("STATIC"),
-                    windows::core::w!("gevrek border test window"),
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                    -30000,
-                    -30000,
-                    600,
-                    400,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            }
-            .expect("create shown test window");
-            WindowHandle(hwnd.0 as isize)
-        };
-        let home = Rect::new(-30000, -30000, 600, 400);
-        window_manager.batch_move_resize(&[(window, home)]).unwrap();
-        let look = gevrek_engine::workspace::BorderLook {
-            enabled: true,
-            width: 4,
-            offset: 0,
-            style: gevrek_model::graph::BorderStyle::Square,
-            active_color: (64, 224, 208),
-            inactive_color: (128, 128, 128),
-            active_alpha: 255,
-            inactive_alpha: 255,
-            floating: false,
-        };
-        window_manager
-            .decorate_window_at(window, home, &look, false)
-            .unwrap();
+        let (window, home) = bordered_test_window(&mut window_manager);
         let border = window_manager.border_windows[&window].border_hwnd;
-        assert!(is_shown(border));
+        border_is_seen_once_drawn(&mut window_manager, border);
 
         window_manager.hide_window(window).unwrap();
         messages_are_heard();
