@@ -803,8 +803,10 @@ mod layout_defaults_tests {
 
     #[test]
     fn a_workspace_has_its_layouts_defaults_but_for_what_it_gives_itself() {
-        let mut defaults = LayoutDefaults::default();
-        defaults.gaps_in = 12;
+        let mut defaults = LayoutDefaults {
+            gaps_in: 12,
+            ..LayoutDefaults::default()
+        };
         defaults.master.ratio = 0.6;
         defaults.centered.ratio = 0.4;
         defaults.dwindle.ratio = 0.55;
