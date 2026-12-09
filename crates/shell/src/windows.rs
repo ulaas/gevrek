@@ -3486,6 +3486,7 @@ fn draw_panel(
         return Flow::Continue;
     };
     let panel_id = bar.id.clone();
+    let pins_list = panel::pins_list(bar, display);
     // The programs pinned to it, its windows' programs, and the order the
     // person put its buttons in. (Pins another wrote meanwhile: every
     // panel is drawn again.)
@@ -3515,11 +3516,10 @@ fn draw_panel(
         if board.anything_starting() {
             context.request_repaint_after(std::time::Duration::from_secs(1));
         }
-        (board.shown(&bar.pins, &state.apps), board.order().to_vec())
+        (board.shown(&pins_list, &state.apps), board.order().to_vec())
     };
     let numbers = state.number_keys.contains(&state.held);
     let keys = state.panel_keys.as_deref() == Some(key);
-    let pins_list = bar.pins.clone();
     let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
     let pins_locked = state.pins.borrow().locked(&pins_list);
     // What another program drags over the panel, or let go on it.
@@ -4010,13 +4010,14 @@ fn draw_panel(
                         let playing_now = shared.borrow().playing.clone();
                         let playing = crate::media::playing(playing_now.as_ref())
                             .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
-                        let jump = panel::jump_of(
+                        let mut jump = panel::jump_of(
                             &view,
                             target,
                             asked.task_extra.as_ref(),
                             &shared.borrow().apps,
                             playing,
                         );
+                        jump.own_list = shared.borrow().pins.borrow().pins().is_own(&pins_list);
                         panel::task_lines(&view, target, &pinned, &pins_list, pins_locked, &jump)
                     });
                     let Some(lines) = lines else {

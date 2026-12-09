@@ -109,6 +109,7 @@ pub fn line(panel: &Value) -> String {
 #[derive(Debug, Default)]
 pub struct PanelsPage {
     shown: usize,
+    pins: crate::pins_card::PinsCard,
 }
 
 impl PanelsPage {
@@ -117,7 +118,14 @@ impl PanelsPage {
         format!("{PANELS}/{}", self.shown)
     }
 
-    pub fn show(&mut self, ui: &mut Ui, document: &mut Document, highlight: Option<&str>) {
+    /// The page: what it asks of the window manager (the pins' changes)
+    /// is given back, to be sent.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        document: &mut Document,
+        highlight: Option<&str>,
+    ) -> Vec<String> {
         let palette = theme::pal(ui.ctx());
         let panels: Vec<Value> = document
             .get(PANELS)
@@ -174,20 +182,24 @@ impl PanelsPage {
                 document.set(PANELS, after);
                 self.shown = shown;
             }
-            return;
+            return Vec::new();
         }
         if panels.is_empty() {
-            return;
+            return Vec::new();
         }
         let pointer = self.pointer();
         widgets::card(ui, "What stands on it", |ui| {
             crate::panel_modules::show(ui, document, &pointer);
+        });
+        let asked = widgets::card(ui, "Pinned programs", |ui| {
+            self.pins.show(ui, &panels[self.shown])
         });
         widgets::card(ui, "This panel", |ui| {
             let mut form = Form::new(document);
             form.highlight = highlight;
             form.fields(ui, &pointer, BY_DRAGGING);
         });
+        asked
     }
 }
 

@@ -623,6 +623,8 @@
           "tasks_of_all_workspaces": false,
           "task_grouping": "when_full",
           "pins": "main",
+          "pins_per_display": false,
+          "magnify": 0,
           "running": "after_separator",
           "task_press": "list",
           "clock_format": "%a %d %b  %H:%M",

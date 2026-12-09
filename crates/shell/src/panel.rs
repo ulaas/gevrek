@@ -586,6 +586,19 @@ pub fn key(display: &str, panel: &str) -> String {
     }
 }
 
+/// Which list of pins a panel shows on a display: its own (`pins`), or
+/// where each display has pins of its own, that display's (nothing: no
+/// pins on it).
+pub fn pins_list(bar: &PanelProfile, display: &str) -> String {
+    if bar.pins.trim().is_empty() {
+        String::new()
+    } else if bar.pins_per_display && !display.is_empty() {
+        gevrek_model::command::display_pins(bar.pins.trim(), display)
+    } else {
+        bar.pins.trim().to_string()
+    }
+}
+
 /// The display of a panel's key.
 pub fn key_display(key: &str) -> &str {
     key.split(KEY_BETWEEN).next().unwrap_or(key)
@@ -2068,18 +2081,41 @@ fn hint_id() -> egui::Id {
 /// one is drawn inside the panel's surface, which is as low as the panel
 /// and cuts it off. This one is noted, and shown by the shell on a
 /// surface of its own under the panel (or over it, at the bottom).
+///
+/// The same words are what a screen reader is told of it: a button where
+/// it is pressed, else words (and, where it says, whether it is the one
+/// in use).
 trait Hinted {
     fn hint(self, text: impl Into<String>) -> Self;
+    fn hint_in_use(self, text: impl Into<String>, in_use: bool) -> Self;
 }
 
 impl Hinted for egui::Response {
     fn hint(self, text: impl Into<String>) -> Self {
-        if self.hovered() || self.contains_pointer() {
-            let noted = Some((self.rect, text.into()));
-            self.ctx.data_mut(|data| data.insert_temp(hint_id(), noted));
-        }
-        self
+        said(self, text.into(), None)
     }
+
+    fn hint_in_use(self, text: impl Into<String>, in_use: bool) -> Self {
+        said(self, text.into(), Some(in_use))
+    }
+}
+
+fn said(response: egui::Response, text: String, in_use: Option<bool>) -> egui::Response {
+    let role = if response.sense.senses_click() {
+        egui::Role::Button
+    } else {
+        egui::Role::Label
+    };
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(role, response.enabled(), &text);
+        info.selected = in_use;
+        info
+    });
+    if response.hovered() || response.contains_pointer() {
+        let noted = Some((response.rect, text));
+        response.ctx.data_mut(|data| data.insert_temp(hint_id(), noted));
+    }
+    response
 }
 
 /// The part of a panel's surface the panel is drawn on: so long, at the
@@ -4608,6 +4644,33 @@ fn between(from: egui::Rect, to: egui::Rect, part: f32) -> egui::Rect {
     egui::Rect::from_min_max(from.min.lerp(to.min, part), from.max.lerp(to.max, part))
 }
 
+/// How long buttons take to grow when the pointer comes, or to shrink
+/// back when it goes, in seconds.
+const MAGNIFY_TIME: f32 = 0.14;
+
+/// How far from the pointer magnification reaches, in buttons.
+const MAGNIFY_REACH: f32 = 2.5;
+
+/// How a button whose middle is this far along the taskbar from the
+/// pointer, and this long, is moved aside and how much larger it is,
+/// where the bar grows by `much` (1: twice as large) under the pointer
+/// and not at all `reach` away. The bar is stretched as a bell under the
+/// pointer, which stays where it is; a button takes what its own stretch
+/// of the bar became, so that buttons lie side by side still.
+fn magnified_at(from: f32, long: f32, reach: f32, much: f32) -> (f32, f32) {
+    let reach = reach.max(1.0);
+    // (How far a place is moved: the bell summed from the pointer to it.)
+    let moved = |at: f32| {
+        let part = (at / reach).clamp(-1.0, 1.0);
+        much * reach
+            * (part / 2.0 + (part * std::f32::consts::PI).sin() / (2.0 * std::f32::consts::PI))
+    };
+    let (start, end) = (from - long / 2.0, from + long / 2.0);
+    let aside = (moved(start) + moved(end)) / 2.0;
+    let scale = 1.0 + (moved(end) - moved(start)) / long.max(1.0);
+    (aside, scale)
+}
+
 /// What a button shows besides its windows, drawn over it: the glow of
 /// one that asks for attention (breathing, or still where less motion is
 /// asked for), its progress along its edge (a band that moves while its
@@ -5129,6 +5192,45 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         }
     };
     let pins_open = !bar.pins.is_empty() && !shown.pins_locked;
+    // Magnification: how much the buttons grow under the pointer (as far
+    // as the panel's thickness lets them; never with less motion), and
+    // how much of it there is now (it comes and goes softly).
+    let magnify = {
+        let thickness = if upright {
+            context.content_rect().width()
+        } else {
+            context.content_rect().height()
+        };
+        let room = ((thickness - 2.0) / across.max(1.0) - 1.0).max(0.0);
+        (f32::from(bar.magnify.min(100)) / 100.0).min(room)
+    };
+    // (It reaches as far as a few of the taskbar's buttons, as long as
+    // they are on the whole.)
+    let magnify_reach = {
+        let buttons: Vec<f32> = drawn.iter().filter(|one| !one.line).map(|one| one.long).collect();
+        MAGNIFY_REACH * (buttons.iter().sum::<f32>() / buttons.len().max(1) as f32).max(across)
+    };
+    let magnified = if magnify > 0.0 && !still && !measuring {
+        let over = motion.lifted.is_none()
+            && ui
+                .input(|input| input.pointer.hover_pos())
+                .filter(|at| ui.max_rect().expand(2.0).contains(*at))
+                .map(|at| {
+                    motion.magnified_at = Some(along_of(at));
+                })
+                .is_some();
+        let strength = context.animate_bool_with_time(
+            egui::Id::unique("gevrek-taskbar-magnified"),
+            over,
+            MAGNIFY_TIME,
+        );
+        motion
+            .magnified_at
+            .filter(|_| strength > 0.0)
+            .map(|at| (at, magnify * strength))
+    } else {
+        None
+    };
 
     // The buttons in blocks: a pinned program's windows that have a button
     // each go together, as one.
@@ -5557,10 +5659,22 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         } else if !measuring {
             motion.urgent.remove(&key);
         }
+        // Under the pointer it grows, and those beside it move aside.
+        let mut grown_by = grown;
+        if let (Some((at, much)), None) = (magnified, carried_here) {
+            let (aside, scale) =
+                magnified_at(along_of(drawn_place.center()) - at, long, magnify_reach, much);
+            moved += if upright {
+                egui::vec2(0.0, aside)
+            } else {
+                egui::vec2(aside, 0.0)
+            };
+            grown_by *= scale;
+        }
         if !measuring {
             context.set_transform_layer(
                 layer,
-                egui::emath::TSTransform::new(moved + centre * (1.0 - grown), grown),
+                egui::emath::TSTransform::new(moved + centre * (1.0 - grown_by), grown_by),
             );
         }
         let mut painter = ui.painter().clone().with_layer_id(layer);
@@ -6014,7 +6128,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         .or_else(|| button.windows.iter().position(|task| task.id == chosen.id))
                         .unwrap_or(0);
                     let cycle = bar.task_press == TaskPress::Cycle;
-                    let response = response.hint(if cycle {
+                    let response = response.hint_in_use(if cycle {
                         format!(
                             "{} windows: {}{words}. A press goes to the next, the wheel through them.",
                             button.windows.len(),
@@ -6026,7 +6140,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             button.windows.len(),
                             label_of(button)
                         )
-                    });
+                    }, in_use.is_some());
                     if response.hovered() && motion.lifted.is_none() {
                         asked.over_windows = Some((ids.clone(), at));
                     }
@@ -6059,9 +6173,15 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             chosen.title
                         ))
                     } else if chosen.on_top {
-                        response.hint(format!("{}{words} (kept on top)", chosen.title))
+                        response.hint_in_use(
+                            format!("{}{words} (kept on top)", chosen.title),
+                            chosen.focused && view.focused,
+                        )
                     } else {
-                        response.hint(format!("{}{words}", chosen.title))
+                        response.hint_in_use(
+                            format!("{}{words}", chosen.title),
+                            chosen.focused && view.focused,
+                        )
                     };
                     if pressed.is_some() {
                         match open_another {
@@ -6389,6 +6509,9 @@ struct Motion {
     /// The pill under the button whose window is in use: from where, to
     /// where, since when.
     pill: Option<(egui::Rect, egui::Rect, f64)>,
+    /// Where along the taskbar the pointer was last over it, for the
+    /// buttons that grow under it to shrink back around that place.
+    magnified_at: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -6649,6 +6772,8 @@ pub enum TaskAction {
     Mute,
     /// All its windows closed.
     CloseAll,
+    /// A display's own pins forgotten: the panel's shown there again.
+    SharePins,
 }
 
 impl TaskAction {
@@ -6674,6 +6799,7 @@ impl TaskAction {
             TaskAction::Pin => "Pin to panel",
             TaskAction::Lock => "Lock pinned programs",
             TaskAction::Mute => "Mute",
+            TaskAction::SharePins => "Same pins as the other displays",
             TaskAction::CloseAll => "Close all windows",
             TaskAction::Heading | TaskAction::Action | TaskAction::Recent | TaskAction::Media => "",
         }
@@ -6723,6 +6849,9 @@ pub struct Jump {
     /// its windows.
     pub extra: Extra,
     pub windows: Vec<u64>,
+    /// The panel's list on this display is the display's own (changed
+    /// there): it can be its panel's again.
+    pub own_list: bool,
 }
 
 /// Whether a player (by the name it goes by: `firefox`, `Spotify`) is the
@@ -6795,6 +6924,7 @@ pub fn jump_of(
             .map(|(_, line, plays)| (line, plays)),
         extra: pressed.map(|(extra, _)| extra.clone()).unwrap_or_default(),
         windows: pressed.map(|(_, windows)| windows.clone()).unwrap_or_default(),
+        own_list: false,
     }
 }
 
@@ -6979,6 +7109,20 @@ pub fn task_lines(
                 marked: locked,
                 command: pins_command(PinsAction::Lock {
                     locked: Some(!locked),
+                    list: list_named.clone(),
+                }),
+                doing: None,
+            });
+        }
+        // (A display's own pins: the panel's again.)
+        if jump.own_list {
+            lines.push(TaskLine {
+                action: TaskAction::SharePins,
+                words: "Same pins as the other displays".to_string(),
+                sign: icons::ARROW_COUNTER_CLOCKWISE,
+                live: true,
+                marked: false,
+                command: pins_command(PinsAction::Reset {
                     list: list_named.clone(),
                 }),
                 doing: None,
@@ -10194,6 +10338,9 @@ mod tests {
         size: egui::Vec2,
         context: egui::Context,
         time: f64,
+        /// What a screen reader was told in the last frame (where one
+        /// asked).
+        told: Option<egui::accesskit::TreeUpdate>,
     }
 
     impl Bench {
@@ -10215,6 +10362,7 @@ mod tests {
                 size: egui::vec2(800.0, 36.0),
                 context: egui::Context::default(),
                 time: 0.0,
+                told: None,
             }
         }
 
@@ -10265,6 +10413,7 @@ mod tests {
                 );
             });
             output.textures_delta.clear();
+            self.told = output.platform_output.accesskit_update.take();
             asked
         }
 
@@ -10488,6 +10637,132 @@ mod tests {
         assert_eq!(asked.go, Some(3));
     }
 
+    /// A screen reader is told each button of the taskbar as a button,
+    /// with what its hint says, and which window is in use.
+    #[test]
+    fn a_screen_reader_is_told_the_taskbars_buttons() {
+        use egui::accesskit::Role;
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "Song", "class": "player", "is_focused": true},
+                    {"window_id": 2, "title": "Chat", "class": "chat", "is_urgent": true},
+                ]},
+            ]
+        });
+        let mut bench = Bench::new(view_of(&monitor), Vec::new());
+        bench.bar.task_grouping = TaskGrouping::Never;
+        bench.frame(at_rest());
+        assert!(bench.told.is_none(), "nothing is made for nobody");
+        bench.context.enable_accesskit();
+        bench.frame(at_rest());
+        bench.frame(at_rest());
+        let told = bench.told.clone().expect("a tree for the screen reader");
+        let button = |name: &str| {
+            told.nodes
+                .iter()
+                .map(|(_, node)| node)
+                .find(|node| node.label().is_some_and(|label| label.starts_with(name)))
+                .unwrap_or_else(|| panic!("no node is called {name}"))
+                .clone()
+        };
+        // (egui tells which is in use as a button that is pressed in.)
+        let song = button("Song");
+        assert_eq!(song.role(), Role::Button);
+        assert_eq!(song.toggled(), Some(egui::accesskit::Toggled::True));
+        let chat = button("Chat");
+        assert_eq!(chat.label(), Some("Chat (asks for attention)"));
+        assert_eq!(chat.toggled(), Some(egui::accesskit::Toggled::False));
+    }
+
+    /// Under the pointer a button grows the most and those beside it less,
+    /// moved aside so that they still lie side by side; a reach away
+    /// nothing grows.
+    #[test]
+    fn magnified_buttons_lie_side_by_side() {
+        let (long, much) = (30.0, 0.6);
+        let reach = MAGNIFY_REACH * long;
+        let (none, most) = magnified_at(0.0, long, reach, much);
+        assert_eq!(none, 0.0);
+        assert!(most > 1.55 && most < 1.6, "{most}");
+        let (far, scale) = magnified_at(500.0, long, reach, much);
+        assert_eq!(scale, 1.0);
+        assert!((far - much * reach / 2.0).abs() < 0.01);
+        // Side by side: each ends where the next begins, all along.
+        let mut at = -200.0;
+        while at < 200.0 {
+            let (one_aside, one) = magnified_at(at, long, reach, much);
+            let (next_aside, next) = magnified_at(at + long, long, reach, much);
+            let one_end = at + one_aside + long * one / 2.0;
+            let next_start = at + long + next_aside - long * next / 2.0;
+            assert!((one_end - next_start).abs() < 0.01, "{one_end} {next_start} at {at}");
+            at += long / 3.0;
+        }
+        // (Mirrored on the other side.)
+        let (left, _) = magnified_at(-20.0, long, reach, much);
+        let (right, _) = magnified_at(20.0, long, reach, much);
+        assert!((left + right).abs() < 0.001);
+    }
+
+    /// With magnification on, the button under the pointer grows as far as
+    /// the panel's thickness lets it, and shrinks back when it goes; with
+    /// it off, or less motion, nothing grows.
+    #[test]
+    fn a_tall_panels_buttons_grow_under_the_pointer() {
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "One", "class": "one"},
+                    {"window_id": 2, "title": "Two", "class": "two"},
+                    {"window_id": 3, "title": "Three", "class": "three"},
+                ]},
+            ]
+        });
+        let scale_of = |bench: &Bench, id: u64| {
+            let layer = egui::LayerId::new(
+                egui::Order::Middle,
+                egui::Id::unique(("gevrek-task", format!("window:{id}#0"))),
+            );
+            bench
+                .context
+                .layer_transform_to_global(layer)
+                // (One that is not moved has no transform at all.)
+                .map_or(1.0, |transform| transform.scaling)
+        };
+        let mut bench = Bench::new(view_of(&monitor), Vec::new());
+        bench.bar.task_grouping = TaskGrouping::Never;
+        bench.size = egui::vec2(800.0, 64.0);
+        let two = bench.find("Two");
+        let hover = |bench: &mut Bench| {
+            for _ in 0..20 {
+                bench.frame(moved_to(two.center()));
+            }
+        };
+        hover(&mut bench);
+        assert_eq!(scale_of(&bench, 2), 1.0, "off unless asked for");
+        bench.bar.magnify = 60;
+        hover(&mut bench);
+        let grown = scale_of(&bench, 2);
+        assert!(grown > 1.5 && grown <= 1.6, "{grown}");
+        let beside = scale_of(&bench, 1);
+        assert!(beside > 1.0 && beside < grown, "{beside}");
+        // As far as the panel lets it: one as thin as its buttons, a
+        // little.
+        bench.size = egui::vec2(800.0, 36.0);
+        hover(&mut bench);
+        assert!(scale_of(&bench, 2) < 1.35, "{}", scale_of(&bench, 2));
+        // Gone, it shrinks back.
+        for _ in 0..20 {
+            bench.frame(moved_to(egui::pos2(-50.0, -50.0)));
+        }
+        assert_eq!(scale_of(&bench, 2), 1.0);
+        // With less motion: not at all.
+        bench.size = egui::vec2(800.0, 64.0);
+        bench.context.all_styles_mut(|style| style.animation_time = 0.0);
+        hover(&mut bench);
+        assert_eq!(scale_of(&bench, 2), 1.0);
+    }
+
     /// What a button shows besides its windows: its windows' badges and
     /// its program's joined, what its program plays (by the program's
     /// file), and attention where a window or the program asks; said in
@@ -10622,6 +10897,7 @@ mod tests {
                 ..Extra::default()
             },
             windows: vec![1, 5],
+            own_list: true,
         };
         let lines = task_lines(&view, &target, &[], "", false, &jump).unwrap();
         let said: Vec<(TaskAction, &str, bool)> = lines
@@ -10642,6 +10918,13 @@ mod tests {
             ]
         );
         assert_eq!(said.last(), Some(&(TaskAction::CloseAll, "Close all 2 windows", true)));
+        // (A display's own pins can be the panel's again.)
+        let on_display = task_lines(&view, &target, &[], "main@DP-2", false, &jump).unwrap();
+        let share = on_display
+            .iter()
+            .find(|line| line.action == TaskAction::SharePins)
+            .expect("the line to share the pins");
+        assert!(share.command.as_deref().is_some_and(|command| command.contains("\"reset\"")));
         assert_eq!(
             lines[0].doing,
             Some(Doing::Start(Start::Command {

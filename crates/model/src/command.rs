@@ -1549,6 +1549,27 @@ pub enum PinsAction {
         #[serde(default)]
         list: Option<String>,
     },
+    /// Say what a pin is called and its picture (an icon's name or a
+    /// file), and which windows are its by their class; each that is not
+    /// said stays as it is, and an empty one is taken away (the program's
+    /// own again).
+    Edit {
+        pin: String,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        class: Option<String>,
+        #[serde(default)]
+        list: Option<String>,
+    },
+    /// A display's own list (`main@DP-2`) forgotten: the display shows
+    /// its panel's list again.
+    Reset {
+        #[serde(default)]
+        list: Option<String>,
+    },
 }
 
 impl PinsAction {
@@ -1563,7 +1584,9 @@ impl PinsAction {
             | Self::Open { list, .. }
             | Self::Activate { list, .. }
             | Self::Keyboard { list }
-            | Self::Lock { list, .. } => list,
+            | Self::Lock { list, .. }
+            | Self::Edit { list, .. }
+            | Self::Reset { list } => list,
         };
         list.as_deref()
             .map(str::trim)
@@ -1574,6 +1597,23 @@ impl PinsAction {
 
 /// The list of pins a panel shows unless it names another.
 pub const MAIN_PINS: &str = "main";
+
+/// What stands between a list's name and a display's in the name of a
+/// display's own list (`main@DP-2`: see `PanelProfile::pins_per_display`).
+pub const OF_DISPLAY: char = '@';
+
+/// The name of a display's own list of the list a panel names.
+pub fn display_pins(list: &str, display: &str) -> String {
+    format!("{list}{OF_DISPLAY}{display}")
+}
+
+/// The list a display's own list stands for until it is changed (none:
+/// it is not a display's own).
+pub fn pins_base(list: &str) -> Option<&str> {
+    list.split_once(OF_DISPLAY)
+        .map(|(base, _)| base)
+        .filter(|base| !base.is_empty())
+}
 
 /// The action `shell.command` names for something asked of the pins
 /// (`DispatchCommand::Pins`); the action itself is the field `json`.

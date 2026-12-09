@@ -152,7 +152,6 @@ impl Board {
         true
     }
 
-    #[cfg(test)]
     pub fn pins(&self) -> &Pins {
         &self.pins
     }
@@ -337,6 +336,20 @@ impl Board {
                 let locked = locked.unwrap_or(!self.pins.is_locked(&list));
                 self.pins.lock(&list, locked)
             }
+            PinsAction::Edit {
+                pin,
+                label,
+                icon,
+                class,
+                ..
+            } => {
+                if self.pins.position(&list, pin).is_none() {
+                    return Acted::Refused(format!("\u{201c}{pin}\u{201d} is not pinned."));
+                }
+                self.pins
+                    .edit(&list, pin, label.as_deref(), icon.as_deref(), class.as_deref())
+            }
+            PinsAction::Reset { .. } => self.pins.reset(&list),
             PinsAction::Open { pin, .. } => {
                 return match self.start_of(&list, pin, apps) {
                     Some(start) => Acted::Start(start),

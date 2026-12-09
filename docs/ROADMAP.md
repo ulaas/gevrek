@@ -1296,10 +1296,19 @@ done without a desktop to measure on)
       chat that flashes, a refused focus (Linux), a video that plays and
       is muted from its button, a desktop entry's actions, recent files,
       `animations.reduce_motion`.
-- [ ] **any** Pins, stage 5: lists for a display or a workspace, pins
-      brought over from Windows' taskbar, GNOME, KDE, COSMIC and Plank
-      on the first start, the studio's "Pinned" page with an editor for
-      a pin, an optional magnification, a pass for screen readers.
+- [ ] **any** Pins, stage 5: a display's own pins (`pins_per_display`;
+      `main@DP-2`, the panel's until changed there, `pins reset` and the
+      menu's "Same pins as the other displays"), `pins edit`, the
+      magnification (`magnify`, off by default, as far as the panel's
+      thickness lets buttons grow, the bar stretched as a bell so they
+      lie side by side), the studio's card "Pinned programs" on the
+      Panels page, and screen readers told every button of the panel.
+      Not done, as decided: lists for a workspace, pins brought over from
+      other desktops. Headless tests: display lists copied on their first
+      change, the magnification's arithmetic and a tall panel's buttons,
+      the screen reader's tree, the card's lines and commands. To tick,
+      on both systems: two displays with lists of their own, a dock with
+      `magnify`, the studio's card, Narrator and Orca on the taskbar.
 - [ ] **any** Left: where a panel's surface is put, and the tray's own
       menu, are each system's (a layer surface that asks for its room
       on Linux, a window at the place the window manager keeps on

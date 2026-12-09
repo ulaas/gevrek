@@ -1849,6 +1849,7 @@ mod linux {
         // The programs pinned to this panel, its windows' programs, and
         // the order the person put the taskbar's buttons in. (Pins
         // another wrote meanwhile: every panel is drawn again.)
+        let pins_list = crate::panel::pins_list(&bar, output);
         let (pinned, order, fresh) = state.pins.borrow_mut().with_installed(|board, apps| {
             let fresh = board.fresh();
             board.mark(&mut view.tasks, apps);
@@ -1869,14 +1870,14 @@ mod linux {
             if board.anything_starting() {
                 context.request_repaint_after(std::time::Duration::from_secs(1));
             }
-            (board.shown(&bar.pins, apps), board.order().to_vec(), fresh || settled)
+            (board.shown(&pins_list, apps), board.order().to_vec(), fresh || settled)
         });
         if fresh {
             for id in state.panels.values() {
                 control.redraw(*id);
             }
         }
-        let pins_locked = state.pins.borrow().locked(&bar.pins);
+        let pins_locked = state.pins.borrow().locked(&pins_list);
         let numbers = numbers_shown(&state);
         let keys = state.panel_keys.as_deref() == Some(panel_key);
         // What another program drags over the panel, or let go on it.
@@ -1920,7 +1921,7 @@ mod linux {
         state
             .numbers
             .borrow_mut()
-            .drew(panel_key, &bar.pins, view.focused, asked.numbered.clone());
+            .drew(panel_key, &pins_list, view.focused, asked.numbered.clone());
         // A module was taken and put down elsewhere on the panel: kept
         // in the configuration.
         if let (Some((from, to)), Some((config, revision))) =
@@ -2168,10 +2169,11 @@ mod linux {
             .and_then(|(_, target)| {
                 let playing = crate::media::playing()
                     .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
-                let jump = state.pins.borrow_mut().with_installed(|_, apps| {
+                let mut jump = state.pins.borrow_mut().with_installed(|_, apps| {
                     crate::panel::jump_of(&view, target, asked.task_extra.as_ref(), apps, playing)
                 });
-                crate::panel::task_lines(&view, target, &pinned, &bar.pins, pins_locked, &jump)
+                jump.own_list = state.pins.borrow().pins().is_own(&pins_list);
+                crate::panel::task_lines(&view, target, &pinned, &pins_list, pins_locked, &jump)
             });
         let pressed = asked.pressed;
         let tray = asked.tray;
@@ -2207,7 +2209,7 @@ mod linux {
             let state = &mut *state;
             let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
             let moved = state.pins.get_mut().moved(
-                &bar.pins,
+                &pins_list,
                 mixed,
                 &asked.slots,
                 moved,
@@ -2229,7 +2231,7 @@ mod linux {
             drops.over = None;
             if let Some(place) = &asked.pin_drop {
                 let pinned = shared.borrow().pins.borrow_mut().with_installed(|board, apps| {
-                    board.dropped(&bar.pins, place.before.as_deref(), &said, apps)
+                    board.dropped(&pins_list, place.before.as_deref(), &said, apps)
                 });
                 log::info!("pins: {said:?} dropped on the panel of {output}: pinned {pinned}");
             }
@@ -2244,10 +2246,10 @@ mod linux {
                 .borrow()
                 .pins
                 .borrow()
-                .place_before(&bar.pins, place.before.as_deref());
+                .place_before(&pins_list, place.before.as_deref());
             let action = gevrek_model::command::PinsAction::PinWindow {
                 window: *window,
-                list: Some(bar.pins.clone()),
+                list: Some(pins_list.clone()),
                 at,
             };
             act_on_pins(shared, &action, control);
@@ -2259,7 +2261,7 @@ mod linux {
         if let Some(pin) = &asked.unpin {
             let action = gevrek_model::command::PinsAction::Unpin {
                 pin: pin.clone(),
-                list: Some(bar.pins.clone()),
+                list: Some(pins_list.clone()),
             };
             act_on_pins(shared, &action, control);
         }
@@ -2270,7 +2272,7 @@ mod linux {
                 .borrow()
                 .pins
                 .borrow_mut()
-                .with_installed(|board, apps| board.start_of(&bar.pins, key, apps));
+                .with_installed(|board, apps| board.start_of(&pins_list, key, apps));
             for id in shared.borrow().panels.values() {
                 control.redraw(*id);
             }

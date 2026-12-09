@@ -3276,6 +3276,26 @@ enum PinAction {
         #[arg(long)]
         list: Option<String>,
     },
+    /// Say what a pin is called (`--label`), its picture (`--icon`, an
+    /// icon's name or a file) and its windows' class (`--class`); an
+    /// empty one takes it away
+    Edit {
+        pin: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        icon: Option<String>,
+        #[arg(long)]
+        class: Option<String>,
+        #[arg(long)]
+        list: Option<String>,
+    },
+    /// Forget a display's own pins (`--list main@DP-2`): the display shows
+    /// its panel's again
+    Reset {
+        #[arg(long)]
+        list: String,
+    },
 }
 
 /// The command a `gevrek pins` asks for; none for `list`, which reads.
@@ -3312,6 +3332,34 @@ fn pins_command(action: &PinAction) -> Result<Option<gevrek_model::command::Disp
         PinAction::Move { pin, to, list } => PinsAction::Move { pin, to, list },
         PinAction::Open { pin, list } => PinsAction::Open { pin, list },
         PinAction::Focused { list } => PinsAction::ToggleFocused { list },
+        PinAction::Edit {
+            pin,
+            label,
+            icon,
+            class,
+            list,
+        } => {
+            if label.is_none() && icon.is_none() && class.is_none() {
+                return Err(anyhow!(
+                    "gevrek pins edit {pin}: say --label, --icon or --class"
+                ));
+            }
+            PinsAction::Edit {
+                pin,
+                label,
+                icon,
+                class,
+                list,
+            }
+        }
+        PinAction::Reset { list } => {
+            if gevrek_model::command::pins_base(&list).is_none() {
+                return Err(anyhow!(
+                    "gevrek pins reset --list {list}: that is not a display's own list (as main@DP-2)"
+                ));
+            }
+            PinsAction::Reset { list: Some(list) }
+        }
     };
     Ok(Some(gevrek_model::command::DispatchCommand::Pins { action }))
 }
@@ -5193,7 +5241,13 @@ async fn run() -> Result<()> {
             };
             let pins: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|error| anyhow!("{} is not understood: {error}", file.display()))?;
-            let list = list.unwrap_or_else(|| gevrek_model::command::MAIN_PINS.to_string());
+            let mut list = list.unwrap_or_else(|| gevrek_model::command::MAIN_PINS.to_string());
+            // (A display's own list that was never changed is its panel's.)
+            if pins["lists"][&list].is_null() {
+                if let Some(base) = gevrek_model::command::pins_base(&list) {
+                    list = base.to_string();
+                }
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&pins["lists"][&list])?);
             } else {
@@ -7006,6 +7060,28 @@ mod tests {
             })
         ));
         assert!(pins_command(&action(&["gevrek", "pins", "lock", "maybe"])).is_err());
+        assert_eq!(
+            pins_command(&action(&["gevrek", "pins", "edit", "org.web", "--label", "Web"])).unwrap(),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Edit {
+                    pin: "org.web".into(),
+                    label: Some("Web".into()),
+                    icon: None,
+                    class: None,
+                    list: None,
+                }
+            })
+        );
+        assert!(pins_command(&action(&["gevrek", "pins", "edit", "org.web"])).is_err());
+        assert_eq!(
+            pins_command(&action(&["gevrek", "pins", "reset", "--list", "main@DP-2"])).unwrap(),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Reset {
+                    list: Some("main@DP-2".into())
+                }
+            })
+        );
+        assert!(pins_command(&action(&["gevrek", "pins", "reset", "--list", "main"])).is_err());
         let file = serde_json::json!({"lists": {"main": [
             {"kind": "app", "id": "org.web"},
             {"kind": "separator"},

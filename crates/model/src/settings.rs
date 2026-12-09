@@ -312,6 +312,21 @@ impl ShellConfig {
                     "A panel that is on named displays only names none".to_string(),
                 ));
             }
+            if panel.magnify > 100 {
+                problems.push((
+                    format!("{path}.magnify"),
+                    "Buttons grow by 100 percent at most".to_string(),
+                ));
+            }
+            if panel.pins.contains(crate::command::OF_DISPLAY) {
+                problems.push((
+                    format!("{path}.pins"),
+                    format!(
+                        "A list's name has no {:?}: that stands before a display's name in a display's own list",
+                        crate::command::OF_DISPLAY
+                    ),
+                ));
+            }
         }
         problems
     }
@@ -939,6 +954,15 @@ pub struct PanelProfile {
     /// share it). The shell keeps the lists in `panel/pins.json` of its
     /// state folder. Empty: no pinned programs on this panel.
     pub pins: String,
+    /// Each display has pins of its own: the panel's list (`pins`) until
+    /// a pin is added, taken off or moved there; from then on a list of
+    /// that display's (`main@DP-2`).
+    pub pins_per_display: bool,
+    /// How much the taskbar's buttons grow under the pointer, in percent
+    /// (0: not at all), as far as the panel's thickness lets them: a
+    /// panel taller than its buttons gives them room. Not where less
+    /// motion is asked for.
+    pub magnify: u8,
     /// Where the taskbar shows the programs that run and are not pinned:
     /// after the pinned ones (with a line between, or without), among
     /// them, or not at all.
@@ -1012,6 +1036,8 @@ impl Default for PanelProfile {
             tasks_of_all_workspaces: false,
             task_grouping: TaskGrouping::WhenFull,
             pins: crate::command::MAIN_PINS.to_string(),
+            pins_per_display: false,
+            magnify: 0,
             running: RunningPlace::AfterSeparator,
             task_press: TaskPress::List,
             clock_format: "%a %d %b  %H:%M".to_string(),

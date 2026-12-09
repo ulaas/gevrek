@@ -534,11 +534,91 @@ fn pin_of_shortcut(_path: &str, _stem: &str) -> Option<Pin> {
 impl Pins {
     /// Whether a list is locked.
     pub fn is_locked(&self, list: &str) -> bool {
-        self.locked.contains(list)
+        self.locked.contains(self.shown_as(list))
+    }
+
+    /// The list that is shown for a list's name: itself, or for a
+    /// display's own list that was never changed, its panel's list.
+    fn shown_as<'a>(&self, list: &'a str) -> &'a str {
+        match gevrek_model::command::pins_base(list) {
+            Some(base) if !self.lists.contains_key(list) => base,
+            _ => list,
+        }
+    }
+
+    /// Whether a display's own list was changed, and is no longer its
+    /// panel's list.
+    pub fn is_own(&self, list: &str) -> bool {
+        gevrek_model::command::pins_base(list).is_some() && self.lists.contains_key(list)
+    }
+
+    /// Before a display's own list is first changed: a copy of its
+    /// panel's list, locked as that is.
+    fn own(&mut self, list: &str) {
+        let Some(base) = gevrek_model::command::pins_base(list) else {
+            return;
+        };
+        if self.lists.contains_key(list) {
+            return;
+        }
+        let copy = self.lists.get(base).cloned().unwrap_or_default();
+        self.lists.insert(list.to_string(), copy);
+        if self.locked.contains(base) {
+            self.locked.insert(list.to_string());
+        }
+    }
+
+    /// A display's own list forgotten: its panel's is shown there again.
+    /// Whether there was one.
+    pub fn reset(&mut self, list: &str) -> bool {
+        if gevrek_model::command::pins_base(list).is_none() {
+            return false;
+        }
+        self.locked.remove(list);
+        self.lists.remove(list).is_some()
+    }
+
+    /// Say what a pin is called, its picture and its windows' class (each
+    /// that is said: empty takes it away). Whether it is another now.
+    pub fn edit(
+        &mut self,
+        list: &str,
+        key: &str,
+        label: Option<&str>,
+        icon: Option<&str>,
+        class: Option<&str>,
+    ) -> bool {
+        if self.position(list, key).is_none() {
+            return false;
+        }
+        self.own(list);
+        let Some(Entry::Pin(pin)) = self
+            .lists
+            .get_mut(list)
+            .and_then(|lines| lines.iter_mut().find(|entry| entry.key().as_deref() == Some(key)))
+        else {
+            return false;
+        };
+        let before = pin.clone();
+        let said = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
+        if let Some(label) = label {
+            pin.label = said(label);
+        }
+        if let Some(icon) = icon {
+            pin.icon = said(icon);
+        }
+        if let Some(class) = class {
+            pin.windows.class = class.trim().to_string();
+        }
+        *pin != before
     }
 
     /// Lock a list, or unlock it. Whether that changed it.
     pub fn lock(&mut self, list: &str, locked: bool) -> bool {
+        if self.is_locked(list) == locked {
+            return false;
+        }
+        self.own(list);
         if locked {
             self.locked.insert(list.to_string())
         } else {
@@ -552,9 +632,13 @@ impl Pins {
         before.and_then(|key| self.position(list, key))
     }
 
-    /// The lines of a list (none where there is no such list).
+    /// The lines of a list (none where there is no such list; a
+    /// display's own that was never changed: its panel's).
     pub fn list(&self, name: &str) -> &[Entry] {
-        self.lists.get(name).map(Vec::as_slice).unwrap_or_default()
+        self.lists
+            .get(self.shown_as(name))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     /// The place of a pin in a list.
@@ -568,6 +652,7 @@ impl Pins {
     /// the end). One that is there already is moved, keeping what was
     /// said of it. Whether the list is another now.
     pub fn pin(&mut self, list: &str, pin: Pin, at: Option<usize>) -> bool {
+        self.own(list);
         let key = pin.key();
         let lines = self.lists.entry(list.to_string()).or_default();
         let before = lines.clone();
@@ -594,6 +679,9 @@ impl Pins {
 
     /// Take a pin off a list. Whether it was there.
     pub fn unpin(&mut self, list: &str, key: &str) -> bool {
+        if self.position(list, key).is_some() {
+            self.own(list);
+        }
         let Some(lines) = self.lists.get_mut(list) else {
             return false;
         };
@@ -605,6 +693,9 @@ impl Pins {
     /// Put a pin at another place of a list (past the end: at the end).
     /// Whether it moved.
     pub fn move_to(&mut self, list: &str, key: &str, to: usize) -> bool {
+        if self.position(list, key).is_some() {
+            self.own(list);
+        }
         let Some(lines) = self.lists.get_mut(list) else {
             return false;
         };
@@ -624,6 +715,17 @@ impl Pins {
     /// have in the list (the others stay where they are; a name that is
     /// not in the list is passed over). Whether the list is another now.
     pub fn arrange(&mut self, list: &str, order: &[String]) -> bool {
+        let made = gevrek_model::command::pins_base(list).is_some() && !self.lists.contains_key(list);
+        self.own(list);
+        let changed = self.arrange_own(list, order);
+        // (A display's list that is as its panel's is still its panel's.)
+        if made && !changed {
+            self.reset(list);
+        }
+        changed
+    }
+
+    fn arrange_own(&mut self, list: &str, order: &[String]) -> bool {
         let Some(lines) = self.lists.get_mut(list) else {
             return false;
         };
@@ -1081,6 +1183,45 @@ mod tests {
             assert!(matches!(pin.what, What::Command { .. }));
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_displays_list_is_its_panels_until_it_is_changed_there() {
+        let mut pins = Pins::default();
+        pins.pin("main", Pin::app("org.web"), None);
+        pins.pin("main", Pin::app("org.mail"), None);
+        pins.lock("main", true);
+        let keys = |pins: &Pins, list: &str| -> Vec<String> {
+            pins.list(list).iter().filter_map(Entry::key).collect()
+        };
+        // Never changed: the panel's, locked as it is, and not written.
+        assert_eq!(keys(&pins, "main@DP-2"), ["org.web", "org.mail"]);
+        assert!(pins.is_locked("main@DP-2") && !pins.is_own("main@DP-2"));
+        assert!(!pins.arrange("main@DP-2", &["org.web".into(), "org.mail".into()]));
+        assert!(!pins.is_own("main@DP-2"));
+        // Changed there: its own from then on, the panel's as it was.
+        assert!(pins.unpin("main@DP-2", "org.web"));
+        assert!(pins.pin("main@DP-2", Pin::app("org.files"), Some(0)));
+        assert_eq!(keys(&pins, "main@DP-2"), ["org.files", "org.mail"]);
+        assert_eq!(keys(&pins, "main"), ["org.web", "org.mail"]);
+        assert!(pins.is_own("main@DP-2") && pins.is_locked("main@DP-2"));
+        assert!(pins.lock("main@DP-2", false));
+        assert!(pins.is_locked("main"));
+        // Forgotten: the panel's again. A panel's own list is not.
+        assert!(pins.reset("main@DP-2"));
+        assert_eq!(keys(&pins, "main@DP-2"), ["org.web", "org.mail"]);
+        assert!(!pins.reset("main") && !pins.reset("main@DP-2"));
+        // A pin's name, picture and windows said; empty: taken away.
+        assert!(pins.edit("main", "org.web", Some(" Web "), Some("globe"), Some("Navigator")));
+        let pin = pins.list("main")[0].pin().unwrap().clone();
+        assert_eq!(
+            (pin.label.as_deref(), pin.icon.as_deref(), pin.windows.class.as_str()),
+            (Some("Web"), Some("globe"), "Navigator")
+        );
+        assert!(!pins.edit("main", "org.web", Some("Web"), None, None));
+        assert!(pins.edit("main", "org.web", Some(""), None, None));
+        assert_eq!(pins.list("main")[0].pin().unwrap().label, None);
+        assert!(!pins.edit("main", "org.none", Some("x"), None, None));
     }
 
     #[test]

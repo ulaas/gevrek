@@ -1705,8 +1705,12 @@ impl Studio {
                 // The panels, one at a time: which, what stands on it
                 // (placed by dragging) and its settings.
                 if page == Page::Bar {
-                    self.panels_page
+                    let asked = self
+                        .panels_page
                         .show(ui, &mut self.document, highlight.as_deref());
+                    for command in asked {
+                        self.link.send(Request::Dispatch(command));
+                    }
                 }
                 // The zones, moved and sized by dragging.
                 if page == Page::SnapZones {

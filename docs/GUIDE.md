@@ -418,6 +418,27 @@ previous where the player in use is that program, Mute, and "Close all
 windows" where it has several; then the lines for pins and for the
 window.
 
+Each display can have pins of its own: turn on the panel's
+`pins_per_display`. A display then shows the panel's pins until a pin
+is added, taken off or moved there; from that moment it keeps its own
+list (`main@DP-2` in the file). "Same pins as the other displays", in a
+button's menu or in the studio, makes it show the panel's again.
+
+A panel's `magnify` (in percent; 0, the default, is off) makes the
+taskbar's buttons grow under the pointer, those beside it moving aside,
+as on a dock. They grow as far as the panel's thickness lets them: give
+a panel more height than its buttons (a dock of 56 points, say) for room
+to grow. Nothing grows where less motion is asked for.
+
+On the studio's Panels page, the card "Pinned programs" shows the chosen
+panel's pins: each moved sooner or later, edited (what it is called, its
+picture, the class its windows say where they are not found by
+themselves), unpinned; a new one pinned by a program's id, a path or an
+address; the list locked. The shell carries the changes out.
+
+A screen reader is told each button of the panel by what its hint says,
+and which window is in use.
+
 Each panel shows one list of pins, `pins` (`main` unless another name is
 given; panels that name the same list share it; an empty name shows
 none), and has `running`, which says where the programs that run and are
@@ -450,6 +471,8 @@ are the `main` list's programs. From the command line:
   gevrek pins lock on              # or: off; nothing: the other of the two
   gevrek pins activate 2           # the second button; --another: another window
   gevrek pins keys                 # the keyboard to the taskbar
+  gevrek pins edit org.mozilla.firefox --label Web --icon globe   # empty: the program's own
+  gevrek pins reset --list main@DP-2   # a display's own pins forgotten
   ```
 
 (`gevrek pin` and `gevrek unpin` are something else: they keep the window
