@@ -641,10 +641,13 @@ impl XwmHandler for State {
                     .ok()
             });
             // (Not heard in time: what the library read of its kind.)
-            places_itself = match &said {
-                Some(said) => said.kind.as_deref().is_some_and(kind_places_itself),
-                None => {
-                    use smithay::xwayland::xwm::WmWindowType;
+            use smithay::xwayland::xwm::WmWindowType;
+            let (by_kind, a_tool) = match &said {
+                Some(said) => (
+                    said.kind.as_deref().is_some_and(kind_places_itself),
+                    said.kind.as_deref() == Some("UTILITY"),
+                ),
+                None => (
                     matches!(
                         window.window_type(),
                         Some(
@@ -653,9 +656,24 @@ impl XwmHandler for State {
                                 | WmWindowType::PopupMenu
                                 | WmWindowType::DropdownMenu
                         )
-                    )
-                }
+                    ),
+                    window.window_type() == Some(WmWindowType::Utility),
+                ),
             };
+            let tool_of_its_own = tool_places_itself(
+                a_tool,
+                window.is_decorated(),
+                window
+                    .size_hints()
+                    .is_some_and(|hints| hints.position.is_some()),
+            );
+            if tool_of_its_own && !by_kind {
+                log::debug!(
+                    "an X11 tool's window with no frame that says where it goes ({:?}) is taken for a menu or tooltip of its program",
+                    window.class()
+                );
+            }
+            places_itself = by_kind || tool_of_its_own;
             let Said {
                 fullscreen,
                 bypass,
@@ -1329,6 +1347,17 @@ pub(crate) fn kind_places_itself(kind: &str) -> bool {
     )
 }
 
+/// Whether an X11 window that names itself a tool's window is its
+/// program's own to place and to show all the same: it wants no frame
+/// from the window manager and says where it goes. That is how programs
+/// built on SDL put up their menus, tooltips and notifications when they
+/// do not use SDL's own kinds for them (Unreal Editor does so for all of
+/// them): a tool's window with a frame of its own, or one that leaves
+/// its place to the window manager, floats over the others as before.
+pub(crate) fn tool_places_itself(a_tool: bool, frameless: bool, says_where: bool) -> bool {
+    a_tool && frameless && says_where
+}
+
 /// The place and size an X11 window is to have when its program asks for
 /// some of the four (the others stay as they are). No size under one.
 pub(crate) fn asked_rect(
@@ -1463,7 +1492,7 @@ smithay::delegate_xwayland_shell!(State);
 mod tests {
     use super::{
         asked_rect, in_sight_with_its_program, is_emulated, kind_places_itself,
-        never_past_the_compositor, reaches_a_display, resources_at,
+        never_past_the_compositor, reaches_a_display, resources_at, tool_places_itself,
     };
     use gevrek_engine::Rect;
 
@@ -1500,6 +1529,18 @@ mod tests {
                 .contains(&kind)
             );
         }
+    }
+
+    #[test]
+    fn a_tools_window_with_no_frame_that_says_where_it_goes_is_left_to_its_program() {
+        // Unreal Editor's menus, tooltips and notifications (SDL: a
+        // utility window, borderless, at a place of its own).
+        assert!(tool_places_itself(true, true, true));
+        // A tool's window with a frame, or one placed by the window
+        // manager, floats over the others; other kinds are not tools.
+        assert!(!tool_places_itself(true, false, true));
+        assert!(!tool_places_itself(true, true, false));
+        assert!(!tool_places_itself(false, true, true));
     }
 
     #[test]

@@ -217,6 +217,18 @@ window that is typed into. Programs that speak X11 only need the input
 method's own way for X11 (`XMODIFIERS=@im=fcitx` in
 `desktop.session.environment`).
 
+## Unreal Editor
+
+Unreal Editor (5.6 and later, through SDL3) speaks Wayland when it can,
+and on Wayland a program cannot say where its windows go: its menus,
+tooltips and notifications are windows of their own that it places
+itself, so they come up in the middle of the display and a press in them
+lands in the wrong place. Start it on X11 instead, with
+`SDL_VIDEO_DRIVER=x11` in its environment (in whatever starts it, or in
+`desktop.session.environment` for every SDL3 program). Through Xwayland
+gevrek leaves those windows to the editor: they are shown where it puts
+them, with no border, and are never tiled.
+
 ## Log into it
 
 On Fedora, as a package:
