@@ -523,6 +523,9 @@ impl State {
                     ""
                 }
             );
+            // (It asks for the person's attention instead: its button
+            // says so until it gets the focus.)
+            self.set_urgent(id, true);
             return false;
         }
         if !self.desktop.shown(id) {

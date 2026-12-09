@@ -427,7 +427,12 @@ mod mac {
     }
 
     impl Host {
-        pub fn start(changed: impl Fn(Vec<Icon>) + Send + 'static) -> Option<Self> {
+        /// (Programs' badges are not heard on macOS: `_badges` is never
+        /// called.)
+        pub fn start(
+            changed: impl Fn(Vec<Icon>) + Send + 'static,
+            _badges: impl Fn(Vec<(u64, crate::badges::Badge)>) + Send + 'static,
+        ) -> Option<Self> {
             // SAFETY: a plain question.
             if !unsafe { cf::AXIsProcessTrusted() } {
                 log::info!("the menu bar's items are read through the Accessibility permission, which the shell has not");
@@ -491,10 +496,11 @@ mod mac {
 #[cfg(windows)]
 mod windows {
     use super::{picture_from, take, told, Icon, Kept, Press};
+    use crate::badges::{self, Badge};
     use crate::icons::Picture;
     use std::sync::{Arc, Mutex};
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
         SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
@@ -506,6 +512,8 @@ mod windows {
         DrawIconEx, FindWindowExW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, IsWindow,
         PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
         SendNotifyMessageW, SetForegroundWindow, SetTimer, SetWindowPos, DI_NORMAL, HICON,
+        EnumWindows, GetPropW, GetWindow, GetWindowLongPtrW, IsWindowVisible, SendMessageTimeoutW,
+        SetPropW, GWL_EXSTYLE, GW_OWNER, SMTO_ABORTIFHUNG,
         HWND_BROADCAST, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_CLOSE,
         WM_COPYDATA, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
@@ -521,7 +529,17 @@ mod windows {
         programs: Vec<(u32, String)>,
         stamp: u64,
         changed: Box<dyn Fn(Vec<Icon>) + Send>,
+        /// What programs show on their windows' buttons, by the window.
+        badges: std::collections::BTreeMap<u32, Badge>,
+        badges_changed: Box<Told>,
     }
+
+    /// What is told the shell of the badges.
+    type Told = dyn Fn(Vec<(u64, Badge)>) + Send;
+
+    /// The host's window in front of the real taskbar (for its band to
+    /// find the real one behind it).
+    static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
     /// One host for a program.
     static LISTENING: Mutex<Option<Listening>> = Mutex::new(None);
@@ -532,11 +550,16 @@ mod windows {
     }
 
     impl Host {
-        /// Begin to hear what programs tell the taskbar of their icons.
-        /// `changed` is called (on the host's own thread) with the icons
-        /// each time they are others. `None` when Windows refuses the
-        /// window, or a host is kept already.
-        pub fn start(changed: impl Fn(Vec<Icon>) + Send + 'static) -> Option<Self> {
+        /// Begin to hear what programs tell the taskbar of their icons,
+        /// and of their windows' buttons (`crate::badges`). `changed` is
+        /// called (on the host's own thread) with the icons each time they
+        /// are others, `badges` with every window's badge each time one
+        /// is another. `None` when Windows refuses the window, or a host
+        /// is kept already.
+        pub fn start(
+            changed: impl Fn(Vec<Icon>) + Send + 'static,
+            badges: impl Fn(Vec<(u64, Badge)>) + Send + 'static,
+        ) -> Option<Self> {
             {
                 let mut listening = LISTENING.lock().unwrap_or_else(|error| error.into_inner());
                 if listening.is_some() {
@@ -548,6 +571,8 @@ mod windows {
                     programs: Vec::new(),
                     stamp: 0,
                     changed: Box::new(changed),
+                    badges: Default::default(),
+                    badges_changed: Box::new(badges),
                 });
             }
             let (ready, made) = std::sync::mpsc::channel::<isize>();
@@ -875,6 +900,14 @@ mod windows {
                             );
                             tell(listening);
                         }
+                        // (And the badges of windows that are gone.)
+                        let before = listening.badges.len();
+                        listening
+                            .badges
+                            .retain(|window, _| IsWindow(HWND(*window as usize as *mut _)).as_bool());
+                        if listening.badges.len() != before {
+                            tell_badges(listening);
+                        }
                     }
                 }
                 LRESULT(0)
@@ -894,6 +927,172 @@ mod windows {
             },
             _ => DefWindowProcW(window, message, wparam, lparam),
         }
+    }
+
+    /// Tell the shell every window's badge.
+    fn tell_badges(listening: &Listening) {
+        let all = listening
+            .badges
+            .iter()
+            .map(|(window, badge)| (u64::from(*window), badge.clone()))
+            .collect();
+        (listening.badges_changed)(all);
+    }
+
+    /// The real taskbar's band: the window the real taskbar names.
+    fn real_band() -> Option<HWND> {
+        let front = HWND(FRONT.load(std::sync::atomic::Ordering::Relaxed) as *mut _);
+        let real = real_taskbar(front)?;
+        // SAFETY: a plain question of a window.
+        let band = unsafe { GetPropW(real, w!("TaskbandHWND")) };
+        (!band.is_invalid()).then_some(HWND(band.0))
+    }
+
+    /// The words a program gave its overlay, in memory it shared with this
+    /// process (`SHAllocShared` for it).
+    fn overlay_words(shared: isize) -> String {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::Shell::{SHLockShared, SHUnlockShared};
+        if shared == 0 {
+            return String::new();
+        }
+        // SAFETY: the memory is the program's, shared for this process; it
+        // holds words that end in a nought, read while it is held.
+        unsafe {
+            let words = SHLockShared(HANDLE(shared as *mut _), GetCurrentProcessId());
+            if words.is_null() {
+                return String::new();
+            }
+            let said = PCWSTR(words as *const u16).to_string().unwrap_or_default();
+            let _ = SHUnlockShared(words);
+            said.chars().take(200).collect()
+        }
+    }
+
+    /// # Safety
+    /// Called by Windows alone, on the thread that made the window, with the
+    /// window and what belongs to the message. An overlay's icon is a handle
+    /// that is drawn from, not kept; its words are in shared memory read by
+    /// [`overlay_words`].
+    unsafe extern "system" fn band_procedure(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        const WM_USER: u32 = 0x0400;
+        if message < WM_USER {
+            return DefWindowProcW(window, message, wparam, lparam);
+        }
+        let what = message - WM_USER;
+        let target = wparam.0 as u32;
+        if target != 0 {
+            if let Ok(mut listening) = LISTENING.try_lock() {
+                if let Some(listening) = listening.as_mut() {
+                    let badge = listening.badges.entry(target).or_default();
+                    let before = badge.clone();
+                    if let Some(progress) = badges::told_band(badge.progress, what, lparam.0) {
+                        badge.progress = progress;
+                    } else if what == badges::BAND_OVERLAY {
+                        badge.overlay = (lparam.0 != 0)
+                            .then(|| picture_of(lparam.0 as u32))
+                            .flatten()
+                            .map(Arc::new);
+                        if badge.overlay.is_none() {
+                            badge.said.clear();
+                        }
+                    } else if what == badges::BAND_OVERLAY_WORDS {
+                        badge.said = overlay_words(lparam.0);
+                    }
+                    let changed = *badge != before;
+                    if badge.is_empty() {
+                        listening.badges.remove(&target);
+                    }
+                    if changed {
+                        tell_badges(listening);
+                    }
+                }
+            }
+        }
+        // Passed on to the real taskbar's band, so it is as it would be
+        // without the host (and right when the host ends). The words of an
+        // overlay are in memory shared with this process alone: not.
+        if what == badges::BAND_OVERLAY_WORDS {
+            return LRESULT(0);
+        }
+        let Some(real) = real_band() else {
+            return LRESULT(0);
+        };
+        if what == badges::BAND_PROGRESS_VALUE || what == badges::BAND_PROGRESS_STATE {
+            let _ = PostMessageW(real, message, wparam, lparam);
+            LRESULT(0)
+        } else {
+            // (The overlay's icon is the program's while it waits.)
+            let mut answer = 0usize;
+            let _ = SendMessageTimeoutW(
+                real,
+                message,
+                wparam,
+                lparam,
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut answer),
+            );
+            LRESULT(answer as isize)
+        }
+    }
+
+    /// The band's window, named by the host's window as its band: what
+    /// programs tell their buttons through `ITaskbarList3` comes to it.
+    /// Programs that run are asked to tell it again, as when the taskbar
+    /// starts (`TaskbarButtonCreated` to each window with a button).
+    unsafe fn make_band(front: HWND, module: windows::Win32::Foundation::HMODULE) {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(band_procedure),
+            hInstance: module.into(),
+            lpszClassName: w!("gevrek taskband"),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&class);
+        let Ok(band) = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("gevrek taskband"),
+            w!("gevrek taskband"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            module,
+            None,
+        ) else {
+            log::warn!("programs' badges and progress are not heard: Windows gave no window");
+            return;
+        };
+        if SetPropW(front, w!("TaskbandHWND"), HANDLE(band.0)).is_err() {
+            log::warn!("programs' badges and progress are not heard: the band is not named");
+            return;
+        }
+        let created = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
+        if created == 0 {
+            return;
+        }
+        // (Each window that has a button: shown, of nobody, not a tool's.)
+        unsafe extern "system" fn each(window: HWND, created: LPARAM) -> windows::Win32::Foundation::BOOL {
+            let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+            let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
+            if IsWindowVisible(window).as_bool()
+                && !owned
+                && style & WS_EX_TOOLWINDOW.0 == 0
+            {
+                let _ = SendNotifyMessageW(window, created.0 as u32, WPARAM(0), LPARAM(0));
+            }
+            true.into()
+        }
+        let _ = EnumWindows(Some(each), LPARAM(created as isize));
     }
 
     /// The host's thread: its window, and the messages for it.
@@ -940,6 +1139,8 @@ mod windows {
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
             );
             SetTimer(window, 1, 5000, None);
+            FRONT.store(window.0 as isize, std::sync::atomic::Ordering::Relaxed);
+            make_band(window, module);
             let _ = ready.send(window.0 as isize);
             // As a taskbar that starts: every program tells its icon again.
             let created = RegisterWindowMessageW(w!("TaskbarCreated"));

@@ -1276,10 +1276,26 @@ done without a desktop to measure on)
       windows' pictures coming in; `cycle`, `minimize`; the starting
       pins.
 - [ ] **any** Pins, stage 4: dots for a program's windows and a pill for
-      the one in use, counts and progress (Linux:
-      `com.canonical.Unity.LauncherEntry`; Windows: the hidden taskbar's,
-      by what it takes), a program that asks for attention, what it
-      plays, its menu's actions and recent files.
+      the one in use that slides; counts and progress
+      (`gevrek_system::badges`; Linux: `com.canonical.Unity.LauncherEntry`
+      heard by `shell::lively`; Windows: the tray host's window in front
+      of the taskbar names a band of its own as `TaskbandHWND`, so what
+      programs tell through `ITaskbarList3` comes to it, read and passed
+      on to the real band, seen so on Windows 11: progress posted as
+      `WM_USER+64`/`+65`, the overlay sent as `+79`, its words `+85`); a
+      window that asks for attention (`is_urgent`, `window.attention`;
+      Windows: the shell hook's `HSHELL_FLASH`, `backend-win32::attention`;
+      Linux: a refused request for the focus, an X11 window's urgency
+      hint) bounces, then glows; the programs that play (by their
+      program's file) and a speaker that mutes them; the button's menu
+      with the program's actions, recent files (`gevrek_system::recent`),
+      its player's controls, Mute and "Close all windows". Headless tests
+      join badges, say them in hints, press the speaker and build the
+      menu. To tick, on both systems: a download's progress in Firefox
+      (Edge, Explorer's copy on Windows), Telegram's or Teams' count, a
+      chat that flashes, a refused focus (Linux), a video that plays and
+      is muted from its button, a desktop entry's actions, recent files,
+      `animations.reduce_motion`.
 - [ ] **any** Pins, stage 5: lists for a display or a workspace, pins
       brought over from Windows' taskbar, GNOME, KDE, COSMIC and Plank
       on the first start, the studio's "Pinned" page with an editor for

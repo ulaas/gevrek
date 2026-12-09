@@ -215,6 +215,11 @@ pub enum RuntimeEventKind {
     /// its buttons while the keys of the command that goes to them are
     /// held.) Which other keys are pressed is not told.
     KeysHeld,
+    /// A window asks for attention (`on` is `true`: its program wants the
+    /// person to look, as a flashing taskbar button or a request for the
+    /// focus that was refused) or no longer (`false`: it was given the
+    /// focus, or its program said so). The window is the event's own.
+    WindowAttention,
 }
 
 impl RuntimeEventKind {
@@ -260,13 +265,14 @@ impl RuntimeEventKind {
             Self::DesktopShown => "desktop.shown",
             Self::DesktopHidden => "desktop.hidden",
             Self::KeysHeld => "keys.held",
+            Self::WindowAttention => "window.attention",
         }
     }
 }
 
 impl RuntimeEventKind {
     /// Every kind, for lists and tests.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::RuntimeStarted,
         Self::RuntimeStopping,
         Self::ConfigurationReloaded,
@@ -307,6 +313,7 @@ impl RuntimeEventKind {
         Self::DesktopShown,
         Self::DesktopHidden,
         Self::KeysHeld,
+        Self::WindowAttention,
     ];
 
     /// The event subscribers are told of for a window event of the

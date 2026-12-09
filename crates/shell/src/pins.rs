@@ -1261,6 +1261,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Facts::default(),
             app: app.to_string(),
         };
@@ -1334,6 +1335,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Facts::default(),
             app: app.to_string(),
         };

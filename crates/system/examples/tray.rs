@@ -1,4 +1,5 @@
-//! The tray's icons as the host finds them, for a few seconds:
+//! The tray's icons as the host finds them, and what programs show on
+//! their windows' buttons, for a few seconds:
 //! `cargo run -p gevrek-system --example tray -- 5`.
 #[cfg(any(windows, target_os = "macos"))]
 fn main() {
@@ -42,6 +43,17 @@ fn main() {
                     bytes,
                 );
             }
+        }
+    }, |badges| {
+        // What programs show on their windows' buttons (progress, an
+        // overlay), as each changes.
+        for (window, badge) in badges {
+            println!(
+                "  window {window:#x}: progress {:?}, overlay {}, {:?}",
+                badge.progress,
+                badge.overlay.is_some(),
+                badge.said
+            );
         }
     });
     println!("started: {}", host.is_some());

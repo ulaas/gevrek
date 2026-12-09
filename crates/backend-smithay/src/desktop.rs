@@ -339,6 +339,10 @@ pub struct WlDesktop {
     /// The windows that have had the focus at least once (a focus the WM
     /// took back at once, by a rule, does not count).
     pub had_focus: std::collections::HashSet<WindowHandle>,
+    /// The windows that ask for attention (their request for the focus
+    /// was refused, or an X11 window's hints say it is urgent), until
+    /// they get the focus.
+    pub urgent: std::collections::BTreeSet<WindowHandle>,
     /// The focus changed since the compositor last gave it to the seat.
     pub focus_dirty: bool,
     /// What the desktop did that the core must hear about (a focus effect
@@ -396,6 +400,7 @@ impl WlDesktop {
             outputs: Vec::new(),
             focused: None,
             had_focus: Default::default(),
+            urgent: Default::default(),
             focus_dirty: false,
             pending_events: Vec::new(),
             pointer: (0, 0),
@@ -1013,6 +1018,10 @@ impl WindowQueries for WlDesktop {
 
     fn is_always_on_top(&self, id: WindowHandle) -> bool {
         self.get(id).is_some_and(|window| window.always_on_top)
+    }
+
+    fn demands_attention(&self, id: WindowHandle) -> bool {
+        self.urgent.contains(&id)
     }
 
     fn is_tracked(&self, id: WindowHandle) -> bool {
@@ -1760,6 +1769,7 @@ impl Desktop for WlDesktop {
         self.windows.remove(&id);
         self.stacking.retain(|other| *other != id);
         self.had_focus.remove(&id);
+        self.urgent.remove(&id);
         if self.focused == Some(id) {
             self.focused = None;
             self.focus_dirty = true;

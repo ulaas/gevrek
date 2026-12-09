@@ -1064,6 +1064,8 @@ message DetailedWindowInfo {
   string icon = 23;
   // It is kept above the other windows (always on top).
   bool is_always_on_top = 24;
+  // It asks for attention: its program wants the person to look at it.
+  bool is_urgent = 25;
 }
 
 // ============================================================================

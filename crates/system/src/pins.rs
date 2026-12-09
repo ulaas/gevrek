@@ -394,7 +394,7 @@ pub fn pin_of_dropped(said: &str, apps: &[App]) -> Option<Pin> {
 
 /// The path of a `file://` address of this machine (its letters that are
 /// written `%xx` read back).
-fn path_of_file_url(url: &str) -> Option<String> {
+pub(crate) fn path_of_file_url(url: &str) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
     // (`file:///home/…`, `file://localhost/home/…`; on Windows
     // `file:///C:/…`.)

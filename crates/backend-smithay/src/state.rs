@@ -1680,6 +1680,8 @@ impl State {
         let focused = self.desktop.focused;
         if let Some(id) = focused {
             self.desktop.had_focus.insert(id);
+            // (With the focus, it has the person's attention.)
+            self.set_urgent(id, false);
         }
         for (id, window) in &self.desktop.windows {
             if !window.alive || !window.surface.ready() {
@@ -1973,6 +1975,30 @@ impl State {
         window.title = title;
         window.app_id = app_id;
         changed
+    }
+
+    /// A window asks for attention, or no longer: told where that changes
+    /// (the panel's button for it says so). The window with the focus
+    /// never asks.
+    pub(crate) fn set_urgent(&mut self, id: WindowHandle, urgent: bool) {
+        let urgent = urgent && self.desktop.focused != Some(id);
+        let changed = if urgent {
+            self.desktop.urgent.insert(id)
+        } else {
+            self.desktop.urgent.remove(&id)
+        };
+        if changed {
+            log::debug!(
+                "{} {} attention",
+                self.window_named(id),
+                if urgent { "asks for" } else { "no longer asks for" }
+            );
+            self.emit(
+                gevrek_engine::executor::RuntimeEventKind::WindowAttention,
+                Some(id),
+                vec![("on".to_string(), urgent.to_string())],
+            );
+        }
     }
 
     pub(crate) fn metadata_changed(&mut self, surface: &WindowSurface) {

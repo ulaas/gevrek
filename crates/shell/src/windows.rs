@@ -122,6 +122,11 @@ enum Message {
     Thumbs(Vec<crate::switcher::Thumb>),
     /// The icons programs give the taskbar are others.
     Tray(Vec<gevrek_system::tray_host::Icon>),
+    /// What programs show on their windows' buttons (by the window), as
+    /// the tray's host heard it.
+    Badges(Vec<(u64, gevrek_system::badges::Badge)>),
+    /// The programs that play now.
+    Sounding(Vec<crate::panel::Sound>),
     /// A picture of a window was taken, to be remembered for the
     /// overview of the workspaces.
     Pictured(u64, gevrek_system::pictures::Picture),
@@ -255,6 +260,8 @@ struct State {
     /// the panel whose taskbar has the keyboard.
     held: crate::pins::Held,
     number_keys: Vec<crate::pins::Held>,
+    /// What the taskbars' buttons show besides their windows.
+    lively: panel::Lively,
     numbers: RefCell<crate::pins::Numbers>,
     panel_keys: Option<String>,
     /// The panel whose modules are being placed on the panel itself, by
@@ -440,6 +447,7 @@ pub fn run() -> anyhow::Result<()> {
         wm: None,
         held: Default::default(),
         number_keys: Vec::new(),
+        lively: Default::default(),
         numbers: Default::default(),
         panel_keys: None,
         arranging: None,
@@ -661,6 +669,16 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
         Message::Sound(level) => heard(&state, level, control),
+        Message::Badges(all) => {
+            let mut state = state.borrow_mut();
+            state.lively.windows = all.into_iter().collect();
+            redraw_panels(&state, control);
+        }
+        Message::Sounding(sounds) => {
+            let mut state = state.borrow_mut();
+            state.lively.sounds = sounds;
+            redraw_panels(&state, control);
+        }
         Message::Tray(icons) => {
             let mut state = state.borrow_mut();
             // (Only while they are wanted: the host may have just ended.)
@@ -1486,6 +1504,14 @@ impl crate::panel_menus::PanelShell for State {
                 picture.rgba.as_slice(),
             )
         })
+    }
+
+    fn do_line(&self, doing: panel::Doing) {
+        panel::carry_out_doing(
+            doing,
+            |command| self.link.send(Request::Dispatch(command)),
+            start_pinned,
+        );
     }
 
     fn take_window_pictures(&self, windows: Vec<(u64, String)>) {
@@ -3297,14 +3323,30 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
     };
     // The icons programs give the taskbar are heard of while a panel has
     // a place for them, and no longer.
-    let with_tray = wanted
-        .iter()
-        .any(|(key, _)| bar_of(&shared.views, key).is_some_and(|bar| bar.shows(PanelModule::Tray)));
+    // (And what programs show on their windows' buttons, heard by the
+    // same host, while a panel has a taskbar.)
+    let with_tray = wanted.iter().any(|(key, _)| {
+        bar_of(&shared.views, key)
+            .is_some_and(|bar| bar.shows(PanelModule::Tray) || bar.shows(PanelModule::Taskbar))
+    });
+    if with_tray {
+        // (Which programs play: for the taskbar's buttons.)
+        let sounding = shared.sender.clone();
+        crate::lively::watch_sounds(move |sounds| {
+            sounding.send(Message::Sounding(sounds));
+        });
+    }
     if with_tray && shared.tray.is_none() {
         let sender = shared.sender.clone();
-        shared.tray = gevrek_system::tray_host::Host::start(move |icons| {
-            sender.send(Message::Tray(icons));
-        });
+        let badges = shared.sender.clone();
+        shared.tray = gevrek_system::tray_host::Host::start(
+            move |icons| {
+                sender.send(Message::Tray(icons));
+            },
+            move |all| {
+                badges.send(Message::Badges(all));
+            },
+        );
         if shared.tray.is_none() {
             #[cfg(windows)]
             log::warn!(
@@ -3556,6 +3598,7 @@ fn draw_panel(
             drop_over,
             numbers,
             keys,
+            lively: &state.lively,
         },
         Some(wheel),
     );
@@ -3964,7 +4007,17 @@ fn draw_panel(
                     // What it stands for as it is now, and what each line
                     // sends.
                     let lines = asked.task_actions.as_ref().and_then(|(_, target)| {
-                        panel::task_lines(&view, target, &pinned, &pins_list, pins_locked)
+                        let playing_now = shared.borrow().playing.clone();
+                        let playing = crate::media::playing(playing_now.as_ref())
+                            .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
+                        let jump = panel::jump_of(
+                            &view,
+                            target,
+                            asked.task_extra.as_ref(),
+                            &shared.borrow().apps,
+                            playing,
+                        );
+                        panel::task_lines(&view, target, &pinned, &pins_list, pins_locked, &jump)
                     });
                     let Some(lines) = lines else {
                         return Flow::Continue;

@@ -1473,6 +1473,7 @@ mod tests {
             id,
             name: name.to_string(),
             level: Level { percent, muted },
+            program: String::new(),
         };
         let network = |name: &str, signal: u8, secured: bool, in_use: bool, known: bool| {
             gevrek_system::wifi::Network {
@@ -1879,6 +1880,7 @@ mod tests {
                 streams: vec![gevrek_system::sound::Stream {
                     id: 9,
                     name: "A player with a long name of its own".to_string(),
+                    program: String::new(),
                     level: gevrek_system::sound::Level {
                         percent: 60,
                         muted: true,

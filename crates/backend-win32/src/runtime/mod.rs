@@ -506,6 +506,8 @@ impl Runtime {
             windows::Win32::UI::WindowsAndMessaging::DisableProcessWindowsGhosting();
         }
         log::info!("Disabled process window ghosting");
+        // The windows that ask for attention are heard from now on.
+        crate::attention::start();
 
         // Refresh initial window list
         log::info!("Enumerating existing windows...");
@@ -644,6 +646,15 @@ impl Runtime {
             }
             // The modifiers held are others: told (the panel shows its
             // buttons' numbers while the keys that go to them are held).
+            // Windows that ask for attention, or no longer: told (the
+            // panel's buttons for them say so).
+            for (window, asks) in crate::attention::changed() {
+                self.emit_runtime_event(
+                    RuntimeEventKind::WindowAttention,
+                    Some(crate::dwm::WindowHandle(window as _)),
+                    [("on".to_string(), asks.to_string())],
+                );
+            }
             if let Some((ctrl, alt, shift, win)) = crate::hotkey::held_changed() {
                 self.emit_runtime_event(
                     RuntimeEventKind::KeysHeld,

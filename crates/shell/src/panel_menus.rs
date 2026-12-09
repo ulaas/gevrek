@@ -50,6 +50,9 @@ pub trait PanelShell: 'static {
     /// Take pictures of these windows (by their handles and titles),
     /// beside the shell: the open menu is drawn again as each comes.
     fn take_window_pictures(&self, windows: Vec<(u64, String)>);
+    /// Do what a line of a button's menu does in the shell itself
+    /// (`panel::carry_out_doing`).
+    fn do_line(&self, doing: panel::Doing);
 }
 
 /// A menu of a panel, with what it shows.
@@ -227,6 +230,9 @@ pub fn open<S: PanelShell>(
                 };
                 if let Some(command) = &lines[chosen].command {
                     shell.dispatch(command.clone());
+                }
+                if let Some(doing) = &lines[chosen].doing {
+                    shell.do_line(doing.clone());
                 }
                 Flow::Close
             })

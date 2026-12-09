@@ -17,6 +17,7 @@
 #![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
 
 pub mod apps;
+pub mod badges;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
@@ -30,6 +31,7 @@ pub mod look;
 mod macos_cf;
 pub mod pictures;
 pub mod pins;
+pub mod recent;
 pub mod playing;
 pub mod power_profile;
 pub mod priority;

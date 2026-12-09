@@ -210,6 +210,10 @@ impl gevrek_engine::contract::WindowQueries for WindowManager {
         self.is_window_pinned(id)
     }
 
+    fn demands_attention(&self, id: crate::dwm::WindowHandle) -> bool {
+        crate::attention::asks(id.0)
+    }
+
     fn is_tracked(&self, id: crate::dwm::WindowHandle) -> bool {
         self.get_window_info(id).is_some()
     }

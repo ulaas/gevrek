@@ -440,6 +440,8 @@ pub struct DetailedWindowInfo {
     pub is_floating: bool, // Window is floating
     /// It is kept above the other windows (always on top).
     pub is_always_on_top: bool,
+    /// It asks for attention (`WindowQueries::demands_attention`).
+    pub is_urgent: bool,
     pub has_border: bool,       // Window has decorative border
     pub is_border_window: bool, // This IS a border window (internal)
     pub workspace_id: usize,    // Which workspace contains this window
@@ -586,6 +588,7 @@ mod change_tests {
             is_tiled: false,
             is_floating: true,
             is_always_on_top: false,
+            is_urgent: false,
             has_border: false,
             is_border_window: false,
             workspace_id: 0,

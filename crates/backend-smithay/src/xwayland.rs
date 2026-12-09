@@ -905,6 +905,13 @@ impl XwmHandler for State {
     fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
         if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
             self.metadata_changed(&WindowSurface::X11(window));
+        } else if property == WmWindowProperty::Hints {
+            // An X11 window says it is urgent (its program wants the
+            // person to look), or no longer.
+            let urgent = window.hints().is_some_and(|hints| hints.urgent);
+            if let Some(id) = self.desktop.id_of(&WindowSurface::X11(window)) {
+                self.set_urgent(id, urgent);
+            }
         }
     }
 

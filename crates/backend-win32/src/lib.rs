@@ -18,6 +18,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod apply;
+pub mod attention;
 pub mod conflicts;
 pub mod display_scale;
 pub mod display_settings;

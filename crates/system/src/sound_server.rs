@@ -254,6 +254,12 @@ impl Server {
                 .iter()
                 .map(|stream| Stream {
                     id: stream.index,
+                    // (The program's file, as the program says it.)
+                    program: stream
+                        .props
+                        .get(Prop::ApplicationProcessBinary)
+                        .map(text)
+                        .unwrap_or_default(),
                     name: stream
                         .props
                         .get(Prop::ApplicationName)

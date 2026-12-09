@@ -152,6 +152,10 @@ pub struct Stream {
     pub id: u32,
     pub name: String,
     pub level: Level,
+    /// The file of the program that plays it, with or without its
+    /// folders (`firefox`, `C:\…\chrome.exe`); empty where it is not
+    /// known. (What tells the taskbar's button of the program it plays.)
+    pub program: String,
 }
 
 /// What the sound server has: the devices to play on and to record
@@ -336,7 +340,12 @@ fn mixer_by() -> Mixer {
             let level = ask(&["get-volume", &id.to_string()])
                 .as_deref()
                 .and_then(parse_level)?;
-            Some(Stream { id, name, level })
+            Some(Stream {
+                id,
+                name,
+                level,
+                program: String::new(),
+            })
         })
         .collect();
     Mixer {
@@ -1195,11 +1204,15 @@ mod endpoint {
                         known.level.percent = known.level.percent.max(level.percent);
                         known.level.muted &= level.muted;
                     }
-                    None => streams.push(super::Stream {
-                        id: process,
-                        name: super::stream_name(&given, &program_of(process)),
-                        level,
-                    }),
+                    None => {
+                        let program = program_of(process);
+                        streams.push(super::Stream {
+                            id: process,
+                            name: super::stream_name(&given, &program),
+                            level,
+                            program,
+                        })
+                    }
                 }
             }
             Ok(streams)

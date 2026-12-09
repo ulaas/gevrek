@@ -61,6 +61,9 @@ pub struct Task {
     /// It is kept above the other windows (always on top): its button
     /// has a sign of that in its corner.
     pub on_top: bool,
+    /// It asks for attention (its program wants the person to look): its
+    /// button bounces, then glows, until it has the keyboard.
+    pub urgent: bool,
     /// What it says of the program it belongs to (to find its pin).
     pub facts: gevrek_system::pins::Facts,
     /// The installed program it belongs to, by id, where the shell found
@@ -334,6 +337,7 @@ fn tasks_of(workspace: &Value, shown: bool) -> Vec<Task> {
                 minimized: window["is_minimized"].as_bool().unwrap_or(false),
                 floating: window["is_floating"].as_bool().unwrap_or(false),
                 on_top: window["is_always_on_top"].as_bool().unwrap_or(false),
+                urgent: window["is_urgent"].as_bool().unwrap_or(false),
                 facts: gevrek_system::pins::Facts::of_window(window),
                 app: String::new(),
             })
@@ -812,6 +816,7 @@ pub fn follows(kind: &str) -> bool {
                 | "window.minimized"
                 | "window.restored"
                 | "window.metadata_changed"
+                | "window.attention"
                 | "window.unmapped"
                 // A window that was let go of may be on another display
                 // now, or at another place among its workspace's: once
@@ -1197,15 +1202,11 @@ pub fn soft_parts(
 /// manager a command).
 pub fn carry_out(asked: &Asked, bar: &PanelProfile, mut dispatch: impl FnMut(String)) {
     if let Some(ask) = asked.media {
-        let what = match ask {
-            MediaAsk::PlayPause => crate::media::Ask::PlayPause,
-            MediaAsk::Next => crate::media::Ask::Next,
-        };
-        let _ = std::thread::Builder::new()
-            .name("gevrek-panel-media".to_string())
-            .spawn(move || {
-                crate::media::tell(what);
-            });
+        tell_player(ask);
+    }
+    // What a program plays, muted or heard again.
+    if let Some(sounds) = &asked.mute {
+        toggle_mute(sounds.clone());
     }
     if asked.custom_pressed {
         crate::extras::start(&bar.custom.on_press);
@@ -1215,6 +1216,55 @@ pub fn carry_out(asked: &Asked, bar: &PanelProfile, mut dispatch: impl FnMut(Str
     }
     if asked.minimize {
         dispatch(serde_json::json!({"command": "minimize_active"}).to_string());
+    }
+}
+
+/// Ask the player what is asked of it, on a thread of its own (it may take
+/// its time).
+pub fn tell_player(ask: MediaAsk) {
+    let what = match ask {
+        MediaAsk::PlayPause => crate::media::Ask::PlayPause,
+        MediaAsk::Next => crate::media::Ask::Next,
+        MediaAsk::Previous => crate::media::Ask::Previous,
+    };
+    let _ = std::thread::Builder::new()
+        .name("gevrek-panel-media".to_string())
+        .spawn(move || {
+            crate::media::tell(what);
+        });
+}
+
+/// What a program plays, muted or heard again (each of the sound server's
+/// numbers in turn), on a thread of its own.
+pub fn toggle_mute(sounds: Vec<u32>) {
+    let _ = std::thread::Builder::new()
+        .name("gevrek-panel-mute".to_string())
+        .spawn(move || {
+            for sound in sounds {
+                if !gevrek_system::sound::toggle_stream_mute(sound) {
+                    log::debug!("the sound server did not mute {sound}");
+                }
+            }
+        });
+}
+
+/// Do what a line of a button's menu does in the shell: `dispatch` sends
+/// the window manager a command, `start` starts a program or opens a file
+/// as a pin is.
+pub fn carry_out_doing(
+    doing: Doing,
+    mut dispatch: impl FnMut(String),
+    start: impl FnOnce(crate::pins::Start),
+) {
+    match doing {
+        Doing::Start(what) => start(what),
+        Doing::Media(ask) => tell_player(ask),
+        Doing::Mute(sounds) => toggle_mute(sounds),
+        Doing::Close(windows) => {
+            for window in windows {
+                dispatch(close_window(window));
+            }
+        }
     }
 }
 
@@ -1605,6 +1655,143 @@ pub struct Shown<'a> {
     /// The taskbar has the keyboard: the arrows go from button to button,
     /// Enter presses one, Escape gives the keyboard back.
     pub keys: bool,
+    /// What the taskbar's buttons show besides their windows: counts,
+    /// progress, the programs that play.
+    pub lively: &'a Lively,
+}
+
+/// What programs show on their taskbar buttons, and the programs that
+/// play sound, as the shell heard them.
+#[derive(Debug, Clone, Default)]
+pub struct Lively {
+    /// By the window (Windows: what a program told the taskbar of it).
+    pub windows: std::collections::HashMap<u64, gevrek_system::badges::Badge>,
+    /// By the program's desktop entry (Linux: its launcher entry).
+    pub programs: std::collections::HashMap<String, gevrek_system::badges::Badge>,
+    /// The programs that play now.
+    pub sounds: Vec<Sound>,
+}
+
+/// A program that plays now: the sound server's number for what it plays,
+/// its program's file, and whether it is muted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sound {
+    pub id: u32,
+    pub program: String,
+    pub muted: bool,
+}
+
+impl Sound {
+    /// The programs that play, of the sound server's list.
+    pub fn of(streams: &[gevrek_system::sound::Stream]) -> Vec<Sound> {
+        streams
+            .iter()
+            .filter(|stream| !stream.program.is_empty())
+            .map(|stream| Sound {
+                id: stream.id,
+                program: stream.program.clone(),
+                muted: stream.level.muted,
+            })
+            .collect()
+    }
+}
+
+/// A program's file as the buttons and the sounds are matched by: its
+/// name, in small letters, without `.exe`.
+pub fn program_file(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
+    name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+}
+
+/// A program's desktop entry as its launcher entry names it (no
+/// `.desktop`, small letters).
+fn entry_key(id: &str) -> String {
+    id.strip_suffix(".desktop").unwrap_or(id).to_lowercase()
+}
+
+/// What a button of the taskbar shows besides its windows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Extra {
+    pub badge: gevrek_system::badges::Badge,
+    /// A window of it, or its program, asks for attention.
+    pub urgent: bool,
+    /// What its program plays (the sound server's numbers), and whether
+    /// all of it is muted.
+    pub sounds: Vec<u32>,
+    pub muted: bool,
+}
+
+impl Extra {
+    /// What a button with these windows, of the program `program` (a
+    /// pin's key or an installed program's id), shows.
+    pub fn of(lively: &Lively, program: Option<&str>, windows: &[&Task]) -> Extra {
+        let mut badges: Vec<&gevrek_system::badges::Badge> = windows
+            .iter()
+            .filter_map(|task| lively.windows.get(&task.id))
+            .collect();
+        let mut keys: Vec<String> = windows
+            .iter()
+            .filter(|task| !task.app.is_empty())
+            .map(|task| entry_key(&task.app))
+            .collect();
+        keys.extend(program.map(entry_key));
+        keys.sort();
+        keys.dedup();
+        badges.extend(keys.iter().filter_map(|key| lively.programs.get(key)));
+        let badge = gevrek_system::badges::Badge::joined(badges);
+        let files: Vec<String> = windows
+            .iter()
+            .map(|task| program_file(&task.facts.exe))
+            .filter(|file| !file.is_empty())
+            .collect();
+        let playing: Vec<&Sound> = lively
+            .sounds
+            .iter()
+            .filter(|sound| files.contains(&program_file(&sound.program)))
+            .collect();
+        Extra {
+            urgent: badge.urgent || windows.iter().any(|task| task.urgent),
+            sounds: playing.iter().map(|sound| sound.id).collect(),
+            muted: !playing.is_empty() && playing.iter().all(|sound| sound.muted),
+            badge,
+        }
+    }
+
+    /// What it says, after a button's name (for the hint, and for one
+    /// who does not see the marks).
+    pub fn words(&self) -> String {
+        use gevrek_system::badges::ProgressState;
+        let mut said = Vec::new();
+        if let Some(count) = self.badge.count {
+            said.push(format!("{count} new"));
+        }
+        if let Some(progress) = self.badge.progress {
+            let part = progress
+                .part
+                .map(|part| format!("{}%", (part * 100.0).round() as i32));
+            said.push(match (progress.state, part) {
+                (ProgressState::Failed, _) => "stopped with an error".to_string(),
+                (ProgressState::Paused, Some(part)) => format!("paused at {part}"),
+                (ProgressState::Paused, None) => "paused".to_string(),
+                (ProgressState::Going, Some(part)) => format!("{part} done"),
+                (ProgressState::Going, None) => "busy".to_string(),
+            });
+        }
+        if !self.badge.said.trim().is_empty() {
+            said.push(self.badge.said.trim().to_string());
+        }
+        if self.urgent {
+            said.push("asks for attention".to_string());
+        }
+        if !self.sounds.is_empty() {
+            said.push(if self.muted { "muted" } else { "playing sound" }.to_string());
+        }
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", said.join(", "))
+        }
+    }
 }
 
 /// A button of the taskbar as its number names it (from 1, pinned
@@ -1676,6 +1863,8 @@ pub struct Extras {
 pub enum MediaAsk {
     PlayPause,
     Next,
+    /// (From the menu of a program's button.)
+    Previous,
 }
 
 /// What the panel shows of the machine. Each is `None` where there is
@@ -1854,6 +2043,12 @@ pub struct Asked {
     pub minimize: bool,
     /// The taskbar gives the keyboard back.
     pub leave_keys: bool,
+    /// A program's sign that it plays was pressed: what it plays muted,
+    /// or heard again (the sound server's numbers).
+    pub mute: Option<Vec<u32>>,
+    /// The button whose menu is asked for (`task_actions`): what it showed,
+    /// and its windows.
+    pub task_extra: Option<(Extra, Vec<u64>)>,
     /// The pointer rests on a window's button of the taskbar: the button
     /// and its window (for the window's picture beside it).
     pub over_task: Option<(egui::Rect, u64)>,
@@ -4391,6 +4586,170 @@ fn task_look(
     }
 }
 
+/// How long a button that begins to ask for attention bounces, and how
+/// high (the first time), in seconds and points.
+const BOUNCE_TIME: f32 = 1.2;
+const BOUNCE_HEIGHT: f32 = 6.0;
+/// The pill under the button whose window is in use: how long, and how
+/// long it takes to slide to another; and how far apart the dots for a
+/// button's windows are.
+const PILL_LONG: f32 = 14.0;
+const PILL_TIME: f32 = 0.18;
+const DOT_APART: f32 = 5.5;
+/// The colours of a progress that is paused, of one that failed, of a
+/// count, and of the glow of a button that asks for attention.
+const PAUSED: egui::Color32 = egui::Color32::from_rgb(232, 172, 44);
+const FAILED: egui::Color32 = egui::Color32::from_rgb(226, 72, 72);
+const COUNT: egui::Color32 = egui::Color32::from_rgb(214, 58, 64);
+const ATTENTION: egui::Color32 = egui::Color32::from_rgb(255, 168, 64);
+
+/// A place on its way from one to another (`part` from 0 to 1).
+fn between(from: egui::Rect, to: egui::Rect, part: f32) -> egui::Rect {
+    egui::Rect::from_min_max(from.min.lerp(to.min, part), from.max.lerp(to.max, part))
+}
+
+/// What a button shows besides its windows, drawn over it: the glow of
+/// one that asks for attention (breathing, or still where less motion is
+/// asked for), its progress along its edge (a band that moves while its
+/// program does not know how far along it is), its count in its upper
+/// corner, the program's own small picture in its lower one, and a
+/// speaker in the other upper corner where its program plays (crossed
+/// where it is muted). Where the speaker is, to be pressed; and whether
+/// anything moves.
+fn draw_extra(
+    painter: &egui::Painter,
+    place: egui::Rect,
+    extra: &Extra,
+    accent: egui::Color32,
+    text: egui::Color32,
+    now: f64,
+    still: bool,
+) -> (Option<egui::Rect>, bool) {
+    use gevrek_system::badges::ProgressState;
+    let mut moving = false;
+    if extra.urgent {
+        let breath = if still {
+            0.6
+        } else {
+            moving = true;
+            ((now * std::f64::consts::TAU / 2.0).sin() * 0.5 + 0.5) as f32
+        };
+        painter.rect_filled(place, 8.0, ATTENTION.gamma_multiply(0.10 + 0.14 * breath));
+        painter.rect_stroke(
+            place,
+            8.0,
+            egui::Stroke::new(1.5, ATTENTION.gamma_multiply(0.45 + 0.45 * breath)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some(progress) = extra.badge.progress {
+        let trough = egui::Rect::from_min_max(
+            egui::pos2(place.left() + 6.0, place.bottom() - 6.5),
+            egui::pos2(place.right() - 6.0, place.bottom() - 4.0),
+        );
+        painter.rect_filled(trough, 1.5, text.gamma_multiply(0.18));
+        let colour = match progress.state {
+            ProgressState::Going => accent,
+            ProgressState::Paused => PAUSED,
+            ProgressState::Failed => FAILED,
+        };
+        let done = match progress.part {
+            Some(part) => egui::Rect::from_min_max(
+                trough.min,
+                egui::pos2(trough.left() + trough.width() * part.clamp(0.0, 1.0), trough.bottom()),
+            ),
+            // (Busy: a band a third as long that goes along, round.)
+            None => {
+                let band = trough.width() / 3.0;
+                let start = if still {
+                    trough.width() / 3.0
+                } else {
+                    moving = true;
+                    ((now * 0.8).fract() as f32) * (trough.width() + band) - band
+                };
+                egui::Rect::from_min_max(
+                    egui::pos2(trough.left() + start.max(0.0), trough.top()),
+                    egui::pos2(
+                        (trough.left() + start + band).min(trough.right()),
+                        trough.bottom(),
+                    ),
+                )
+            }
+        };
+        if done.width() > 0.0 {
+            painter.rect_filled(done, 1.5, colour);
+        }
+    }
+    if let Some(count) = extra.badge.count {
+        let said = if count > 99 {
+            "99+".to_string()
+        } else {
+            count.to_string()
+        };
+        let words = painter.layout_no_wrap(said, egui::FontId::proportional(9.0), egui::Color32::WHITE);
+        let size = egui::vec2((words.size().x + 7.0).max(13.0), 13.0);
+        let bubble = egui::Rect::from_min_size(
+            egui::pos2(place.right() - size.x - 1.0, place.top() + 1.0),
+            size,
+        );
+        painter.rect_filled(bubble, 6.5, COUNT);
+        painter.galley(bubble.center() - words.size() / 2.0, words, egui::Color32::WHITE);
+    }
+    if let Some(overlay) = &extra.badge.overlay {
+        let texture = overlay_texture(painter.ctx(), overlay);
+        let corner = egui::Rect::from_min_size(
+            place.right_bottom() - egui::vec2(15.0, 16.0),
+            egui::Vec2::splat(13.0),
+        );
+        let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        painter.image(texture.id(), corner, whole, egui::Color32::WHITE);
+    }
+    let speaker = (!extra.sounds.is_empty()).then(|| {
+        let sign = egui::Rect::from_min_size(place.left_top() + egui::vec2(2.0, 1.0), egui::Vec2::splat(12.0));
+        painter.text(
+            sign.center(),
+            egui::Align2::CENTER_CENTER,
+            if extra.muted {
+                icons::SPEAKER_X
+            } else {
+                icons::SPEAKER_HIGH
+            },
+            egui::FontId::proportional(10.0),
+            if extra.muted { text.gamma_multiply(0.6) } else { text },
+        );
+        sign.expand(3.0)
+    });
+    (speaker, moving)
+}
+
+/// A program's small picture over its button, made into one to draw once
+/// (by the picture it is: another picture, another).
+fn overlay_texture(
+    context: &egui::Context,
+    picture: &std::sync::Arc<gevrek_system::icons::Picture>,
+) -> egui::TextureHandle {
+    type Kept = std::collections::HashMap<usize, egui::TextureHandle>;
+    let key = std::sync::Arc::as_ptr(picture) as usize;
+    let id = egui::Id::unique("gevrek-taskbar-overlays");
+    if let Some(texture) = context.data(|data| data.get_temp::<Kept>(id).and_then(|kept| kept.get(&key).cloned())) {
+        return texture;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [picture.width as usize, picture.height as usize],
+        &picture.pixels,
+    );
+    let texture = context.load_texture(format!("overlay-{key:x}"), image, egui::TextureOptions::LINEAR);
+    context.data_mut(|data| {
+        let kept = data.get_temp_mut_or_default::<Kept>(id);
+        // (A few: the pictures programs show now.)
+        if kept.len() > 32 {
+            kept.clear();
+        }
+        kept.insert(key, texture.clone());
+    });
+    texture
+}
+
 /// The command that gives a window the keyboard. One the person minimized
 /// is brought back by it first, to its own workspace, on its display (the
 /// window manager does that for a window it is asked to focus).
@@ -4675,6 +5034,24 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             program,
         });
     }
+    // What each shows besides its windows (counts, progress, what plays,
+    // attention).
+    let extras: Vec<Extra> = drawn
+        .iter()
+        .map(|button| {
+            if button.line {
+                return Extra::default();
+            }
+            Extra::of(shown.lively, button.pin.map(|pin| pin.key.as_str()), button.windows)
+        })
+        .collect();
+    // (Away from the panel's edge: where a button bounces to.)
+    let away = match bar.edge {
+        PanelEdge::Top => egui::vec2(0.0, 1.0),
+        PanelEdge::Left => egui::vec2(1.0, 0.0),
+        PanelEdge::Right => egui::vec2(-1.0, 0.0),
+        _ => egui::vec2(0.0, -1.0),
+    };
     // (The room a button's picture takes before its words, and the count
     // of its windows after them.)
     let before_words = |button: &Button| if button.picture.is_some() { 22.0 } else { 0.0 };
@@ -5166,6 +5543,20 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         } else {
             egui::vec2(offset, 0.0)
         };
+        // One that begins to ask for attention bounces, three times, each
+        // lower (not where less motion is asked for: it glows alone).
+        let mut moved = moved;
+        if carried_here.is_none() && extras[index].urgent {
+            let since = *motion.urgent.entry(key.clone()).or_insert(now);
+            let part = ((now - since) / BOUNCE_TIME as f64) as f32;
+            if part < 1.0 && !still {
+                let up = (part * 3.0 * std::f32::consts::PI).sin().abs() * (1.0 - part);
+                moved += away * BOUNCE_HEIGHT * up;
+                moving = true;
+            }
+        } else if !measuring {
+            motion.urgent.remove(&key);
+        }
         if !measuring {
             context.set_transform_layer(
                 layer,
@@ -5209,6 +5600,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     };
     let mut phantom_moving = false;
     let mut starting_moved = false;
+    let mut extras_moved = false;
+    // (Where the pill of the window in use is to stand.)
+    let mut pill_to: Option<egui::Rect> = None;
     for piece in pieces {
         let place = match piece {
             Piece::Own => {
@@ -5345,6 +5739,21 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         );
                     }
                 }
+                let (speaker, extra_moving) = if motion.lifted.is_none() {
+                    draw_extra(&painter, place, &extras[index], accent, ink.text, now, still)
+                } else {
+                    (None, false)
+                };
+                extras_moved |= extra_moving;
+                let on_speaker = speaker.is_some_and(|speaker| {
+                    response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|at| speaker.contains(at))
+                });
+                if on_speaker {
+                    asked.mute = Some(extras[index].sounds.clone());
+                }
                 if pin.missing {
                     // Not installed (any more): said in its corner.
                     painter.text(
@@ -5356,22 +5765,25 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     );
                 }
                 mark(&painter, index, place);
+                let words = extras[index].words();
                 let response = if pin.missing {
                     response.hint(format!(
                         "{} is not installed. Its pin stays, and works again when it is.",
                         pin.name
                     ))
                 } else if pin.starting {
-                    response.hint(format!("{} is starting.", pin.name))
+                    response.hint(format!("{}{words} is starting.", pin.name))
                 } else {
-                    response.hint(format!("{}. A press opens it.", pin.name))
+                    response.hint(format!("{}{words}. A press opens it.", pin.name))
                 };
                 if (pressed_here(index, &response).is_some() || response.middle_clicked())
                     && !pin.missing
+                    && !on_speaker
                 {
                     asked.open_pin = Some(pin.key.clone());
                 }
                 if menu_here(index, &response) {
+                    asked.task_extra = Some((extras[index].clone(), Vec::new()));
                     asked.task_actions = Some((
                         response.rect,
                         TaskTarget {
@@ -5441,21 +5853,41 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         egui::StrokeKind::Inside,
                     );
                 }
-                if look.keys_line {
-                    // A line of the accent's at its edge says it again.
-                    let line = if upright {
-                        egui::Rect::from_min_max(
-                            egui::pos2(place.left(), place.top() + 7.0),
-                            egui::pos2(place.left() + 2.0, place.bottom() - 7.0),
-                        )
+                // Its windows at its edge: a dot for each (four at most),
+                // the one in use a pill of the accent's instead, which
+                // slides to another button when that one's window comes
+                // into use (drawn after the buttons).
+                {
+                    let count = button.windows.len().clamp(1, 4);
+                    let dots = if look.keys_line { count - 1 } else { count };
+                    let whole_long = if look.keys_line {
+                        PILL_LONG + dots as f32 * DOT_APART
                     } else {
-                        let in_by = (place.width() / 2.0 - 4.0).min(10.0);
-                        egui::Rect::from_min_max(
-                            egui::pos2(place.left() + in_by, place.bottom() - 2.0),
-                            egui::pos2(place.right() - in_by, place.bottom()),
-                        )
+                        (dots as f32 - 1.0).max(0.0) * DOT_APART
                     };
-                    painter.rect_filled(line, 1.0, accent);
+                    let at_edge = |along: f32| {
+                        if upright {
+                            egui::pos2(place.left() + 2.0, place.center().y + along)
+                        } else {
+                            egui::pos2(place.center().x + along, place.bottom() - 2.0)
+                        }
+                    };
+                    let mut along = -whole_long / 2.0;
+                    if look.keys_line {
+                        let centre = at_edge(along + PILL_LONG / 2.0);
+                        let size = if upright {
+                            egui::vec2(2.5, PILL_LONG)
+                        } else {
+                            egui::vec2(PILL_LONG, 2.5)
+                        };
+                        pill_to = Some(egui::Rect::from_center_size(centre, size));
+                        along += PILL_LONG + DOT_APART / 2.0;
+                    }
+                    let dot = button.colour.gamma_multiply(0.75);
+                    for _ in 0..dots {
+                        painter.circle_filled(at_edge(along), 1.6, dot);
+                        along += DOT_APART;
+                    }
                 }
                 match (&button.picture, narrow) {
                     (Some(picture), true) => {
@@ -5538,6 +5970,22 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         accent,
                     );
                 }
+                let (speaker, extra_moving) = if motion.lifted.is_none() {
+                    draw_extra(&painter, place, &extras[index], accent, ink.text, now, still)
+                } else {
+                    (None, false)
+                };
+                extras_moved |= extra_moving;
+                let on_speaker = speaker.is_some_and(|speaker| {
+                    response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|at| speaker.contains(at))
+                });
+                if on_speaker {
+                    asked.mute = Some(extras[index].sounds.clone());
+                }
+                let words = extras[index].words();
                 mark(&painter, index, place);
                 // (What the other button's menu is for: this window, and
                 // its pin where it has one.)
@@ -5549,7 +5997,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         .or_else(|| (!chosen.app.is_empty()).then(|| chosen.app.clone())),
                 };
                 // (Shift and a press: another window of its program.)
-                let pressed = pressed_here(index, &response);
+                let pressed = if on_speaker {
+                    None
+                } else {
+                    pressed_here(index, &response)
+                };
                 let open_another = target.pin.clone().filter(|_| pressed == Some(true));
                 if many {
                     let ids: Vec<u64> = button.windows.iter().map(|task| task.id).collect();
@@ -5564,13 +6016,13 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     let cycle = bar.task_press == TaskPress::Cycle;
                     let response = response.hint(if cycle {
                         format!(
-                            "{} windows: {}. A press goes to the next, the wheel through them.",
+                            "{} windows: {}{words}. A press goes to the next, the wheel through them.",
                             button.windows.len(),
                             label_of(button)
                         )
                     } else {
                         format!(
-                            "{} windows: {}. A press lists them, the wheel goes through them.",
+                            "{} windows: {}{words}. A press lists them, the wheel goes through them.",
                             button.windows.len(),
                             label_of(button)
                         )
@@ -5594,18 +6046,22 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         }
                     }
                     if menu_here(index, &response) {
+                        asked.task_extra = Some((
+                            extras[index].clone(),
+                            button.windows.iter().map(|task| task.id).collect(),
+                        ));
                         asked.task_actions = Some((response.rect, target));
                     }
                 } else {
                     let response = if button.minimized {
                         response.hint(format!(
-                            "{} (minimized). A press brings it back.",
+                            "{}{words} (minimized). A press brings it back.",
                             chosen.title
                         ))
                     } else if chosen.on_top {
-                        response.hint(format!("{} (kept on top)", chosen.title))
+                        response.hint(format!("{}{words} (kept on top)", chosen.title))
                     } else {
-                        response.hint(&chosen.title)
+                        response.hint(format!("{}{words}", chosen.title))
                     };
                     if pressed.is_some() {
                         match open_another {
@@ -5623,6 +6079,10 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     // The other button: the menu of what can be done with
                     // the window (`task_lines`).
                     if menu_here(index, &response) {
+                        asked.task_extra = Some((
+                            extras[index].clone(),
+                            button.windows.iter().map(|task| task.id).collect(),
+                        ));
                         asked.task_actions = Some((response.rect, target));
                     }
                 }
@@ -5765,7 +6225,33 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         let noted = words.and_then(|words| pointer.map(|at| (egui::Rect::from_center_size(at, egui::Vec2::splat(24.0)), words)));
         context.data_mut(|data| data.insert_temp(hint_id(), noted));
     }
-    moving |= phantom_moving || starting_moved;
+    moving |= phantom_moving || starting_moved || extras_moved;
+    // The pill of the window in use: where its button is, slid there from
+    // where it was (at once where less motion is asked for).
+    match (motion.pill, pill_to) {
+        (_, None) => motion.pill = None,
+        (None, Some(to)) => motion.pill = Some((to, to, now)),
+        (Some((from, before, since)), Some(to)) if before != to => {
+            let part = ((now - since) / PILL_TIME as f64).clamp(0.0, 1.0) as f32;
+            let at = if still { to } else { between(from, before, ease(part)) };
+            motion.pill = Some((at, to, now));
+        }
+        _ => {}
+    }
+    if let Some((from, to, since)) = motion.pill {
+        let part = ((now - since) / PILL_TIME as f64).clamp(0.0, 1.0) as f32;
+        let at = if still { to } else { between(from, to, ease(part)) };
+        if part < 1.0 && !still {
+            moving = true;
+        }
+        if motion.lifted.is_none() {
+            let painter = context.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("gevrek-taskbar-pill"),
+            ));
+            painter.rect_filled(at, 1.5, accent);
+        }
+    }
     // A pin that was taken off goes in a puff: a ring that grows and
     // fades, and bits that fly from it.
     motion.puffs.retain(|(_, since)| now - since < PUFF_TIME as f64);
@@ -5801,6 +6287,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     motion.born.retain(|key, born| {
         (places.contains_key(key) || key == "drop") && now - *born < grow_time as f64 + 0.1
     });
+    motion.urgent.retain(|key, _| places.contains_key(key));
     motion.places = places;
     motion.homes = homes;
     motion.pointer = pointer;
@@ -5896,6 +6383,12 @@ struct Motion {
     had_keyboard: bool,
     /// A frame was drawn before (the first draws nothing growing).
     seen: bool,
+    /// The buttons that ask for attention (by their keys), and since
+    /// when: they bounce when they begin.
+    urgent: std::collections::HashMap<String, f64>,
+    /// The pill under the button whose window is in use: from where, to
+    /// where, since when.
+    pill: Option<(egui::Rect, egui::Rect, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -6144,6 +6637,18 @@ pub enum TaskAction {
     OnTop,
     /// The pins locked, or no longer.
     Lock,
+    /// A line that names what follows it.
+    Heading,
+    /// One of its program's own actions (a desktop entry's).
+    Action,
+    /// A file it opened lately: opened again.
+    Recent,
+    /// What it plays: played or paused, the next, the one before.
+    Media,
+    /// What it plays muted, or heard again.
+    Mute,
+    /// All its windows closed.
+    CloseAll,
 }
 
 impl TaskAction {
@@ -6153,8 +6658,9 @@ impl TaskAction {
     /// Whether it can be chosen for this window.
     pub fn live(self, task: &Task) -> bool {
         match self {
-            TaskAction::Centre | TaskAction::Open | TaskAction::Pin | TaskAction::Lock => true,
             TaskAction::OnTop => task.floating || task.on_top,
+            TaskAction::Heading => false,
+            _ => true,
         }
     }
 
@@ -6167,6 +6673,9 @@ impl TaskAction {
             TaskAction::Open => "Open another window",
             TaskAction::Pin => "Pin to panel",
             TaskAction::Lock => "Lock pinned programs",
+            TaskAction::Mute => "Mute",
+            TaskAction::CloseAll => "Close all windows",
+            TaskAction::Heading | TaskAction::Action | TaskAction::Recent | TaskAction::Media => "",
         }
     }
 
@@ -6180,9 +6689,177 @@ impl TaskAction {
                 enabled: !task.on_top,
             })
             .ok(),
-            TaskAction::Open | TaskAction::Pin | TaskAction::Lock => None,
+            _ => None,
         }
     }
+}
+
+/// What a line of a button's menu does in the shell itself (else it sends
+/// its command to the window manager).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Doing {
+    /// Start a program, or open a file, as a pin is.
+    Start(crate::pins::Start),
+    /// Ask the player.
+    Media(MediaAsk),
+    /// What it plays muted, or heard again (the sound server's numbers).
+    Mute(Vec<u32>),
+    /// These windows closed.
+    Close(Vec<u64>),
+}
+
+/// What a button's menu offers besides the pins' and its window's lines,
+/// as the shell found it for the button's program.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Jump {
+    /// Its program's own actions: their names and what each starts.
+    pub actions: Vec<(String, Vec<String>)>,
+    /// The files it opened lately.
+    pub recent: Vec<gevrek_system::recent::Recent>,
+    /// What it plays, as its player says: one line of it, and whether it
+    /// plays now.
+    pub playing: Option<(String, bool)>,
+    /// What the button showed when it was pressed (what it plays), and
+    /// its windows.
+    pub extra: Extra,
+    pub windows: Vec<u64>,
+}
+
+/// Whether a player (by the name it goes by: `firefox`, `Spotify`) is the
+/// program of this name or file.
+pub fn plays_for(player: &str, name: &str, exe: &str) -> bool {
+    let player = player.trim().to_lowercase();
+    if player.is_empty() {
+        return false;
+    }
+    let file = program_file(exe);
+    let name = name.trim().to_lowercase();
+    // (A player names itself with what stands after its program's name:
+    // `firefox.instance_1_23`, `chromium.instance4`.)
+    let first = player.split(['.', ' ']).next().unwrap_or_default();
+    (!file.is_empty() && (player == file || first == file))
+        || (!name.is_empty()
+            && (player == name || first == name || name.split(' ').next() == Some(first)))
+}
+
+/// What a button's menu offers from its program, found as it opens: the
+/// program of the window or pin it was pressed on (`target`), its own
+/// actions, the files it opened lately, and what it plays (where the
+/// player in use, `playing`: its name, one line of it, whether it plays,
+/// is its); with what the button showed and its windows (`pressed`).
+pub fn jump_of(
+    view: &View,
+    target: &TaskTarget,
+    pressed: Option<&(Extra, Vec<u64>)>,
+    apps: &[gevrek_system::apps::App],
+    playing: Option<(String, String, bool)>,
+) -> Jump {
+    use gevrek_system::recent;
+    let task = target
+        .window
+        .and_then(|window| tasks_of_ids(view, &[window]).into_iter().next());
+    let id = target
+        .pin
+        .clone()
+        .or_else(|| task.as_ref().map(|task| task.app.clone()))
+        .filter(|id| !id.is_empty());
+    let app = id
+        .as_deref()
+        .and_then(|id| apps.iter().find(|app| app.id.eq_ignore_ascii_case(id)));
+    let exe = task
+        .as_ref()
+        .map(|task| task.facts.exe.clone())
+        .filter(|exe| !exe.is_empty())
+        .or_else(|| app.and_then(|app| app.command.first().cloned()))
+        .unwrap_or_default();
+    let name = app.map(|app| app.name.clone()).unwrap_or_default();
+    let program = recent::Program {
+        names: [name.clone(), app.map(|app| app.id.clone()).unwrap_or_default()]
+            .into_iter()
+            .filter(|said| !said.is_empty())
+            .collect(),
+        exe: exe.clone(),
+    };
+    Jump {
+        actions: app
+            .map(|app| {
+                app.actions
+                    .iter()
+                    .map(|action| (action.name.clone(), action.command.clone()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        recent: recent::of_program(&program, recent::MOST),
+        playing: playing
+            .filter(|(player, ..)| plays_for(player, &name, &exe))
+            .map(|(_, line, plays)| (line, plays)),
+        extra: pressed.map(|(extra, _)| extra.clone()).unwrap_or_default(),
+        windows: pressed.map(|(_, windows)| windows.clone()).unwrap_or_default(),
+    }
+}
+
+/// The lines of a button's menu that come from its program: its actions,
+/// the files it opened lately (under a line that says so), and what it
+/// plays; first in the menu.
+fn jump_lines(jump: &Jump) -> Vec<TaskLine> {
+    use crate::pins::Start;
+    let mut lines = Vec::new();
+    let line = |action: TaskAction, words: String, sign: &'static str, doing: Option<Doing>| TaskLine {
+        action,
+        words,
+        sign,
+        live: action != TaskAction::Heading,
+        marked: false,
+        command: None,
+        doing,
+    };
+    for (name, command) in &jump.actions {
+        if command.is_empty() {
+            continue;
+        }
+        lines.push(line(
+            TaskAction::Action,
+            name.clone(),
+            icons::LIGHTNING,
+            Some(Doing::Start(Start::Command {
+                exec: command.clone(),
+                cwd: None,
+            })),
+        ));
+    }
+    if !jump.recent.is_empty() {
+        lines.push(line(TaskAction::Heading, "Recent".to_string(), "", None));
+        for recent in &jump.recent {
+            lines.push(line(
+                TaskAction::Recent,
+                recent.name.chars().take(48).collect(),
+                icons::FILE,
+                Some(Doing::Start(Start::Open(recent.path.to_string_lossy().into_owned()))),
+            ));
+        }
+    }
+    if let Some((said, playing)) = &jump.playing {
+        lines.push(line(TaskAction::Heading, said.chars().take(48).collect(), "", None));
+        lines.push(line(
+            TaskAction::Media,
+            if *playing { "Pause" } else { "Play" }.to_string(),
+            if *playing { icons::PAUSE } else { icons::PLAY },
+            Some(Doing::Media(MediaAsk::PlayPause)),
+        ));
+        lines.push(line(
+            TaskAction::Media,
+            "Next".to_string(),
+            icons::SKIP_FORWARD,
+            Some(Doing::Media(MediaAsk::Next)),
+        ));
+        lines.push(line(
+            TaskAction::Media,
+            "Previous".to_string(),
+            icons::SKIP_BACK,
+            Some(Doing::Media(MediaAsk::Previous)),
+        ));
+    }
+    lines
 }
 
 /// One line of the menu of a button of the taskbar.
@@ -6197,6 +6874,8 @@ pub struct TaskLine {
     pub marked: bool,
     /// What it sends the window manager when it is chosen.
     pub command: Option<String>,
+    /// What the shell does itself when it is chosen.
+    pub doing: Option<Doing>,
 }
 
 /// The command that asks something of the pins.
@@ -6216,6 +6895,7 @@ pub fn task_lines(
     pins: &[Pinned],
     list: &str,
     locked: bool,
+    jump: &Jump,
 ) -> Option<Vec<TaskLine>> {
     use gevrek_model::command::PinsAction;
     let task = target
@@ -6234,7 +6914,8 @@ pub fn task_lines(
             task.as_ref()
                 .and_then(|task| pins.iter().find(|pin| pin.has(task)))
         });
-    let mut lines = Vec::new();
+    // (Its program's own first.)
+    let mut lines = jump_lines(jump);
     // Another window of its program: of its pin, or of the installed
     // program its window is.
     let opened = pinned
@@ -6256,6 +6937,7 @@ pub fn task_lines(
                 pin,
                 list: list_named.clone(),
             }),
+            doing: None,
         });
     }
     if !list.is_empty() {
@@ -6270,6 +6952,7 @@ pub fn task_lines(
                     pin: pin.key.clone(),
                     list: list_named.clone(),
                 }),
+                doing: None,
             }),
             (None, Some(task)) => lines.push(TaskLine {
                 action: TaskAction::Pin,
@@ -6282,6 +6965,7 @@ pub fn task_lines(
                     list: list_named.clone(),
                     at: None,
                 }),
+                doing: None,
             }),
             (None, None) => {}
         }
@@ -6297,8 +6981,25 @@ pub fn task_lines(
                     locked: Some(!locked),
                     list: list_named.clone(),
                 }),
+                doing: None,
             });
         }
+    }
+    // What it plays, muted or heard again.
+    if !jump.extra.sounds.is_empty() {
+        lines.push(TaskLine {
+            action: TaskAction::Mute,
+            words: if jump.extra.muted { "Unmute" } else { "Mute" }.to_string(),
+            sign: if jump.extra.muted {
+                icons::SPEAKER_HIGH
+            } else {
+                icons::SPEAKER_X
+            },
+            live: true,
+            marked: false,
+            command: None,
+            doing: Some(Doing::Mute(jump.extra.sounds.clone())),
+        });
     }
     if let Some(task) = &task {
         for action in TaskAction::OF_WINDOW {
@@ -6313,8 +7014,21 @@ pub fn task_lines(
                 live: action.live(task),
                 marked,
                 command: action.command(view, task),
+                doing: None,
             });
         }
+    }
+    // Its windows, all closed (where it stands for more than one).
+    if jump.windows.len() > 1 {
+        lines.push(TaskLine {
+            action: TaskAction::CloseAll,
+            words: format!("Close all {} windows", jump.windows.len()),
+            sign: icons::X,
+            live: true,
+            marked: false,
+            command: None,
+            doing: Some(Doing::Close(jump.windows.clone())),
+        });
     }
     (!lines.is_empty()).then_some(lines)
 }
@@ -7011,6 +7725,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Default::default(),
             app: String::new(),
         };
@@ -8067,6 +8782,7 @@ mod tests {
                         drop_over: None,
                         numbers: false,
                         keys: false,
+                        lively: &Lively::default(),
                     },
                     Some(&mut wheel),
                 );
@@ -8507,6 +9223,7 @@ mod tests {
                             drop_over: None,
                             numbers: false,
                             keys: false,
+                            lively: &Lively::default(),
                         },
                         None,
                     );
@@ -8614,6 +9331,7 @@ mod tests {
                             drop_over: None,
                             numbers: false,
                             keys: false,
+                            lively: &Lively::default(),
                         },
                         None,
                     );
@@ -8818,6 +9536,7 @@ mod tests {
                             drop_over: None,
                             numbers: false,
                             keys: false,
+                            lively: &Lively::default(),
                         },
                         None,
                     );
@@ -8942,6 +9661,7 @@ mod tests {
                 minimized: false,
                 floating: false,
                 on_top: false,
+                urgent: false,
                 facts: Default::default(),
                 app: String::new(),
             })
@@ -8991,6 +9711,7 @@ mod tests {
                         drop_over: None,
                         numbers: false,
                         keys: false,
+                        lively: &Lively::default(),
                     },
                     None,
                 )
@@ -9064,6 +9785,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Default::default(),
             app: String::new(),
         };
@@ -9175,6 +9897,7 @@ mod tests {
                         drop_over: None,
                         numbers: false,
                         keys: false,
+                        lively: &Lively::default(),
                     },
                     None,
                 );
@@ -9217,6 +9940,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: gevrek_system::pins::Facts {
                 class: class.to_string(),
                 ..Default::default()
@@ -9357,7 +10081,7 @@ mod tests {
             window: None,
             pin: Some("org.mail".to_string()),
         };
-        let lines = task_lines(&view, &mail, &pins, "main", false).unwrap();
+        let lines = task_lines(&view, &mail, &pins, "main", false, &Jump::default()).unwrap();
         assert_eq!(words(&lines), ["Open", "Unpin from panel", "Lock pinned programs"]);
         assert!(!lines[2].marked);
         assert_eq!(
@@ -9367,7 +10091,7 @@ mod tests {
                 list: Some("main".to_string())
             }
         );
-        let locked = task_lines(&view, &mail, &pins, "main", true).unwrap();
+        let locked = task_lines(&view, &mail, &pins, "main", true, &Jump::default()).unwrap();
         assert!(locked[2].marked);
         assert_eq!(
             asks(&lines[1]),
@@ -9381,7 +10105,7 @@ mod tests {
             window: Some(1),
             pin: Some("org.web".to_string()),
         };
-        let lines = task_lines(&view, &web, &pins, "main", false).unwrap();
+        let lines = task_lines(&view, &web, &pins, "main", false, &Jump::default()).unwrap();
         assert_eq!(
             words(&lines),
             [
@@ -9398,7 +10122,7 @@ mod tests {
             window: Some(2),
             pin: None,
         };
-        let lines = task_lines(&view, &tool, &pins, "main", false).unwrap();
+        let lines = task_lines(&view, &tool, &pins, "main", false, &Jump::default()).unwrap();
         assert_eq!(
             words(&lines),
             ["Pin to panel", "Centre on this display, or put back", "Keep on top (floating windows only)"]
@@ -9413,14 +10137,14 @@ mod tests {
         );
         assert!(!lines[2].live);
         // A panel that shows no pinned programs pins none.
-        let lines = task_lines(&view, &tool, &[], "", false).unwrap();
+        let lines = task_lines(&view, &tool, &[], "", false, &Jump::default()).unwrap();
         assert_eq!(lines.len(), 2);
         // A window that is gone: no menu.
         let gone = TaskTarget {
             window: Some(77),
             pin: None,
         };
-        assert_eq!(task_lines(&view, &gone, &pins, "main", false), None);
+        assert_eq!(task_lines(&view, &gone, &pins, "main", false, &Jump::default()), None);
         assert_ne!(mail.menu_key(), web.menu_key());
     }
 
@@ -9465,6 +10189,7 @@ mod tests {
         locked: bool,
         numbers: bool,
         keys: bool,
+        lively: Lively,
         wheel: Wheel,
         size: egui::Vec2,
         context: egui::Context,
@@ -9485,6 +10210,7 @@ mod tests {
                 locked: false,
                 numbers: false,
                 keys: false,
+                lively: Lively::default(),
                 wheel: Wheel::default(),
                 size: egui::vec2(800.0, 36.0),
                 context: egui::Context::default(),
@@ -9533,6 +10259,7 @@ mod tests {
                         drop_over: frame.drop_over,
                         numbers: self.numbers,
                         keys: self.keys,
+                        lively: &self.lively,
                     },
                     Some(&mut self.wheel),
                 );
@@ -9761,6 +10488,178 @@ mod tests {
         assert_eq!(asked.go, Some(3));
     }
 
+    /// What a button shows besides its windows: its windows' badges and
+    /// its program's joined, what its program plays (by the program's
+    /// file), and attention where a window or the program asks; said in
+    /// words too.
+    #[test]
+    fn a_button_shows_its_programs_badges_sound_and_attention() {
+        use gevrek_system::badges::{Badge, Progress, ProgressState};
+        let mut editor = task_of(1, "org.gnome.TextEditor", "editor");
+        editor.facts.exe = "/usr/bin/gnome-text-editor".into();
+        let mut other = task_of(2, "org.gnome.TextEditor", "editor");
+        other.facts.exe = "/usr/bin/gnome-text-editor".into();
+        let mut lively = Lively::default();
+        lively.windows.insert(
+            1,
+            Badge {
+                progress: Some(Progress {
+                    part: Some(0.4),
+                    state: ProgressState::Going,
+                }),
+                ..Badge::default()
+            },
+        );
+        lively.programs.insert(
+            "org.gnome.texteditor".into(),
+            Badge {
+                count: Some(3),
+                ..Badge::default()
+            },
+        );
+        lively.sounds = vec![
+            Sound {
+                id: 70,
+                program: "gnome-text-editor".into(),
+                muted: true,
+            },
+            Sound {
+                id: 71,
+                program: "firefox".into(),
+                muted: false,
+            },
+        ];
+        let extra = Extra::of(&lively, None, &[&editor, &other]);
+        assert_eq!(extra.badge.count, Some(3));
+        assert_eq!(extra.badge.progress.and_then(|progress| progress.part), Some(0.4));
+        assert_eq!((extra.sounds.clone(), extra.muted, extra.urgent), (vec![70], true, false));
+        assert_eq!(extra.words(), " (3 new, 40% done, muted)");
+        other.urgent = true;
+        let extra = Extra::of(&lively, None, &[&editor, &other]);
+        assert!(extra.urgent);
+        assert!(extra.words().contains("asks for attention"));
+        // By its pin's key, with no window: the program's badge alone.
+        let pinned = Extra::of(&lively, Some("org.gnome.TextEditor.desktop"), &[]);
+        assert_eq!((pinned.badge.count, pinned.sounds.len()), (Some(3), 0));
+        assert_eq!(Extra::of(&Lively::default(), None, &[&editor]).words(), "");
+        assert_eq!(program_file(r"C:\Program Files\Mozilla\FIREFOX.EXE"), "firefox");
+    }
+
+    /// The hint of a button says what it shows; a press on its speaker
+    /// mutes what its program plays and presses nothing else.
+    #[test]
+    fn a_buttons_speaker_mutes_its_program_and_its_hint_says_what_it_shows() {
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "Song", "class": "player", "exe": "/usr/bin/player"},
+                    {"window_id": 2, "title": "Chat", "class": "chat", "is_urgent": true},
+                ]},
+            ]
+        });
+        let mut bench = Bench::new(view_of(&monitor), Vec::new());
+        bench.bar.task_grouping = TaskGrouping::Never;
+        bench.lively.sounds = vec![Sound {
+            id: 9,
+            program: "player".into(),
+            muted: false,
+        }];
+        let song = bench.find("Song");
+        let chat = bench.find("Chat");
+        let hint_of = |bench: &mut Bench, place: egui::Rect| {
+            for _ in 0..40 {
+                let asked = bench.frame(moved_to(place.center()));
+                if let Some((_, said)) = asked.hint {
+                    bench.frame(moved_to(egui::pos2(-50.0, -50.0)));
+                    return said;
+                }
+            }
+            panic!("no hint");
+        };
+        assert_eq!(hint_of(&mut bench, song), "Song (playing sound)");
+        assert_eq!(hint_of(&mut bench, chat), "Chat (asks for attention)");
+        // Its speaker, in its upper corner.
+        let speaker = song.left_top() + egui::vec2(8.0, 7.0);
+        bench.frame(moved_to(speaker));
+        bench.frame(button(speaker, true));
+        let asked = bench.frame(button(speaker, false));
+        assert_eq!(asked.mute, Some(vec![9]));
+        assert_eq!(asked.go, None);
+        // Elsewhere on it: the window.
+        bench.frame(moved_to(song.center()));
+        bench.frame(button(song.center(), true));
+        let asked = bench.frame(button(song.center(), false));
+        assert_eq!((asked.mute, asked.go), (None, Some(1)));
+    }
+
+    /// A button's menu has its program's own lines first: its actions,
+    /// its recent files under a line that says so, what it plays; then
+    /// mute, and closing all its windows where it has several.
+    #[test]
+    fn a_buttons_menu_has_its_programs_actions_files_and_player() {
+        use crate::pins::Start;
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "Mail", "class": "mail"},
+                ]},
+            ]
+        });
+        let view = view_of(&monitor);
+        let target = TaskTarget {
+            window: Some(1),
+            pin: None,
+        };
+        let jump = Jump {
+            actions: vec![("Write a message".into(), vec!["mail".into(), "--compose".into()])],
+            recent: vec![gevrek_system::recent::Recent {
+                path: "/home/ada/notes.txt".into(),
+                name: "notes.txt".into(),
+            }],
+            playing: Some(("A song  ·  Someone".into(), true)),
+            extra: Extra {
+                sounds: vec![4],
+                ..Extra::default()
+            },
+            windows: vec![1, 5],
+        };
+        let lines = task_lines(&view, &target, &[], "", false, &jump).unwrap();
+        let said: Vec<(TaskAction, &str, bool)> = lines
+            .iter()
+            .map(|line| (line.action, line.words.as_str(), line.live))
+            .collect();
+        assert_eq!(
+            said[..8],
+            [
+                (TaskAction::Action, "Write a message", true),
+                (TaskAction::Heading, "Recent", false),
+                (TaskAction::Recent, "notes.txt", true),
+                (TaskAction::Heading, "A song  ·  Someone", false),
+                (TaskAction::Media, "Pause", true),
+                (TaskAction::Media, "Next", true),
+                (TaskAction::Media, "Previous", true),
+                (TaskAction::Mute, "Mute", true),
+            ]
+        );
+        assert_eq!(said.last(), Some(&(TaskAction::CloseAll, "Close all 2 windows", true)));
+        assert_eq!(
+            lines[0].doing,
+            Some(Doing::Start(Start::Command {
+                exec: vec!["mail".into(), "--compose".into()],
+                cwd: None
+            }))
+        );
+        assert_eq!(lines[2].doing, Some(Doing::Start(Start::Open("/home/ada/notes.txt".into()))));
+        assert_eq!(lines[7].doing, Some(Doing::Mute(vec![4])));
+        assert_eq!(lines.last().unwrap().doing, Some(Doing::Close(vec![1, 5])));
+        // A player is a program's by its file or its name.
+        assert!(plays_for("firefox.instance_1_23", "Firefox", "/usr/lib/firefox/firefox"));
+        assert!(plays_for("Spotify", "Spotify", r"C:\Users\a\Spotify.exe"));
+        assert!(plays_for("chrome", "Google Chrome", r"C:\Program Files\Google\chrome.exe"));
+        assert!(!plays_for("spotify", "Firefox", "/usr/lib/firefox/firefox"));
+        assert!(!plays_for("", "Firefox", "firefox"));
+    }
+
     /// A pin taken and put down past another stands there; one let go off
     /// the panel is taken off; with the pins locked, neither.
     #[test]
@@ -9962,6 +10861,7 @@ mod tests {
                 minimized: false,
                 floating: false,
                 on_top: false,
+                urgent: false,
                 facts: Default::default(),
                 app: String::new(),
             })
@@ -10197,6 +11097,7 @@ mod tests {
             minimized: true,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Default::default(),
             app: String::new(),
             ..many_tasks(1).remove(0)
@@ -10363,6 +11264,7 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            urgent: false,
             facts: Default::default(),
             app: String::new(),
         };
@@ -10388,6 +11290,7 @@ mod tests {
                         minimized: true,
                         floating: false,
                         on_top: false,
+                        urgent: false,
                         facts: Default::default(),
                         app: String::new(),
                         ..task(4, "Notes (minimized)", false)
@@ -10449,6 +11352,7 @@ mod tests {
                         drop_over: None,
                         numbers: false,
                         keys: false,
+                        lively: &Lively::default(),
                     },
                     None,
                 );

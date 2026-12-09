@@ -76,6 +76,9 @@ mod panel_menus;
 // system's half starts them.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod pins;
+// What the taskbar's buttons hear of their programs besides their windows.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod lively;
 // What the panel's later modules show, looked at beside the shell.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod extras;
@@ -210,6 +213,10 @@ mod linux {
         /// What is playing, as a panel shows it: one line of it, and
         /// whether it plays now.
         PanelPlaying(Option<(String, bool)>),
+        /// The programs that play now (for the taskbar's buttons).
+        Sounding(Vec<crate::panel::Sound>),
+        /// What a program said of its button on the bus.
+        LauncherEntry(crate::lively::EntryNews),
         /// A picture of a window was taken for the hint of its button on
         /// the taskbar.
         Preview(u64, crate::thumbs::Thumb),
@@ -360,6 +367,10 @@ mod linux {
         /// and the panel whose taskbar has the keyboard.
         held: crate::pins::Held,
         numbers: RefCell<crate::pins::Numbers>,
+        /// What the taskbars' buttons show besides their windows, and what
+        /// programs said of their buttons on the bus.
+        lively: crate::panel::Lively,
+        entries: crate::lively::Entries,
         panel_keys: Option<String>,
         /// The panel whose modules are being placed on the panel itself,
         /// by its id.
@@ -593,6 +604,8 @@ mod linux {
             pins: RefCell::new(crate::pins::Board::load()),
             held: Default::default(),
             numbers: Default::default(),
+            lively: Default::default(),
+            entries: Default::default(),
             panel_keys: None,
             arranging: None,
             previews: Default::default(),
@@ -807,6 +820,14 @@ mod linux {
             }
         }
         state.borrow_mut().verdicts = Some(shell.sender());
+        // What programs say of their buttons on the bus, from the start
+        // (a count said before a panel is there is kept for it).
+        {
+            let sender = shell.sender();
+            crate::lively::watch_launcher_entries(move |news| {
+                sender.send(Message::LauncherEntry(news));
+            });
+        }
         // This shell is the one that runs the zones of the desktop: what
         // is asked of them through the window manager comes here. Told
         // how they are at once, which is: not there, until the
@@ -957,6 +978,22 @@ mod linux {
                         if let Some((menu, _, alive)) = &state.menu {
                             if alive.strong_count() > 0 {
                                 control.redraw(*menu);
+                            }
+                        }
+                    }
+                    Message::Sounding(sounds) => {
+                        let mut state = listening.borrow_mut();
+                        state.lively.sounds = sounds;
+                        for id in state.panels.values() {
+                            control.redraw(*id);
+                        }
+                    }
+                    Message::LauncherEntry(news) => {
+                        let mut state = listening.borrow_mut();
+                        if let Some(badges) = state.entries.take(news) {
+                            state.lively.programs = badges;
+                            for id in state.panels.values() {
+                                control.redraw(*id);
                             }
                         }
                     }
@@ -1626,6 +1663,18 @@ mod linux {
                 }
             }
         }
+        // (Which programs play, for the taskbars' buttons, from the first
+        // panel with a taskbar on.)
+        if wanted
+            .iter()
+            .any(|(_, _, bar)| bar.shows(gevrek_model::settings::PanelModule::Taskbar))
+        {
+            if let Some(sender) = shared.verdicts.clone() {
+                crate::lively::watch_sounds(move |sounds| {
+                    sender.send(Message::Sounding(sounds));
+                });
+            }
+        }
         // What is open and not wanted any more, or wanted at another
         // place (another edge, another height): its surface goes. (One
         // panel's, not all of them: the others stay as they are.)
@@ -1864,6 +1913,7 @@ mod linux {
                 drop_over,
                 numbers,
                 keys,
+                lively: &state.lively,
             },
             Some(wheel),
         );
@@ -2116,7 +2166,12 @@ mod linux {
             .task_actions
             .as_ref()
             .and_then(|(_, target)| {
-                crate::panel::task_lines(&view, target, &pinned, &bar.pins, pins_locked)
+                let playing = crate::media::playing()
+                    .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
+                let jump = state.pins.borrow_mut().with_installed(|_, apps| {
+                    crate::panel::jump_of(&view, target, asked.task_extra.as_ref(), apps, playing)
+                });
+                crate::panel::task_lines(&view, target, &pinned, &bar.pins, pins_locked, &jump)
             });
         let pressed = asked.pressed;
         let tray = asked.tray;
@@ -2564,6 +2619,14 @@ mod linux {
                     picture.rgba.as_slice(),
                 )
             })
+        }
+
+        fn do_line(&self, doing: crate::panel::Doing) {
+            crate::panel::carry_out_doing(
+                doing,
+                |command| self.link.send(Request::Dispatch(command)),
+                |start| start_pinned(self, start, None),
+            );
         }
 
         fn take_window_pictures(&self, windows: Vec<(u64, String)>) {

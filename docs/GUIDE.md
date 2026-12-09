@@ -393,6 +393,31 @@ to button, Home and End to the first and the last, Enter presses one
 (with Shift, another window), Shift+F10 opens its menu, and Escape, or a
 press elsewhere, gives the keyboard back.
 
+A button shows a dot for each of its windows (four at most); the window
+in use has a short pill of the accent's colour instead, which slides to
+another button when that one's window comes into use. What a program
+shows on its button is shown too: a count in its upper corner, how far
+along a task is along its lower edge (paused in amber, failed in red, a
+moving band while the program does not know), and on Windows the small
+picture a program puts over its icon. On Linux programs say this on the
+session's bus (Firefox, Thunderbird, Telegram and the Electron programs
+do); on Windows gevrek hears what programs tell the taskbar of Windows,
+and passes it on, so Windows' own taskbar has it too. A window that asks
+for attention (it flashes its taskbar button, or asked for the focus and
+was refused) bounces its button three times, then makes it glow until
+you go to it; with less motion asked for it only glows. A program that
+plays sound has a speaker in its button's upper corner: a press on it
+mutes the program, or lets it be heard again. The hint of a button says
+all of it in words ("3 new, 40% done, playing sound").
+
+The other button on a program's button opens its menu: the program's own
+actions (those its desktop entry names), the files it opened lately (on
+Linux the desktop's record, `recently-used.xbel`; on Windows the files
+in the Recent folder whose kind it opens), play and pause, next and
+previous where the player in use is that program, Mute, and "Close all
+windows" where it has several; then the lines for pins and for the
+window.
+
 Each panel shows one list of pins, `pins` (`main` unless another name is
 given; panels that name the same list share it; an empty name shows
 none), and has `running`, which says where the programs that run and are

@@ -301,6 +301,12 @@ pub trait WindowQueries {
     fn is_fullscreen(&self, id: WindowId) -> bool;
     fn is_visible(&self, id: WindowId) -> bool;
     fn is_always_on_top(&self, id: WindowId) -> bool;
+    /// The window asks for attention: its program wants the person to
+    /// look at it (see `RuntimeEventKind::WindowAttention`). Never the
+    /// window with the keyboard.
+    fn demands_attention(&self, _id: WindowId) -> bool {
+        false
+    }
     /// The smallest size the window's program lets it have, a width and
     /// a height in the desktop's pixels (0 where it names none for that
     /// side); `None` where the program names no smallest size, or the
