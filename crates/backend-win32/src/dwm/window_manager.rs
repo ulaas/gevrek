@@ -403,6 +403,24 @@ fn border_rect_around_frame(
     (x - grow, y - grow, width + grow * 2, height + grow * 2)
 }
 
+/// What is seen of a window whose whole rectangle is `outer`, with
+/// `insets` of it (left, top, right, bottom) a frame that is not seen;
+/// `asked` where nothing would be left of it (a window that is
+/// minimised, or one that cannot be asked).
+fn seen_frame(
+    outer: (i32, i32, i32, i32),
+    insets: (i32, i32, i32, i32),
+    asked: crate::dwm::container::Rect,
+) -> crate::dwm::container::Rect {
+    let (x, y, width, height) = outer;
+    let (left, top, right, bottom) = insets;
+    let (width, height) = (width - left - right, height - top - bottom);
+    if width <= 0 || height <= 0 {
+        return asked;
+    }
+    crate::dwm::container::Rect::new(x + left, y + top, width, height)
+}
+
 /// A border's top and height when it goes around a strip of tabs above
 /// its window too (`strip` pixels high; none: as they are).
 fn border_rect_with_strip(top: i32, height: i32, strip: i32) -> (i32, i32) {
@@ -1826,6 +1844,55 @@ impl WindowManager {
             // (A sample that cannot be: not kept, asked again next frame.)
             None => (0, 0, 0, 0),
         }
+    }
+
+    /// Where a window that is on its way is in this frame, as it is seen
+    /// (without the frame Windows keeps around it that is not): what its
+    /// border and its strip of tabs go around.
+    ///
+    /// That is where it was asked to be when it went there. A window
+    /// does not always: one that will not be as small as it was asked to
+    /// be (a window that grows in from a small size has a smallest size
+    /// of its own), one whose program is busy and is sent its moves by
+    /// post, one of an elevated program, one gevrek maximized. The border
+    /// was placed around what was asked for all the same, and stood off
+    /// the window until the way was over and the window was looked at
+    /// again. A window that comes in as a picture is where its picture
+    /// is: where it was asked to be.
+    fn frame_in_motion(
+        &self,
+        handle: WindowHandle,
+        asked: crate::dwm::container::Rect,
+    ) -> crate::dwm::container::Rect {
+        if self.stand_ins.has(handle) {
+            return asked;
+        }
+        let hwnd = handle.to_hwnd();
+        let mut outer = RECT::default();
+        // SAFETY: plain questions about a window that may be gone.
+        let there = unsafe { IsWindow(hwnd).as_bool() && GetWindowRect(hwnd, &mut outer).is_ok() };
+        if !there {
+            return asked;
+        }
+        let seen = seen_frame(
+            (
+                outer.left,
+                outer.top,
+                outer.right - outer.left,
+                outer.bottom - outer.top,
+            ),
+            self.frame_offsets_in_motion(hwnd),
+            asked,
+        );
+        if seen != asked {
+            log::trace!(
+                "window {} is at {:?} in this frame, not at {:?} as asked: what belongs to it goes around where it is",
+                handle.0,
+                seen,
+                asked
+            );
+        }
+        seen
     }
 
     /// Move and resize window in one operation (more efficient)
@@ -4899,11 +4966,27 @@ impl WindowManager {
             // before, and is known from then on.
             let now = Instant::now();
             let mut only_moved: Vec<(WindowHandle, HWND, HWND, i32, i32)> = Vec::new();
+            // (The frames around the windows are asked for once in a
+            // motion, here as in the moving itself.)
+            self.insets_in_motion.set(true);
             for (handle, rect) in &frame.rectangles {
                 // (The pictures of an overview have none: the borders are
                 // put away for it, and are back when it is over.)
                 if self.overview_holds(*handle) || self.overview_leaving.contains(handle) {
                     continue;
+                }
+                // What belongs to the window goes around where the window
+                // is, which is where it was asked to be only if it went
+                // there (`frame_in_motion`).
+                let rect = &self.frame_in_motion(*handle, *rect);
+                // Its strip of tabs goes with it. (It stood at the
+                // window's place from the first moment of the way there,
+                // off the window, with the border drawn around the room
+                // it was not in.)
+                let strip = self.strip_above(*handle);
+                if strip > 0 && !self.kept_out_of_sight(*handle) {
+                    let _ =
+                        self.position_stackbar(*handle, rect.x, rect.y - strip, rect.width, strip);
                 }
                 let Some((border_hwnd, border_width, border_offset)) = self
                     .border_windows
@@ -4945,6 +5028,7 @@ impl WindowManager {
                     self.borders_in_motion.remove(&(border_hwnd.0 as isize));
                 }
             }
+            self.insets_in_motion.set(false);
             if !only_moved.is_empty() {
                 if !Self::move_borders_together(&only_moved) {
                     // (Not together: each by itself, as it would have been.)
@@ -8680,7 +8764,7 @@ mod restore_tests {
 
 #[cfg(test)]
 mod border_geometry_tests {
-    use super::{border_rect_around_frame, border_rect_for_window, visible_frame_rect};
+    use super::{border_rect_around_frame, border_rect_for_window, seen_frame, visible_frame_rect};
 
     #[test]
     fn visible_frame_subtracts_frame_insets() {
@@ -8694,6 +8778,30 @@ mod border_geometry_tests {
     fn visible_frame_with_zero_insets_is_window_rect() {
         let frame = visible_frame_rect((10, 20, 310, 220), (0, 0, 0, 0));
         assert_eq!(frame, (10, 20, 300, 200));
+    }
+
+    #[test]
+    fn what_belongs_to_a_window_on_its_way_goes_around_where_the_window_is() {
+        use crate::dwm::container::Rect;
+        let asked = Rect::new(100, 100, 400, 300);
+        // It went where it was asked to (its whole rectangle is the seen
+        // one and the frame that is not seen, 7 at the sides and below).
+        assert_eq!(seen_frame((93, 100, 414, 307), (7, 0, 7, 7), asked), asked);
+        // It would not be as small: it is as large as it is.
+        assert_eq!(
+            seen_frame((93, 100, 654, 487), (7, 0, 7, 7), asked),
+            Rect::new(100, 100, 640, 480)
+        );
+        // Its program is busy and it has not moved yet: where it stands.
+        assert_eq!(
+            seen_frame((1913, 100, 414, 307), (7, 0, 7, 7), asked),
+            Rect::new(1920, 100, 400, 300)
+        );
+        // Nothing left of it (minimised): what was asked.
+        assert_eq!(
+            seen_frame((-32000, -32000, 10, 5), (7, 0, 7, 7), asked),
+            asked
+        );
     }
 
     #[test]

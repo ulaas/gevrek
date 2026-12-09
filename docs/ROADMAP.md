@@ -142,6 +142,31 @@ person at the machine.
       middle of a lesson: the practice windows gone, the workspace
       closed, the one of before shown.
 
+Written on 2026-12-09, to be seen once (the border around a window whose
+size changes; Linux has it in `dab7739`):
+
+- [ ] **person, L** A window on its way to another size, a window at the
+      end of that way whose program is slow to draw (a browser), and a
+      window resized with the pointer: the border is around the picture
+      at every moment. A tabbed window that slides or grows: its strip
+      of tabs goes with it. The picture is stretched for the frames in
+      which its program has not drawn the new size.
+- [ ] **person, W** The same on Windows, where the picture is the
+      program's own window: on its way, the border and the strip of tabs
+      go around where the window is, not where it was asked to be. To be
+      seen with a window that grows in (the Scale entrance) and has a
+      smallest size of its own, with a tabbed window on a workspace that
+      slides in, and with a window of a program that is busy. Type-checked
+      from Linux only; its one new test has not been run.
+- Not on Windows, and why: a window that will not be as small as its
+  tile is not cut to it (not tried: the only way is a region put on
+  another program's window, which takes the window's shadow and round
+  corners with it and stays on it if gevrek ends; with the border around
+  where the window is, it is at least shown as large as it is); a
+  program's menus are placed by Windows; and a window
+  resized with the pointer is resized by Windows itself, frame and
+  picture together.
+
 Written on 2026-12-01, tested without a desktop, to be seen once:
 
 - [ ] **person, W** Maximizing is gevrek's own (`docs/GUIDE.md`, "One
