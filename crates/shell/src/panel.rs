@@ -2312,6 +2312,15 @@ pub struct Asked {
     /// The other button was pressed on the panel itself, where nothing
     /// stands: the panel's own menu, at this place.
     pub panel_menu: Option<egui::Rect>,
+    /// Commands to send the window manager, as JSON: what presses or the
+    /// wheel were set to do (`presses`).
+    pub run: Vec<String>,
+    /// What the presses do of the module the pointer is over, where they
+    /// say what the wheel does (the wheel is theirs then).
+    pub over_presses: Option<gevrek_model::settings::Presses>,
+    /// The pointer is on the panel where nothing takes the wheel, and the
+    /// panel's `presses` say what it does there.
+    pub over_ground: bool,
     /// A module was taken and put down elsewhere while the panel's
     /// modules are being placed: from where (its side: 0 the left, 1 the
     /// middle, 2 the right; and its place there) to where.
@@ -2826,7 +2835,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 };
                 // One module as it is drawn; where it stood when that is
                 // asked (`need`), or it is being placed by dragging.
-                let plain = |ui: &mut egui::Ui,
+                let drawn = |ui: &mut egui::Ui,
                              index: usize,
                              asked: &mut Asked,
                              need: bool|
@@ -2883,6 +2892,39 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                         .rect;
                     if shown.editing && long(stood) > 0.5 {
                         asked.pieces.push((side, index, stood));
+                    }
+                    stood
+                };
+                // The same, its presses and the wheel over it doing what
+                // its `presses` say instead of what they would (not while
+                // the modules are being placed).
+                let plain = |ui: &mut egui::Ui,
+                             index: usize,
+                             asked: &mut Asked,
+                             need: bool|
+                 -> egui::Rect {
+                    let presses = bar
+                        .looks
+                        .get(&modules[index].key())
+                        .map(|look| &look.presses)
+                        .filter(|presses| !presses.is_empty() && !shown.editing);
+                    let Some(presses) = presses else {
+                        return drawn(ui, index, asked, need);
+                    };
+                    let before = asked.clone();
+                    let stood = drawn(ui, index, asked, true);
+                    if !ui.is_visible() || !ui.rect_contains_pointer(stood) {
+                        return stood;
+                    }
+                    if presses.has_wheel() {
+                        asked.over_presses = Some(presses.clone());
+                    }
+                    if let Some(action) = pressed_with(ui, presses) {
+                        // (What it asked itself is dropped.)
+                        let over = asked.over_presses.take();
+                        *asked = before;
+                        asked.over_presses = over;
+                        run(asked, action);
                     }
                     stood
                 };
@@ -3143,12 +3185,22 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 egui::Id::unique(("panel-ground", shown.output)),
                 egui::Sense::click(),
             );
-            if ground.secondary_clicked() {
+            // (What its `presses` say instead, where they say it; its menu
+            // alone while its modules are being placed.)
+            let own = &bar.presses;
+            let instead = (!shown.editing
+                && (ground.clicked() || ground.secondary_clicked() || ground.middle_clicked()))
+            .then(|| pressed_with(ui, own))
+            .flatten();
+            if let Some(action) = instead {
+                run(&mut asked, action);
+            } else if ground.secondary_clicked() {
                 let at = ground
                     .interact_pointer_pos()
                     .unwrap_or_else(|| strip.center());
                 asked.panel_menu = Some(egui::Rect::from_center_size(at, egui::vec2(2.0, 2.0)));
             }
+            asked.over_ground = !shown.editing && own.has_wheel() && ground.hovered();
             // The pieces of an island panel are painted behind what
             // stands on them, once that has its place.
             let islands: Vec<egui::layers::ShapeIdx> = (0..3)
@@ -3414,7 +3466,16 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
         .data_mut(|data| data.remove_temp::<Option<(egui::Rect, String)>>(hint_id()))
         .flatten();
     if turned != 0.0 {
-        if let Some(key) = asked.over_tray.clone() {
+        // (A notch a command, in whole notches.)
+        let notches = |wheel: Option<&mut Wheel>| match wheel {
+            Some(wheel) => wheel.steps(turned),
+            None => (turned.abs().ceil().max(1.0) as i32) * turned.signum() as i32,
+        };
+        if let Some(presses) = asked.over_presses.clone() {
+            // The wheel over a module is what its `presses` say.
+            let steps = notches(wheel.as_deref_mut());
+            turn_with(&mut asked, &presses, steps);
+        } else if let Some(key) = asked.over_tray.clone() {
             // The wheel over an icon of the tray is its program's.
             let notches = turned.abs().ceil().max(1.0) as i32;
             asked.tray_wheel = Some((key, if turned > 0.0 { notches } else { -notches }));
@@ -3436,11 +3497,61 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 let next = (at as i32 + steps).rem_euclid(windows.len() as i32) as usize;
                 asked.go = Some(windows[next]);
             }
+        } else if asked.over_ground {
+            // On the panel itself: what its `presses` say.
+            let steps = notches(wheel.as_deref_mut());
+            turn_with(&mut asked, &bar.presses, steps);
         } else if let Some(wheel) = wheel {
             asked.show = wheel.turn(shown.view, turned, std::time::Instant::now());
         }
     }
     asked
+}
+
+/// The press of these `presses` that came now, by its button (on the
+/// pointer's release, as a press is heard): left, middle, right.
+fn pressed_with<'a>(
+    ui: &egui::Ui,
+    presses: &'a gevrek_model::settings::Presses,
+) -> Option<&'a gevrek_model::settings::PressAction> {
+    use egui::PointerButton;
+    [
+        (PointerButton::Primary, &presses.left),
+        (PointerButton::Middle, &presses.middle),
+        (PointerButton::Secondary, &presses.right),
+    ]
+    .into_iter()
+    .find_map(|(button, action)| {
+        action
+            .as_ref()
+            .filter(|_| ui.input(|input| input.pointer.button_clicked(button)))
+    })
+}
+
+/// What a press set to do something asks: its command, or nothing.
+fn run(asked: &mut Asked, action: &gevrek_model::settings::PressAction) {
+    if let Some(json) = action
+        .command()
+        .and_then(|command| serde_json::to_string(command).ok())
+    {
+        asked.run.push(json);
+    }
+}
+
+/// The wheel turned by `steps` notches (away from the user: more) where
+/// `presses` say what it does: a command a notch, the way it was turned
+/// (ten at the most); a way they say nothing of does nothing.
+fn turn_with(asked: &mut Asked, presses: &gevrek_model::settings::Presses, steps: i32) {
+    let action = if steps > 0 {
+        &presses.wheel_up
+    } else {
+        &presses.wheel_down
+    };
+    if let Some(action) = action {
+        for _ in 0..steps.unsigned_abs().min(10) {
+            run(asked, action);
+        }
+    }
 }
 
 /// The icons of the tray. `from_right`: the layout runs from the right
@@ -10689,6 +10800,104 @@ mod tests {
     ) -> f32 {
         let (asked, _) = frame_of(context, bar, view, accent, Vec::new(), None);
         asked.reach[0].left() + bar.padding.min(60) as f32
+    }
+
+    #[test]
+    fn presses_and_the_wheel_do_what_the_configuration_says() {
+        use gevrek_model::command::DispatchCommand;
+        use gevrek_model::settings::{PressAction, Presses};
+        let accent = egui::Color32::from_rgb(200, 100, 50);
+        let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let start = |program: &str| {
+            PressAction::Run(DispatchCommand::Exec {
+                program: program.to_string(),
+                args: Vec::new(),
+            })
+        };
+        let json = |program: &str| {
+            serde_json::to_string(start(program).command().expect("a command")).expect("JSON")
+        };
+        let mut bar = PanelProfile {
+            left: vec![PanelModule::Layout],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..PanelProfile::default()
+        };
+        bar.looks.insert(
+            "layout".to_string(),
+            gevrek_model::settings::ModuleLook {
+                presses: Presses {
+                    left: Some(start("left")),
+                    wheel_up: Some(start("up")),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        bar.presses = Presses {
+            right: Some(PressAction::Nothing),
+            wheel_down: Some(start("down")),
+            ..Default::default()
+        };
+        let context = egui::Context::default();
+        let left = alone_left(&context, &bar, &view, accent);
+        let on = egui::pos2(left + 12.0, 18.0);
+        let ground = egui::pos2(left + 600.0, 18.0);
+        let button = |at, button, pressed| egui::Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let wheel = |up: bool| egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, if up { 1.0 } else { -1.0 }),
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        };
+        // What a press asks, three frames: over it, down, up.
+        let press = |bar: &PanelProfile, at, which| {
+            let mut last = Asked::default();
+            for events in [
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(at, which, true)],
+                vec![button(at, which, false)],
+            ] {
+                last = frame_of(&context, bar, &view, accent, events, None).0;
+            }
+            last
+        };
+        // The layout's press: the command, not its menu.
+        let asked = press(&bar, on, egui::PointerButton::Primary);
+        assert_eq!(asked.run, vec![json("left")]);
+        assert_eq!(asked.layout_menu, None);
+        // The wheel over it: away, the command; towards, nothing it says
+        // (the panel's own is not for what stands on it).
+        frame_of(
+            &context,
+            &bar,
+            &view,
+            accent,
+            vec![egui::Event::PointerMoved(on)],
+            None,
+        );
+        let up = frame_of(&context, &bar, &view, accent, vec![wheel(true)], None).0;
+        assert_eq!(up.run, vec![json("up")]);
+        let down = frame_of(&context, &bar, &view, accent, vec![wheel(false)], None).0;
+        assert!(down.run.is_empty(), "{:?}", down.run);
+        assert_eq!(down.show, None);
+        // Where nothing stands: its other button does nothing, not the
+        // menu; the wheel towards the user, the command.
+        let asked = press(&bar, ground, egui::PointerButton::Secondary);
+        assert_eq!(asked.panel_menu, None);
+        assert!(asked.run.is_empty());
+        let down = frame_of(&context, &bar, &view, accent, vec![wheel(false)], None).0;
+        assert_eq!(down.run, vec![json("down")]);
+        // Said of nothing: as before.
+        bar.presses = Presses::default();
+        let asked = press(&bar, ground, egui::PointerButton::Secondary);
+        assert!(asked.panel_menu.is_some());
     }
 
     #[test]

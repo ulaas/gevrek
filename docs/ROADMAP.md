@@ -1459,6 +1459,12 @@ palettes) gevrek can use, then built one by one in this order.
       configuration (a command, a program, nothing), the panel's empty
       ends too; copies of a module with their own settings; modules
       grouped in one capsule.
+      Done: `presses` in a module's `looks` and on the panel (`left`,
+      `middle`, `right`, `wheel_up`, `wheel_down`; each `"nothing"` or
+      `{"run": <command>}`, a program by `exec`): instead of what the
+      module does, or of the panel's menu and its going through the
+      workspaces where nothing stands; off while its modules are being
+      placed. Left: copies of a module, several in one capsule.
 - [ ] **any** Rules for notifications by program (popup, history, sound,
       Do Not Disturb); a notification its program takes back no longer
       unread.

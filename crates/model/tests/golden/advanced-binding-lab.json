@@ -1348,6 +1348,13 @@
             "separator": null
           },
           "folds": [],
+          "presses": {
+            "left": null,
+            "middle": null,
+            "right": null,
+            "wheel_up": null,
+            "wheel_down": null
+          },
           "side_text": "rotated",
           "height": 36,
           "margin": 6,

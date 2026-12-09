@@ -2212,6 +2212,10 @@ mod linux {
         // The recording's mark: the recording ends (as its key ends it).
         let end_recording = asked.end_recording;
         let end_sharing = asked.end_sharing;
+        // What presses and the wheel were set to do (`presses`).
+        for command in &asked.run {
+            state.link.send(Request::Dispatch(command.clone()));
+        }
         // The keyboard's layout: on to the next one, or back.
         if let Some(next) = asked.keyboard {
             state

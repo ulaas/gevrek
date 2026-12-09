@@ -363,6 +363,58 @@ pub struct ModuleLook {
     /// Its sign alone; its words slide out while the pointer is on it
     /// (along a panel at the top or the bottom).
     pub peek: bool,
+    /// What its presses and the wheel over it do instead of its own.
+    pub presses: Presses,
+}
+
+/// What presses and the wheel do instead of what they would: each one
+/// that is said; one that is not does what it did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct Presses {
+    pub left: Option<PressAction>,
+    pub middle: Option<PressAction>,
+    pub right: Option<PressAction>,
+    /// The wheel turned away from the user, a notch.
+    pub wheel_up: Option<PressAction>,
+    /// Towards the user, a notch.
+    pub wheel_down: Option<PressAction>,
+}
+
+impl Presses {
+    /// Whether it changes anything.
+    pub fn is_empty(&self) -> bool {
+        self.left.is_none()
+            && self.middle.is_none()
+            && self.right.is_none()
+            && self.wheel_up.is_none()
+            && self.wheel_down.is_none()
+    }
+
+    /// Whether it says what the wheel does.
+    pub fn has_wheel(&self) -> bool {
+        self.wheel_up.is_some() || self.wheel_down.is_some()
+    }
+}
+
+/// What a press does: nothing, or a command of the window manager (a
+/// program is started by `exec`): `"nothing"`,
+/// `{"run": {"command": "exec", "program": "pavucontrol"}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PressAction {
+    Nothing,
+    Run(DispatchCommand),
+}
+
+impl PressAction {
+    /// The command it sends, if any.
+    pub fn command(&self) -> Option<&DispatchCommand> {
+        match self {
+            Self::Nothing => None,
+            Self::Run(command) => Some(command),
+        }
+    }
 }
 
 impl Default for ModuleLook {
@@ -375,6 +427,7 @@ impl Default for ModuleLook {
             capsule: None,
             no_capsule: false,
             peek: false,
+            presses: Presses::default(),
         }
     }
 }
@@ -1226,6 +1279,10 @@ pub struct PanelProfile {
     /// them: the others open beside it while the pointer is on the
     /// group (on the same side of the panel as the first).
     pub folds: Vec<Vec<String>>,
+    /// What presses and the wheel do on the panel where nothing stands
+    /// (its empty ends): instead of its menu (the other button) and of
+    /// going through the workspaces (the wheel).
+    pub presses: Presses,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1338,6 +1395,7 @@ impl Default for PanelProfile {
             looks: BTreeMap::new(),
             workspaces: WorkspacesLook::default(),
             folds: Vec::new(),
+            presses: Presses::default(),
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,

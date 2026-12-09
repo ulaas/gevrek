@@ -3945,6 +3945,10 @@ fn draw_panel(
                 .to_string(),
         ));
     }
+    // What presses and the wheel were set to do (`presses`).
+    for command in &asked.run {
+        state.link.send(Request::Dispatch(command.clone()));
+    }
     // By the display and the workspace's name, not by its place among
     // the tabs: a place that is stale by the time the window manager
     // hears of it would name another workspace, or make one.
