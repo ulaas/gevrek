@@ -389,6 +389,12 @@ impl ShellConfig {
                     "A panel that is on named displays only names none".to_string(),
                 ));
             }
+            if panel.flare > 64 {
+                problems.push((
+                    format!("{path}.flare"),
+                    "A panel's corners curve outward 64 pixels at most".to_string(),
+                ));
+            }
             if panel.outline > 16 {
                 problems.push((
                     format!("{path}.outline"),
@@ -1002,6 +1008,15 @@ pub struct PanelProfile {
     /// the panel reaches from edge to edge).
     pub margin: u32,
     pub corner_radius: u32,
+    /// Each corner's own radius, in pixels: top left, top right, bottom
+    /// right, bottom left (none: `corner_radius` for all four).
+    pub corners: Option<[u32; 4]>,
+    /// Where the panel meets the display's edge, its corners curve the
+    /// other way, so many pixels: into the display beside it when it is
+    /// narrower than the display, or towards the windows from both its
+    /// ends when it reaches from side to side (0: none). Of a panel drawn
+    /// as one strip that has no margin.
+    pub flare: u32,
     /// Room between the panel's ends and what it shows, in pixels.
     pub padding: u32,
     /// Room between two things it shows, in pixels.
@@ -1103,6 +1118,8 @@ impl Default for PanelProfile {
             height: 36,
             margin: 6,
             corner_radius: 10,
+            corners: None,
+            flare: 0,
             padding: 10,
             spacing: 8,
             opacity: 235,

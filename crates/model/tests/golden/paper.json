@@ -3356,6 +3356,8 @@
           "height": 38,
           "margin": 10,
           "corner_radius": 14,
+          "corners": null,
+          "flare": 0,
           "padding": 10,
           "spacing": 8,
           "opacity": 245,

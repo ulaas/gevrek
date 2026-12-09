@@ -997,12 +997,205 @@ pub fn overhang(bar: &PanelProfile, shadow: Option<&gevrek_model::settings::Shel
     if cfg!(target_os = "macos") {
         return 0;
     }
-    match shadow {
+    let cast = match shadow {
         Some(shadow) if bar.shadow && bar.style != PanelStyle::Bare && shadow.strength > 0 => {
             shadow.reach()
         }
         _ => 0,
+    };
+    // (A panel from side to side curves towards the windows at its ends.)
+    let flare = if reaches_across(bar) {
+        flare_of(bar)
+    } else {
+        0
+    };
+    cast.max(flare)
+}
+
+/// How far a panel's corners curve outward where it meets the display's
+/// edge (`flare`): only a strip with no room between it and the edge.
+fn flare_of(bar: &PanelProfile) -> u32 {
+    if bar.style != PanelStyle::Bar || margin_of(bar) != 0 {
+        return 0;
     }
+    bar.flare.min(64)
+}
+
+/// The panel reaches from one side of the display to the other.
+fn reaches_across(bar: &PanelProfile) -> bool {
+    bar.fit == PanelFit::Full && bar.width == 0
+}
+
+/// The room between a panel and the display's edges. (One that is out of
+/// sight at times stands at the display's very edge: the pointer comes
+/// there to bring it back.)
+fn margin_of(bar: &PanelProfile) -> u32 {
+    if bar.hide == gevrek_model::settings::PanelHide::Never {
+        bar.margin.min(100)
+    } else {
+        0
+    }
+}
+
+/// Each corner's radius (`corners`, else `corner_radius`), square where
+/// an outward curve joins it (top left, top right, bottom right, bottom
+/// left).
+pub fn corners_of(bar: &PanelProfile, squared: [bool; 4]) -> egui::CornerRadius {
+    let all = bar.corners.unwrap_or([bar.corner_radius; 4]);
+    let at = |index: usize| {
+        if squared[index] {
+            0
+        } else {
+            all[index].min(100) as u8
+        }
+    };
+    egui::CornerRadius {
+        nw: at(0),
+        ne: at(1),
+        se: at(2),
+        sw: at(3),
+    }
+}
+
+/// One outward curve of a panel: the corner of the strip it starts at,
+/// and the centre of the circle it is cut by (a square between them is
+/// filled, all but the circle's quarter).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flare {
+    pub at: egui::Pos2,
+    pub centre: egui::Pos2,
+}
+
+impl Flare {
+    /// The square it fills.
+    pub fn square(&self) -> egui::Rect {
+        egui::Rect::from_two_pos(self.at, self.centre)
+    }
+
+    /// Its curve, from the strip's side to the display's edge.
+    fn curve(&self) -> Vec<egui::Pos2> {
+        let radius = (self.centre.x - self.at.x).abs();
+        let first = (self.at.y - self.centre.y).signum();
+        let second = (self.at.x - self.centre.x).signum();
+        let from = f32::atan2(first, 0.0);
+        let to = f32::atan2(0.0, second);
+        let mut turn = to - from;
+        if turn > std::f32::consts::PI {
+            turn -= std::f32::consts::TAU;
+        } else if turn < -std::f32::consts::PI {
+            turn += std::f32::consts::TAU;
+        }
+        let steps = ((radius / 2.0).ceil() as usize).clamp(4, 24);
+        (0..=steps)
+            .map(|step| {
+                let angle = from + turn * step as f32 / steps as f32;
+                self.centre + radius * egui::vec2(angle.cos(), angle.sin())
+            })
+            .collect()
+    }
+
+    /// What is drawn of it: filled in the panel's colour, the curve in
+    /// its line where it has one.
+    fn shapes(&self, fill: egui::Color32, line: Option<egui::Stroke>) -> Vec<egui::Shape> {
+        let curve = self.curve();
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(self.at, fill);
+        for point in &curve {
+            mesh.colored_vertex(*point, fill);
+        }
+        for index in 1..curve.len() as u32 {
+            mesh.add_triangle(0, index, index + 1);
+        }
+        let mut shapes = vec![egui::Shape::mesh(mesh)];
+        match line {
+            Some(line) => shapes.push(egui::Shape::line(curve, line)),
+            // (Its edge smooth: a mesh is drawn without it.)
+            None if fill.a() == 255 => {
+                shapes.push(egui::Shape::line(curve, egui::Stroke::new(1.0, fill)));
+            }
+            None => {}
+        }
+        shapes
+    }
+}
+
+/// Where a strip's corners curve outward (`flare`), and which of its
+/// corners they join, square (top left, top right, bottom right, bottom
+/// left). From side to side, it curves towards the windows at both its
+/// ends, in `room` (the surface, deeper by its overhang); narrower than
+/// the display, it curves into the display beside it, in `whole`.
+pub fn flares(
+    bar: &PanelProfile,
+    strip: egui::Rect,
+    whole: egui::Rect,
+    room: egui::Rect,
+) -> (Vec<Flare>, [bool; 4]) {
+    let radius = flare_of(bar) as f32;
+    let mut squared = [false; 4];
+    if radius < 1.0 {
+        return (Vec::new(), squared);
+    }
+    let (left, top, right, bottom) = (strip.left(), strip.top(), strip.right(), strip.bottom());
+    let across = if bar.edge.is_upright() {
+        top <= whole.top() + 0.5 && bottom >= whole.bottom() - 0.5
+    } else {
+        left <= whole.left() + 0.5 && right >= whole.right() - 0.5
+    };
+    // Each: the strip's corner, which way it goes (across, down) and the
+    // corner of the strip it joins.
+    type Piece = ((f32, f32), (f32, f32), usize);
+    let pieces: [Piece; 2] = match (bar.edge, across) {
+        (PanelEdge::Top, true) => [
+            ((left, bottom), (1.0, 1.0), 3),
+            ((right, bottom), (-1.0, 1.0), 2),
+        ],
+        (PanelEdge::Top, false) => [((left, top), (-1.0, 1.0), 0), ((right, top), (1.0, 1.0), 1)],
+        (PanelEdge::Bottom, true) => [
+            ((left, top), (1.0, -1.0), 0),
+            ((right, top), (-1.0, -1.0), 1),
+        ],
+        (PanelEdge::Bottom, false) => [
+            ((left, bottom), (-1.0, -1.0), 3),
+            ((right, bottom), (1.0, -1.0), 2),
+        ],
+        (PanelEdge::Left, true) => [
+            ((right, top), (1.0, 1.0), 1),
+            ((right, bottom), (1.0, -1.0), 2),
+        ],
+        (PanelEdge::Left, false) => [
+            ((left, top), (1.0, -1.0), 0),
+            ((left, bottom), (1.0, 1.0), 3),
+        ],
+        (PanelEdge::Right, true) => [
+            ((left, top), (-1.0, 1.0), 0),
+            ((left, bottom), (-1.0, -1.0), 3),
+        ],
+        (PanelEdge::Right, false) => [
+            ((right, top), (-1.0, -1.0), 1),
+            ((right, bottom), (-1.0, 1.0), 2),
+        ],
+    };
+    // (Beside the strip it is no deeper than the strip; it is drawn only
+    // where there is room for all of it.)
+    let thick = if bar.edge.is_upright() {
+        strip.width()
+    } else {
+        strip.height()
+    };
+    let radius = if across { radius } else { radius.min(thick) };
+    let within = if across { room } else { whole };
+    let mut made = Vec::new();
+    for ((x, y), (dx, dy), corner) in pieces {
+        let flare = Flare {
+            at: egui::pos2(x, y),
+            centre: egui::pos2(x + dx * radius, y + dy * radius),
+        };
+        if within.expand(0.5).contains_rect(flare.square()) {
+            made.push(flare);
+            squared[corner] = true;
+        }
+    }
+    (made, squared)
 }
 
 /// The shadow a panel's piece casts, as egui paints it.
@@ -1044,11 +1237,7 @@ pub fn geometry(
         bar.height.clamp(16, 200),
         // (One that is out of sight at times stands at the display's
         // very edge: the pointer comes there to bring it back.)
-        if bar.hide == gevrek_model::settings::PanelHide::Never {
-            bar.margin.min(100)
-        } else {
-            0
-        },
+        margin_of(bar),
         // Over the windows: no room is kept for it.
         !bar.keeps_room(),
         overhang(bar, shadow),
@@ -1250,7 +1439,9 @@ pub fn soft_parts(
     if !(bar.blur && bar.opacity < 255 && can) {
         return Vec::new();
     }
-    let radius = bar.corner_radius.min(100) as f32;
+    // (One radius for all: the largest of its corners.)
+    let corners = corners_of(bar, [false; 4]);
+    let radius = f32::from(corners.nw.max(corners.ne).max(corners.se).max(corners.sw));
     reach
         .iter()
         .map(|part| gevrek_shellkit::look::BlurRegion::new(*part, radius))
@@ -2262,7 +2453,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
     });
     let padding = bar.padding.min(60) as f32;
     let spacing = bar.spacing.min(40) as f32;
-    let radius = bar.corner_radius.min(100) as u8;
+    let radius = corners_of(bar, [false; 4]);
     // As wide as what it shows.
     let fitted = bar.width == 0 && bar.fit == PanelFit::Content;
     egui::CentralPanel::default()
@@ -2551,6 +2742,9 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
             let cast = shadow_of(bar, shown.shadow);
             let outline = outline_of(bar, ink.text);
             if bar.style == PanelStyle::Bar {
+                // (Its corners square where they curve outward.)
+                let (curves, squared) = flares(bar, strip, whole, ui.max_rect());
+                let radius = corners_of(bar, squared);
                 if let Some(cast) = cast {
                     ui.painter().add(cast.as_shape(strip, radius));
                 }
@@ -2558,6 +2752,22 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 if let Some(outline) = outline {
                     ui.painter()
                         .rect_stroke(strip, radius, outline, egui::StrokeKind::Inside);
+                }
+                for curve in &curves {
+                    // (The strip's line where a curve goes on from it is
+                    // the curve's.)
+                    if let Some(outline) = outline {
+                        // (Where the square touches the strip: a line.)
+                        let band = curve
+                            .square()
+                            .intersect(strip)
+                            .expand(outline.width)
+                            .intersect(strip);
+                        if band.is_positive() {
+                            ui.painter().rect_filled(band, 0, background);
+                        }
+                    }
+                    ui.painter().extend(curve.shapes(background, outline));
                 }
             }
             // The panel itself, under what stands on it: the other button
@@ -9187,6 +9397,194 @@ mod tests {
         };
         let asked = frame(vec![notch], 0, "");
         assert_eq!(asked.show, Some(1));
+    }
+
+    #[test]
+    fn a_panels_corners_have_radii_of_their_own_and_curve_outward_at_its_edge() {
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            margin: 0,
+            corner_radius: 8,
+            ..Default::default()
+        };
+        // One radius for all, or each its own; square where a curve joins.
+        assert_eq!(corners_of(&bar, [false; 4]), egui::CornerRadius::same(8));
+        bar.corners = Some([0, 4, 12, 300]);
+        let corners = corners_of(&bar, [false; 4]);
+        assert_eq!(
+            (corners.nw, corners.ne, corners.se, corners.sw),
+            (0, 4, 12, 100)
+        );
+        let corners = corners_of(&bar, [false, false, true, true]);
+        assert_eq!((corners.se, corners.sw), (0, 0));
+        // The blur behind it follows the roundest of them.
+        bar.blur = true;
+        bar.opacity = 200;
+        let reach = [egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(100.0, 36.0),
+        )];
+        assert_eq!(soft_parts(&bar, &reach, true)[0].radius, 100.0);
+
+        // No curves asked: none.
+        let whole = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 36.0));
+        let room = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 48.0));
+        assert!(flares(&bar, whole, whole, room).0.is_empty());
+        bar.flare = 12;
+        // From side to side: towards the windows at both ends, below it,
+        // in the room the surface has beyond it; its lower corners square.
+        let (curves, squared) = flares(&bar, whole, whole, room);
+        assert_eq!(squared, [false, false, true, true]);
+        assert_eq!(curves.len(), 2);
+        assert_eq!(
+            curves[0].square(),
+            egui::Rect::from_min_max(egui::pos2(0.0, 36.0), egui::pos2(12.0, 48.0))
+        );
+        assert_eq!(
+            curves[1].square(),
+            egui::Rect::from_min_max(egui::pos2(1188.0, 36.0), egui::pos2(1200.0, 48.0))
+        );
+        // (And the surface is deeper by that much for it.)
+        assert_eq!(
+            overhang(&bar, None),
+            if cfg!(target_os = "macos") { 0 } else { 12 }
+        );
+        // Without that room: not drawn.
+        assert!(flares(&bar, whole, whole, whole).0.is_empty());
+        // Its curve goes from the strip's edge to the display's, a
+        // quarter of a circle about its centre.
+        let curve = curves[0].curve();
+        let (first, last) = (curve[0], *curve.last().expect("a curve"));
+        assert!(
+            (first - egui::pos2(12.0, 36.0)).length() < 0.01,
+            "{first:?}"
+        );
+        assert!((last - egui::pos2(0.0, 48.0)).length() < 0.01, "{last:?}");
+        for point in &curve {
+            assert!(((*point - curves[0].centre).length() - 12.0).abs() < 0.01);
+        }
+
+        // Narrower than the display, in its middle: into the display
+        // beside it, at the edge; its upper corners square. No deeper
+        // than it is, and no deeper surface.
+        bar.fit = PanelFit::Content;
+        bar.flare = 50;
+        let strip = egui::Rect::from_min_max(egui::pos2(400.0, 0.0), egui::pos2(800.0, 36.0));
+        let (curves, squared) = flares(&bar, strip, whole, whole);
+        assert_eq!(squared, [true, true, false, false]);
+        assert_eq!(
+            curves[0].square(),
+            egui::Rect::from_min_max(egui::pos2(364.0, 0.0), egui::pos2(400.0, 36.0))
+        );
+        assert_eq!(
+            curves[1].square(),
+            egui::Rect::from_min_max(egui::pos2(800.0, 0.0), egui::pos2(836.0, 36.0))
+        );
+        assert_eq!(overhang(&bar, None), 0);
+        // At the start of the edge: only at its other end.
+        let start = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 36.0));
+        let (curves, squared) = flares(&bar, start, whole, whole);
+        assert_eq!((curves.len(), squared), (1, [false, true, false, false]));
+        // At the bottom, and down a side, the same turned.
+        bar.edge = PanelEdge::Bottom;
+        assert_eq!(
+            flares(&bar, strip, whole, whole).1,
+            [false, false, true, true]
+        );
+        bar.edge = PanelEdge::Left;
+        let tall = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(36.0, 1000.0));
+        let side = egui::Rect::from_min_max(egui::pos2(0.0, 300.0), egui::pos2(36.0, 700.0));
+        let (curves, squared) = flares(&bar, side, tall, tall);
+        assert_eq!(squared, [true, false, false, true]);
+        assert_eq!(
+            curves[0].square(),
+            egui::Rect::from_min_max(egui::pos2(0.0, 264.0), egui::pos2(36.0, 300.0))
+        );
+        bar.edge = PanelEdge::Right;
+        assert_eq!(flares(&bar, side, tall, tall).1, [false, true, true, false]);
+        // Not with room between it and the edge, nor drawn as islands.
+        bar.edge = PanelEdge::Top;
+        bar.margin = 6;
+        assert!(flares(&bar, strip, whole, whole).0.is_empty());
+        bar.margin = 0;
+        bar.style = PanelStyle::Islands;
+        assert!(flares(&bar, strip, whole, whole).0.is_empty());
+    }
+
+    #[test]
+    fn a_panel_from_side_to_side_draws_its_curves_below_it() {
+        let bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            margin: 0,
+            flare: 14,
+            outline: 1,
+            ..Default::default()
+        };
+        let deeper = overhang(&bar, None);
+        assert_eq!(deeper, if cfg!(target_os = "macos") { 0 } else { 14 });
+        if deeper == 0 {
+            return;
+        }
+        let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let system = SystemView::default();
+        let context = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 36.0 + deeper as f32),
+            )),
+            ..Default::default()
+        };
+        let mut asked = Asked::default();
+        let mut output = context.run_ui(input, |ui| {
+            asked = draw(
+                ui,
+                &Shown {
+                    bar: &bar,
+                    shadow: None,
+                    view: &view,
+                    accent: egui::Color32::from_rgb(64, 224, 208),
+                    quiet: false,
+                    notices: 0,
+                    mode: "",
+                    recording: false,
+                    sharing: false,
+                    output: "Monitor ACM2702 (1)",
+                    tray: &[],
+                    system: &system,
+                    keyboard: None,
+                    extras: &Extras::default(),
+                    slide: 0.0,
+                    editing: false,
+                    pins: &[],
+                    order: &[],
+                    pins_locked: false,
+                    drop_over: None,
+                    numbers: false,
+                    keys: false,
+                    lively: &Lively::default(),
+                },
+                None,
+            );
+        });
+        output.textures_delta.clear();
+        // The pointer reaches the panel, not its curves.
+        assert_eq!(asked.reach[0].height(), 36.0);
+        // Both curves drawn below it, at its two ends.
+        let below: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .map(|clipped| clipped.shape.visual_bounding_rect())
+            .filter(|bounds| bounds.is_positive() && bounds.bottom() > 40.0)
+            .collect();
+        assert!(below
+            .iter()
+            .any(|bounds| bounds.left() < 1.0 && bounds.right() <= 15.0));
+        assert!(below
+            .iter()
+            .any(|bounds| bounds.right() > 1199.0 && bounds.left() >= 1185.0));
     }
 
     #[test]

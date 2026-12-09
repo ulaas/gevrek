@@ -1368,6 +1368,18 @@ palettes) gevrek can use, then built one by one in this order.
       corners where a panel meets the display's edge (a whole edge's
       panel curves into the display, an inset one flares into its
       margins); the display's own corners rounded, as an option.
+      Done: `corners` (each corner's radius, else `corner_radius`;
+      islands too; the blur behind follows the roundest) and `flare`
+      (a strip with no margin: from side to side it curves towards the
+      windows at both ends, in the surface's overhang; narrower, into
+      the display beside it; the corners it joins square, its line
+      follows the curve). Headless tests: each edge, both kinds, the
+      curve's shape, both curves drawn below a top panel. Left: the
+      display's own corners (a click-through surface at each corner
+      of a display, over the panels and full-screen windows; the hosts
+      place corners in the free room, not the whole display, and a
+      layer surface there would keep clear of others' room). To tick:
+      seen on both systems.
 - [ ] **any** Capsules: a pill behind each module (fill, outline,
       padding, radius, opacity; the panel's for all, a module's own
       over it; a colour by the palette's role or by hand), gone where
