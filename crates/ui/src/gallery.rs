@@ -432,6 +432,7 @@ mod tests {
             system_font: false,
             custom_titlebar: false,
             reduce_motion: false,
+            animation_speed: 100,
             fonts,
         };
         saved.save(&path).unwrap();

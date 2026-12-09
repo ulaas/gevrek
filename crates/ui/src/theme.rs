@@ -397,6 +397,10 @@ pub struct Settings {
     /// (the desktop's `animations.reduce_motion`, which the program that
     /// knows it sets here; it is not kept in the preferences' file).
     pub reduce_motion: bool,
+    /// How fast what moves runs, in percent (the desktop's
+    /// `animations.speed`, set here by the program that knows it): 200
+    /// takes half the time.
+    pub animation_speed: u32,
     /// The fonts chosen, for the interface and for each area of the desktop.
     pub fonts: crate::fonts::Fonts,
 }
@@ -411,6 +415,7 @@ impl Default for Settings {
             system_font: true,
             custom_titlebar: true,
             reduce_motion: false,
+            animation_speed: 100,
             fonts: Default::default(),
         }
     }
@@ -670,7 +675,11 @@ fn style(p: &Palette, s: &Settings) -> egui::Style {
         ),
     ]
     .into();
-    style.animation_time = if s.reduce_motion { 0.0 } else { 0.12 };
+    style.animation_time = if s.reduce_motion {
+        0.0
+    } else {
+        0.12 * 100.0 / s.animation_speed.clamp(25, 400) as f32
+    };
     style.interaction.tooltip_delay = 0.35;
     style
 }

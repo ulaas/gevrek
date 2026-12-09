@@ -158,6 +158,7 @@
     "animations": {
       "enabled": true,
       "reduce_motion": false,
+      "speed": 100,
       "fps": 60,
       "layout": {
         "enabled": true,
@@ -957,7 +958,14 @@
         "size": 14,
         "strength": 140
       },
-      "screen_corners": 0
+      "screen_corners": 0,
+      "icon_tint": {
+        "enabled": false,
+        "colour": null,
+        "taskbar": true,
+        "tray": true,
+        "launcher": true
+      }
     },
     "input": {
       "keyboard": {

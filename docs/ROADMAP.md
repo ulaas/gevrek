@@ -1445,6 +1445,16 @@ palettes) gevrek can use, then built one by one in this order.
       panel raised over full-screen windows while its menu or the
       control centre is open; `gevrek panel` showing, hiding a panel or
       its room until the next reload.
+      Done: `animations.speed` (25-400 percent: the window manager's
+      animations, the lock's, and the shell's, panels sliding and
+      folding too; reduce-motion still wins); `shell.icon_tint`
+      (`enabled`, a `colour` or the words' own, and `taskbar`, `tray`,
+      `launcher`: the icons grey, drawn in it); a panel goes to the
+      overlay level while a menu of a panel or the control centre is
+      open, and back after; `gevrek panel now show|hide|toggle|
+      keep-room|free-room|toggle-room [id]` (the `panel` command:
+      the running configuration changed and reloaded, its file left).
+      To tick: seen on both systems.
 - [ ] **any** A panel module's presses and wheel, set in the
       configuration (a command, a program, nothing), the panel's empty
       ends too; copies of a module with their own settings; modules

@@ -138,7 +138,8 @@ pub struct RuntimeAnimationScheduler {
 impl RuntimeAnimationScheduler {
     pub fn new(profile: AnimationProfile) -> Self {
         Self {
-            profile,
+            // (Every duration as long as the speed makes it.)
+            profile: profile.scaled(),
             rectangles: HashMap::new(),
             borders: HashMap::new(),
             opacities: HashMap::new(),
@@ -152,7 +153,8 @@ impl RuntimeAnimationScheduler {
     }
 
     pub fn set_profile(&mut self, profile: AnimationProfile) {
-        self.profile = profile;
+        // (Every duration as long as the speed makes it.)
+        self.profile = profile.scaled();
     }
 
     pub fn scope_enabled(&self, scope: TransitionScope) -> bool {

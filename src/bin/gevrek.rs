@@ -367,7 +367,8 @@ enum Commands {
 
     /// The panels: list them, add one, take one away, put one at
     /// another edge, or hide one until the pointer comes to its edge.
-    /// What is changed is kept in the configuration.
+    /// What is changed is kept in the configuration; but `now`, which
+    /// lasts until the configuration is read again.
     Panel {
         #[command(subcommand)]
         action: PanelAction,
@@ -3434,6 +3435,32 @@ enum PanelAction {
     /// edge (`on`), while a window lies on it (`covered`), or always
     /// there (`off`)
     Hide { id: String, when: String },
+    /// For now, until the configuration is read again (its file is
+    /// left): `show`, `hide` or `toggle` a panel, or `keep-room`,
+    /// `free-room` or `toggle-room` (windows keep clear of it, or it
+    /// floats over them). Without an id: every panel.
+    Now { change: String, id: Option<String> },
+}
+
+/// The command `gevrek panel now` sends.
+fn panel_now(change: &str, id: Option<String>) -> Result<gevrek_model::command::DispatchCommand> {
+    use gevrek_model::command::{DispatchCommand, PanelAction, PanelChange};
+    let change = match change.trim().to_lowercase().as_str() {
+        "show" => PanelChange::Show,
+        "hide" => PanelChange::Hide,
+        "toggle" => PanelChange::Toggle,
+        "keep-room" => PanelChange::KeepRoom,
+        "free-room" => PanelChange::FreeRoom,
+        "toggle-room" => PanelChange::ToggleRoom,
+        other => {
+            return Err(anyhow!(
+                "gevrek panel now {other}: show, hide, toggle, keep-room, free-room or toggle-room"
+            ))
+        }
+    };
+    Ok(DispatchCommand::Panel {
+        action: PanelAction { panel: id, change },
+    })
 }
 
 /// Carry out what `gevrek panel` was asked on a configuration (not
@@ -3454,6 +3481,7 @@ fn change_panels(config: &mut gevrek_model::Config, action: &PanelAction) -> Res
     };
     match action {
         PanelAction::List { .. } => Err(anyhow!("listing changes nothing")),
+        PanelAction::Now { .. } => Err(anyhow!("for now, the configuration is not changed")),
         PanelAction::Add { model, id } => {
             let model = match model.trim().to_lowercase().as_str() {
                 "bar" => PanelModel::Bar,
@@ -5303,6 +5331,13 @@ async fn run() -> Result<()> {
             }
         }
 
+        // (For now: the window manager changes what runs, not the file.)
+        Commands::Panel {
+            action: PanelAction::Now { change, id },
+        } => {
+            run_json_command(&cli.address, &panel_now(&change, id)?).await?;
+        }
+
         Commands::Panel { action } => {
             let (mut client, mut config) = fetch_live_config(&cli.address).await?;
             let said = change_panels(&mut config, &action)?;
@@ -6985,8 +7020,9 @@ async fn run() -> Result<()> {
 mod tests {
     use super::{
         autostart_script_contents, autostart_script_path_in, autostart_task_name,
-        autostart_task_xml, ensure_wm_endpoint_available, execution_event_to_json, upsert_rule,
-        validate_complete_config, Cli, CliAxis, CliDirection, CliSizing, CliSwitch, Commands,
+        autostart_task_xml, ensure_wm_endpoint_available, execution_event_to_json, panel_now,
+        upsert_rule, validate_complete_config, Cli, CliAxis, CliDirection, CliSizing, CliSwitch,
+        Commands,
     };
     use clap::Parser;
     use gevrek_model::settings::WindowRuleProfile;
@@ -7220,6 +7256,20 @@ mod tests {
             ),
             _ => panic!("gevrek wallpaper set"),
         }
+    }
+
+    #[test]
+    fn panel_now_says_what_it_changes_for_now() {
+        use gevrek_model::command::{DispatchCommand, PanelChange};
+        let DispatchCommand::Panel { action } =
+            panel_now("Toggle-Room", Some("top".to_string())).expect("a change")
+        else {
+            panic!("not a panel command");
+        };
+        assert_eq!(action.change, PanelChange::ToggleRoom);
+        assert_eq!(action.panel.as_deref(), Some("top"));
+        assert!(panel_now("hide", None).is_ok());
+        assert!(panel_now("vanish", None).is_err());
     }
 
     #[test]

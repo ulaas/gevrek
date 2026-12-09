@@ -99,6 +99,34 @@ enum TaskPicture {
     Found(std::sync::Arc<gevrek_system::icons::Picture>),
 }
 
+/// The colour a program's picture is drawn with: in the panel's one
+/// colour for them where it has one (`icon_tint`), times what it would be.
+fn tinted(ink: &Ink, colour: egui::Color32) -> egui::Color32 {
+    match ink.tint {
+        Some(tint) => tint * colour,
+        None => colour,
+    }
+}
+
+/// A picture's pixels (RGBA) grey, light where they were light, as
+/// see-through as they were: drawn with a colour, the picture in that
+/// colour alone.
+pub fn greyed(pixels: &[u8]) -> Vec<u8> {
+    pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|pixel| {
+            let light = 0.299 * f32::from(pixel[0])
+                + 0.587 * f32::from(pixel[1])
+                + 0.114 * f32::from(pixel[2]);
+            // (Never darker than a third: a dark part stays to be seen.)
+            let grey = (85.0 + light * 170.0 / 255.0).round().clamp(0.0, 255.0) as u8;
+            [grey, grey, grey, pixel[3]]
+        })
+        .collect()
+}
+
 /// The pictures of windows, by what they were looked for by: found once
 /// for the whole program, on a thread of their own.
 fn task_pictures() -> &'static std::sync::Mutex<std::collections::HashMap<String, TaskPicture>> {
@@ -115,7 +143,7 @@ const TASK_PICTURE: u32 = 40;
 /// The picture of a window for its button in the taskbar, when there is
 /// one and it was found; while it is looked for the button has its words
 /// alone, and is drawn again a moment later.
-fn task_picture(context: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+fn task_picture(context: &egui::Context, name: &str, grey: bool) -> Option<egui::TextureHandle> {
     if name.is_empty() {
         return None;
     }
@@ -161,15 +189,21 @@ fn task_picture(context: &egui::Context, name: &str) -> Option<egui::TextureHand
             None
         }
         TaskPicture::Found(picture) => {
-            let id = egui::Id::unique(("task-picture", name));
+            let id = egui::Id::unique(("task-picture", name, grey));
             let kept: Option<egui::TextureHandle> = context.data(|data| data.get_temp(id));
             Some(kept.unwrap_or_else(|| {
+                // (Grey, to be drawn in one colour.)
+                let pixels = if grey {
+                    greyed(&picture.pixels)
+                } else {
+                    picture.pixels.clone()
+                };
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [picture.width as usize, picture.height as usize],
-                    &picture.pixels,
+                    &pixels,
                 );
                 let texture = context.load_texture(
-                    format!("task-{name}"),
+                    format!("task-{name}{}", if grey { "-grey" } else { "" }),
                     image,
                     egui::TextureOptions::LINEAR,
                 );
@@ -1271,9 +1305,19 @@ pub struct Hiding {
     pub hidden: bool,
     /// It slides: since when, and whether out of sight (else back).
     sliding: Option<(std::time::Instant, bool)>,
+    /// How fast it slides, in percent (`animations.speed`; none: 100).
+    pub speed: Option<u32>,
+    /// It is raised over everything, full-screen windows too (while a
+    /// menu of a panel or the control centre is open).
+    pub raised: bool,
 }
 
 impl Hiding {
+    /// How long it takes to slide, at its speed.
+    fn slide_length(&self) -> std::time::Duration {
+        SLIDE.mul_f32(100.0 / self.speed.unwrap_or(100).clamp(25, 400) as f32)
+    }
+
     /// One look: whether the panel is in sight (also while it slides),
     /// and when to look again where that depends on the clock. `covered`:
     /// a window lies where it stands. `held`: the pointer is over it, or
@@ -1305,12 +1349,12 @@ impl Hiding {
                 }
                 Some((_, false)) => {}
                 _ if out > 0.0 => {
-                    self.sliding = Some((now - SLIDE.mul_f32(1.0 - out), false));
+                    self.sliding = Some((now - self.slide_length().mul_f32(1.0 - out), false));
                 }
                 _ => self.sliding = None,
             }
             if let Some((since, false)) = self.sliding {
-                if now.saturating_duration_since(since) >= SLIDE {
+                if now.saturating_duration_since(since) >= self.slide_length() {
                     self.sliding = None;
                 }
             }
@@ -1321,7 +1365,7 @@ impl Hiding {
         }
         // On its way out: until it is.
         if let Some((since, true)) = self.sliding {
-            if now.saturating_duration_since(since) >= SLIDE {
+            if now.saturating_duration_since(since) >= self.slide_length() {
                 self.sliding = None;
                 self.hidden = true;
                 return (false, None);
@@ -1340,7 +1384,7 @@ impl Hiding {
         }
         // (From where it is, where it was on its way back.)
         let out = self.slide(now);
-        self.sliding = Some((now - SLIDE.mul_f32(out), true));
+        self.sliding = Some((now - self.slide_length().mul_f32(out), true));
         (true, Some(SLIDE_FRAME))
     }
 
@@ -1350,7 +1394,7 @@ impl Hiding {
         match self.sliding {
             Some((since, out)) => {
                 let gone = (now.saturating_duration_since(since).as_secs_f32()
-                    / SLIDE.as_secs_f32())
+                    / self.slide_length().as_secs_f32())
                 .clamp(0.0, 1.0);
                 if out {
                     gone
@@ -1863,6 +1907,8 @@ pub struct Shown<'a> {
     pub bar: &'a PanelProfile,
     /// The shell's shadow, for a panel that casts it (none: no shadow).
     pub shadow: Option<&'a gevrek_model::settings::ShellShadow>,
+    /// Programs' icons in one colour, where it says (`desktop.shell.icon_tint`).
+    pub icon_tint: Option<&'a gevrek_model::settings::IconTint>,
     pub view: &'a View,
     /// The colour of what is active where the panel has none of its own:
     /// the colour around the focused window.
@@ -2408,6 +2454,13 @@ pub fn strip_of(whole: egui::Rect, length: f32, align: PanelAlign, upright: bool
     }
 }
 
+/// How long something that moves takes that takes `seconds` at the
+/// desktop's usual speed: as fast as `animations.speed` makes egui's own
+/// (none where less motion is wanted).
+fn moving(ui: &egui::Ui, seconds: f32) -> f32 {
+    seconds * ui.style().animation_time / 0.12
+}
+
 /// The group that folds a module of a side belongs to (`folds`), and
 /// whether it is its first (shown always). One whose first is not on the
 /// same side does not fold.
@@ -2440,11 +2493,7 @@ fn fold_open(ui: &egui::Ui, id: egui::Id, editing: bool) -> f32 {
         .filter(|(when, _)| *when + 1 >= frame)
         .zip(context.pointer_hover_pos())
         .is_some_and(|((_, rect), pointer)| rect.expand(2.0).contains(pointer));
-    let time = if ui.style().animation_time <= 0.0 {
-        0.0
-    } else {
-        0.18
-    };
+    let time = moving(ui, 0.18);
     context.animate_bool_with_time(id.with("open"), on, time)
 }
 
@@ -2660,6 +2709,9 @@ struct Ink {
     /// module's own look, `peek`): what the module is known by for it,
     /// the same where it is measured and where it is drawn.
     peek: Option<egui::Id>,
+    /// Programs' icons in this one colour (the taskbar's, the tray's,
+    /// where `icon_tint` says).
+    tint: Option<egui::Color32>,
 }
 
 /// Draw a panel. `wheel` is what the wheel has turned over this panel and
@@ -2678,6 +2730,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
         size: 1.0,
         icon: None,
         peek: None,
+        tint: None,
     };
     let (red, green, blue) = bar.background;
     let background = egui::Color32::from_rgba_unmultiplied(red, green, blue, bar.opacity);
@@ -2783,6 +2836,19 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     // asks for nothing.
                     let look = bar.looks.get(&module.key());
                     let mut own = ink.with_look(look);
+                    // (Programs' icons in one colour, where it says.)
+                    if let Some(tint) = shown.icon_tint {
+                        let here = match module {
+                            PanelModule::Taskbar => tint.taskbar,
+                            PanelModule::Tray => tint.tray,
+                            _ => false,
+                        };
+                        if here {
+                            own.tint = Some(tint.colour.map_or(own.text, |(red, green, blue)| {
+                                egui::Color32::from_rgb(red, green, blue)
+                            }));
+                        }
+                    }
                     if look.is_some_and(|look| look.peek) {
                         own.peek =
                             Some(egui::Id::unique(("panel-peek", shown.output, side, index)));
@@ -3486,14 +3552,21 @@ fn draw_tray_icon(
         Some(picture) => {
             // The picture is given to the drawing once, and again when
             // the program shows another.
-            let id = egui::Id::unique(("tray-icon", &item.key));
+            // (Grey, where it is drawn in one colour.)
+            let grey = ink.tint.is_some();
+            let id = egui::Id::unique(("tray-icon", &item.key, grey));
             let kept: Option<(u64, egui::TextureHandle)> = ui.ctx().data(|data| data.get_temp(id));
             let texture = match kept {
                 Some((stamp, texture)) if stamp == item.stamp => texture,
                 _ => {
+                    let pixels = if grey {
+                        greyed(&picture.pixels)
+                    } else {
+                        picture.pixels.clone()
+                    };
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [picture.width as usize, picture.height as usize],
-                        &picture.pixels,
+                        &pixels,
                     );
                     let texture = ui.ctx().load_texture(
                         format!("tray-{}", item.key),
@@ -3506,6 +3579,7 @@ fn draw_tray_icon(
                 }
             };
             let image = egui::Image::new((texture.id(), egui::vec2(side, side)))
+                .tint(tinted(ink, egui::Color32::WHITE))
                 .sense(egui::Sense::click());
             ui.add(image)
         }
@@ -4017,11 +4091,7 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
             .ctx()
             .data(|data| data.get_temp::<(u64, bool)>(peek_id))
             .is_some_and(|(when, on)| on && when + 1 >= frame);
-        let time = if ui.style().animation_time <= 0.0 {
-            0.0
-        } else {
-            0.16
-        };
+        let time = moving(ui, 0.16);
         ui.ctx()
             .animate_bool_with_time(peek_id.with("out"), was, time)
     } else {
@@ -4244,7 +4314,7 @@ fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Aske
         view.tasks
             .iter()
             .find(|task| task.focused)
-            .and_then(|task| task_picture(&context, &task.icon))
+            .and_then(|task| task_picture(&context, &task.icon, false))
     };
     let ground = ui.painter().add(egui::Shape::Noop);
     let before = ui.spacing().item_spacing;
@@ -4380,11 +4450,7 @@ fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Aske
                             egui::Id::unique(("panel-workspace-pill", shown.output, &tab.name)),
                             wanted,
                             // (Still where less motion is wanted.)
-                            if ui.style().animation_time <= 0.0 {
-                                0.0
-                            } else {
-                                0.18
-                            },
+                            moving(ui, 0.18),
                         );
                         let (rect, response) =
                             ui.allocate_exact_size(along(long, across), egui::Sense::click());
@@ -5918,7 +5984,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 line: false,
                 windows: &[],
                 chosen: None,
-                picture: task_picture(ui.ctx(), &pin.icon),
+                picture: task_picture(ui.ctx(), &pin.icon, ink.tint.is_some()),
                 has_keys: false,
                 minimized: false,
                 colour: if pin.missing {
@@ -5959,8 +6025,8 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         // same as where it does not run.)
         let picture = slot
             .pin
-            .and_then(|pin| task_picture(ui.ctx(), &pin.icon))
-            .or_else(|| task_picture(ui.ctx(), &chosen.icon));
+            .and_then(|pin| task_picture(ui.ctx(), &pin.icon, ink.tint.is_some()))
+            .or_else(|| task_picture(ui.ctx(), &chosen.icon, ink.tint.is_some()));
         drawn.push(Button {
             pin: slot.pin,
             line: false,
@@ -6056,7 +6122,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     let (slide_time, grow_time) = if still {
         (0.0, 0.0)
     } else {
-        (TASK_SLIDE, TASK_GROW)
+        (moving(ui, TASK_SLIDE), moving(ui, TASK_GROW))
     };
     let motion_id = egui::Id::unique("gevrek-taskbar-motion");
     // (The panel lays its groups out once where nothing is seen, to know
@@ -6750,11 +6816,14 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             picture.id(),
                             egui::Rect::from_center_size(place.center(), egui::Vec2::splat(side)),
                             whole,
-                            if pin.missing {
-                                egui::Color32::WHITE.gamma_multiply(0.4)
-                            } else {
-                                egui::Color32::WHITE
-                            },
+                            tinted(
+                                ink,
+                                if pin.missing {
+                                    egui::Color32::WHITE.gamma_multiply(0.4)
+                                } else {
+                                    egui::Color32::WHITE
+                                },
+                            ),
                         );
                     }
                     None => {
@@ -6938,7 +7007,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             picture.id(),
                             egui::Rect::from_center_size(place.center(), egui::Vec2::splat(side)),
                             whole,
-                            look.picture,
+                            tinted(ink, look.picture),
                         );
                     }
                     (Some(picture), false) => {
@@ -6949,7 +7018,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                                 egui::Vec2::splat(16.0),
                             ),
                             whole,
-                            look.picture,
+                            tinted(ink, look.picture),
                         );
                         painter.galley(
                             egui::pos2(
@@ -7548,7 +7617,7 @@ pub fn task_menu(ui: &mut egui::Ui, palette: &theme::Palette, tasks: &[Task]) ->
                         } else {
                             egui::Color32::WHITE
                         };
-                        let button = match task_picture(ui.ctx(), &task.icon) {
+                        let button = match task_picture(ui.ctx(), &task.icon, false) {
                             Some(picture) => egui::Button::image_and_text(
                                 egui::Image::new((picture.id(), egui::Vec2::splat(16.0)))
                                     .tint(faded),
@@ -7662,7 +7731,9 @@ pub fn window_pictures(
                                         ui.painter().image(texture, shown, whole, faded);
                                     }
                                     _ => {
-                                        if let Some(icon) = task_picture(ui.ctx(), &task.icon) {
+                                        if let Some(icon) =
+                                            task_picture(ui.ctx(), &task.icon, false)
+                                        {
                                             ui.painter().image(
                                                 icon.id(),
                                                 egui::Rect::from_center_size(
@@ -9896,6 +9967,7 @@ mod tests {
                     &Shown {
                         bar: &bar,
                         shadow: None,
+                        icon_tint: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -10090,6 +10162,7 @@ mod tests {
                 &Shown {
                     bar: &bar,
                     shadow: None,
+                    icon_tint: None,
                     view: &view,
                     accent: egui::Color32::from_rgb(64, 224, 208),
                     quiet: false,
@@ -10149,6 +10222,7 @@ mod tests {
             size: 1.0,
             icon: None,
             peek: None,
+            tint: None,
         };
         // Raised: the words, faint; the words as they are.
         let (fill, on) = capsule_colours(&bar, &PanelCapsule::default(), &ink);
@@ -10226,6 +10300,7 @@ mod tests {
                         &Shown {
                             bar,
                             shadow: None,
+                            icon_tint: None,
                             view: &view,
                             accent,
                             quiet: false,
@@ -10339,6 +10414,7 @@ mod tests {
                     &Shown {
                         bar,
                         shadow: None,
+                        icon_tint: None,
                         view,
                         accent,
                         quiet: false,
@@ -10616,6 +10692,66 @@ mod tests {
     }
 
     #[test]
+    fn programs_icons_are_drawn_in_one_colour_where_asked() {
+        // Grey, light where they were light, as see-through as they were.
+        let grey = greyed(&[255, 0, 0, 200, 0, 0, 0, 255, 255, 255, 255, 10]);
+        assert_eq!(&grey[0..3], &[grey[0]; 3]);
+        assert_eq!(grey[3], 200);
+        assert_eq!(&grey[4..8], &[85, 85, 85, 255]);
+        assert_eq!(&grey[8..12], &[255, 255, 255, 10]);
+        // Drawn with the colour, or as they are.
+        let mut ink = Ink {
+            text: egui::Color32::WHITE,
+            accent: egui::Color32::RED,
+            upright: false,
+            side: Default::default(),
+            room: 100.0,
+            size: 1.0,
+            icon: None,
+            peek: None,
+            tint: None,
+        };
+        assert_eq!(tinted(&ink, egui::Color32::WHITE), egui::Color32::WHITE);
+        ink.tint = Some(egui::Color32::from_rgb(200, 100, 50));
+        assert_eq!(
+            tinted(&ink, egui::Color32::WHITE),
+            egui::Color32::from_rgb(200, 100, 50)
+        );
+    }
+
+    #[test]
+    fn a_panel_slides_at_the_speed_asked() {
+        let start = std::time::Instant::now();
+        let mut hiding = Hiding {
+            speed: Some(200),
+            ..Hiding::default()
+        };
+        // (Asked to go: after the wait, it slides.)
+        let gone = start + HIDE_AFTER;
+        hiding.step(
+            gevrek_model::settings::PanelHide::Always,
+            false,
+            false,
+            false,
+            start,
+        );
+        hiding.step(
+            gevrek_model::settings::PanelHide::Always,
+            false,
+            false,
+            false,
+            gone,
+        );
+        // At twice the speed it is all the way out in half the time.
+        let half = gone + SLIDE / 2;
+        assert!(
+            (hiding.slide(half) - 1.0).abs() < 0.01,
+            "{}",
+            hiding.slide(half)
+        );
+    }
+
+    #[test]
     fn a_module_has_a_look_of_its_own_over_the_panels() {
         use gevrek_model::settings::{CapsuleFill, ModuleLook, PanelCapsule};
         assert_eq!(PanelModule::Clock.key(), "clock");
@@ -10630,6 +10766,7 @@ mod tests {
             size: 1.0,
             icon: None,
             peek: None,
+            tint: None,
         };
         let look = ModuleLook {
             size: 150,
@@ -10764,6 +10901,7 @@ mod tests {
                 &Shown {
                     bar: &bar,
                     shadow: Some(&shadow),
+                    icon_tint: None,
                     view: &view,
                     accent: egui::Color32::from_rgb(64, 224, 208),
                     quiet: false,
@@ -10923,7 +11061,13 @@ mod tests {
         );
         assert!(!hiding.hidden);
         assert_eq!(
-            hiding.step(PanelHide::Always, false, false, false, after(860)),
+            hiding.step(
+                gevrek_model::settings::PanelHide::Always,
+                false,
+                false,
+                false,
+                after(860)
+            ),
             (false, None)
         );
         assert!(hiding.hidden);
@@ -10941,8 +11085,20 @@ mod tests {
         );
         assert_eq!(hiding.slide(after(1200)), 0.0);
         // Turned round half way out: back from there, not from the end.
-        hiding.step(PanelHide::Always, false, false, false, after(2000));
-        hiding.step(PanelHide::Always, false, false, false, after(2700));
+        hiding.step(
+            gevrek_model::settings::PanelHide::Always,
+            false,
+            false,
+            false,
+            after(2000),
+        );
+        hiding.step(
+            gevrek_model::settings::PanelHide::Always,
+            false,
+            false,
+            false,
+            after(2700),
+        );
         assert!(
             hiding
                 .step(PanelHide::Always, false, false, false, after(2740))
@@ -11200,6 +11356,7 @@ mod tests {
                         &Shown {
                             bar,
                             shadow: None,
+                            icon_tint: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -11309,6 +11466,7 @@ mod tests {
                         &Shown {
                             bar: &bar,
                             shadow: None,
+                            icon_tint: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -11515,6 +11673,7 @@ mod tests {
                         &Shown {
                             bar: &bar,
                             shadow: None,
+                            icon_tint: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -11692,6 +11851,7 @@ mod tests {
                     &Shown {
                         bar: &bar,
                         shadow: None,
+                        icon_tint: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -11879,6 +12039,7 @@ mod tests {
                     &Shown {
                         bar,
                         shadow: None,
+                        icon_tint: None,
                         view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -12304,6 +12465,7 @@ mod tests {
                     &Shown {
                         bar: &self.bar,
                         shadow: None,
+                        icon_tint: None,
                         view: &self.view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -13599,6 +13761,7 @@ mod tests {
                     &Shown {
                         bar: &bar,
                         shadow: None,
+                        icon_tint: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,

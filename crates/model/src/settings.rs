@@ -199,6 +199,8 @@ pub struct ShellConfig {
     /// The displays' own corners rounded off, so many pixels (0: as they
     /// are): black over whatever is there, the pointer going through.
     pub screen_corners: u32,
+    /// Programs' icons in one colour, where it says (off: in their own).
+    pub icon_tint: IconTint,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -215,6 +217,7 @@ impl Default for ShellConfig {
             osd: Default::default(),
             shadow: Default::default(),
             screen_corners: 0,
+            icon_tint: Default::default(),
             extra: Default::default(),
         }
     }
@@ -238,6 +241,34 @@ pub enum ShadowDirection {
     UpRight,
     DownLeft,
     DownRight,
+}
+
+/// Programs' icons drawn in one colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct IconTint {
+    /// Drawn so at all.
+    pub enabled: bool,
+    /// The colour; none: the words' colour where they are drawn.
+    pub colour: Option<(u8, u8, u8)>,
+    /// The taskbar's buttons and pins.
+    pub taskbar: bool,
+    /// The tray's icons.
+    pub tray: bool,
+    /// The launcher's lines.
+    pub launcher: bool,
+}
+
+impl Default for IconTint {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            colour: None,
+            taskbar: true,
+            tray: true,
+            launcher: true,
+        }
+    }
 }
 
 /// What colour a pill behind a panel's module is, from the panel's own.
@@ -3946,6 +3977,9 @@ pub struct AnimationProfile {
     /// fading in or out) still does. For people whom movement on the
     /// screen makes unwell, and for anyone who finds it in the way.
     pub reduce_motion: bool,
+    /// How fast every animation runs, the window manager's and the
+    /// shell's, in percent (25-400): 200 takes half the time.
+    pub speed: u32,
     /// Scheduler frame rate in frames per second.
     /// The tween math is wall-clock based; this controls how often the
     /// runtime loop advances and applies animation frames.
@@ -4031,6 +4065,29 @@ impl AnimationProfile {
         ]
     }
 
+    /// How long something takes at `speed` that takes `ms` at 100.
+    pub fn at_speed(&self, ms: u32) -> u32 {
+        let speed = self.speed.clamp(25, 400);
+        ((u64::from(ms) * 100 + u64::from(speed) / 2) / u64::from(speed)) as u32
+    }
+
+    /// This with every duration as long as `speed` makes it, and the speed
+    /// then 100: what is carried out.
+    pub fn scaled(&self) -> AnimationProfile {
+        let mut scaled = self.clone();
+        for channel in [
+            &mut scaled.layout,
+            &mut scaled.workspace,
+            &mut scaled.border,
+            &mut scaled.window,
+        ] {
+            channel.duration_ms = self.at_speed(channel.duration_ms);
+        }
+        scaled.session.duration_ms = self.at_speed(self.session.duration_ms);
+        scaled.speed = 100;
+        scaled
+    }
+
     /// Interval between scheduler ticks derived from the configured frame
     /// rate (`animation-fps`).
     pub fn frame_interval_ms(&self) -> u32 {
@@ -4044,6 +4101,7 @@ impl Default for AnimationProfile {
             extra: Default::default(),
             enabled: true,
             reduce_motion: false,
+            speed: 100,
             fps: 60,
             layout: AnimationChannelProfile::new(true, 180, AnimationCurve::EaseInOut),
             workspace: AnimationChannelProfile::new(true, 240, AnimationCurve::CubicOut),
@@ -6167,6 +6225,26 @@ mod workspace_rename_tests {
 #[cfg(test)]
 mod odd_value_tests {
     use super::*;
+
+    #[test]
+    fn every_animation_runs_at_the_speed_asked() {
+        let mut animations = AnimationProfile::default();
+        assert_eq!(animations.scaled(), animations);
+        animations.speed = 200;
+        let scaled = animations.scaled();
+        assert_eq!(scaled.layout.duration_ms, animations.layout.duration_ms / 2);
+        assert_eq!(scaled.window.duration_ms, animations.window.duration_ms / 2);
+        assert_eq!(
+            scaled.session.duration_ms,
+            animations.session.duration_ms / 2
+        );
+        assert_eq!(scaled.speed, 100);
+        // Within reason: a quarter to four times.
+        animations.speed = 1;
+        assert_eq!(animations.at_speed(100), 400);
+        animations.speed = 10_000;
+        assert_eq!(animations.at_speed(100), 25);
+    }
 
     fn problems(desktop: &DesktopConfig) -> Vec<String> {
         desktop

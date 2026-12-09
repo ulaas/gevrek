@@ -265,6 +265,68 @@ fn a_submap_a_reload_takes_out_falls_back_to_default() {
 }
 
 #[test]
+fn a_panel_is_hidden_for_now_and_published_without_its_file() {
+    let mut config = Config::new();
+    config.desktop.shell.panels = vec![
+        gevrek_model::settings::PanelProfile {
+            id: "top".to_string(),
+            ..Default::default()
+        },
+        gevrek_model::settings::PanelProfile {
+            id: "dock".to_string(),
+            ..Default::default()
+        },
+    ];
+    let mut host = TestHost::new(config);
+    let (publisher, watch) = config_channel(host.config.clone());
+    host.host.publish_to(publisher, &host.config);
+    let panel = |id: Option<&str>, change| DispatchCommand::Panel {
+        action: gevrek_model::command::PanelAction {
+            panel: id.map(str::to_string),
+            change,
+        },
+    };
+    use gevrek_model::command::PanelChange;
+    host.run_command(panel(Some("dock"), PanelChange::Hide))
+        .unwrap();
+    host.publish_config_if_changed();
+    let shown: Vec<bool> = watch
+        .borrow()
+        .config
+        .desktop
+        .shell
+        .panels
+        .iter()
+        .map(|panel| panel.enabled)
+        .collect();
+    assert_eq!(shown, vec![true, false]);
+    // Every panel's room, then back.
+    host.run_command(panel(None, PanelChange::FreeRoom))
+        .unwrap();
+    assert!(host
+        .config
+        .desktop
+        .shell
+        .panels
+        .iter()
+        .all(|panel| panel.floating));
+    host.run_command(panel(None, PanelChange::ToggleRoom))
+        .unwrap();
+    assert!(host
+        .config
+        .desktop
+        .shell
+        .panels
+        .iter()
+        .all(|panel| !panel.floating));
+    // One there is not: said.
+    let error = host
+        .run_command(panel(Some("nowhere"), PanelChange::Show))
+        .unwrap_err();
+    assert!(error.to_string().contains("nowhere"), "{error}");
+}
+
+#[test]
 fn a_toggle_is_kept_in_the_configuration_and_published() {
     let mut host = TestHost::new(Config::new());
     let (publisher, watch) = config_channel(host.config.clone());

@@ -1397,6 +1397,7 @@ mod linux {
                         // Kept still when the desktop is: the shell's own
                         // surfaces, and what applications are told.
                         state.settings.reduce_motion = config.desktop.animations.reduce_motion;
+                        state.settings.animation_speed = config.desktop.animations.speed;
                         // High contrast for the desktop: the shell's own
                         // surfaces in their high-contrast colours, else
                         // as the preferences' file says.
@@ -1898,11 +1899,21 @@ mod linux {
         // only a strip of its surface at the display's edge (what is
         // under the rest gets its clicks).
         {
-            let held = context.input(|input| input.pointer.has_pointer())
-                || state
-                    .menu
-                    .as_ref()
-                    .is_some_and(|(_, _, alive)| alive.strong_count() > 0);
+            let menu_open = state
+                .menu
+                .as_ref()
+                .is_some_and(|(_, _, alive)| alive.strong_count() > 0);
+            let held = context.input(|input| input.pointer.has_pointer()) || menu_open;
+            // Over everything, full-screen windows too, while a menu of a
+            // panel or the control centre is open; back after.
+            let raise = menu_open || state.control_centre.is_some();
+            if raise != hiding.raised {
+                if let Some(panel) = state.panels.get(panel_key) {
+                    hiding.raised = raise;
+                    control.set_level(*panel, if raise { Level::Overlay } else { Level::Above });
+                }
+            }
+            hiding.speed = Some(state.settings.animation_speed);
             let (in_sight, again) = hiding.step(
                 bar.hide,
                 state.covered.contains(panel_key),
@@ -1986,6 +1997,11 @@ mod linux {
                     .running
                     .as_ref()
                     .map(|(config, _)| &config.desktop.shell.shadow),
+                icon_tint: state
+                    .running
+                    .as_ref()
+                    .map(|(config, _)| &config.desktop.shell.icon_tint)
+                    .filter(|tint| tint.enabled),
                 view: &view,
                 accent: state.accent,
                 quiet: state.notes.quiet,
@@ -6071,9 +6087,22 @@ mod linux {
             let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
             theme::apply(&context, &palette, &state.settings);
             let asked = {
+                // Programs' icons in one colour, where it says.
+                let tint = state
+                    .running
+                    .as_ref()
+                    .map(|(config, _)| &config.desktop.shell.icon_tint)
+                    .filter(|tint| tint.enabled && tint.launcher)
+                    .map(|tint| {
+                        tint.colour.map_or(palette.text, |(red, green, blue)| {
+                            egui::Color32::from_rgb(red, green, blue)
+                        })
+                    });
                 let Some((_, launcher)) = state.launcher.as_mut() else {
                     return Flow::Close;
                 };
+                launcher.tint = tint;
+                let grey = tint.is_some();
                 let hint = format!(
                     "{}  An application · > a command · : what was copied{}",
                     icons::MAGNIFYING_GLASS,
@@ -6085,22 +6114,30 @@ mod linux {
                 );
                 let icons = &mut state.icons;
                 crate::launcher::draw(ui, &palette, launcher, &hint, &mut |context, entry| {
-                    if let Some(picture) = icons_seen.get(&entry.icon) {
+                    // (Grey where they are drawn in one colour.)
+                    let key = if grey {
+                        format!("{}#grey", entry.icon)
+                    } else {
+                        entry.icon.clone()
+                    };
+                    if let Some(picture) = icons_seen.get(&key) {
                         return Some(picture.clone());
                     }
                     // Not there yet: the line shows a letter, and is
                     // drawn again when the icon was found.
                     let found = icons.get(&entry.icon, 64)?;
+                    let pixels = if grey {
+                        crate::panel::greyed(&found.pixels)
+                    } else {
+                        found.pixels.clone()
+                    };
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [found.width as usize, found.height as usize],
-                        &found.pixels,
+                        &pixels,
                     );
-                    let picture = context.load_texture(
-                        entry.icon.clone(),
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    icons_seen.insert(entry.icon.clone(), picture.clone());
+                    let picture =
+                        context.load_texture(key.clone(), image, egui::TextureOptions::LINEAR);
+                    icons_seen.insert(key, picture.clone());
                     Some(picture)
                 })
             };

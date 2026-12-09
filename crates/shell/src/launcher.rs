@@ -123,6 +123,9 @@ impl Usage {
 }
 
 pub struct Launcher {
+    /// The programs' icons in this one colour (`desktop.shell.icon_tint`);
+    /// the icons given it are then grey.
+    pub tint: Option<egui::Color32>,
     pub typed: String,
     pub chosen: usize,
     apps: Vec<App>,
@@ -290,6 +293,7 @@ impl Launcher {
             terminal: terminal.to_string(),
             actions_of: None,
             on_row: None,
+            tint: None,
         }
     }
 
@@ -580,6 +584,7 @@ pub fn draw(
 ) -> Asked {
     let context = ui.ctx().clone();
     let mut asked = Asked::default();
+    let tint = launcher.tint;
     let entries = launcher.entries();
     launcher.chosen = launcher.chosen.min(entries.len().saturating_sub(1));
     let pressed =
@@ -823,8 +828,12 @@ pub fn draw(
                     Some(texture) => {
                         let whole =
                             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                        ui.painter()
-                            .image(texture.id(), icon_place, whole, egui::Color32::WHITE);
+                        ui.painter().image(
+                            texture.id(),
+                            icon_place,
+                            whole,
+                            tint.unwrap_or(egui::Color32::WHITE),
+                        );
                     }
                     None => {
                         // Its first letter, where it has no icon.

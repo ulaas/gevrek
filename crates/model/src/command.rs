@@ -829,6 +829,12 @@ pub enum DispatchCommand {
     Pins {
         action: PinsAction,
     },
+    /// Show or hide a panel, or keep its room free of windows or not,
+    /// until the configuration is read again: the running configuration
+    /// is changed, not its file.
+    Panel {
+        action: PanelAction,
+    },
     /// Start a program: the file to run and its arguments, as they are
     /// (no shell reads them). Every use starts another one.
     Exec {
@@ -1034,6 +1040,7 @@ impl DispatchCommand {
             Self::AppShortcut { .. } => "An application's own shortcut",
             Self::Zones { .. } => "Ask something of the zones",
             Self::Pins { .. } => "Pin a program to the panel, or take it off",
+            Self::Panel { .. } => "Show or hide a panel, or its room, for now",
             Self::Exec { .. } => "Start a program",
             Self::LaunchStartup { .. } => "Launch startup application",
             Self::StopStartup { .. } => "Stop startup application",
@@ -1464,6 +1471,52 @@ mod tests {
     }
 }
 
+/// What is asked of a panel for now ([`DispatchCommand::Panel`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PanelAction {
+    /// The panel, by its id; none: every panel.
+    #[serde(default)]
+    pub panel: Option<String>,
+    pub change: PanelChange,
+}
+
+/// What is changed of a panel for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelChange {
+    Show,
+    Hide,
+    /// Shown where it is hidden, hidden where it is shown.
+    Toggle,
+    /// Windows keep clear of it.
+    KeepRoom,
+    /// It floats over the windows.
+    FreeRoom,
+    ToggleRoom,
+}
+
+impl PanelAction {
+    /// Carry it out on these panels; whether there was one it is about.
+    pub fn apply(&self, panels: &mut [crate::settings::PanelProfile]) -> bool {
+        let mut found = false;
+        for panel in panels
+            .iter_mut()
+            .filter(|panel| self.panel.as_ref().is_none_or(|id| panel.is(id)))
+        {
+            found = true;
+            match self.change {
+                PanelChange::Show => panel.enabled = true,
+                PanelChange::Hide => panel.enabled = false,
+                PanelChange::Toggle => panel.enabled = !panel.enabled,
+                PanelChange::KeepRoom => panel.floating = false,
+                PanelChange::FreeRoom => panel.floating = true,
+                PanelChange::ToggleRoom => panel.floating = !panel.floating,
+            }
+        }
+        found
+    }
+}
+
 /// What is asked of the programs pinned to the panels
 /// ([`DispatchCommand::Pins`]). A pin is named by what it starts: an
 /// installed program by its id (`org.mozilla.firefox`, a Start menu
@@ -1877,6 +1930,40 @@ pub fn split_command_line(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod command_line_tests {
     use super::*;
+
+    #[test]
+    fn a_panel_is_changed_for_now_as_asked() {
+        let command: DispatchCommand = serde_json::from_str(
+            r#"{"command": "panel", "action": {"panel": "top", "change": "toggle_room"}}"#,
+        )
+        .expect("a panel command");
+        let DispatchCommand::Panel { action } = command else {
+            panic!("not a panel command");
+        };
+        let mut panels = vec![
+            crate::settings::PanelProfile {
+                id: "top".to_string(),
+                ..Default::default()
+            },
+            crate::settings::PanelProfile {
+                id: "dock".to_string(),
+                ..Default::default()
+            },
+        ];
+        assert!(action.apply(&mut panels));
+        assert_eq!((panels[0].floating, panels[1].floating), (true, false));
+        let hide_all = PanelAction {
+            panel: None,
+            change: PanelChange::Hide,
+        };
+        assert!(hide_all.apply(&mut panels));
+        assert!(panels.iter().all(|panel| !panel.enabled));
+        let elsewhere = PanelAction {
+            panel: Some("side".to_string()),
+            change: PanelChange::Show,
+        };
+        assert!(!elsewhere.apply(&mut panels));
+    }
 
     #[test]
     fn a_command_line_survives_being_written_and_read() {

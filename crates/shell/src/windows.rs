@@ -2881,28 +2881,51 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
         let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
         theme::apply(&context, &palette, &state.settings);
+        // Programs' icons in one colour, where it says.
+        let tint = state
+            .config
+            .as_ref()
+            .map(|config| &config.desktop.shell.icon_tint)
+            .filter(|tint| tint.enabled && tint.launcher)
+            .map(|tint| {
+                tint.colour.map_or(palette.text, |(red, green, blue)| {
+                    egui::Color32::from_rgb(red, green, blue)
+                })
+            });
         let Some((_, launcher)) = state.launcher.as_mut() else {
             return Flow::Close;
         };
+        launcher.tint = tint;
+        let grey = tint.is_some();
         let icons = &mut state.icons;
         let hint = format!(
             "{}  An application · > a command · Ctrl+Enter: as administrator",
             theme::icons::MAGNIFYING_GLASS
         );
         let asked = launcher::draw(ui, &palette, launcher, &hint, &mut |context, entry| {
-            if let Some(picture) = pictures.get(&entry.icon) {
+            // (Grey where they are drawn in one colour.)
+            let key = if grey {
+                format!("{}#grey", entry.icon)
+            } else {
+                entry.icon.clone()
+            };
+            if let Some(picture) = pictures.get(&key) {
                 return Some(picture.clone());
             }
             // Not there yet: the line shows a letter, and is drawn again
             // when the icon was found.
             let found = icons.get(&entry.icon, ICON)?;
+            let pixels = if grey {
+                crate::panel::greyed(&found.pixels)
+            } else {
+                found.pixels.clone()
+            };
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [found.width as usize, found.height as usize],
-                &found.pixels,
+                &pixels,
             );
-            let picture =
-                context.load_texture(entry.icon.clone(), image, egui::TextureOptions::LINEAR);
-            pictures.insert(entry.icon.clone(), picture.clone());
+            let picture = context.load_texture(key.clone(), image, egui::TextureOptions::LINEAR);
+            pictures.insert(key, picture.clone());
             Some(picture)
         });
         // Said when asked to (`RUST_LOG=gevrek_shell=debug`), each time
@@ -3119,6 +3142,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         config.desktop.animations.reduce_motion,
                         config.desktop.appearance.high_contrast,
                     );
+                    state.settings.animation_speed = config.desktop.animations.speed;
                     state.number_keys = crate::pins::number_keys(&config.desktop.bindings);
                     follow_look(&mut state);
                     let tell = state.link.teller();
@@ -3677,11 +3701,23 @@ fn draw_panel(
     // of sight, its window is a strip at the display's edge that the
     // pointer comes to, and nothing is drawn on it.
     {
-        let held = context.input(|input| input.pointer.has_pointer())
+        let menu_open = state
+            .menu
+            .as_ref()
+            .is_some_and(|(id, _, alive)| alive.strong_count() > 0 && control.is_open(*id));
+        let held = context.input(|input| input.pointer.has_pointer()) || menu_open;
+        // Over everything, full-screen windows too, while a menu of a
+        // panel or the control centre is open; back after.
+        let raise = menu_open
             || state
-                .menu
+                .control_centre
                 .as_ref()
-                .is_some_and(|(id, _, alive)| alive.strong_count() > 0 && control.is_open(*id));
+                .is_some_and(|(id, ..)| control.is_open(*id));
+        if raise != hiding.raised {
+            hiding.raised = raise;
+            control.set_level(surface, if raise { Level::Overlay } else { Level::Above });
+        }
+        hiding.speed = Some(state.settings.animation_speed);
         let (in_sight, again) = hiding.step(
             bar.hide,
             state.covered.contains(key),
@@ -3725,6 +3761,11 @@ fn draw_panel(
                 .config
                 .as_ref()
                 .map(|config| &config.desktop.shell.shadow),
+            icon_tint: state
+                .config
+                .as_ref()
+                .map(|config| &config.desktop.shell.icon_tint)
+                .filter(|tint| tint.enabled),
             view: &view,
             accent: state.accent,
             quiet: state.notes.quiet,

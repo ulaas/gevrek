@@ -296,7 +296,7 @@ impl State {
         let animations = &self.config.desktop.animations;
         (animations.enabled && animations.session.enabled).then(|| {
             std::time::Duration::from_millis(
-                u64::from(animations.session.duration_ms).clamp(100, 3000),
+                u64::from(animations.at_speed(animations.session.duration_ms)).clamp(100, 3000),
             )
         })
     }

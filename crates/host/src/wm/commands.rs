@@ -203,6 +203,22 @@ pub trait Commands: WmHost {
                 );
                 Ok(())
             }
+            // A panel shown or hidden, or its room kept or not, for now:
+            // the running configuration changed and applied as a reload
+            // does (the shell and the room kept for it follow); its file
+            // is left, and the next reading of it undoes this.
+            DispatchCommand::Panel { action } => {
+                let mut config = self.config().clone();
+                if !action.apply(&mut config.desktop.shell.panels) {
+                    anyhow::bail!(
+                        "There is no panel {}",
+                        action.panel.as_deref().unwrap_or("at all")
+                    );
+                }
+                log::info!("A panel changed for now: {action:?}");
+                super::reload::Reload::reload_configuration(self, config);
+                Ok(())
+            }
             DispatchCommand::ShowShortcuts => self.show_shortcuts(),
             DispatchCommand::Exec { program, args } => {
                 let launch = gevrek_model::settings::LaunchProfile {

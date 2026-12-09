@@ -355,6 +355,8 @@ impl Page {
             // (The one shadow of what the shell draws: a panel casts it
             // where it says so.)
             card("Shadow", "/desktop/shell/shadow", Show::AllBut(&[])),
+            // (Programs' icons in one colour: the taskbar, tray, launcher.)
+            card("Icon colour", "/desktop/shell/icon_tint", Show::AllBut(&[])),
             // (How round the displays' own corners are drawn.)
             card(
                 "Display corners",

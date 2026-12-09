@@ -34,6 +34,8 @@ const PLACES: &[(&str, Hint)] = &[
         of(100.0, 3000.0, 20.0, "ms"),
     ),
     ("/desktop/shell/panel/height", of(20.0, 64.0, 1.0, "px")),
+    ("/desktop/shell/shadow/strength", of(0.0, 255.0, 5.0, "")),
+    ("/desktop/shell/screen_corners", of(0.0, 64.0, 1.0, "px")),
     ("/desktop/shell/panel/margin", of(0.0, 32.0, 1.0, "px")),
     ("/desktop/shell/panel/width", of(0.0, 3840.0, 10.0, "px")),
     ("/desktop/shell/panel/padding", of(0.0, 40.0, 1.0, "px")),
