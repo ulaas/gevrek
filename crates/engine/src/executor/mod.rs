@@ -210,6 +210,11 @@ pub enum RuntimeEventKind {
     /// given the keyboard), `window` (a new window opened), `displays`
     /// (a display came or went), `restore` (every hidden window was shown).
     DesktopHidden,
+    /// The modifier keys held are others now: `ctrl`, `alt`, `shift` and
+    /// `super`, each `true` or `false`. (The panel shows the numbers of
+    /// its buttons while the keys of the command that goes to them are
+    /// held.) Which other keys are pressed is not told.
+    KeysHeld,
 }
 
 impl RuntimeEventKind {
@@ -254,13 +259,14 @@ impl RuntimeEventKind {
             Self::ScreenShared => "screen.shared",
             Self::DesktopShown => "desktop.shown",
             Self::DesktopHidden => "desktop.hidden",
+            Self::KeysHeld => "keys.held",
         }
     }
 }
 
 impl RuntimeEventKind {
     /// Every kind, for lists and tests.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::RuntimeStarted,
         Self::RuntimeStopping,
         Self::ConfigurationReloaded,
@@ -300,6 +306,7 @@ impl RuntimeEventKind {
         Self::ScreenShared,
         Self::DesktopShown,
         Self::DesktopHidden,
+        Self::KeysHeld,
     ];
 
     /// The event subscribers are told of for a window event of the

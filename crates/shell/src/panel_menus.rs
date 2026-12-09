@@ -43,6 +43,13 @@ pub trait PanelShell: 'static {
     /// A device to play on was chosen: `choose` makes it the one in use
     /// (it asks the system, and may take its moment).
     fn output_chosen(&self, choose: Box<dyn FnOnce() -> bool + Send>);
+    /// A window's picture as it was last taken: a number that is another
+    /// for another picture, its size, and its pixels (red first, four
+    /// bytes each).
+    fn window_picture(&self, window: u64) -> Option<(u64, [usize; 2], &[u8])>;
+    /// Take pictures of these windows (by their handles and titles),
+    /// beside the shell: the open menu is drawn again as each comes.
+    fn take_window_pictures(&self, windows: Vec<(u64, String)>);
 }
 
 /// A menu of a panel, with what it shows.
@@ -57,8 +64,9 @@ pub enum Menu {
     Notices(Rc<Vec<Notice>>),
     /// The devices to play on (asked of the system as the menu opens).
     Sound,
-    /// The windows a button of the taskbar stands for.
-    Windows(Vec<Task>),
+    /// The windows a button of the taskbar stands for; with their
+    /// pictures, or a list of their titles.
+    Windows(Vec<Task>, bool),
     /// What can be done with a button of the taskbar (a window, a
     /// pinned program), and what each line sends.
     TaskActions(Vec<TaskLine>),
@@ -156,7 +164,46 @@ pub fn open<S: PanelShell>(
                 Flow::Close
             })
         }
-        Menu::Windows(tasks) => {
+        Menu::Windows(tasks, true) => {
+            let size = panel::window_pictures_size(tasks.len());
+            state
+                .borrow()
+                .take_window_pictures(tasks.iter().map(|task| (task.id, task.title.clone())).collect());
+            // (The pictures as they were made into ones to draw.)
+            let mut drawn: std::collections::HashMap<u64, (u64, egui::TextureHandle)> =
+                std::collections::HashMap::new();
+            control.popup(panel, anchor, size, move |ui, _| {
+                let _held = &alive;
+                let shell = state.borrow();
+                let palette = begin!(ui, shell);
+                for task in &tasks {
+                    if let Some((stamp, size, pixels)) = shell.window_picture(task.id) {
+                        if drawn.get(&task.id).map(|(known, _)| *known) != Some(stamp)
+                            && pixels.len() == size[0] * size[1] * 4
+                        {
+                            let image = egui::ColorImage::from_rgba_unmultiplied(size, pixels);
+                            let texture = ui.ctx().load_texture(
+                                format!("window-{}", task.id),
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            drawn.insert(task.id, (stamp, texture));
+                        }
+                    }
+                }
+                let picture = |window: u64| {
+                    drawn
+                        .get(&window)
+                        .map(|(_, texture)| (texture.id(), texture.size_vec2()))
+                };
+                let Some(window) = panel::window_pictures(ui, &palette, &tasks, &picture) else {
+                    return Flow::Continue;
+                };
+                shell.dispatch(panel::go_to_window(window));
+                Flow::Close
+            })
+        }
+        Menu::Windows(tasks, false) => {
             let size = panel::task_menu_size(tasks.len());
             control.popup(panel, anchor, size, move |ui, _| {
                 let _held = &alive;

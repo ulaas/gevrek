@@ -946,6 +946,27 @@ impl State {
         }
     }
 
+    /// The modifiers held, told to the event stream where they are others
+    /// than were last told (`keys.held`).
+    fn keys_held_changed(&mut self) {
+        let now = self.modifiers();
+        if now == self.keys_held {
+            return;
+        }
+        self.keys_held = now;
+        let (ctrl, alt, shift, logo) = now;
+        self.emit(
+            gevrek_engine::executor::RuntimeEventKind::KeysHeld,
+            None,
+            vec![
+                ("ctrl".to_string(), ctrl.to_string()),
+                ("alt".to_string(), alt.to_string()),
+                ("shift".to_string(), shift.to_string()),
+                ("super".to_string(), logo.to_string()),
+            ],
+        );
+    }
+
     /// A key went down or up: bindings see it first, then the focused
     /// client. `code` is the xkb keycode (the evdev code plus 8).
     pub fn key_event(&mut self, code: Keycode, key_state: KeyState, time: u32) {
@@ -1204,6 +1225,7 @@ impl State {
                 // (Ctrl or Shift, while something is dragged: what the
                 // drag does is another thing now.)
                 self.drag_keys_changed();
+                self.keys_held_changed();
                 if std::mem::take(&mut self.pick_cancel_asked) {
                     self.end_pick(None);
                 }

@@ -3258,6 +3258,24 @@ enum PinAction {
         #[arg(long)]
         list: Option<String>,
     },
+    /// Go to the taskbar's button of this number (from 1, as the numbers
+    /// shown while the keys bound to this command are held): a program
+    /// that does not run is started, one that runs is shown, or its next
+    /// window where it is in use already
+    Activate {
+        index: usize,
+        /// Start another window of its program
+        #[arg(long)]
+        another: bool,
+        #[arg(long)]
+        list: Option<String>,
+    },
+    /// Give the keyboard to the taskbar: the arrows go from button to
+    /// button, Enter presses one, Escape gives the keyboard back
+    Keys {
+        #[arg(long)]
+        list: Option<String>,
+    },
 }
 
 /// The command a `gevrek pins` asks for; none for `list`, which reads.
@@ -3276,6 +3294,19 @@ fn pins_command(action: &PinAction) -> Result<Option<gevrek_model::command::Disp
             };
             PinsAction::Lock { locked, list }
         }
+        PinAction::Activate { index: 0, .. } => {
+            return Err(anyhow!("gevrek pins activate: the buttons are counted from 1"))
+        }
+        PinAction::Activate {
+            index,
+            another,
+            list,
+        } => PinsAction::Activate {
+            index,
+            another,
+            list,
+        },
+        PinAction::Keys { list } => PinsAction::Keyboard { list },
         PinAction::Add { app, list, at } => PinsAction::Pin { app, list, at },
         PinAction::Remove { pin, list } => PinsAction::Unpin { pin, list },
         PinAction::Move { pin, to, list } => PinsAction::Move { pin, to, list },

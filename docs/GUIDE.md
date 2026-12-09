@@ -371,6 +371,28 @@ it; the menus still pin and unpin. With less motion asked for (the
 desktop's `animations.reduce_motion`), buttons go to their places at
 once.
 
+A press on a program's button with several windows lists them; the
+wheel over it goes through them. A press on the window in use does
+nothing. Each panel's `task_press` changes that: `list` (as said),
+`pictures` (the list shows the windows' pictures), `cycle` (a press goes
+to the next of the windows) or `minimize` (as `list`, and a press on the
+window in use minimizes it). A program started from its pin is shown
+starting, its pin lit and dotted, until its window comes (15 seconds at
+most).
+
+The buttons have numbers, from 1, pinned programs and the others alike.
+`gevrek pins activate 3` goes to the third: a program that does not run
+is started, one that runs is shown, and where it is in use already its
+next window; `--another` starts another window of it. No key does this
+until you bind one (Super+1..9, Super+Ctrl+1..9 and Super+Alt+1..9 go to
+and send to workspaces): bind a key to the `pins` command with `activate`
+and its number, and while the modifiers of such a key are held every
+taskbar shows its buttons' numbers. `gevrek pins keys` gives the
+keyboard to the taskbar of the display in use: the arrows go from button
+to button, Home and End to the first and the last, Enter presses one
+(with Shift, another window), Shift+F10 opens its menu, and Escape, or a
+press elsewhere, gives the keyboard back.
+
 Each panel shows one list of pins, `pins` (`main` unless another name is
 given; panels that name the same list share it; an empty name shows
 none), and has `running`, which says where the programs that run and are
@@ -401,6 +423,8 @@ are the `main` list's programs. From the command line:
   gevrek pins remove org.mozilla.firefox
   gevrek pins add ~/Projects       # a folder; a file, or https://… an address
   gevrek pins lock on              # or: off; nothing: the other of the two
+  gevrek pins activate 2           # the second button; --another: another window
+  gevrek pins keys                 # the keyboard to the taskbar
   ```
 
 (`gevrek pin` and `gevrek unpin` are something else: they keep the window

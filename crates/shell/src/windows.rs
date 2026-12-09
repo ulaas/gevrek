@@ -249,6 +249,14 @@ struct State {
     /// The window manager's state as it last said it (for a window a
     /// command names by its handle).
     wm: Option<serde_json::Value>,
+    /// The modifiers held, as the window manager last told; those of the
+    /// keys that go to the taskbar's buttons by their numbers; the
+    /// taskbars' buttons by their numbers, as each panel drew them; and
+    /// the panel whose taskbar has the keyboard.
+    held: crate::pins::Held,
+    number_keys: Vec<crate::pins::Held>,
+    numbers: RefCell<crate::pins::Numbers>,
+    panel_keys: Option<String>,
     /// The panel whose modules are being placed on the panel itself, by
     /// its id.
     arranging: Option<String>,
@@ -430,6 +438,10 @@ pub fn run() -> anyhow::Result<()> {
         task_order: Vec::new(),
         pins: RefCell::new(crate::pins::Board::load()),
         wm: None,
+        held: Default::default(),
+        number_keys: Vec::new(),
+        numbers: Default::default(),
+        panel_keys: None,
         arranging: None,
         task_hint: std::cell::Cell::new(None),
         overview_used: false,
@@ -698,6 +710,12 @@ pub fn run() -> anyhow::Result<()> {
         Message::Pictured(window, picture) => {
             let mut state = state.borrow_mut();
             state.pictures.keep(window, picture);
+            // (The list of a program's windows with their pictures too.)
+            if let Some((menu, _, alive)) = &state.menu {
+                if alive.strong_count() > 0 && control.is_open(*menu) {
+                    control.redraw(*menu);
+                }
+            }
             // (The hint of a window's button shows it too.)
             if let Some(hint) = state.task_hint.get() {
                 if control.is_open(hint) {
@@ -1460,6 +1478,29 @@ impl crate::panel_menus::PanelShell for State {
         &self.settings
     }
 
+    fn window_picture(&self, window: u64) -> Option<(u64, [usize; 2], &[u8])> {
+        self.pictures.of(window).map(|(picture, stamp)| {
+            (
+                *stamp,
+                [picture.width as usize, picture.height as usize],
+                picture.rgba.as_slice(),
+            )
+        })
+    }
+
+    fn take_window_pictures(&self, windows: Vec<(u64, String)>) {
+        let sender = self.sender.clone();
+        let _ = std::thread::Builder::new()
+            .name("gevrek-shell-pictures".to_string())
+            .spawn(move || {
+                for (window, _) in windows {
+                    if let Some(picture) = gevrek_system::pictures::of_window(window as isize, 420) {
+                        sender.send(Message::Pictured(window, picture));
+                    }
+                }
+            });
+    }
+
     fn accent(&self) -> egui::Color32 {
         self.accent
     }
@@ -1516,6 +1557,63 @@ fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control:
     let Some(action) = crate::pins::asked_of(fields) else {
         return;
     };
+    use gevrek_model::command::PinsAction;
+    match &action {
+        // The `index`-th button of the taskbar of the display in use.
+        PinsAction::Activate { index, another, .. } => {
+            let list = action.list().to_string();
+            let activation = {
+                let state = shared.borrow();
+                let numbers = state.numbers.borrow();
+                numbers
+                    .of(&list)
+                    .and_then(|(_, numbered)| panel::activated(numbered, *index, *another))
+            };
+            match activation {
+                Some(panel::Activation::Go(window)) => {
+                    shared.borrow().link.send(Request::Dispatch(panel::go_to_window(window)));
+                }
+                Some(panel::Activation::Start(program)) => {
+                    let start = {
+                        let state = shared.borrow();
+                        let start = state.pins.borrow_mut().start_of(&list, &program, &state.apps);
+                        start
+                    };
+                    match start {
+                        Some(start) => {
+                            start_pinned(start);
+                            redraw_panels(&shared.borrow(), control);
+                        }
+                        None => log::info!("pins: {program:?} starts nothing"),
+                    }
+                }
+                None => log::debug!("pins: the taskbar has no button {index} to go to"),
+            }
+            return;
+        }
+        // The keyboard to the taskbar.
+        PinsAction::Keyboard { .. } => {
+            let list = action.list().to_string();
+            let panel = shared.borrow().numbers.borrow().keyboard_panel(&list);
+            let Some(panel) = panel else {
+                log::info!("pins: no taskbar shows the list {list:?} to give the keyboard to");
+                return;
+            };
+            let mut state = shared.borrow_mut();
+            if let Some(before) = state.panel_keys.take() {
+                if let Some(one) = state.panels.get(&before) {
+                    control.set_keyboard(one.surface, Keyboard::Never);
+                }
+            }
+            if let Some(one) = state.panels.get(&panel) {
+                control.set_keyboard(one.surface, Keyboard::Exclusive);
+                state.panel_keys = Some(panel);
+            }
+            redraw_panels(&state, control);
+            return;
+        }
+        _ => {}
+    }
     let acted = {
         let state = shared.borrow();
         let acted = state
@@ -1535,6 +1633,17 @@ fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control:
     }
     if let Some(start) = start {
         start_pinned(start);
+    }
+}
+
+/// The taskbar that has the keyboard gives it back to where it was.
+fn leave_taskbar_keys(shared: &Rc<RefCell<State>>, control: &mut Control) {
+    let mut state = shared.borrow_mut();
+    if let Some(panel) = state.panel_keys.take() {
+        if let Some(one) = state.panels.get(&panel) {
+            control.set_keyboard(one.surface, Keyboard::Never);
+        }
+        redraw_panels(&state, control);
     }
 }
 
@@ -2887,6 +2996,16 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
         match event {
             // A key bound to something of the shell's was pressed.
+            // The modifiers held are others: the taskbars' numbers shown
+            // while the keys that go to their buttons are held.
+            Event::Runtime { kind, fields, .. } if kind == "keys.held" => {
+                let mut state = state.borrow_mut();
+                let before = state.number_keys.contains(&state.held);
+                state.held = crate::pins::held_of(&fields);
+                if before != state.number_keys.contains(&state.held) {
+                    redraw_panels(&state, control);
+                }
+            }
             Event::Runtime { kind, fields, .. } if kind == "shell.command" => {
                 let action = fields
                     .iter()
@@ -2917,6 +3036,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         config.desktop.animations.reduce_motion,
                         config.desktop.appearance.high_contrast,
                     );
+                    state.number_keys = crate::pins::number_keys(&config.desktop.bindings);
                     follow_look(&mut state);
                     let tell = state.link.teller();
                     crate::tutoring::welcome_if_due(&config, &mut state.welcome_asked, tell);
@@ -3212,6 +3332,10 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
             log::debug!("the panel of {name} is closed: the display is to have none, or is gone");
             control.close(one.surface);
         }
+        shared.numbers.borrow_mut().forget(&name);
+        if shared.panel_keys.as_deref() == Some(name.as_str()) {
+            shared.panel_keys = None;
+        }
     }
     let area = |(x, y, width, height): panel::Rect| Area::new(x, y, width, height);
     for (name, at) in plan.put {
@@ -3341,8 +3465,18 @@ fn draw_panel(
             board.order(),
             &state.task_order,
         );
+        // (A program started from its pin whose window came is no longer
+        // shown starting; while one is, the panel looks again.)
+        if board.settle(&view.all_tasks) {
+            redraw_panels(&state, control);
+        }
+        if board.anything_starting() {
+            context.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         (board.shown(&bar.pins, &state.apps), board.order().to_vec())
     };
+    let numbers = state.number_keys.contains(&state.held);
+    let keys = state.panel_keys.as_deref() == Some(key);
     let pins_list = bar.pins.clone();
     let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
     let pins_locked = state.pins.borrow().locked(&pins_list);
@@ -3420,9 +3554,15 @@ fn draw_panel(
             order: &order,
             pins_locked,
             drop_over,
+            numbers,
+            keys,
         },
         Some(wheel),
     );
+    state
+        .numbers
+        .borrow_mut()
+        .drew(key, &pins_list, view.focused, asked.numbered.clone());
     // What is playing was pressed; the panel's own words were; the middle
     // button on a window's button closes the window.
     panel::carry_out(&asked, bar, |command| {
@@ -3574,6 +3714,7 @@ fn draw_panel(
         .filter(|(id, _, alive)| alive.strong_count() > 0 && control.is_open(*id))
         .map(|(id, which, _)| (*id, *which));
     let notices = Rc::clone(&state.notices);
+    let with_pictures = bar.task_press == gevrek_model::settings::TaskPress::Pictures;
     drop(state);
     // The taskbar's own button: whose windows it has. Kept in the
     // configuration, so it is the same after gevrek is started again.
@@ -3683,11 +3824,15 @@ fn draw_panel(
             show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
         }
     }
+    // The taskbar gives the keyboard back.
+    if asked.leave_keys && keys {
+        leave_taskbar_keys(shared, control);
+    }
     // A pinned program was pressed: started.
     if let Some(key) = &asked.open_pin {
         let start = {
             let state = shared.borrow();
-            let start = state.pins.borrow().start_of(&pins_list, key, &state.apps);
+            let start = state.pins.borrow_mut().start_of(&pins_list, key, &state.apps);
             start
         };
         match start {
@@ -3810,7 +3955,10 @@ fn draw_panel(
                     if tasks.is_empty() {
                         return Flow::Continue;
                     }
-                    crate::panel_menus::Menu::Windows(tasks)
+                    crate::panel_menus::Menu::Windows(
+                        tasks,
+                        with_pictures,
+                    )
                 }
                 Menu::TaskActions(_) => {
                     // What it stands for as it is now, and what each line

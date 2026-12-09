@@ -1477,6 +1477,8 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     }
 
     let data = *(lparam.0 as *const KBDLLHOOKSTRUCT);
+    // (The modifiers held, for the event stream: whoever the key goes to.)
+    note_modifier(data.vkCode, down);
     // What goes to a window of an elevated program is the helper's to
     // answer, and all else the window manager's (`ROLE`).
     if key_is_anothers() {
@@ -1737,6 +1739,63 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     CallNextHookEx(HHOOK::default(), code, wparam, lparam)
 }
 
+/// The modifier keys that are down, a bit each (left and right apart:
+/// Ctrl 0-1, Alt 2-3, Shift 4-5, Windows 6-7), as the hook heard them.
+static MODIFIERS_DOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// What of them was last told (`held_changed`).
+static MODIFIERS_TOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The bit of a modifier key, by its virtual key.
+fn modifier_bit(key: u32) -> Option<u8> {
+    Some(match key {
+        0x11 | 0xA2 => 1 << 0,
+        0xA3 => 1 << 1,
+        0x12 | 0xA4 => 1 << 2,
+        0xA5 => 1 << 3,
+        0x10 | 0xA0 => 1 << 4,
+        0xA1 => 1 << 5,
+        0x5B => 1 << 6,
+        0x5C => 1 << 7,
+        _ => return None,
+    })
+}
+
+/// A key went down or up in the hook: where it is a modifier, it is noted,
+/// and the window manager's loop woken to tell it.
+fn note_modifier(key: u32, down: bool) {
+    use std::sync::atomic::Ordering;
+    let Some(bit) = modifier_bit(key) else {
+        return;
+    };
+    let before = if down {
+        MODIFIERS_DOWN.fetch_or(bit, Ordering::Relaxed)
+    } else {
+        MODIFIERS_DOWN.fetch_and(!bit, Ordering::Relaxed)
+    };
+    if held_of(before) != held_of(MODIFIERS_DOWN.load(Ordering::Relaxed)) {
+        gevrek_host::wake::now();
+    }
+}
+
+/// Ctrl, Alt, Shift and Windows, of the bits.
+fn held_of(bits: u8) -> (bool, bool, bool, bool) {
+    (
+        bits & 0b0000_0011 != 0,
+        bits & 0b0000_1100 != 0,
+        bits & 0b0011_0000 != 0,
+        bits & 0b1100_0000 != 0,
+    )
+}
+
+/// The modifiers held (Ctrl, Alt, Shift, Windows), where they are others
+/// than when this was last asked.
+pub fn held_changed() -> Option<(bool, bool, bool, bool)> {
+    use std::sync::atomic::Ordering;
+    let now = MODIFIERS_DOWN.load(Ordering::Relaxed);
+    let told = MODIFIERS_TOLD.swap(now, Ordering::Relaxed);
+    (held_of(now) != held_of(told)).then(|| held_of(now))
+}
+
 fn current_modifiers() -> (bool, bool, bool, bool) {
     // SAFETY: plain questions with no preconditions.
     unsafe {
@@ -1752,6 +1811,24 @@ fn current_modifiers() -> (bool, bool, bool, bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_modifiers_held_are_told_when_they_change() {
+        use super::{held_changed, note_modifier};
+        let _ = held_changed();
+        // Left Windows, then right Alt: told each time; a key that is no
+        // modifier, and the other Windows key let go, change nothing.
+        note_modifier(0x5B, true);
+        assert_eq!(held_changed(), Some((false, false, false, true)));
+        note_modifier(0xA5, true);
+        note_modifier(0x41, true);
+        assert_eq!(held_changed(), Some((false, true, false, true)));
+        note_modifier(0x5C, false);
+        assert_eq!(held_changed(), None);
+        note_modifier(0xA5, false);
+        note_modifier(0x5B, false);
+        assert_eq!(held_changed(), Some((false, false, false, false)));
+    }
+
     #[test]
     fn the_input_thread_sleeps_while_nothing_is_held() {
         use super::{input_wait, HOOKS_RENEWED_EVERY};

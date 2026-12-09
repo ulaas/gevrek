@@ -564,6 +564,27 @@ pub enum RunningPlace {
     Hidden,
 }
 
+/// What a press on a button of the taskbar does, beyond going to its
+/// window (a button with the window that has the keyboard, pressed again;
+/// a button that stands for several windows).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPress {
+    /// A press on a program's several windows lists them; the window in
+    /// use, pressed again, stays.
+    #[default]
+    List,
+    /// As `list`, the windows' pictures in the list.
+    Pictures,
+    /// A press on a program's several windows goes to the next of them.
+    Cycle,
+    /// The window in use, pressed again, is minimized (a press after
+    /// that brings it back); several windows are listed.
+    Minimize,
+}
+
 /// Where a panel that is not as wide as the display stands along its edge.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
@@ -922,6 +943,10 @@ pub struct PanelProfile {
     /// after the pinned ones (with a line between, or without), among
     /// them, or not at all.
     pub running: RunningPlace,
+    /// What a press on a button of the taskbar does beyond going to its
+    /// window: lists a program's windows (with their pictures, or
+    /// without), goes through them, or minimizes the window in use.
+    pub task_press: TaskPress,
     /// The clock, in `strftime` form.
     pub clock_format: String,
     /// Show the icons of older programs in the tray too: those that
@@ -988,6 +1013,7 @@ impl Default for PanelProfile {
             task_grouping: TaskGrouping::WhenFull,
             pins: crate::command::MAIN_PINS.to_string(),
             running: RunningPlace::AfterSeparator,
+            task_press: TaskPress::List,
             clock_format: "%a %d %b  %H:%M".to_string(),
             older_tray_icons: true,
         }

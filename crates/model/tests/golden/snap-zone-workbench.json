@@ -682,6 +682,7 @@
           "task_grouping": "when_full",
           "pins": "main",
           "running": "after_separator",
+          "task_press": "list",
           "clock_format": "%a %d %b  %H:%M",
           "older_tray_icons": true,
           "custom": {

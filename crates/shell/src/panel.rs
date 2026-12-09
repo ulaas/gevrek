@@ -15,7 +15,7 @@
 
 use gevrek_model::settings::{
     PanelAlign, PanelEdge, PanelFit, PanelModule, PanelProfile, PanelStyle, RunningPlace,
-    TaskGrouping,
+    TaskGrouping, TaskPress,
 };
 use gevrek_ui::brand_icons::BrandIcon;
 use gevrek_ui::theme::{self, icons};
@@ -935,6 +935,13 @@ pub struct Wheel {
 }
 
 impl Wheel {
+    /// The wheel was turned by `turned` notches: the whole notches it came
+    /// to (towards the user: more), the rest kept for the next turn.
+    pub fn steps(&mut self, turned: f32) -> i32 {
+        self.turned += turned;
+        steps(&mut self.turned)
+    }
+
     /// The wheel was turned by `turned` notches at `now`: the workspace to
     /// ask for, by its place among the tabs, if any.
     pub fn turn(&mut self, view: &View, turned: f32, now: std::time::Instant) -> Option<usize> {
@@ -1188,7 +1195,7 @@ pub fn soft_parts(
 /// a thread of its own: the player may take its time), the panel's own
 /// program started, and a window closed (`dispatch` sends the window
 /// manager a command).
-pub fn carry_out(asked: &Asked, bar: &PanelProfile, dispatch: impl FnOnce(String)) {
+pub fn carry_out(asked: &Asked, bar: &PanelProfile, mut dispatch: impl FnMut(String)) {
     if let Some(ask) = asked.media {
         let what = match ask {
             MediaAsk::PlayPause => crate::media::Ask::PlayPause,
@@ -1205,6 +1212,9 @@ pub fn carry_out(asked: &Asked, bar: &PanelProfile, dispatch: impl FnOnce(String
     }
     if let Some(window) = asked.close_window {
         dispatch(close_window(window));
+    }
+    if asked.minimize {
+        dispatch(serde_json::json!({"command": "minimize_active"}).to_string());
     }
 }
 
@@ -1589,6 +1599,56 @@ pub struct Shown<'a> {
     /// Something another program drags is over the panel, here: where it
     /// would be pinned is shown (and said, [`Asked::pin_drop`]).
     pub drop_over: Option<egui::Pos2>,
+    /// The keys of the command that goes to the taskbar's buttons by
+    /// their numbers are held: the numbers are shown.
+    pub numbers: bool,
+    /// The taskbar has the keyboard: the arrows go from button to button,
+    /// Enter presses one, Escape gives the keyboard back.
+    pub keys: bool,
+}
+
+/// A button of the taskbar as its number names it (from 1, pinned
+/// programs and the others alike; not the lines).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Numbered {
+    /// Its pin's key, or the id of the installed program its windows are.
+    pub program: Option<String>,
+    /// It is a pin (else a program that runs).
+    pub pinned: bool,
+    /// Its windows, in their order.
+    pub windows: Vec<u64>,
+    /// The one it shows, and the one with the keyboard among them.
+    pub chosen: Option<u64>,
+    pub has_keys: Option<u64>,
+}
+
+/// What the command that goes to a button by its number does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Activation {
+    /// To this window.
+    Go(u64),
+    /// Start this program (a pin's key, or an installed program's id).
+    Start(String),
+}
+
+/// The `index`-th (from 1) of the taskbar's buttons, as the command that
+/// goes to it does it: a program that does not run is started; one that
+/// runs has its window shown, or, where it has the keyboard already, the
+/// next of its windows; `another`: another window of it is started. None
+/// where there is no such button, or nothing to do.
+pub fn activated(numbered: &[Numbered], index: usize, another: bool) -> Option<Activation> {
+    let button = numbered.get(index.checked_sub(1)?)?;
+    if another || button.windows.is_empty() {
+        return button.program.clone().map(Activation::Start);
+    }
+    match button.has_keys {
+        Some(in_use) => {
+            let at = button.windows.iter().position(|window| *window == in_use)?;
+            let next = button.windows[(at + 1) % button.windows.len()];
+            (next != in_use).then_some(Activation::Go(next))
+        }
+        None => button.chosen.or(button.windows.first().copied()).map(Activation::Go),
+    }
 }
 
 /// Where among the pins of a taskbar something is put: in front of a pin
@@ -1785,6 +1845,15 @@ pub struct Asked {
     pub window_pinned: Option<(u64, PinPlace)>,
     /// A pin was dragged off the panel and let go: take it off (its key).
     pub unpin: Option<String>,
+    /// The taskbar's buttons as their numbers name them.
+    pub numbered: Vec<Numbered>,
+    /// The pointer is over a button of several windows: they, and the
+    /// place of the one in use among them (the wheel goes through them).
+    pub over_windows: Option<(Vec<u64>, usize)>,
+    /// The window in use was pressed again: minimize it.
+    pub minimize: bool,
+    /// The taskbar gives the keyboard back.
+    pub leave_keys: bool,
     /// The pointer rests on a window's button of the taskbar: the button
     /// and its window (for the window's picture beside it).
     pub over_task: Option<(egui::Rect, u64)>,
@@ -1871,7 +1940,7 @@ struct Ink {
 /// Draw a panel. `wheel` is what the wheel has turned over this panel and
 /// not yet been counted for: with it, the wheel anywhere over the panel
 /// goes through the workspaces.
-pub fn draw(ui: &mut egui::Ui, shown: &Shown, wheel: Option<&mut Wheel>) -> Asked {
+pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> Asked {
     let context = ui.ctx().clone();
     let bar = shown.bar;
     let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
@@ -2450,6 +2519,15 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, wheel: Option<&mut Wheel>) -> Aske
             // Away from the user: brighter. A notch is five percent.
             let notches = turned.abs().ceil().max(1.0) as i32;
             asked.brightness = Some(if turned > 0.0 { 5 } else { -5 } * notches);
+        } else if let (Some((windows, at)), Some(wheel)) = (asked.over_windows.clone(), wheel.as_mut())
+        {
+            // Over a program's several windows: through them, a notch a
+            // window (away from the user: the one before).
+            let steps = wheel.steps(turned);
+            if steps != 0 && !windows.is_empty() {
+                let next = (at as i32 + steps).rem_euclid(windows.len() as i32) as usize;
+                asked.go = Some(windows[next]);
+            }
         } else if let Some(wheel) = wheel {
             asked.show = wheel.turn(shown.view, turned, std::time::Instant::now());
         }
@@ -3972,6 +4050,8 @@ pub struct Pinned {
     /// It starts an installed program that is not installed (any more):
     /// it stays, faded, and starts nothing.
     pub missing: bool,
+    /// It was started a moment ago and has no window yet: it says so.
+    pub starting: bool,
 }
 
 impl Pinned {
@@ -4836,6 +4916,135 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         });
     }
 
+    // The buttons by their numbers (not the lines), as the command that
+    // goes to them, and the keyboard, count them.
+    let mut number_of: Vec<Option<usize>> = Vec::with_capacity(drawn.len());
+    for button in &drawn {
+        if button.line {
+            number_of.push(None);
+            continue;
+        }
+        number_of.push(Some(asked.numbered.len()));
+        let has_keys = button
+            .windows
+            .iter()
+            .find(|task| task.focused && task.shown && view.focused)
+            .map(|task| task.id);
+        asked.numbered.push(Numbered {
+            program: button
+                .pin
+                .map(|pin| pin.key.clone())
+                .or_else(|| button.chosen.map(|task| task.app.clone()).filter(|app| !app.is_empty())),
+            pinned: button.pin.is_some(),
+            windows: button.windows.iter().map(|task| task.id).collect(),
+            chosen: button.chosen.map(|task| task.id),
+            has_keys,
+        });
+    }
+    // With the keyboard: the button it is on, and what was pressed on it
+    // (Enter, with Shift another window; Shift+F10 its menu).
+    let mut key_press: Option<(usize, bool)> = None;
+    let mut key_menu: Option<usize> = None;
+    if shown.keys && !measuring {
+        let count = asked.numbered.len();
+        let mut on = motion
+            .selected
+            .filter(|on| *on < count)
+            .or_else(|| asked.numbered.iter().position(|button| button.has_keys.is_some()))
+            .unwrap_or(0);
+        let (focused, pressed) = ui.input(|input| {
+            let pressed: Vec<(egui::Key, egui::Modifiers)> = input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect();
+            (input.focused, pressed)
+        });
+        for (key, modifiers) in pressed {
+            use egui::Key;
+            let (back, on_key) = if reversed {
+                (Key::ArrowRight, Key::ArrowLeft)
+            } else {
+                (Key::ArrowLeft, Key::ArrowRight)
+            };
+            match key {
+                _ if count == 0 => {}
+                Key::Escape => asked.leave_keys = true,
+                Key::Home => on = 0,
+                Key::End => on = count - 1,
+                Key::ArrowUp if upright => on = on.saturating_sub(1),
+                Key::ArrowDown if upright => on = (on + 1).min(count - 1),
+                _ if key == back => on = on.saturating_sub(1),
+                _ if key == on_key => on = (on + 1).min(count - 1),
+                Key::Enter | Key::Space => key_press = Some((on, modifiers.shift)),
+                Key::F10 if modifiers.shift => key_menu = Some(on),
+                _ => {}
+            }
+        }
+        // (The keyboard went elsewhere: the taskbar has it no longer.)
+        if motion.had_keyboard && !focused {
+            asked.leave_keys = true;
+        }
+        motion.had_keyboard = focused;
+        motion.selected = Some(on);
+        if key_press.is_some() {
+            asked.leave_keys = true;
+        }
+    } else if !measuring {
+        motion.selected = None;
+        motion.had_keyboard = false;
+    }
+    let selected = motion.selected.filter(|_| shown.keys);
+    // What a press on a button is, by the pointer or the keyboard: its
+    // number's press, with Shift or not.
+    let shift_held = ui.input(|input| input.modifiers.shift);
+    let pressed_here = |index: usize, response: &egui::Response| -> Option<bool> {
+        if response.clicked() {
+            return Some(shift_held);
+        }
+        let number = number_of[index]?;
+        key_press
+            .filter(|(on, _)| *on == number)
+            .map(|(_, with_shift)| with_shift)
+    };
+    let menu_here = |index: usize, response: &egui::Response| {
+        response.secondary_clicked() || (number_of[index].is_some() && key_menu == number_of[index])
+    };
+    // Its number where the numbers are shown, and a ring where the
+    // keyboard is on it.
+    let mark = |painter: &egui::Painter, index: usize, place: egui::Rect| {
+        let Some(number) = number_of[index] else {
+            return;
+        };
+        if selected == Some(number) {
+            painter.rect_stroke(
+                place.expand(1.0),
+                9.0,
+                egui::Stroke::new(2.0, accent),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if shown.numbers && number < 9 {
+            let centre = place.left_top() + egui::vec2(7.0, 7.0);
+            painter.circle_filled(centre, 6.5, accent);
+            painter.text(
+                centre,
+                egui::Align2::CENTER_CENTER,
+                (number + 1).to_string(),
+                egui::FontId::proportional(9.5),
+                egui::Color32::BLACK,
+            );
+        }
+    };
+
     // In the order they stand along the panel (where the panel's end is
     // laid out from its edge inwards, the last comes first).
     enum Piece {
@@ -4861,7 +5070,6 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     }
     let mut reached: Option<egui::Rect> = None;
     let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    let shift = ui.input(|input| input.modifiers.shift);
     let mut homes: std::collections::HashMap<String, egui::Rect> = Default::default();
     let mut places: std::collections::HashMap<String, Tween> = Default::default();
     let mut moving = false;
@@ -5000,6 +5208,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         }
     };
     let mut phantom_moving = false;
+    let mut starting_moved = false;
     for piece in pieces {
         let place = match piece {
             Piece::Own => {
@@ -5081,6 +5290,31 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 if response.hovered() && motion.lifted.is_none() {
                     painter.rect_filled(place, 8.0, ink.text.gamma_multiply(0.14));
                 }
+                if pin.starting {
+                    // Started, its window not there yet: it breathes (or,
+                    // with less motion, is lit and dotted).
+                    let breath = if still {
+                        0.5
+                    } else {
+                        starting_moved = true;
+                        ((now * std::f64::consts::TAU / 1.2).sin() * 0.5 + 0.5) as f32
+                    };
+                    painter.rect_filled(place, 8.0, accent.gamma_multiply(0.10 + 0.18 * breath));
+                    for dot in 0..3 {
+                        let lit = if still {
+                            0.8
+                        } else {
+                            let phase = (now * 2.5 - dot as f64 * 0.25).rem_euclid(1.0) as f32;
+                            0.35 + 0.65 * (1.0 - (phase * 2.0 - 1.0).abs())
+                        };
+                        let at = if upright {
+                            egui::pos2(place.right() - 3.0, place.center().y + (dot as f32 - 1.0) * 4.0)
+                        } else {
+                            egui::pos2(place.center().x + (dot as f32 - 1.0) * 4.0, place.bottom() - 3.0)
+                        };
+                        painter.circle_filled(at, 1.4, accent.gamma_multiply(lit));
+                    }
+                }
                 let side = if upright { 18.0 } else { 18.0_f32.min(place.height() - 6.0) };
                 match &button.picture {
                     Some(picture) => {
@@ -5121,18 +5355,23 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         ink.text,
                     );
                 }
+                mark(&painter, index, place);
                 let response = if pin.missing {
                     response.hint(format!(
                         "{} is not installed. Its pin stays, and works again when it is.",
                         pin.name
                     ))
+                } else if pin.starting {
+                    response.hint(format!("{} is starting.", pin.name))
                 } else {
                     response.hint(format!("{}. A press opens it.", pin.name))
                 };
-                if (response.clicked() || response.middle_clicked()) && !pin.missing {
+                if (pressed_here(index, &response).is_some() || response.middle_clicked())
+                    && !pin.missing
+                {
                     asked.open_pin = Some(pin.key.clone());
                 }
-                if response.secondary_clicked() {
+                if menu_here(index, &response) {
                     asked.task_actions = Some((
                         response.rect,
                         TaskTarget {
@@ -5299,6 +5538,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         accent,
                     );
                 }
+                mark(&painter, index, place);
                 // (What the other button's menu is for: this window, and
                 // its pin where it has one.)
                 let target = TaskTarget {
@@ -5309,24 +5549,51 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         .or_else(|| (!chosen.app.is_empty()).then(|| chosen.app.clone())),
                 };
                 // (Shift and a press: another window of its program.)
-                let open_another = target.pin.clone().filter(|_| shift);
+                let pressed = pressed_here(index, &response);
+                let open_another = target.pin.clone().filter(|_| pressed == Some(true));
                 if many {
-                    let response = response.hint(format!(
-                        "{} windows: {}. A press lists them.",
-                        button.windows.len(),
-                        label_of(button)
-                    ));
-                    // The windows it stands for, to choose one from.
-                    if response.clicked() {
+                    let ids: Vec<u64> = button.windows.iter().map(|task| task.id).collect();
+                    // (The one in use among them, else the one it shows.)
+                    let in_use = button
+                        .windows
+                        .iter()
+                        .position(|task| task.focused && task.shown && view.focused);
+                    let at = in_use
+                        .or_else(|| button.windows.iter().position(|task| task.id == chosen.id))
+                        .unwrap_or(0);
+                    let cycle = bar.task_press == TaskPress::Cycle;
+                    let response = response.hint(if cycle {
+                        format!(
+                            "{} windows: {}. A press goes to the next, the wheel through them.",
+                            button.windows.len(),
+                            label_of(button)
+                        )
+                    } else {
+                        format!(
+                            "{} windows: {}. A press lists them, the wheel goes through them.",
+                            button.windows.len(),
+                            label_of(button)
+                        )
+                    });
+                    if response.hovered() && motion.lifted.is_none() {
+                        asked.over_windows = Some((ids.clone(), at));
+                    }
+                    if pressed.is_some() {
                         match open_another {
                             Some(pin) => asked.open_pin = Some(pin),
-                            None => {
-                                let ids = button.windows.iter().map(|task| task.id).collect();
-                                asked.task_menu = Some((response.rect, ids));
+                            // Through them: the next after the one in use,
+                            // or the one it shows.
+                            None if cycle => {
+                                asked.go = Some(match in_use {
+                                    Some(in_use) => ids[(in_use + 1) % ids.len()],
+                                    None => chosen.id,
+                                })
                             }
+                            // The windows it stands for, to choose one from.
+                            None => asked.task_menu = Some((response.rect, ids)),
                         }
                     }
-                    if response.secondary_clicked() {
+                    if menu_here(index, &response) {
                         asked.task_actions = Some((response.rect, target));
                     }
                 } else {
@@ -5340,10 +5607,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     } else {
                         response.hint(&chosen.title)
                     };
-                    if response.clicked() {
+                    if pressed.is_some() {
                         match open_another {
                             Some(pin) => asked.open_pin = Some(pin),
                             None if !button.has_keys => asked.go = Some(chosen.id),
+                            // The window in use, pressed again.
+                            None if bar.task_press == TaskPress::Minimize => asked.minimize = true,
                             None => {}
                         }
                     }
@@ -5353,7 +5622,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     }
                     // The other button: the menu of what can be done with
                     // the window (`task_lines`).
-                    if response.secondary_clicked() {
+                    if menu_here(index, &response) {
                         asked.task_actions = Some((response.rect, target));
                     }
                 }
@@ -5496,7 +5765,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         let noted = words.and_then(|words| pointer.map(|at| (egui::Rect::from_center_size(at, egui::Vec2::splat(24.0)), words)));
         context.data_mut(|data| data.insert_temp(hint_id(), noted));
     }
-    moving |= phantom_moving;
+    moving |= phantom_moving || starting_moved;
     // A pin that was taken off goes in a puff: a ring that grows and
     // fades, and bits that fly from it.
     motion.puffs.retain(|(_, since)| now - since < PUFF_TIME as f64);
@@ -5621,6 +5890,10 @@ struct Motion {
     puffs: Vec<(egui::Pos2, f64)>,
     /// Where the pointer was in the last frame.
     pointer: Option<egui::Pos2>,
+    /// The button the keyboard is on (by its number), while the taskbar
+    /// has it; and whether the panel had the keyboard in the last frame.
+    selected: Option<usize>,
+    had_keyboard: bool,
     /// A frame was drawn before (the first draws nothing growing).
     seen: bool,
 }
@@ -5721,6 +5994,134 @@ pub fn task_menu(ui: &mut egui::Ui, palette: &theme::Palette, tasks: &[Task]) ->
                         if response.clicked() || (chose && on == Some(index)) {
                             chosen = Some(task.id);
                         }
+                    }
+                });
+        });
+    chosen
+}
+
+/// The pictures of a program's windows, a row of them (two rows at most
+/// before they scroll), in points.
+pub fn window_pictures_size(count: usize) -> egui::Vec2 {
+    let across = count.clamp(1, WINDOW_PICTURES_ROW);
+    let rows = count.div_ceil(WINDOW_PICTURES_ROW).clamp(1, 2);
+    egui::vec2(
+        12.0 + across as f32 * (WINDOW_PICTURE.x + 8.0),
+        12.0 + rows as f32 * (WINDOW_PICTURE.y + 30.0),
+    )
+}
+
+/// How large a window's picture is in the list of them, and how many
+/// stand in a row.
+const WINDOW_PICTURE: egui::Vec2 = egui::vec2(208.0, 130.0);
+const WINDOW_PICTURES_ROW: usize = 4;
+
+/// The windows of a program's button with their pictures (`picture`: a
+/// window's, once it was taken; until then its program's icon), each
+/// with its title under it, the one with the keyboard marked. The window
+/// that was pressed, if one was.
+pub fn window_pictures(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    tasks: &[Task],
+    picture: &dyn Fn(u64) -> Option<(egui::TextureId, egui::Vec2)>,
+) -> Option<u64> {
+    let mut chosen = None;
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(palette.surface)
+                .inner_margin(egui::Margin::same(6)),
+        )
+        .show(ui, |ui| {
+            let (on, chose) = menu_keys(ui.ctx(), tasks.len(), |_| true, false);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for row in tasks.chunks(WINDOW_PICTURES_ROW).enumerate() {
+                        let (row, tasks) = row;
+                        ui.horizontal(|ui| {
+                            for (place, task) in tasks.iter().enumerate() {
+                                let index = row * WINDOW_PICTURES_ROW + place;
+                                let (rect, response) = ui.allocate_exact_size(
+                                    WINDOW_PICTURE + egui::vec2(0.0, 22.0),
+                                    egui::Sense::click(),
+                                );
+                                let marked = task.focused && task.shown;
+                                let fill = if response.hovered() || on == Some(index) {
+                                    palette.text.gamma_multiply(0.12)
+                                } else if marked {
+                                    palette.accent.gamma_multiply(0.16)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, 8.0, fill);
+                                if marked {
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        8.0,
+                                        egui::Stroke::new(1.5, palette.accent),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let room = egui::Rect::from_min_size(
+                                    rect.min + egui::vec2(6.0, 6.0),
+                                    WINDOW_PICTURE - egui::vec2(12.0, 8.0),
+                                );
+                                let faded = if task.minimized {
+                                    egui::Color32::WHITE.gamma_multiply(0.5)
+                                } else {
+                                    egui::Color32::WHITE
+                                };
+                                let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                                match picture(task.id) {
+                                    Some((texture, size)) if size.x > 0.0 && size.y > 0.0 => {
+                                        // (As large as fits, its shape kept.)
+                                        let scale = (room.width() / size.x).min(room.height() / size.y);
+                                        let shown = egui::Rect::from_center_size(room.center(), size * scale);
+                                        ui.painter().image(texture, shown, whole, faded);
+                                    }
+                                    _ => {
+                                        if let Some(icon) = task_picture(ui.ctx(), &task.icon) {
+                                            ui.painter().image(
+                                                icon.id(),
+                                                egui::Rect::from_center_size(room.center(), egui::Vec2::splat(40.0)),
+                                                whole,
+                                                faded,
+                                            );
+                                        }
+                                    }
+                                }
+                                let words = if task.title.trim().is_empty() {
+                                    task.class.trim()
+                                } else {
+                                    task.title.trim()
+                                };
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    words.to_string(),
+                                    egui::FontId::proportional(12.5),
+                                    if task.minimized { palette.muted } else { palette.text },
+                                );
+                                job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 12.0);
+                                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                                ui.painter().galley(
+                                    egui::pos2(
+                                        rect.center().x - galley.size().x / 2.0,
+                                        rect.bottom() - 18.0,
+                                    ),
+                                    galley,
+                                    palette.text,
+                                );
+                                if on == Some(index) {
+                                    menu_mark(ui, rect, palette);
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() || (chose && on == Some(index)) {
+                                    chosen = Some(task.id);
+                                }
+                            }
+                        });
                     }
                 });
         });
@@ -7664,6 +8065,8 @@ mod tests {
                         order: &[],
                         pins_locked: false,
                         drop_over: None,
+                        numbers: false,
+                        keys: false,
                     },
                     Some(&mut wheel),
                 );
@@ -8102,6 +8505,8 @@ mod tests {
                             order: &[],
                             pins_locked: false,
                             drop_over: None,
+                            numbers: false,
+                            keys: false,
                         },
                         None,
                     );
@@ -8207,6 +8612,8 @@ mod tests {
                             order: &[],
                             pins_locked: false,
                             drop_over: None,
+                            numbers: false,
+                            keys: false,
                         },
                         None,
                     );
@@ -8409,6 +8816,8 @@ mod tests {
                             order: &[],
                             pins_locked: false,
                             drop_over: None,
+                            numbers: false,
+                            keys: false,
                         },
                         None,
                     );
@@ -8580,6 +8989,8 @@ mod tests {
                         order: &[],
                         pins_locked: false,
                         drop_over: None,
+                        numbers: false,
+                        keys: false,
                     },
                     None,
                 )
@@ -8762,6 +9173,8 @@ mod tests {
                         order: &[],
                         pins_locked: false,
                         drop_over: None,
+                        numbers: false,
+                        keys: false,
                     },
                     None,
                 );
@@ -8778,6 +9191,7 @@ mod tests {
             icon: String::new(),
             pin: gevrek_system::pins::Pin::app(key),
             missing: false,
+            starting: false,
         }
     }
 
@@ -8788,6 +9202,7 @@ mod tests {
             icon: String::new(),
             pin: gevrek_system::pins::Pin::of(gevrek_system::pins::What::Separator),
             missing: false,
+            starting: false,
         }
     }
 
@@ -9048,6 +9463,9 @@ mod tests {
         view: View,
         pins: Vec<Pinned>,
         locked: bool,
+        numbers: bool,
+        keys: bool,
+        wheel: Wheel,
         size: egui::Vec2,
         context: egui::Context,
         time: f64,
@@ -9065,6 +9483,9 @@ mod tests {
                 view,
                 pins,
                 locked: false,
+                numbers: false,
+                keys: false,
+                wheel: Wheel::default(),
                 size: egui::vec2(800.0, 36.0),
                 context: egui::Context::default(),
                 time: 0.0,
@@ -9083,6 +9504,7 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 events: frame.events,
                 time: Some(self.time),
+                focused: true,
                 ..Default::default()
             };
             let mut asked = Asked::default();
@@ -9109,8 +9531,10 @@ mod tests {
                         order: &[],
                         pins_locked: self.locked,
                         drop_over: frame.drop_over,
+                        numbers: self.numbers,
+                        keys: self.keys,
                     },
-                    None,
+                    Some(&mut self.wheel),
                 );
             });
             output.textures_delta.clear();
@@ -9151,6 +9575,190 @@ mod tests {
             }
             all
         }
+    }
+
+    fn key(key: egui::Key, shift: bool) -> Frame {
+        Frame {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            }],
+            drop_over: None,
+        }
+    }
+
+    /// A program's two windows, the second with the keyboard, and a
+    /// window of another program; their buttons by program.
+    fn two_of_a_program() -> View {
+        view_of(&serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "Draft", "class": "editor"},
+                    {"window_id": 2, "title": "Notes", "class": "editor", "is_focused": true},
+                    {"window_id": 3, "title": "Terminal", "class": "term"},
+                ]},
+            ]
+        }))
+    }
+
+    /// The command that goes to a button by its number: a program that
+    /// does not run starts; one that runs is shown, or its next window
+    /// where it has the keyboard; another window where asked.
+    #[test]
+    fn a_button_is_gone_to_by_its_number() {
+        let numbered = [
+            Numbered {
+                program: Some("org.web".into()),
+                pinned: true,
+                ..Default::default()
+            },
+            Numbered {
+                program: Some("org.mail".into()),
+                pinned: true,
+                windows: vec![7, 8, 9],
+                chosen: Some(8),
+                has_keys: None,
+            },
+            Numbered {
+                program: Some("org.files".into()),
+                pinned: false,
+                windows: vec![4, 5],
+                chosen: Some(4),
+                has_keys: Some(5),
+            },
+            Numbered {
+                program: None,
+                pinned: false,
+                windows: vec![6],
+                chosen: Some(6),
+                has_keys: Some(6),
+            },
+        ];
+        assert_eq!(activated(&numbered, 1, false), Some(Activation::Start("org.web".into())));
+        assert_eq!(activated(&numbered, 2, false), Some(Activation::Go(8)));
+        assert_eq!(activated(&numbered, 2, true), Some(Activation::Start("org.mail".into())));
+        // (In use: the next of its windows, round to the first.)
+        assert_eq!(activated(&numbered, 3, false), Some(Activation::Go(4)));
+        // In use, and alone: nothing; nor where nothing is known to start.
+        assert_eq!(activated(&numbered, 4, false), None);
+        assert_eq!(activated(&numbered, 4, true), None);
+        assert_eq!(activated(&numbered, 0, false), None);
+        assert_eq!(activated(&numbered, 5, false), None);
+    }
+
+    /// The taskbar says its buttons in the order of their numbers; with
+    /// the keyboard, the arrows go along them and Enter presses one (with
+    /// Shift: another window), and Escape gives the keyboard back.
+    #[test]
+    fn the_taskbar_numbers_its_buttons_and_goes_along_them_by_the_keys() {
+        let pins = vec![pinned("org.web", "Web"), pinned("org.mail", "Mail")];
+        let mut bench = Bench::new(two_of_a_program(), pins);
+        bench.bar.task_grouping = TaskGrouping::Always;
+        let asked = bench.frame(at_rest());
+        let said: Vec<_> = asked
+            .numbered
+            .iter()
+            .map(|button| (button.pinned, button.windows.clone(), button.has_keys))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (true, vec![], None),
+                (true, vec![], None),
+                (false, vec![1, 2], Some(2)),
+                (false, vec![3], None),
+            ]
+        );
+        // (The numbers drawn change nothing that is asked.)
+        bench.numbers = true;
+        assert_eq!(bench.frame(at_rest()).numbered, asked.numbered);
+        bench.numbers = false;
+
+        // The keyboard starts on the button in use; back twice, Enter.
+        bench.keys = true;
+        bench.frame(at_rest());
+        bench.frame(key(egui::Key::ArrowLeft, false));
+        bench.frame(key(egui::Key::ArrowLeft, false));
+        let asked = bench.frame(key(egui::Key::Enter, false));
+        assert_eq!(asked.open_pin.as_deref(), Some("org.web"));
+        assert!(asked.leave_keys);
+        // End, then Enter: the last button's window.
+        bench.frame(key(egui::Key::End, false));
+        let asked = bench.frame(key(egui::Key::Enter, false));
+        assert_eq!(asked.go, Some(3));
+        // Escape.
+        let asked = bench.frame(key(egui::Key::Escape, false));
+        assert!(asked.leave_keys);
+        assert!(asked.open_pin.is_none() && asked.go.is_none());
+        // Without the keyboard, the keys do nothing.
+        bench.keys = false;
+        let asked = bench.frame(key(egui::Key::Enter, false));
+        assert!(asked.open_pin.is_none() && asked.go.is_none() && !asked.leave_keys);
+    }
+
+    /// A press on a program's several windows lists them, or (as the
+    /// panel has it) goes to the next; the wheel over them goes through
+    /// them; a press on the window in use minimizes it where the panel
+    /// has it so, and does nothing otherwise.
+    #[test]
+    fn a_press_and_the_wheel_go_through_a_programs_windows() {
+        let mut bench = Bench::new(two_of_a_program(), Vec::new());
+        bench.bar.task_grouping = TaskGrouping::Always;
+        let editor = bench.find("2 windows");
+        let press = |bench: &mut Bench, at: egui::Pos2| {
+            bench.frame(moved_to(at));
+            bench.frame(button(at, true));
+            let asked = bench.frame(button(at, false));
+            bench.frame(moved_to(egui::pos2(-50.0, -50.0)));
+            asked
+        };
+        let asked = press(&mut bench, editor.center());
+        assert_eq!(asked.task_menu.map(|(_, ids)| ids), Some(vec![1, 2]));
+        assert_eq!(asked.go, None);
+        bench.bar.task_press = TaskPress::Cycle;
+        let asked = press(&mut bench, editor.center());
+        assert_eq!(asked.go, Some(1));
+        assert!(asked.task_menu.is_none());
+        // The wheel: a notch towards the user, the next; away, the one
+        // before (round to the last).
+        bench.frame(moved_to(editor.center()));
+        let notch = |towards: bool| Frame {
+            events: vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Wheel,
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, if towards { -1.0 } else { 1.0 }),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            drop_over: None,
+        };
+        let turned: Vec<_> = [true, false]
+            .into_iter()
+            .map(|towards| {
+                let asked = bench.frame(notch(towards));
+                (asked.go, asked.show)
+            })
+            .collect();
+        assert_eq!(turned, [(Some(1), None), (Some(1), None)]);
+        bench.frame(moved_to(egui::pos2(-50.0, -50.0)));
+        // The window in use, alone on its button: nothing, or minimized.
+        bench.bar.task_grouping = TaskGrouping::Never;
+        let notes = bench.find("Notes");
+        let asked = press(&mut bench, notes.center());
+        assert!(!asked.minimize && asked.go.is_none());
+        bench.bar.task_press = TaskPress::Minimize;
+        let asked = press(&mut bench, notes.center());
+        assert!(asked.minimize);
+        let terminal = bench.find("Terminal");
+        let asked = press(&mut bench, terminal.center());
+        assert!(!asked.minimize);
+        assert_eq!(asked.go, Some(3));
     }
 
     /// A pin taken and put down past another stands there; one let go off
@@ -9839,6 +10447,8 @@ mod tests {
                         order: &[],
                         pins_locked: false,
                         drop_over: None,
+                        numbers: false,
+                        keys: false,
                     },
                     None,
                 );

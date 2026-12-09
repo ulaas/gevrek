@@ -1519,6 +1519,26 @@ pub enum PinsAction {
         #[serde(default)]
         list: Option<String>,
     },
+    /// The program of the taskbar's button at this place (from 1, as the
+    /// numbers shown while the keys of this command are held say; pinned
+    /// programs and the others alike): started where it does not run, its
+    /// window gone to where it does, its next window where it has the
+    /// keyboard already. `another`: another window of it, always.
+    Activate {
+        index: usize,
+        #[serde(default)]
+        another: bool,
+        #[serde(default)]
+        list: Option<String>,
+    },
+    /// The keyboard to the taskbar of the display in use: the arrows go
+    /// from button to button, Enter presses one (with Shift another
+    /// window), the menu key opens its menu, Escape gives the keyboard
+    /// back.
+    Keyboard {
+        #[serde(default)]
+        list: Option<String>,
+    },
     /// Lock the list (`true`), so that its pins are not dragged to other
     /// places, off the panel or onto it; or unlock it (`false`); or the
     /// other of the two (nothing). The menus and commands still pin and
@@ -1541,6 +1561,8 @@ impl PinsAction {
             | Self::Move { list, .. }
             | Self::ToggleFocused { list }
             | Self::Open { list, .. }
+            | Self::Activate { list, .. }
+            | Self::Keyboard { list }
             | Self::Lock { list, .. } => list,
         };
         list.as_deref()

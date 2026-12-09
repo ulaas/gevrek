@@ -355,6 +355,12 @@ mod linux {
         /// The programs pinned to the panels, and the taskbars' kept
         /// order.
         pins: RefCell<crate::pins::Board>,
+        /// The modifiers held, as the window manager last told; the
+        /// taskbars' buttons by their numbers, as each panel drew them;
+        /// and the panel whose taskbar has the keyboard.
+        held: crate::pins::Held,
+        numbers: RefCell<crate::pins::Numbers>,
+        panel_keys: Option<String>,
         /// The panel whose modules are being placed on the panel itself,
         /// by its id.
         arranging: Option<String>,
@@ -585,6 +591,9 @@ mod linux {
             covered: Default::default(),
             task_order: Vec::new(),
             pins: RefCell::new(crate::pins::Board::load()),
+            held: Default::default(),
+            numbers: Default::default(),
+            panel_keys: None,
             arranging: None,
             previews: Default::default(),
             previews_taken: 0,
@@ -936,13 +945,19 @@ mod linux {
                         let mut state = listening.borrow_mut();
                         state.previews_taken += 1;
                         let stamp = state.previews_taken;
-                        // (A few of them: what the pointer passed lately.)
-                        if state.previews.len() >= 16 {
+                        // (A few of them: what the pointer passed lately,
+                        // and the windows of a list of them.)
+                        if state.previews.len() >= 48 {
                             state.previews.clear();
                         }
                         state.previews.insert(window, (stamp, picture));
                         if let Some(hint) = state.task_hint.get() {
                             control.redraw(hint);
+                        }
+                        if let Some((menu, _, alive)) = &state.menu {
+                            if alive.strong_count() > 0 {
+                                control.redraw(*menu);
+                            }
                         }
                     }
                     Message::PanelPlaying(playing) => {
@@ -1118,6 +1133,18 @@ mod linux {
                 Event::Runtime { kind, fields, .. } if kind == "screen.shared" => {
                     if let Some(zones) = &state.borrow().zones {
                         zones.screen_shared(&fields);
+                    }
+                }
+                // The modifiers held are others: the taskbars' numbers
+                // shown while the keys that go to their buttons are held.
+                Event::Runtime { kind, fields, .. } if kind == "keys.held" => {
+                    let mut state = state.borrow_mut();
+                    let before = numbers_shown(&state);
+                    state.held = crate::pins::held_of(&fields);
+                    if before != numbers_shown(&state) {
+                        for id in state.panels.values() {
+                            control.redraw(*id);
+                        }
                     }
                 }
                 Event::Runtime { kind, fields, .. } if kind == "shell.command" => {
@@ -1622,6 +1649,10 @@ mod linux {
                 );
                 control.close(id);
             }
+            shared.numbers.borrow_mut().forget(&key);
+            if shared.panel_keys.as_deref() == Some(key.as_str()) {
+                shared.panel_keys = None;
+            }
             shared.panel_made.remove(&key);
         }
         for (key, name, bar) in wanted {
@@ -1783,7 +1814,13 @@ mod linux {
                 board.order(),
                 &state.task_order,
             );
-            (board.shown(&bar.pins, apps), board.order().to_vec(), fresh)
+            // (A program started from its pin whose window came is no
+            // longer shown starting.)
+            let settled = board.settle(&view.all_tasks);
+            if board.anything_starting() {
+                context.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            (board.shown(&bar.pins, apps), board.order().to_vec(), fresh || settled)
         });
         if fresh {
             for id in state.panels.values() {
@@ -1791,6 +1828,8 @@ mod linux {
             }
         }
         let pins_locked = state.pins.borrow().locked(&bar.pins);
+        let numbers = numbers_shown(&state);
+        let keys = state.panel_keys.as_deref() == Some(panel_key);
         // What another program drags over the panel, or let go on it.
         let surface = state.panels.get(panel_key).copied();
         let dropped = surface.and_then(|surface| drops.take(control.drag_events(surface)));
@@ -1823,9 +1862,15 @@ mod linux {
                 order: &order,
                 pins_locked,
                 drop_over,
+                numbers,
+                keys,
             },
             Some(wheel),
         );
+        state
+            .numbers
+            .borrow_mut()
+            .drew(panel_key, &bar.pins, view.focused, asked.numbered.clone());
         // A module was taken and put down elsewhere on the panel: kept
         // in the configuration.
         if let (Some((from, to)), Some((config, revision))) =
@@ -2152,6 +2197,10 @@ mod linux {
             };
             act_on_pins(shared, &action, control);
         }
+        // The taskbar gives the keyboard back.
+        if asked.leave_keys && keys {
+            leave_taskbar_keys(shared, control);
+        }
         if let Some(pin) = &asked.unpin {
             let action = gevrek_model::command::PinsAction::Unpin {
                 pin: pin.clone(),
@@ -2167,6 +2216,9 @@ mod linux {
                 .pins
                 .borrow_mut()
                 .with_installed(|board, apps| board.start_of(&bar.pins, key, apps));
+            for id in shared.borrow().panels.values() {
+                control.redraw(*id);
+            }
             match start {
                 Some(start) => start_pinned(&shared.borrow(), start, Some(output)),
                 None => log::info!("pins: {key:?} starts nothing"),
@@ -2267,7 +2319,10 @@ mod linux {
                 if listed.is_empty() {
                     return Flow::Continue;
                 }
-                crate::panel_menus::Menu::Windows(listed)
+                crate::panel_menus::Menu::Windows(
+                    listed,
+                    bar.task_press == gevrek_model::settings::TaskPress::Pictures,
+                )
             }
             Menu::TaskActions(_) => {
                 let Some(lines) = acted else {
@@ -2499,6 +2554,37 @@ mod linux {
     impl crate::panel_menus::PanelShell for State {
         fn settings(&self) -> &gevrek_ui::Settings {
             &self.settings
+        }
+
+        fn window_picture(&self, window: u64) -> Option<(u64, [usize; 2], &[u8])> {
+            self.previews.get(&window).map(|(stamp, picture)| {
+                (
+                    *stamp,
+                    [picture.width as usize, picture.height as usize],
+                    picture.rgba.as_slice(),
+                )
+            })
+        }
+
+        fn take_window_pictures(&self, windows: Vec<(u64, String)>) {
+            let Some(sender) = self.verdicts.clone() else {
+                return;
+            };
+            // (The compositor gives the pictures of every window at once;
+            // each is a window's of the list by its title.)
+            let _ = std::thread::Builder::new()
+                .name("gevrek-thumbs".to_string())
+                .spawn(move || {
+                    let all = crate::thumbs::take_all(420);
+                    for (window, title) in windows {
+                        if let Some(picture) = all
+                            .iter()
+                            .find(|thumb| thumb.title == title && thumb.width > 0)
+                        {
+                            sender.send(Message::Preview(window, picture.clone()));
+                        }
+                    }
+                });
         }
 
         fn accent(&self) -> egui::Color32 {
@@ -3719,7 +3805,91 @@ mod linux {
         let Some(action) = crate::pins::asked_of(fields) else {
             return;
         };
-        act_on_pins(shared, &action, control);
+        use gevrek_model::command::PinsAction;
+        match &action {
+            // The `index`-th button of the taskbar of the display in use.
+            PinsAction::Activate { index, another, .. } => {
+                let list = action.list().to_string();
+                let activation = {
+                    let state = shared.borrow();
+                    let numbers = state.numbers.borrow();
+                    numbers.of(&list).and_then(|(panel, numbered)| {
+                        crate::panel::activated(numbered, *index, *another)
+                            .map(|activation| (activation, panel.to_string()))
+                    })
+                };
+                match activation {
+                    Some((crate::panel::Activation::Go(window), _)) => {
+                        shared
+                            .borrow()
+                            .link
+                            .send(Request::Dispatch(crate::panel::go_to_window(window)));
+                    }
+                    Some((crate::panel::Activation::Start(program), panel)) => {
+                        let start = shared
+                            .borrow()
+                            .pins
+                            .borrow_mut()
+                            .with_installed(|board, apps| board.start_of(&list, &program, apps));
+                        match start {
+                            Some(start) => {
+                                let output = crate::panel::key_display(&panel).to_string();
+                                start_pinned(&shared.borrow(), start, Some(&output));
+                                for id in shared.borrow().panels.values() {
+                                    control.redraw(*id);
+                                }
+                            }
+                            None => log::info!("pins: {program:?} starts nothing"),
+                        }
+                    }
+                    None => log::debug!("pins: the taskbar has no button {index} to go to"),
+                }
+            }
+            // The keyboard to the taskbar.
+            PinsAction::Keyboard { .. } => {
+                let list = action.list().to_string();
+                let panel = shared.borrow().numbers.borrow().keyboard_panel(&list);
+                let Some(panel) = panel else {
+                    log::info!("pins: no taskbar shows the list {list:?} to give the keyboard to");
+                    return;
+                };
+                let mut state = shared.borrow_mut();
+                if let Some(before) = state.panel_keys.take() {
+                    if let Some(id) = state.panels.get(&before) {
+                        control.set_keyboard(*id, Keyboard::Never);
+                    }
+                }
+                if let Some(id) = state.panels.get(&panel).copied() {
+                    control.set_keyboard(id, Keyboard::Exclusive);
+                    state.panel_keys = Some(panel);
+                }
+                for id in state.panels.values() {
+                    control.redraw(*id);
+                }
+            }
+            _ => act_on_pins(shared, &action, control),
+        }
+    }
+
+    /// Whether the taskbars show their buttons' numbers: the keys that go
+    /// to them by their numbers are held.
+    fn numbers_shown(state: &State) -> bool {
+        state.running.as_ref().is_some_and(|(config, _)| {
+            crate::pins::number_keys(&config.desktop.bindings).contains(&state.held)
+        })
+    }
+
+    /// The taskbar that has the keyboard gives it back.
+    fn leave_taskbar_keys(shared: &Rc<RefCell<State>>, control: &mut Control) {
+        let mut state = shared.borrow_mut();
+        if let Some(panel) = state.panel_keys.take() {
+            if let Some(id) = state.panels.get(&panel) {
+                control.set_keyboard(*id, Keyboard::Never);
+            }
+            for id in state.panels.values() {
+                control.redraw(*id);
+            }
+        }
     }
 
     /// Do what is asked of the pins: the panels drawn again where they

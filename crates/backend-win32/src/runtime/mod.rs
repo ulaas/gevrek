@@ -642,6 +642,20 @@ impl Runtime {
             if self.run_queued_commands() {
                 last_work = Some(std::time::Instant::now());
             }
+            // The modifiers held are others: told (the panel shows its
+            // buttons' numbers while the keys that go to them are held).
+            if let Some((ctrl, alt, shift, win)) = crate::hotkey::held_changed() {
+                self.emit_runtime_event(
+                    RuntimeEventKind::KeysHeld,
+                    None,
+                    [
+                        ("ctrl".to_string(), ctrl.to_string()),
+                        ("alt".to_string(), alt.to_string()),
+                        ("shift".to_string(), shift.to_string()),
+                        ("super".to_string(), win.to_string()),
+                    ],
+                );
+            }
 
             pass_times.mark(std::time::Instant::now());
             let is_paused = self.host.paused();

@@ -149,6 +149,8 @@ pub struct State {
     pub(crate) expected_window: Option<(String, std::time::Instant)>,
     /// The keyboard layout in use, as it was last looked at.
     pub(crate) keyboard_layout: Option<gevrek_engine::overlay_data::KeyboardLayoutNow>,
+    /// The modifiers held (Ctrl, Alt, Shift, Super), as last told.
+    pub(crate) keys_held: (bool, bool, bool, bool),
     /// The grab an X11 program holds the keyboard with, while it does.
     pub(crate) x11_key_grab: Option<
         smithay::reexports::wayland_protocols::xwayland::keyboard_grab::zv1::server::zwp_xwayland_keyboard_grab_v1::ZwpXwaylandKeyboardGrabV1,
@@ -695,6 +697,7 @@ impl State {
                 ),
             x11_key_grab: None,
             keyboard_layout: None,
+            keys_held: (false, false, false, false),
             expected_window: None,
             x11_start_fullscreen: Vec::new(),
             x11_composited: Default::default(),

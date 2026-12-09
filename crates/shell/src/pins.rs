@@ -20,6 +20,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+/// How long a program started from its pin is shown starting at most,
+/// where its window does not come (or is not known to be its).
+pub const STARTING_SHOWN: Duration = Duration::from_secs(15);
+
 /// How often the file is looked at for another's change, at most.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
@@ -71,6 +75,9 @@ pub struct Board {
     found_apps: usize,
     /// The application user model ids of windows (Windows), by window.
     aumids: HashMap<u64, String>,
+    /// The programs started from their pins (by the pins' keys) whose
+    /// windows are not there yet, and since when.
+    starting: HashMap<String, Instant>,
     /// The installed programs, as this board read them (Linux; the
     /// shell of Windows has its own list, read beside it).
     #[cfg(target_os = "linux")]
@@ -100,6 +107,7 @@ impl Board {
             found_since: Instant::now(),
             found_apps: 0,
             aumids: HashMap::new(),
+            starting: HashMap::new(),
             #[cfg(target_os = "linux")]
             installed: Default::default(),
         }
@@ -197,7 +205,11 @@ impl Board {
             .list(list)
             .iter()
             .filter_map(Entry::pin)
-            .map(|pin| shown_pin(pin, apps))
+            .map(|pin| {
+                let mut shown = shown_pin(pin, apps);
+                shown.starting = self.starting.contains_key(&shown.key);
+                shown
+            })
             .collect()
     }
 
@@ -319,6 +331,8 @@ impl Board {
                     }
                 }
             }
+            // (The taskbar's: carried out where the panels are drawn.)
+            PinsAction::Activate { .. } | PinsAction::Keyboard { .. } => return Acted::Nothing,
             PinsAction::Lock { locked, .. } => {
                 let locked = locked.unwrap_or(!self.pins.is_locked(&list));
                 self.pins.lock(&list, locked)
@@ -339,8 +353,52 @@ impl Board {
         Acted::Changed
     }
 
-    /// What a pin (or an installed program of that id) starts.
-    pub fn start_of(&self, list: &str, key: &str, apps: &[App]) -> Option<Start> {
+    /// What a pin (or an installed program of that id) starts: a program
+    /// is shown starting on its pin until its window comes.
+    pub fn start_of(&mut self, list: &str, key: &str, apps: &[App]) -> Option<Start> {
+        let start = self.start_of_pin(list, key, apps);
+        if matches!(start, Some(Start::App(_) | Start::Command { .. })) {
+            self.starting.insert(key.to_string(), Instant::now());
+        }
+        start
+    }
+
+    /// Programs that were started and whose windows came (or that took
+    /// longer than they are shown starting for) are no longer starting.
+    /// Whether any is no longer.
+    pub fn settle(&mut self, tasks: &[Task]) -> bool {
+        if self.starting.is_empty() {
+            return false;
+        }
+        let before = self.starting.len();
+        let pins: Vec<Pin> = self
+            .pins
+            .lists
+            .values()
+            .flatten()
+            .filter_map(Entry::pin)
+            .cloned()
+            .collect();
+        self.starting.retain(|key, since| {
+            if since.elapsed() > STARTING_SHOWN {
+                return false;
+            }
+            let pin = pins.iter().find(|pin| pin.key().as_deref() == Some(key.as_str()));
+            !tasks.iter().any(|task| match pin {
+                Some(pin) => gevrek_system::pins::is_pins(pin, &task.facts, Some(&task.app)),
+                None => task.app.eq_ignore_ascii_case(key),
+            })
+        });
+        self.starting.len() != before
+    }
+
+    /// Whether a program is shown starting (and the panels are to be drawn
+    /// again when that ends).
+    pub fn anything_starting(&self) -> bool {
+        !self.starting.is_empty()
+    }
+
+    fn start_of_pin(&self, list: &str, key: &str, apps: &[App]) -> Option<Start> {
         let by_id = |id: &str| apps.iter().find(|app| app.id.eq_ignore_ascii_case(id));
         let pin = self
             .pins
@@ -563,6 +621,7 @@ fn shown_pin(pin: &Pin, apps: &[App]) -> Pinned {
         icon: pin.icon.clone().filter(|icon| !icon.is_empty()).unwrap_or(icon),
         pin: pin.clone(),
         missing,
+        starting: false,
     }
 }
 
@@ -695,6 +754,86 @@ pub fn after(acted: Acted, tell: impl FnOnce(String), redraw: impl FnOnce()) -> 
             tell(why);
             None
         }
+    }
+}
+
+/// The modifiers held (Ctrl, Alt, Shift, Super), as the window manager
+/// tells them (`keys.held`).
+pub type Held = (bool, bool, bool, bool);
+
+/// The modifiers a `keys.held` event says are held.
+pub fn held_of(fields: &[(String, String)]) -> Held {
+    let held = |name: &str| {
+        fields
+            .iter()
+            .any(|(field, value)| field == name && value == "true")
+    };
+    (held("ctrl"), held("alt"), held("shift"), held("super"))
+}
+
+/// The modifiers of the configuration's keys that go to the taskbar's
+/// buttons by their numbers (`pins` `activate`, not another window): while
+/// one of them is held, the numbers are shown. Nothing where no key does.
+pub fn number_keys(bindings: &[gevrek_model::settings::BindingProfile]) -> Vec<Held> {
+    use gevrek_model::command::DispatchCommand;
+    let mut keys = Vec::new();
+    for binding in bindings.iter().filter(|binding| binding.enabled) {
+        if let DispatchCommand::Pins {
+            action: PinsAction::Activate { another: false, .. },
+        } = &binding.command
+        {
+            let held = (binding.ctrl, binding.alt, binding.shift, binding.win);
+            if held != (false, false, false, false) && !keys.contains(&held) {
+                keys.push(held);
+            }
+        }
+    }
+    keys
+}
+
+/// The taskbars' buttons by their numbers, as each panel drew them last,
+/// for the command that goes to one: by the panel, with its list of pins
+/// and whether its display has the keyboard.
+#[derive(Debug, Default)]
+pub struct Numbers {
+    drawn: HashMap<String, Drawn>,
+}
+
+/// What a panel drew: its list of pins, whether its display has the
+/// keyboard, and its buttons.
+type Drawn = (String, bool, Vec<crate::panel::Numbered>);
+
+impl Numbers {
+    /// What a panel drew.
+    pub fn drew(&mut self, panel: &str, list: &str, focused: bool, numbered: Vec<crate::panel::Numbered>) {
+        self.drawn
+            .insert(panel.to_string(), (list.to_string(), focused, numbered));
+    }
+
+    /// A panel that is gone.
+    pub fn forget(&mut self, panel: &str) {
+        self.drawn.remove(panel);
+    }
+
+    /// The buttons a command for `list` goes to: those of the panel on the
+    /// display with the keyboard that shows that list, else of any that
+    /// does; and that panel.
+    pub fn of(&self, list: &str) -> Option<(&str, &[crate::panel::Numbered])> {
+        let mut panels: Vec<(&String, &Drawn)> = self
+            .drawn
+            .iter()
+            .filter(|(_, (shows, _, _))| shows == list)
+            .collect();
+        // (The display with the keyboard first; else in a steady order.)
+        panels.sort_by(|one, other| other.1 .1.cmp(&one.1 .1).then(one.0.cmp(other.0)));
+        panels
+            .first()
+            .map(|(panel, (_, _, numbered))| (panel.as_str(), numbered.as_slice()))
+    }
+
+    /// The panel the keyboard goes to for a taskbar of `list`.
+    pub fn keyboard_panel(&self, list: &str) -> Option<String> {
+        self.of(list).map(|(panel, _)| panel.to_string())
     }
 }
 
@@ -1088,6 +1227,99 @@ mod tests {
                 action: PinsAction::Pin { ref app, list: None, at: None }
             } if app == "org.web"
         ));
+    }
+
+    /// A program started from its pin is shown starting until a window
+    /// of it comes; one that is not a program (a folder) never is.
+    #[test]
+    fn a_program_started_from_its_pin_is_starting_until_its_window_comes() {
+        let root = folder("starting");
+        let mut board = Board::under(&root);
+        let apps = [app("org.mail", "Mail", "mail")];
+        board.act(
+            &PinsAction::Pin {
+                app: "org.mail".into(),
+                list: None,
+                at: None,
+            },
+            None,
+            &apps,
+        );
+        let starting = |board: &Board| board.shown("main", &apps).iter().map(|pin| pin.starting).collect::<Vec<_>>();
+        assert_eq!(starting(&board), [false]);
+        assert!(matches!(board.start_of("main", "org.mail", &apps), Some(Start::App(_))));
+        assert_eq!(starting(&board), [true]);
+        assert!(board.anything_starting());
+        // Another program's window: still starting.
+        let window = |app: &str| Task {
+            id: 9,
+            title: String::new(),
+            class: String::new(),
+            icon: String::new(),
+            focused: false,
+            shown: true,
+            minimized: false,
+            floating: false,
+            on_top: false,
+            facts: Facts::default(),
+            app: app.to_string(),
+        };
+        assert!(!board.settle(&[window("org.other")]));
+        assert_eq!(starting(&board), [true]);
+        assert!(board.settle(&[window("org.mail")]));
+        assert_eq!(starting(&board), [false]);
+        assert!(!board.anything_starting());
+        // What opens a file is not waited for.
+        assert!(matches!(board.start_of("main", "/tmp/a folder", &apps), None | Some(Start::Open(_))));
+        assert!(!board.anything_starting());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The numbers are shown while the modifiers of a key that goes to a
+    /// button by its number are held; the buttons of the panel on the
+    /// display with the keyboard are the ones gone to.
+    #[test]
+    fn the_numbers_follow_the_keys_bound_to_them_and_the_display_in_use() {
+        use gevrek_model::command::DispatchCommand;
+        use gevrek_model::settings::BindingProfile;
+        let bound = |index: usize, another: bool, ctrl: bool, enabled: bool| BindingProfile {
+            key: index.to_string(),
+            ctrl,
+            win: true,
+            enabled,
+            command: DispatchCommand::Pins {
+                action: PinsAction::Activate {
+                    index,
+                    another,
+                    list: None,
+                },
+            },
+            ..BindingProfile::default()
+        };
+        let bindings = [
+            bound(1, false, false, true),
+            bound(2, false, false, true),
+            bound(1, true, true, true),
+            bound(3, false, true, false),
+        ];
+        assert_eq!(number_keys(&bindings), [(false, false, false, true)]);
+        assert_eq!(
+            held_of(&[("super".into(), "true".into()), ("ctrl".into(), "false".into())]),
+            (false, false, false, true)
+        );
+        let button = |window: u64| crate::panel::Numbered {
+            windows: vec![window],
+            ..Default::default()
+        };
+        let mut numbers = Numbers::default();
+        assert!(numbers.of("main").is_none());
+        numbers.drew("left", "main", false, vec![button(1)]);
+        numbers.drew("right", "main", true, vec![button(2)]);
+        numbers.drew("other", "work", true, vec![button(3)]);
+        assert_eq!(numbers.of("main").map(|(panel, _)| panel), Some("right"));
+        numbers.forget("right");
+        assert_eq!(numbers.keyboard_panel("main").as_deref(), Some("left"));
+        assert!(numbers.of("none").is_none());
     }
 
     #[test]

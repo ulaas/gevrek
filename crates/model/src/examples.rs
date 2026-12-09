@@ -244,6 +244,7 @@ fn showcase_graph() -> NodeGraph {
 /// | Super+PageDown / U, Super+PageUp / I, Super+wheel | next / previous workspace |
 /// | Super+Ctrl+the same | move the window there and follow it |
 /// | Super+1..9, Super+Ctrl+1..9 | workspace by number; move the window there |
+/// | Super+Alt+1..9 | send the window there, the workspace shown stays |
 /// | Super+Shift+wheel, Super+Ctrl+Shift+wheel | focus / move the window left and right |
 /// | Super+[ ] , . W | tabs: join the neighbour, leave, tabs on or off |
 /// | Super+F, Super+Shift+F, Super+M | one window fills the area; fullscreen; maximize |

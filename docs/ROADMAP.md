@@ -1259,10 +1259,22 @@ done without a desktop to measure on)
       (Explorer), a folder and a browser's address dropped; the lock;
       `animations.reduce_motion`. A button that goes away does not
       shrink: the others close the gap.
-- [ ] **any** Pins, stage 3: what a press does, chosen (focus, cycle,
-      minimize, the windows' pictures), the wheel through a program's
-      windows, Super+1..9 with numbers shown while Super is held, the
-      panel's keyboard mode, a launch shown until its window comes.
+- [ ] **any** Pins, stage 3: what a press does, chosen for each panel
+      (`task_press`: `list`, `pictures`, `cycle`, `minimize`); the
+      wheel through a program's windows; `PinsAction::Activate` and
+      `gevrek pins activate N` (no keys bound by default: Super+1..9,
+      +Ctrl and +Alt are the workspaces'), the numbers shown while the
+      modifiers of a key bound to it are held (`keys.held`, from the
+      keyboard hook on Windows and from the compositor's keys on Linux);
+      the taskbar's keyboard mode (`PinsAction::Keyboard`, `gevrek pins
+      keys`: arrows, Home, End, Enter, Shift+Enter, Shift+F10, Escape); a
+      program started from its pin shown starting until its window
+      comes. Headless tests press, turn the wheel, number the buttons
+      and go along them by the keys. To tick, on both systems: a key
+      bound to `activate` with the numbers shown while its modifiers are
+      held; the keyboard mode given and given back; `pictures` with the
+      windows' pictures coming in; `cycle`, `minimize`; the starting
+      pins.
 - [ ] **any** Pins, stage 4: dots for a program's windows and a pill for
       the one in use, counts and progress (Linux:
       `com.canonical.Unity.LauncherEntry`; Windows: the hidden taskbar's,
