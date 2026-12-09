@@ -20,6 +20,10 @@ use gevrek_model::window::WindowInfo;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+/// A program that has not drawn the size of its window's place after
+/// this long is not waited for ([`Window::awaited`]).
+pub const PICTURE_LATE: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// The border the compositor draws around a window at render time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Border {
@@ -68,6 +72,12 @@ pub struct WlWindow {
     /// ends, since the last size asked for may be one the client did not
     /// take (a terminal keeps to whole rows).
     pub committed: Option<(i32, i32)>,
+    /// Since when the window has a place of another size than its
+    /// program last drew it at: until the program has drawn the new
+    /// size (or [`PICTURE_LATE`] has passed) the picture that is there
+    /// is stretched over the place, so that the border, which is drawn
+    /// around the place, is around the picture as well.
+    pub awaited: Option<std::time::Instant>,
     /// The glow around this window, where it is another than the
     /// configuration's for every window (a floating window's).
     pub glow: Option<gevrek_engine::contract::GlowStrength>,
@@ -429,6 +439,7 @@ impl WlDesktop {
                 rect: Rect::new(0, 0, 0, 0),
                 requested: None,
                 committed: None,
+                awaited: None,
                 glow: None,
                 overflows: false,
                 icon: String::new(),
@@ -754,7 +765,34 @@ impl WlDesktop {
             window.requested = Some((rect.width, rect.height));
             window.surface.request_rect(rect);
         }
+        // (Its picture is of another size until its program has drawn
+        // this one: `Window::awaited`.)
+        window.awaited = window
+            .committed
+            .is_some_and(|drawn| drawn != (rect.width, rect.height))
+            .then(std::time::Instant::now);
         self.needs_redraw = true;
+    }
+
+    /// A program that has not drawn the size of its window's place in
+    /// time is not waited for: its picture is drawn as it is again.
+    /// (One that keeps its size says nothing more, and its picture
+    /// would stay stretched.) Called with every tick of the host.
+    pub fn let_go_of_late_pictures(&mut self, now: std::time::Instant) {
+        for (id, window) in &mut self.windows {
+            if window
+                .awaited
+                .is_some_and(|since| now.saturating_duration_since(since) >= PICTURE_LATE)
+            {
+                log::debug!(
+                    "{id:?} has not drawn the size of its place ({}x{}) in time: its picture is not stretched any longer",
+                    window.rect.width,
+                    window.rect.height
+                );
+                window.awaited = None;
+                self.needs_redraw = true;
+            }
+        }
     }
 
     /// Tell a window's client whether it is tiled, when that changed.

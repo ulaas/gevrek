@@ -1806,9 +1806,19 @@ impl State {
                 };
                 window.overflows = kept != (size.w, size.h);
                 let size: smithay::utils::Size<i32, smithay::utils::Logical> = kept.into();
-                window.rect.width = size.w;
-                window.rect.height = size.h;
+                // (A picture that answers an older request is drawn, and
+                // is not the size of the window: the place it has been
+                // given since stays. While the pointer resized a window
+                // its size went back to each such picture and forward
+                // again with the next move, and its border with it.)
+                if caught_up || !was_mapped {
+                    window.rect.width = size.w;
+                    window.rect.height = size.h;
+                }
                 window.committed = Some((size.w, size.h));
+                if (window.rect.width, window.rect.height) == (size.w, size.h) {
+                    window.awaited = None;
+                }
                 window.mapped = true;
                 self.desktop.needs_redraw = true;
                 if !was_mapped {

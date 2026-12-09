@@ -864,3 +864,47 @@ fn a_border_made_again_while_its_workspace_was_away_is_there_when_the_workspace_
         border(&harness)
     );
 }
+
+#[test]
+fn a_window_given_a_new_size_is_waited_for_until_its_program_has_drawn_it() {
+    use gevrek_engine::Rect;
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    let (_, id) = harness.open(client, "editor", "org.test.editor");
+    let window = |harness: &Harness| {
+        let window = &harness.state.desktop.windows[&id];
+        (window.rect, window.committed, window.awaited.is_some())
+    };
+    let (rect, drawn, waited) = window(&harness);
+    assert_eq!(drawn, Some((rect.width, rect.height)));
+    assert!(!waited, "drawn at the size of its place");
+
+    // A new place of another size: the window has that size at once, its
+    // picture is still the old one, and it is waited for (the picture is
+    // stretched over the place until then, `render::stretch`).
+    let place = Rect::new(rect.x, rect.y, rect.width / 2, rect.height / 2);
+    harness.state.desktop.place_now(id, place);
+    let (now, still, waited) = window(&harness);
+    assert_eq!(now, place);
+    assert_eq!(still, drawn);
+    assert!(waited);
+
+    // Its program draws the new size: nothing is waited for.
+    harness.pump();
+    let (now, drawn, waited) = window(&harness);
+    assert_eq!(now, place);
+    assert_eq!(drawn, Some((place.width, place.height)));
+    assert!(!waited);
+
+    // A program that does not draw the new size is not waited for longer
+    // than a moment.
+    harness.state.desktop.place_now(id, rect);
+    assert!(window(&harness).2);
+    let soon = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    harness.state.desktop.let_go_of_late_pictures(soon);
+    assert!(window(&harness).2, "still within its time");
+    let late = std::time::Instant::now() + gevrek_smithay::desktop::PICTURE_LATE * 2;
+    harness.state.desktop.let_go_of_late_pictures(late);
+    assert!(!window(&harness).2);
+    assert_eq!(window(&harness).0, rect, "its place stays");
+}

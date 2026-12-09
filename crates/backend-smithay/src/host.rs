@@ -162,6 +162,8 @@ impl State {
         self.sync_window_overview();
         self.tick_lock_change();
         self.tick_shy_pointer(std::time::Instant::now());
+        self.desktop
+            .let_go_of_late_pictures(std::time::Instant::now());
 
         let due = self.host.last_published.elapsed() >= std::time::Duration::from_millis(250);
         // A floating window its program moved to another display is that

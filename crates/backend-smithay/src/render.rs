@@ -36,6 +36,8 @@ render_elements! {
     ClippedScaled=Clipped<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>,
     // The content of a tiled window that is larger than its tile.
     Cropped=CropRenderElement<WaylandSurfaceRenderElement<R>>,
+    // The same on its way, stretched.
+    CroppedScaled=CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>,
     Solid=SolidColorRenderElement,
     Memory=MemoryRenderBufferRenderElement<R>,
     // A strip of tabs, round at the corners its tile is round at.
@@ -186,6 +188,65 @@ pub fn around(
     .into_iter()
     .filter(|(_, _, width, height)| *width > 0 && *height > 0)
     .collect()
+}
+
+/// Where something that belongs to a window (its strip of tabs) is while
+/// the window is drawn at `shown` and not at its `place`: as far from the
+/// window's corner, and as large, as the window is larger or smaller
+/// there. Where the window is at its place: where it is.
+pub fn on_the_way(
+    thing: gevrek_engine::Rect,
+    place: gevrek_engine::Rect,
+    shown: gevrek_engine::Rect,
+) -> gevrek_engine::Rect {
+    if shown == place || place.width <= 0 || place.height <= 0 {
+        return thing;
+    }
+    let across = f64::from(shown.width) / f64::from(place.width);
+    let down = f64::from(shown.height) / f64::from(place.height);
+    // (By its edges, so that it meets the window's edge as it did.)
+    let edge =
+        |at: i32, from: i32, to: i32, by: f64| to + (f64::from(at - from) * by).round() as i32;
+    let left = edge(thing.x, place.x, shown.x, across);
+    let top = edge(thing.y, place.y, shown.y, down);
+    let right = edge(thing.x + thing.width, place.x, shown.x, across);
+    let bottom = edge(thing.y + thing.height, place.y, shown.y, down);
+    gevrek_engine::Rect::new(left, top, (right - left).max(1), (bottom - top).max(1))
+}
+
+/// How much a window's content is stretched, across and down, to fill
+/// the size it is drawn at; `None`: it is drawn as it is.
+///
+/// `shown` is the size it is drawn at now, `place` the size of its place,
+/// `drawn` the size its program last drew it at, and `follows` says that
+/// the picture is to fill what it is drawn at whatever its own size: the
+/// window is on its way (a transition, an overview), or its program is
+/// waited for (`Window::awaited`: at the end of its way, or while the
+/// pointer resizes it). A window that is given a new place has that
+/// place's size at once, and its picture has it a few frames later, when
+/// its program has drawn it: until then the picture is still the old
+/// size. Stretched by what the new size needs, or not at all, the old
+/// picture did not fill what the border was drawn around, or reached
+/// past it, and the border stood off the window until the program had
+/// caught up.
+pub fn stretch(
+    shown: (i32, i32),
+    place: (i32, i32),
+    drawn: Option<(i32, i32)>,
+    follows: bool,
+) -> Option<(f64, f64)> {
+    let whole = |size: &(i32, i32)| size.0 > 0 && size.1 > 0;
+    // (From what is drawn; else, as before, only where it is drawn at
+    // another size than its place's.)
+    let from = drawn
+        .filter(|drawn| follows && whole(drawn))
+        .unwrap_or(place);
+    (whole(&from) && whole(&shown) && shown != from).then(|| {
+        (
+            f64::from(shown.0) / f64::from(from.0),
+            f64::from(shown.1) / f64::from(from.1),
+        )
+    })
 }
 
 impl State {
@@ -613,17 +674,36 @@ impl State {
                 && window.overview.is_none())
             .then(|| self.desktop.stackbars.iter().find(|bar| bar.key == id))
             .flatten();
-            let framed = match bar {
-                Some(bar) if window.drawn.is_none() && bar.rect.y < shown.y => {
-                    gevrek_engine::Rect::new(
-                        shown.x,
-                        bar.rect.y,
-                        shown.width,
-                        shown.height + (shown.y - bar.rect.y),
-                    )
-                }
+            // (On its way the window is drawn elsewhere and at another
+            // size than its place's, and its strip goes with it: where
+            // it is against the place, against what is drawn. It stood
+            // at the place from the first moment, off its window.)
+            let bar_shown = bar.map(|bar| on_the_way(bar.rect, window.rect, shown));
+            let framed = match bar_shown {
+                Some(bar) if bar.y < shown.y => gevrek_engine::Rect::new(
+                    shown.x,
+                    bar.y,
+                    shown.width,
+                    shown.height + (shown.y - bar.y),
+                ),
                 _ => shown,
             };
+            // While a transition changes the size, the content is stretched
+            // to the size it is drawn at: from the size its program last
+            // drew it at, which is the size of its place only once the
+            // program has drawn that (`stretch`). So is a picture whose
+            // program is waited for, at the end of its way or under a
+            // pointer that resizes it.
+            let stretched = stretch(
+                (shown.width, shown.height),
+                (window.rect.width, window.rect.height),
+                window.committed,
+                window.drawn.is_some()
+                    || window.overview.is_some()
+                    || window
+                        .awaited
+                        .is_some_and(|since| since.elapsed() < crate::desktop::PICTURE_LATE),
+            );
             // Where the surface starts on this output.
             let origin: Point<i32, Physical> = (
                 shown.x - window.geometry_offset.0 - screen.x,
@@ -645,9 +725,20 @@ impl State {
                 let at: Point<i32, Physical> = match &popup {
                     PopupKind::Xdg(_) => {
                         let geometry = popup.geometry();
+                        // (Where it is in its window's picture: in a
+                        // picture that is stretched, as far from the
+                        // window's corner as the picture is stretched.
+                        // The menu itself is drawn as it is.)
+                        let (across, down) = stretched.unwrap_or((1.0, 1.0));
+                        let within = (
+                            offset.x - window.geometry_offset.0,
+                            offset.y - window.geometry_offset.1,
+                        );
                         (
-                            origin.x + offset.x - geometry.loc.x,
-                            origin.y + offset.y - geometry.loc.y,
+                            shown.x - screen.x + (f64::from(within.0) * across).round() as i32
+                                - geometry.loc.x,
+                            shown.y - screen.y + (f64::from(within.1) * down).round() as i32
+                                - geometry.loc.y,
                         )
                             .into()
                     }
@@ -1035,11 +1126,6 @@ impl State {
                 alpha,
                 Kind::Unspecified,
             );
-            // While a transition changes the size, the content is stretched
-            // to the size it is drawn at (the client draws the final size).
-            let resizing = (shown.width, shown.height) != (window.rect.width, window.rect.height)
-                && window.rect.width > 0
-                && window.rect.height > 0;
             // Round corners: the content is cut to the window's rectangle.
             // (Not a fullscreen window's: it has the display's corners,
             // and only a picture that is not cut may go to the display
@@ -1057,18 +1143,17 @@ impl State {
             // The strip of tabs, cut to the same frame (its corners at
             // the top are round where the frame's are).
             let mut strip: Vec<OutputElement<R>> = Vec::new();
-            if let Some(bar) = bar {
-                let at = (
-                    f64::from(bar.rect.x - screen.x),
-                    f64::from(bar.rect.y - screen.y),
-                );
+            if let (Some(bar), Some(place)) = (bar, bar_shown) {
+                let at = (f64::from(place.x - screen.x), f64::from(place.y - screen.y));
                 match MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
                     at,
                     &bar.buffer,
                     Some(alpha),
                     None,
-                    None,
+                    // (As large as its picture, but on the way.)
+                    ((place.width, place.height) != (bar.rect.width, bar.rect.height))
+                        .then(|| (place.width.max(1), place.height.max(1)).into()),
                     Kind::Unspecified,
                 ) {
                     Ok(element) => {
@@ -1088,22 +1173,26 @@ impl State {
                     Err(error) => STACKBAR.failed(error),
                 }
             }
-            if resizing {
-                let scale = smithay::utils::Scale::from((
-                    f64::from(shown.width) / f64::from(window.rect.width),
-                    f64::from(shown.height) / f64::from(window.rect.height),
-                ));
+            if let Some(scale) = stretched {
+                let scale = smithay::utils::Scale::from(scale);
                 let corner: Point<i32, Physical> = (shown.x - screen.x, shown.y - screen.y).into();
-                elements.extend(surfaces.into_iter().map(|element| {
+                // (A program that would not be as small as its tile is
+                // cut to what it is drawn at here as well: on its way it
+                // reached over its neighbours.)
+                let tile = Rectangle::new(corner, (shown.width.max(1), shown.height.max(1)).into());
+                let overflows = window.overflows && !window.fullscreen;
+                elements.extend(surfaces.into_iter().filter_map(|element| {
                     let element = RescaleRenderElement::from_element(element, corner, scale);
                     match &cut {
-                        Some((rect, program)) => OutputElement::ClippedScaled(Clipped::new(
+                        Some((rect, program)) => Some(OutputElement::ClippedScaled(Clipped::new(
                             element,
                             *rect,
                             content_radius,
                             program.clone(),
-                        )),
-                        None => OutputElement::Scaled(element),
+                        ))),
+                        None if overflows => CropRenderElement::from_element(element, 1.0, tile)
+                            .map(OutputElement::CroppedScaled),
+                        None => Some(OutputElement::Scaled(element)),
                     }
                 }));
             } else if let Some((rect, program)) = &cut {
@@ -1996,7 +2085,82 @@ fn release_paced(
 
 #[cfg(test)]
 mod tests {
-    use super::around;
+    use super::{around, on_the_way, stretch};
+    use gevrek_engine::Rect;
+
+    #[test]
+    fn a_strip_of_tabs_goes_with_its_window_on_the_way() {
+        // A window at 100,130 of 800x600 with a strip of 30 above it.
+        let place = Rect::new(100, 130, 800, 600);
+        let strip = Rect::new(100, 100, 800, 30);
+        // At its place: where it is.
+        assert_eq!(on_the_way(strip, place, place), strip);
+        // Sliding in from the right: as far to the right.
+        assert_eq!(
+            on_the_way(strip, place, Rect::new(1100, 130, 800, 600)),
+            Rect::new(1100, 100, 800, 30)
+        );
+        // Half as large around its middle: half as large, on its top.
+        assert_eq!(
+            on_the_way(strip, place, Rect::new(300, 280, 400, 300)),
+            Rect::new(300, 265, 400, 15)
+        );
+    }
+
+    #[test]
+    fn a_picture_that_is_waited_for_fills_its_place() {
+        // At its place, its program still at the old size and waited
+        // for (the end of its way, a resize by the pointer).
+        assert_eq!(
+            stretch((800, 600), (800, 600), Some((400, 300)), true),
+            Some((2.0, 2.0))
+        );
+        // Not waited for any longer: as it is.
+        assert_eq!(
+            stretch((800, 600), (800, 600), Some((400, 300)), false),
+            None
+        );
+    }
+
+    #[test]
+    fn a_window_on_its_way_is_stretched_from_the_size_it_is_drawn_at() {
+        // Half way from 400x300 to 800x600, and its program has not drawn
+        // the new size yet: the old picture fills what it is drawn at.
+        // (It was stretched as if it were 800x600 already, to 300x225
+        // inside a border of 600x450.)
+        assert_eq!(
+            stretch((600, 450), (800, 600), Some((400, 300)), true),
+            Some((1.5, 1.5))
+        );
+        // Its program has drawn the new size.
+        assert_eq!(
+            stretch((600, 450), (800, 600), Some((800, 600)), true),
+            Some((0.75, 0.75))
+        );
+        // Nothing drawn yet that is known: by its place.
+        assert_eq!(
+            stretch((600, 450), (800, 600), None, true),
+            Some((0.75, 0.75))
+        );
+        // There, and drawn at that size: as it is.
+        assert_eq!(
+            stretch((800, 600), (800, 600), Some((800, 600)), false),
+            None
+        );
+        assert_eq!(
+            stretch((800, 600), (800, 600), Some((800, 600)), true),
+            None
+        );
+        // At its place and not on its way, while its program is behind (a
+        // resize by the pointer): not stretched.
+        assert_eq!(
+            stretch((800, 600), (800, 600), Some((400, 300)), false),
+            None
+        );
+        // No size: nothing to stretch.
+        assert_eq!(stretch((600, 450), (0, 0), None, true), None);
+        assert_eq!(stretch((0, 0), (800, 600), Some((400, 300)), true), None);
+    }
 
     #[test]
     fn a_picture_without_its_middle_is_four_strips_that_cover_the_rest() {
