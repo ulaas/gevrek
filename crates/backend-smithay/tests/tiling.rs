@@ -810,3 +810,57 @@ fn under_the_floating_layout_a_dialog_stays_over_its_window() {
     );
     assert_eq!(harness.rect(editor), corner, "its window was not moved");
 }
+
+#[test]
+fn a_border_made_again_while_its_workspace_was_away_is_there_when_the_workspace_is_shown() {
+    let mut harness = Harness::new(Config::new());
+    let output = harness.output;
+    harness
+        .state
+        .core
+        .monitor_manager
+        .create_workspace(output, "two".to_string(), LayoutType::BSP)
+        .expect("second workspace");
+    let first_name = harness
+        .state
+        .core
+        .monitor_manager
+        .get_focused_workspace(output)
+        .expect("a workspace is shown")
+        .name
+        .clone();
+    let client = harness.connect();
+    let (_, on_first) = harness.open(client, "editor", "org.test.editor");
+    let switch = |harness: &mut Harness, name: &str| {
+        harness
+            .state
+            .dispatch(DispatchCommand::SwitchWorkspaceSelector {
+                selector: WorkspaceSelector::Name(name.to_string()),
+            })
+            .expect("switch");
+        harness.pump();
+        harness.finish_transitions();
+    };
+    let border = |harness: &Harness| harness.state.desktop.windows[&on_first].border;
+    assert!(border(&harness).is_some_and(|border| border.visible));
+
+    // While another workspace is shown the accent changes (a theme that
+    // follows the wallpaper, and a new wallpaper): every border is made
+    // again, as the host does it.
+    switch(&mut harness, "two");
+    let before = gevrek_engine::reload::border_snapshot(&harness.state.core.monitor_manager);
+    harness.state.core.wallpaper_accent = Some((200, 40, 90));
+    harness.state.apply_appearance();
+    harness
+        .state
+        .core
+        .refresh_changed_borders(&mut harness.state.desktop, &before, true);
+
+    switch(&mut harness, &first_name);
+    assert!(harness.shown(on_first));
+    assert!(
+        border(&harness).is_some_and(|border| border.visible),
+        "the window is shown without its border: {:?}",
+        border(&harness)
+    );
+}

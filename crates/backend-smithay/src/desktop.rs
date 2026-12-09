@@ -1097,6 +1097,24 @@ impl Desktop for WlDesktop {
                     }
                     window.hidden_by_wm = !*visible;
                     window.passing = false;
+                    // A window that is shown has its border. (Nothing of
+                    // a hidden window is drawn here, its border neither;
+                    // but a border made again while its workspace was
+                    // away is made hidden, for the backends that draw a
+                    // border as a thing of its own, and nobody showed it
+                    // when the workspace came back: after a change of the
+                    // accent every window of the other workspaces was
+                    // without its border. What is to have none all the
+                    // same is told so after it is shown, by the layout.)
+                    if *visible {
+                        if let Some(border) = window.border.as_mut() {
+                            if !border.visible {
+                                log::debug!("{id:?} is shown again: its border with it");
+                                border.visible = true;
+                                window.border_commit.increment();
+                            }
+                        }
+                    }
                     self.needs_redraw = true;
                 }
             }
