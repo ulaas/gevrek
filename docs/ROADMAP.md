@@ -1429,6 +1429,17 @@ palettes) gevrek can use, then built one by one in this order.
 - [ ] **any** Groups of modules that fold to the first and open under
       the pointer (accordion), and peek: the icon alone, the value
       sliding out under the pointer.
+      Done: a panel's `folds` (groups of module names; the first shows
+      always, the others, on its side, are cut to how far the group is
+      open and take that much room, opening while the pointer is on
+      the group and its gaps, eased; open while the panel is placed by
+      dragging) and a module's `peek` (its cells along a top or bottom
+      panel show the sign alone, the words sliding out and fading in
+      under the pointer; the same where the panel is measured, so one
+      as wide as what it shows grows with it). Headless tests: which
+      modules fold, a group closed, opened under the pointer to its
+      full length and closed again, a peeking module from its sign to
+      all of it. To tick: seen on both systems.
 - [ ] **any** Smaller looks: one speed for every animation; program
       icons tinted one colour where asked (taskbar, launcher, tray); a
       panel raised over full-screen windows while its menu or the

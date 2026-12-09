@@ -329,6 +329,9 @@ pub struct ModuleLook {
     pub capsule: Option<PanelCapsule>,
     /// No pill behind it, though the panel has them.
     pub no_capsule: bool,
+    /// Its sign alone; its words slide out while the pointer is on it
+    /// (along a panel at the top or the bottom).
+    pub peek: bool,
 }
 
 impl Default for ModuleLook {
@@ -340,6 +343,7 @@ impl Default for ModuleLook {
             passive: false,
             capsule: None,
             no_capsule: false,
+            peek: false,
         }
     }
 }
@@ -1187,6 +1191,10 @@ pub struct PanelProfile {
     pub looks: BTreeMap<String, ModuleLook>,
     /// How its workspaces module shows the workspaces.
     pub workspaces: WorkspacesLook,
+    /// Groups of modules, by their names, that fold into the first of
+    /// them: the others open beside it while the pointer is on the
+    /// group (on the same side of the panel as the first).
+    pub folds: Vec<Vec<String>>,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1298,6 +1306,7 @@ impl Default for PanelProfile {
             capsule: None,
             looks: BTreeMap::new(),
             workspaces: WorkspacesLook::default(),
+            folds: Vec::new(),
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,

@@ -2408,6 +2408,109 @@ pub fn strip_of(whole: egui::Rect, length: f32, align: PanelAlign, upright: bool
     }
 }
 
+/// The group that folds a module of a side belongs to (`folds`), and
+/// whether it is its first (shown always). One whose first is not on the
+/// same side does not fold.
+fn fold_of(bar: &PanelProfile, modules: &[PanelModule], index: usize) -> Option<(usize, bool)> {
+    let key = modules[index].key();
+    let here = |name: &String| modules.iter().any(|module| module.key() == *name);
+    bar.folds.iter().enumerate().find_map(|(fold, names)| {
+        let (first, rest) = names.split_first()?;
+        if *first == key {
+            rest.iter().any(here).then_some((fold, true))
+        } else if rest.contains(&key) && here(first) {
+            Some((fold, false))
+        } else {
+            None
+        }
+    })
+}
+
+/// How far a group that folds is open: open while the pointer is on what
+/// it showed the frame before, eased; all of it while the panel is
+/// being placed by dragging.
+fn fold_open(ui: &egui::Ui, id: egui::Id, editing: bool) -> f32 {
+    if editing {
+        return 1.0;
+    }
+    let context = ui.ctx();
+    let frame = context.cumulative_frame_nr();
+    let on = context
+        .data(|data| data.get_temp::<(u64, egui::Rect)>(id.with("stood")))
+        .filter(|(when, _)| *when + 1 >= frame)
+        .zip(context.pointer_hover_pos())
+        .is_some_and(|((_, rect), pointer)| rect.expand(2.0).contains(pointer));
+    let time = if ui.style().animation_time <= 0.0 {
+        0.0
+    } else {
+        0.18
+    };
+    context.animate_bool_with_time(id.with("open"), on, time)
+}
+
+/// Note where a group that folds stands in this frame: all its modules
+/// and the room between them. (Not while a group is measured, off where
+/// nothing is seen.)
+fn note_fold(ui: &egui::Ui, id: egui::Id, stood: egui::Rect) {
+    if !ui.is_visible() || !stood.is_positive() {
+        return;
+    }
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx().data_mut(|data| {
+        let key = id.with("stood");
+        let all = match data.get_temp::<(u64, egui::Rect)>(key) {
+            Some((when, before)) if when == frame => before.union(stood),
+            _ => stood,
+        };
+        data.insert_temp(key, (frame, all));
+    });
+}
+
+/// Draw a module that folds, `open` of the way out: all of it, cut to
+/// that much of how long it was the frame before, and taking that much
+/// room. Closed, it is not drawn.
+fn folded(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    open: f32,
+    draw: impl FnOnce(&mut egui::Ui),
+) -> egui::Rect {
+    if open <= 0.001 {
+        return egui::Rect::NOTHING;
+    }
+    let room = ui.available_rect_before_wrap();
+    let direction = ui.layout().main_dir();
+    // The start of the room, so long along the panel.
+    let start = |long: f32| match direction {
+        egui::Direction::LeftToRight => room.with_max_x(room.min.x + long),
+        egui::Direction::RightToLeft => room.with_min_x(room.max.x - long),
+        egui::Direction::TopDown => room.with_max_y(room.min.y + long),
+        egui::Direction::BottomUp => room.with_min_y(room.max.y - long),
+    };
+    let before: f32 = ui.ctx().data(|data| data.get_temp(id)).unwrap_or(0.0);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .max_rect(room)
+            .layout(*ui.layout()),
+    );
+    child.set_clip_rect(start(before * open).intersect(ui.clip_rect()));
+    draw(&mut child);
+    let content = child.min_rect();
+    let full = if direction.is_horizontal() {
+        content.width()
+    } else {
+        content.height()
+    };
+    ui.ctx().data_mut(|data| data.insert_temp(id, full));
+    if full < 0.5 {
+        return egui::Rect::NOTHING;
+    }
+    let taken = start(full * open);
+    ui.allocate_rect(taken, egui::Sense::hover());
+    taken
+}
+
 /// A module has a pill behind it where the panel has them: not a gap
 /// nor a line between two others.
 fn has_capsule(module: &PanelModule) -> bool {
@@ -2553,6 +2656,10 @@ struct Ink {
     /// The colour of its signs that are in its words' colour (a module's
     /// own look); none: that colour.
     icon: Option<egui::Color32>,
+    /// Its sign alone, its words sliding out under the pointer (a
+    /// module's own look, `peek`): what the module is known by for it,
+    /// the same where it is measured and where it is drawn.
+    peek: Option<egui::Id>,
 }
 
 /// Draw a panel. `wheel` is what the wheel has turned over this panel and
@@ -2570,6 +2677,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
         room: f32::INFINITY,
         size: 1.0,
         icon: None,
+        peek: None,
     };
     let (red, green, blue) = bar.background;
     let background = egui::Color32::from_rgba_unmultiplied(red, green, blue, bar.opacity);
@@ -2663,12 +2771,22 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 } else {
                     2
                 };
-                let one = |ui: &mut egui::Ui, index: usize, asked: &mut Asked| {
+                // One module as it is drawn; where it stood when that is
+                // asked (`need`), or it is being placed by dragging.
+                let plain = |ui: &mut egui::Ui,
+                             index: usize,
+                             asked: &mut Asked,
+                             need: bool|
+                 -> egui::Rect {
                     let module = &modules[index];
                     // Its own look over the panel's; one that only shows
                     // asks for nothing.
                     let look = bar.looks.get(&module.key());
-                    let own = ink.with_look(look);
+                    let mut own = ink.with_look(look);
+                    if look.is_some_and(|look| look.peek) {
+                        own.peek =
+                            Some(egui::Id::unique(("panel-peek", shown.output, side, index)));
+                    }
                     let ink = &own;
                     let passive = look.is_some_and(|look| look.passive);
                     let mut nothing = Asked::default();
@@ -2687,19 +2805,39 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                         if shown.editing && long(stood) > 0.5 {
                             asked.pieces.push((side, index, stood));
                         }
-                        return;
+                        return stood;
                     }
-                    if !shown.editing {
+                    if !shown.editing && !need {
                         draw_module(ui, module, shown, ink, asked);
-                        return;
+                        return egui::Rect::NOTHING;
                     }
                     let stood = ui
                         .scope(|ui| draw_module(ui, module, shown, ink, asked))
                         .response
                         .rect;
-                    if long(stood) > 0.5 {
+                    if shown.editing && long(stood) > 0.5 {
                         asked.pieces.push((side, index, stood));
                     }
+                    stood
+                };
+                // A module of a group that folds (`folds`): the first as it
+                // is, the others as far open as the group is.
+                let one = |ui: &mut egui::Ui, index: usize, asked: &mut Asked| {
+                    let Some((fold, first)) = fold_of(bar, modules, index) else {
+                        plain(ui, index, asked, false);
+                        return;
+                    };
+                    let id = egui::Id::unique(("panel-fold", shown.output, side, fold));
+                    let stood = if first {
+                        plain(ui, index, asked, true)
+                    } else {
+                        // (Open while it is being placed by dragging.)
+                        let open = fold_open(ui, id, shown.editing);
+                        folded(ui, id.with(index), open, |ui| {
+                            plain(ui, index, asked, false);
+                        })
+                    };
+                    note_fold(ui, id, stood);
                 };
                 let rect = ui
                     .scope(|ui| {
@@ -3794,6 +3932,7 @@ impl Ink {
             text: look.colour.map_or(self.text, rgb),
             icon: look.icon_colour.map(rgb).or(self.icon),
             size: look.size.clamp(50, 200) as f32 / 100.0,
+            peek: None,
             ..*self
         }
     }
@@ -3864,6 +4003,30 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
         12.5
     });
     let has_sign = !matches!(cell.sign, Sign::None);
+    // Peeking: how far its words are out, from whether the pointer was on
+    // it (along a panel at the top or the bottom, a sign with words).
+    let peek_id = ink.peek.unwrap_or(egui::Id::NULL);
+    let peeking = ink.peek.is_some()
+        && !ink.upright
+        && has_sign
+        && cell.words.is_some_and(|words| !words.is_empty());
+    let out = if peeking {
+        // (On it in the frame before: any of the module's cells.)
+        let frame = ui.ctx().cumulative_frame_nr();
+        let was = ui
+            .ctx()
+            .data(|data| data.get_temp::<(u64, bool)>(peek_id))
+            .is_some_and(|(when, on)| on && when + 1 >= frame);
+        let time = if ui.style().animation_time <= 0.0 {
+            0.0
+        } else {
+            0.16
+        };
+        ui.ctx()
+            .animate_bool_with_time(peek_id.with("out"), was, time)
+    } else {
+        1.0
+    };
     let words = cell
         .words
         .filter(|words| !words.is_empty())
@@ -3872,7 +4035,7 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
         .filter(|_| !(ink.signs_only() && has_sign))
         .map(|words| {
             ui.painter()
-                .layout_no_wrap(words.to_string(), font, cell.colour)
+                .layout_no_wrap(words.to_string(), font, cell.colour.gamma_multiply(out))
         });
     let size = if turned {
         // The sign, and under it the words, turned: as long as they are.
@@ -3895,7 +4058,9 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
             (Some(words), false) => 9.0 * k + words.size().x + 9.0 * k,
             (None, _) => across.max(26.0 * k),
         };
-        egui::vec2(wide, across)
+        // (Peeking: from the sign alone to all of it.)
+        let alone = across.max(26.0 * k);
+        egui::vec2(alone + (wide - alone) * out, across)
     };
     let sense = if cell.pressed {
         egui::Sense::click()
@@ -3903,6 +4068,14 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    if peeking {
+        // (Not where it is measured, off where nothing is seen.)
+        if ui.is_visible() && ui.rect_contains_pointer(rect) {
+            let frame = ui.ctx().cumulative_frame_nr();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(peek_id, (frame, true)));
+        }
+    }
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -3924,7 +4097,10 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
             },
         )
     } else if words.is_some() {
-        egui::pos2(rect.left() + (8.0 + 8.0) * k, rect.center().y)
+        // (Peeking: from the middle of the sign's room to its place.)
+        let alone = across.max(26.0 * k) / 2.0;
+        let x = alone + ((8.0 + 8.0) * k - alone) * out;
+        egui::pos2(rect.left() + x, rect.center().y)
     } else {
         rect.center()
     };
@@ -3992,7 +4168,12 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
                 rect.center().y - words.size().y / 2.0,
             )
         };
-        ui.painter().galley(at, words, cell.colour);
+        // (Peeking, the words do not reach past the cell.)
+        if out > 0.01 {
+            ui.painter()
+                .with_clip_rect(rect.intersect(ui.clip_rect()))
+                .galley(at, words, cell.colour);
+        }
     }
     response
 }
@@ -9967,6 +10148,7 @@ mod tests {
             room: 100.0,
             size: 1.0,
             icon: None,
+            peek: None,
         };
         // Raised: the words, faint; the words as they are.
         let (fill, on) = capsule_colours(&bar, &PanelCapsule::default(), &ink);
@@ -10120,16 +10302,35 @@ mod tests {
         view: &View,
         accent: egui::Color32,
     ) -> (Asked, Vec<egui::Shape>) {
-        let system = SystemView::default();
         let context = egui::Context::default();
-        let mut asked = Asked::default();
-        let mut shapes = Vec::new();
+        let mut drawn = (Asked::default(), Vec::new());
         for _ in 0..2 {
+            drawn = frame_of(&context, bar, view, accent, Vec::new(), None);
+        }
+        drawn
+    }
+
+    /// One frame of a panel in `context`, with these events, at `time`
+    /// (seconds; none: egui's own), every shape drawn flattened.
+    fn frame_of(
+        context: &egui::Context,
+        bar: &PanelProfile,
+        view: &View,
+        accent: egui::Color32,
+        events: Vec<egui::Event>,
+        time: Option<f64>,
+    ) -> (Asked, Vec<egui::Shape>) {
+        let system = SystemView::default();
+        let mut asked = Asked::default();
+        let shapes: Vec<egui::Shape>;
+        {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(1200.0, 36.0),
                 )),
+                events,
+                time,
                 ..Default::default()
             };
             let mut output = context.run_ui(input, |ui| {
@@ -10293,6 +10494,128 @@ mod tests {
     }
 
     #[test]
+    fn a_group_folds_into_its_first_and_opens_under_the_pointer() {
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        view.layout = "dwindle".to_string();
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            fit: PanelFit::Content,
+            left: vec![PanelModule::Layout, PanelModule::Clock],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..Default::default()
+        };
+        let (both, _) = drawn_with(&bar, &view, accent);
+        let both = both.reach[0].width();
+        bar.left = vec![PanelModule::Layout];
+        let (alone, _) = drawn_with(&bar, &view, accent);
+        let alone = alone.reach[0].width();
+        bar.left = vec![PanelModule::Layout, PanelModule::Clock];
+        bar.folds = vec![vec!["layout".to_string(), "clock".to_string()]];
+        // Which fold: the first, the rest; not where the first is not.
+        assert_eq!(fold_of(&bar, &bar.left, 0), Some((0, true)));
+        assert_eq!(fold_of(&bar, &bar.left, 1), Some((0, false)));
+        assert_eq!(fold_of(&bar, &[PanelModule::Clock], 0), None);
+        // Folded: as long as its first alone.
+        let context = egui::Context::default();
+        let mut width = 0.0;
+        for step in 0..3 {
+            let (asked, _) = frame_of(
+                &context,
+                &bar,
+                &view,
+                accent,
+                Vec::new(),
+                Some(step as f64 * 0.1),
+            );
+            width = asked.reach[0].width();
+        }
+        assert!((width - alone).abs() < 0.6, "{width} {alone}");
+        // The pointer on its first: it opens, all of it in a while.
+        let left = alone_left(&context, &bar, &view, accent);
+        let on = egui::Event::PointerMoved(egui::pos2(left + 12.0, 18.0));
+        for step in 3..20 {
+            let (asked, _) = frame_of(
+                &context,
+                &bar,
+                &view,
+                accent,
+                vec![on.clone()],
+                Some(step as f64 * 0.1),
+            );
+            width = asked.reach[0].width();
+        }
+        assert!((width - both).abs() < 0.6, "{width} {both}");
+        // Gone from it: folded again.
+        for step in 20..40 {
+            let (asked, _) = frame_of(
+                &context,
+                &bar,
+                &view,
+                accent,
+                vec![egui::Event::PointerGone],
+                Some(step as f64 * 0.1),
+            );
+            width = asked.reach[0].width();
+        }
+        assert!((width - alone).abs() < 0.6, "{width} {alone}");
+
+        // Peeking: its sign alone, its words out under the pointer.
+        bar.folds.clear();
+        bar.left = vec![PanelModule::Layout];
+        bar.looks.insert(
+            "layout".to_string(),
+            gevrek_model::settings::ModuleLook {
+                peek: true,
+                ..Default::default()
+            },
+        );
+        let context = egui::Context::default();
+        let mut narrow = 0.0;
+        for step in 0..3 {
+            let (asked, _) = frame_of(
+                &context,
+                &bar,
+                &view,
+                accent,
+                Vec::new(),
+                Some(step as f64 * 0.1),
+            );
+            narrow = asked.reach[0].width();
+        }
+        assert!(narrow < alone - 20.0, "{narrow} {alone}");
+        let left = alone_left(&context, &bar, &view, accent);
+        let on = egui::Event::PointerMoved(egui::pos2(left + 12.0, 18.0));
+        let mut wide = 0.0;
+        for step in 3..20 {
+            let (asked, _) = frame_of(
+                &context,
+                &bar,
+                &view,
+                accent,
+                vec![on.clone()],
+                Some(step as f64 * 0.1),
+            );
+            wide = asked.reach[0].width();
+        }
+        assert!((wide - alone).abs() < 0.6, "{wide} {alone}");
+    }
+
+    /// Where the panel's first module begins (the strip's start and the
+    /// panel's room at its end).
+    fn alone_left(
+        context: &egui::Context,
+        bar: &PanelProfile,
+        view: &View,
+        accent: egui::Color32,
+    ) -> f32 {
+        let (asked, _) = frame_of(context, bar, view, accent, Vec::new(), None);
+        asked.reach[0].left() + bar.padding.min(60) as f32
+    }
+
+    #[test]
     fn a_module_has_a_look_of_its_own_over_the_panels() {
         use gevrek_model::settings::{CapsuleFill, ModuleLook, PanelCapsule};
         assert_eq!(PanelModule::Clock.key(), "clock");
@@ -10306,6 +10629,7 @@ mod tests {
             room: 100.0,
             size: 1.0,
             icon: None,
+            peek: None,
         };
         let look = ModuleLook {
             size: 150,
