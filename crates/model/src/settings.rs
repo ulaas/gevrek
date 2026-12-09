@@ -257,6 +257,61 @@ pub enum CapsuleFill {
     Text,
 }
 
+/// How a panel's workspaces module draws each workspace.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceStyle {
+    /// A tab with its name on one ground, the shown one in the accent.
+    #[default]
+    Tabs,
+    /// A small pill each, no names; the shown one long, and it slides
+    /// there when another is shown.
+    Pills,
+    /// The names alone, the shown one in the accent.
+    Minimal,
+    /// A dot each; the shown one a pill with the picture of the program
+    /// that has the keyboard there.
+    Focus,
+}
+
+/// How a panel's workspaces module shows the workspaces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct WorkspacesLook {
+    pub style: WorkspaceStyle,
+    /// The shown one's colour; none: the accent.
+    pub shown_colour: Option<(u8, u8, u8)>,
+    /// One with windows; none: the panel's words.
+    pub windows_colour: Option<(u8, u8, u8)>,
+    /// An empty one; none: the panel's words, faint.
+    pub empty_colour: Option<(u8, u8, u8)>,
+    /// One with a window that asks for attention; none: a warm red.
+    pub urgent_colour: Option<(u8, u8, u8)>,
+    /// Empty ones are not shown (the shown one always is).
+    pub hide_empty: bool,
+    /// Names are cut to so many letters (0: whole).
+    pub label_length: u32,
+    /// Words between two names (`·`, `|`); none: nothing.
+    pub separator: Option<String>,
+}
+
+impl Default for WorkspacesLook {
+    fn default() -> Self {
+        Self {
+            style: WorkspaceStyle::Tabs,
+            shown_colour: None,
+            windows_colour: None,
+            empty_colour: None,
+            urgent_colour: None,
+            hide_empty: false,
+            label_length: 0,
+            separator: None,
+        }
+    }
+}
+
 /// A module's own look on a panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -1130,6 +1185,8 @@ pub struct PanelProfile {
     /// A module's own look, by its name (`clock`, `workspaces`...): over
     /// the panel's.
     pub looks: BTreeMap<String, ModuleLook>,
+    /// How its workspaces module shows the workspaces.
+    pub workspaces: WorkspacesLook,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1240,6 +1297,7 @@ impl Default for PanelProfile {
             outline_colour: None,
             capsule: None,
             looks: BTreeMap::new(),
+            workspaces: WorkspacesLook::default(),
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,

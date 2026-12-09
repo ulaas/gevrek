@@ -36,6 +36,8 @@ pub struct Tab {
     /// It is the one the display shows.
     pub shown: bool,
     pub windows: usize,
+    /// A window of it asks for attention.
+    pub urgent: bool,
 }
 
 /// One window of the shown workspace, as the taskbar shows it.
@@ -491,14 +493,16 @@ pub fn view_at(monitor: &Value, index: Option<usize>) -> View {
             .map(str::trim)
             .filter(|title| !title.is_empty())
             .unwrap_or(&name);
+        let tasks = tasks_of(workspace, shown);
         found.tabs.push(Tab {
             label: tab_label(title, index),
             configured: workspace["configured"].as_bool().unwrap_or(false),
             name,
             shown,
             windows: listed.max(counted),
+            urgent: tasks.iter().any(|task| task.urgent),
         });
-        found.all_tasks.extend(tasks_of(workspace, shown));
+        found.all_tasks.extend(tasks);
         if shown {
             found.layout = workspace["layout_type"].as_str().unwrap_or("").to_string();
             found.floating = workspace["tiling_enabled"].as_bool() == Some(false);
@@ -3993,6 +3997,270 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
     response
 }
 
+/// The workspaces module, in the style the panel asks for
+/// (`workspaces.style`): tabs with their names on one ground, small pills
+/// the shown one long, names alone, or dots the shown one a pill with
+/// the picture of the program that has the keyboard. In each, the shown
+/// one, one with windows, an empty one and one that asks for attention
+/// have colours of their own; a press shows one, the other button
+/// renames it.
+fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
+    use gevrek_model::settings::WorkspaceStyle as Style;
+    let (bar, view, text) = (shown.bar, shown.view, ink.text);
+    let look = &bar.workspaces;
+    let upright = ink.upright;
+    let across = across_of(ui, upright);
+    let k = ink.size;
+    let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+    let shown_colour = look.shown_colour.map_or(ink.accent, rgb);
+    let windows_colour = look.windows_colour.map_or(text, rgb);
+    let empty_colour = look.empty_colour.map_or(text.gamma_multiply(0.45), rgb);
+    let urgent_colour = look
+        .urgent_colour
+        .map_or(egui::Color32::from_rgb(235, 90, 70), rgb);
+    // (Along the panel, across it.)
+    let along = |long: f32, thick: f32| {
+        if upright {
+            egui::vec2(thick, long)
+        } else {
+            egui::vec2(long, thick)
+        }
+    };
+    // Which are shown: not the empty ones where they are left out.
+    let tabs: Vec<(usize, &Tab)> = view
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(_, tab)| !(look.hide_empty && tab.windows == 0 && !tab.shown))
+        .collect();
+    let name_of = |tab: &Tab| {
+        let said = if ink.short() {
+            short_name(&tab.label)
+        } else {
+            tab.label.clone()
+        };
+        if look.label_length > 0 {
+            said.chars().take(look.label_length as usize).collect()
+        } else {
+            said
+        }
+    };
+    // Its colour by how it stands: one that asks for attention first.
+    let colour_of = |tab: &Tab| {
+        if tab.urgent && !tab.shown {
+            urgent_colour
+        } else if tab.shown {
+            shown_colour
+        } else if tab.windows > 0 {
+            windows_colour
+        } else {
+            empty_colour
+        }
+    };
+    // The picture of the program that has the keyboard where it is shown.
+    let context = ui.ctx().clone();
+    let focused_picture = || {
+        view.tasks
+            .iter()
+            .find(|task| task.focused)
+            .and_then(|task| task_picture(&context, &task.icon))
+    };
+    let ground = ui.painter().add(egui::Shape::Noop);
+    let before = ui.spacing().item_spacing;
+    let gap = match look.style {
+        Style::Tabs => 2.0,
+        Style::Minimal => 4.0,
+        Style::Pills | Style::Focus => 5.0,
+    } * k;
+    let all = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
+            for (place, (index, tab)) in tabs.iter().enumerate() {
+                let (index, tab) = (*index, *tab);
+                // (Words between two names, where it has them.)
+                if let (true, Some(between)) = (
+                    place > 0 && matches!(look.style, Style::Tabs | Style::Minimal),
+                    look.separator.as_deref().filter(|words| !words.is_empty()),
+                ) {
+                    let words = ui.painter().layout_no_wrap(
+                        between.to_string(),
+                        ink.font(12.0),
+                        text.gamma_multiply(0.4),
+                    );
+                    let (rect, _) = ui.allocate_exact_size(
+                        along(
+                            if upright {
+                                words.size().y
+                            } else {
+                                words.size().x
+                            } + 2.0,
+                            across,
+                        ),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().galley(
+                        rect.center() - words.size() / 2.0,
+                        words,
+                        text.gamma_multiply(0.4),
+                    );
+                }
+                let colour = colour_of(tab);
+                let response = match look.style {
+                    Style::Tabs | Style::Minimal => {
+                        let tabs = look.style == Style::Tabs;
+                        // (On the shown one's fill, words that read on it.)
+                        let words_colour = if tabs && tab.shown {
+                            theme::readable(egui::Color32::BLACK, shown_colour, 4.5)
+                        } else {
+                            colour
+                        };
+                        let words =
+                            ui.painter()
+                                .layout_no_wrap(name_of(tab), ink.font(12.5), words_colour);
+                        let size = if ink.turned() {
+                            egui::vec2(across, (words.size().x + 16.0 * k).max(26.0 * k))
+                        } else if upright {
+                            egui::vec2(across, 26.0 * k)
+                        } else if tabs {
+                            egui::vec2((words.size().x + 18.0 * k).max(28.0 * k), across)
+                        } else {
+                            egui::vec2(words.size().x + 8.0 * k, across)
+                        };
+                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                        if tabs && tab.shown {
+                            ui.painter().rect_filled(rect, 7.0, shown_colour);
+                        } else if response.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, 7.0, text.gamma_multiply(0.12));
+                        }
+                        if ink.turned() {
+                            paint_turned(
+                                ui.painter(),
+                                words.clone(),
+                                rect.center().x,
+                                rect.center().y - words.size().x / 2.0,
+                                words_colour,
+                            );
+                        } else {
+                            ui.painter().galley(
+                                rect.center() - words.size() / 2.0,
+                                words,
+                                words_colour,
+                            );
+                        }
+                        // (A dot under one with windows, or one that asks
+                        // for attention; the names alone: under the shown
+                        // one, a line.)
+                        if tabs && !tab.shown && (tab.windows > 0 || tab.urgent) {
+                            let dot = if ink.turned() {
+                                egui::pos2(rect.left() + 3.0, rect.center().y)
+                            } else {
+                                egui::pos2(rect.center().x, rect.bottom() - 3.0)
+                            };
+                            let dot_colour = if tab.urgent {
+                                urgent_colour
+                            } else {
+                                text.gamma_multiply(0.6)
+                            };
+                            ui.painter().circle_filled(dot, 1.5, dot_colour);
+                        }
+                        if !tabs && tab.shown && !upright {
+                            let line = egui::Rect::from_center_size(
+                                egui::pos2(rect.center().x, rect.bottom() - 4.0),
+                                egui::vec2((rect.width() - 8.0 * k).max(4.0), 2.0),
+                            );
+                            ui.painter().rect_filled(line, 1.0, shown_colour);
+                        }
+                        response
+                    }
+                    Style::Pills | Style::Focus => {
+                        let focus = look.style == Style::Focus;
+                        let picture = (focus && tab.shown).then(focused_picture).flatten();
+                        let thick = if focus { 7.0 } else { 8.0 } * k;
+                        let thick = if picture.is_some() { 18.0 * k } else { thick };
+                        // The shown one is long; it grows there, the one
+                        // before shrinks: the pill slides.
+                        let wanted = if tab.shown {
+                            if focus {
+                                if picture.is_some() {
+                                    34.0
+                                } else {
+                                    22.0
+                                }
+                            } else {
+                                26.0
+                            }
+                        } else if focus {
+                            7.0
+                        } else {
+                            10.0
+                        } * k;
+                        let long = ui.ctx().animate_value_with_time(
+                            egui::Id::unique(("panel-workspace-pill", shown.output, &tab.name)),
+                            wanted,
+                            // (Still where less motion is wanted.)
+                            if ui.style().animation_time <= 0.0 {
+                                0.0
+                            } else {
+                                0.18
+                            },
+                        );
+                        let (rect, response) =
+                            ui.allocate_exact_size(along(long, across), egui::Sense::click());
+                        let pill = egui::Rect::from_center_size(rect.center(), along(long, thick));
+                        let fill = if response.hovered() && !tab.shown {
+                            colour.gamma_multiply(0.8)
+                        } else {
+                            colour
+                        };
+                        ui.painter().rect_filled(pill, thick / 2.0, fill);
+                        if let Some(picture) = picture {
+                            let side = thick - 4.0 * k;
+                            ui.painter().image(
+                                picture.id(),
+                                egui::Rect::from_center_size(
+                                    pill.center(),
+                                    egui::Vec2::splat(side),
+                                ),
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                        response
+                    }
+                };
+                let response = response.hint(format!(
+                    "Workspace {}{}. Right-click to rename.",
+                    tab.name,
+                    if tab.urgent {
+                        ", asking for attention"
+                    } else {
+                        ""
+                    }
+                ));
+                if response.clicked() && !tab.shown {
+                    asked.show = Some(index);
+                }
+                if response.secondary_clicked() {
+                    asked.rename = Some(index);
+                }
+            }
+        })
+        .response
+        .rect;
+    ui.spacing_mut().item_spacing = before;
+    // (The tabs on one ground, as the parts of one thing.)
+    if look.style == Style::Tabs && !tabs.is_empty() {
+        ui.painter().set(
+            ground,
+            egui::Shape::rect_filled(all, 8.0, text.gamma_multiply(0.06)),
+        );
+    }
+}
+
 /// A name in as few letters as a narrow place has room for: a number as
 /// it is, else its first two letters.
 fn short_name(name: &str) -> String {
@@ -4021,7 +4289,7 @@ fn draw_module(
     if !works_here(module) {
         return;
     }
-    let (bar, view, text, accent) = (shown.bar, shown.view, ink.text, ink.accent);
+    let (bar, view, text) = (shown.bar, shown.view, ink.text);
     let upright = ink.upright;
     let across = across_of(ui, upright);
     // (Along the panel, across it.)
@@ -4083,88 +4351,7 @@ fn draw_module(
                 asked.pressed = Some(PanelModule::Launcher);
             }
         }
-        PanelModule::Workspaces => {
-            // The workspaces stand together on one ground, as the parts
-            // of one thing; the one that is shown is the accent's, one
-            // with windows reads stronger than an empty one and has a
-            // dot to say so.
-            let ground = ui.painter().add(egui::Shape::Noop);
-            let before = ui.spacing().item_spacing;
-            let all = ui
-                .scope(|ui| {
-                    ui.spacing_mut().item_spacing = egui::Vec2::splat(2.0);
-                    for (index, tab) in view.tabs.iter().enumerate() {
-                        let said = if ink.short() {
-                            short_name(&tab.label)
-                        } else {
-                            tab.label.clone()
-                        };
-                        let colour = if tab.shown {
-                            theme::readable(egui::Color32::BLACK, accent, 4.5)
-                        } else if tab.windows > 0 {
-                            text
-                        } else {
-                            text.gamma_multiply(0.45)
-                        };
-                        let words = ui.painter().layout_no_wrap(said, ink.font(12.5), colour);
-                        let size = if ink.turned() {
-                            // As long as its name, which is turned.
-                            egui::vec2(across, (words.size().x + 16.0).max(26.0))
-                        } else if upright {
-                            egui::vec2(across, 26.0)
-                        } else {
-                            egui::vec2((words.size().x + 18.0).max(28.0), across)
-                        };
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                        if tab.shown {
-                            ui.painter().rect_filled(rect, 7.0, accent);
-                        } else if response.hovered() {
-                            ui.painter()
-                                .rect_filled(rect, 7.0, text.gamma_multiply(0.12));
-                        }
-                        if ink.turned() {
-                            paint_turned(
-                                ui.painter(),
-                                words.clone(),
-                                rect.center().x,
-                                rect.center().y - words.size().x / 2.0,
-                                colour,
-                            );
-                        } else {
-                            ui.painter()
-                                .galley(rect.center() - words.size() / 2.0, words, colour);
-                        }
-                        if tab.windows > 0 && !tab.shown {
-                            // (Its dot: under the name, or beside it where
-                            // the name runs down.)
-                            let dot = if ink.turned() {
-                                egui::pos2(rect.left() + 3.0, rect.center().y)
-                            } else {
-                                egui::pos2(rect.center().x, rect.bottom() - 3.0)
-                            };
-                            ui.painter()
-                                .circle_filled(dot, 1.5, text.gamma_multiply(0.6));
-                        }
-                        let response = response
-                            .hint(format!("Workspace {}. Right-click to rename.", tab.name));
-                        if response.clicked() && !tab.shown {
-                            asked.show = Some(index);
-                        }
-                        if response.secondary_clicked() {
-                            asked.rename = Some(index);
-                        }
-                    }
-                })
-                .response
-                .rect;
-            ui.spacing_mut().item_spacing = before;
-            if !view.tabs.is_empty() {
-                ui.painter().set(
-                    ground,
-                    egui::Shape::rect_filled(all, 8.0, text.gamma_multiply(0.06)),
-                );
-            }
-        }
+        PanelModule::Workspaces => draw_workspaces(ui, shown, ink, asked),
         PanelModule::Layout if !view.layout.is_empty() => {
             // The layout, and a press on it the menu of them. (Down a
             // side: its sign, and the word as a hint.)
@@ -9924,6 +10111,15 @@ mod tests {
     /// it drew, every shape flattened.
     fn drawn_twice(bar: &PanelProfile, accent: egui::Color32) -> (Asked, Vec<egui::Shape>) {
         let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        drawn_with(bar, &view, accent)
+    }
+
+    /// As `drawn_twice`, with this view of the display.
+    fn drawn_with(
+        bar: &PanelProfile,
+        view: &View,
+        accent: egui::Color32,
+    ) -> (Asked, Vec<egui::Shape>) {
         let system = SystemView::default();
         let context = egui::Context::default();
         let mut asked = Asked::default();
@@ -9942,7 +10138,7 @@ mod tests {
                     &Shown {
                         bar,
                         shadow: None,
-                        view: &view,
+                        view,
                         accent,
                         quiet: false,
                         notices: 0,
@@ -9989,6 +10185,111 @@ mod tests {
             flat(shape, &mut all);
         }
         (asked, all)
+    }
+
+    #[test]
+    fn a_workspace_with_a_window_that_asks_for_attention_says_so() {
+        let monitor = json!({"workspace": {"id": 1}, "workspaces": [
+            {"id": 1, "name": "1", "detailed_windows": [{"window_id": 1, "title": "a"}]},
+            {"id": 2, "name": "2", "detailed_windows": [{"window_id": 2, "title": "b", "is_urgent": true}]},
+        ]});
+        let found = view_at(&monitor, Some(0));
+        assert_eq!(
+            found.tabs.iter().map(|tab| tab.urgent).collect::<Vec<_>>(),
+            vec![false, true]
+        );
+    }
+
+    #[test]
+    fn the_workspaces_are_drawn_in_the_style_asked() {
+        use gevrek_model::settings::WorkspaceStyle;
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let empty = egui::Color32::from_rgb(1, 2, 3);
+        let urgent = egui::Color32::from_rgb(200, 10, 10);
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let tab = |name: &str, shown: bool, windows: usize, urgent: bool| Tab {
+            name: name.to_string(),
+            label: name.to_string(),
+            configured: true,
+            shown,
+            windows,
+            urgent,
+        };
+        view.tabs = vec![
+            tab("Web", true, 2, false),
+            tab("Terminal", false, 1, true),
+            tab("Mail", false, 0, false),
+        ];
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            left: vec![PanelModule::Workspaces],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..Default::default()
+        };
+        bar.workspaces.empty_colour = Some((1, 2, 3));
+        bar.workspaces.urgent_colour = Some((200, 10, 10));
+        let rects = |shapes: &[egui::Shape], colour: egui::Color32| -> Vec<egui::Rect> {
+            shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.fill == colour => Some(rect.rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let words = |shapes: &[egui::Shape]| -> Vec<String> {
+            shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Tabs: the shown one on the accent, all on one ground, the names.
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert_eq!(rects(&shapes, accent).len(), 1);
+        for name in ["Web", "Terminal", "Mail"] {
+            assert!(words(&shapes).contains(&name.to_string()), "{name}");
+        }
+        // (The one that asks for attention: its dot.)
+        assert!(shapes.iter().any(|shape| matches!(shape,
+            egui::Shape::Circle(circle) if circle.fill == urgent)));
+        // Cut to three letters, words between them.
+        bar.workspaces.label_length = 3;
+        bar.workspaces.separator = Some("·".to_string());
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        let said = words(&shapes);
+        assert!(said.contains(&"Ter".to_string()), "{said:?}");
+        assert_eq!(said.iter().filter(|word| *word == "·").count(), 2);
+        // Pills: no names; the shown one long, the others short; empty
+        // and asking ones in their colours.
+        bar.workspaces.style = WorkspaceStyle::Pills;
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert!(words(&shapes).is_empty());
+        let long = rects(&shapes, accent);
+        assert_eq!(long.len(), 1);
+        assert_eq!((long[0].width(), long[0].height()), (26.0, 8.0));
+        assert_eq!(rects(&shapes, empty)[0].width(), 10.0);
+        assert_eq!(rects(&shapes, urgent).len(), 1);
+        // Empty ones left out.
+        bar.workspaces.hide_empty = true;
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert!(rects(&shapes, empty).is_empty());
+        // Names alone: no ground, no fill; a line under the shown one.
+        bar.workspaces.hide_empty = false;
+        bar.workspaces.style = WorkspaceStyle::Minimal;
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        let line = rects(&shapes, accent);
+        assert_eq!(line.len(), 1);
+        assert_eq!(line[0].height(), 2.0);
+        // Dots: the shown one a pill, the others dots.
+        bar.workspaces.style = WorkspaceStyle::Focus;
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert_eq!(rects(&shapes, accent)[0].height(), 7.0);
+        assert_eq!(rects(&shapes, empty)[0].width(), 7.0);
     }
 
     #[test]
@@ -10944,6 +11245,7 @@ mod tests {
                 configured: true,
                 shown: index == 0,
                 windows: 1,
+                urgent: false,
             })
             .collect();
         // (Each group on a piece of its own: how long each came to be.)
@@ -12892,6 +13194,7 @@ mod tests {
             configured: true,
             shown,
             windows,
+            urgent: false,
         };
         let task = |id: u64, title: &str, focused: bool| Task {
             id,

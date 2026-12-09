@@ -685,6 +685,16 @@
           "outline_colour": null,
           "capsule": null,
           "looks": {},
+          "workspaces": {
+            "style": "tabs",
+            "shown_colour": null,
+            "windows_colour": null,
+            "empty_colour": null,
+            "urgent_colour": null,
+            "hide_empty": false,
+            "label_length": 0,
+            "separator": null
+          },
           "side_text": "rotated",
           "height": 36,
           "margin": 6,

@@ -1416,6 +1416,16 @@ palettes) gevrek can use, then built one by one in this order.
       a pill with the focused program's icon); colours for shown,
       with windows, empty, asking for attention; empty ones hidden, a
       label's length, separators.
+      Done: a panel's `workspaces`: `style` tabs (as before), pills
+      (the shown one long; each grows or shrinks, so it slides; still
+      where less motion is wanted), minimal (names, a line under the
+      shown one) or focus (dots, the shown one a pill with the picture
+      of the program that has the keyboard); `shown_colour`,
+      `windows_colour`, `empty_colour`, `urgent_colour` (a workspace
+      asks for attention when a window of it does, from the state);
+      `hide_empty`, `label_length`, `separator`. Headless tests: each
+      style, the colours, empty ones hidden, names cut, words between.
+      To tick: seen on both systems, and a pill sliding.
 - [ ] **any** Groups of modules that fold to the first and open under
       the pointer (accordion), and peek: the icon alone, the value
       sliding out under the pointer.
