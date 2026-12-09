@@ -1221,6 +1221,43 @@ done without a desktop to measure on)
       systems (`panel_menus.rs`; a shell says what it lends them by
       `PanelShell`). To be seen: each of them opens and does what it
       did, on both.
+- [ ] **any** Programs pinned to the panel, stage 1: a pinned program
+      has its place on the taskbar whether it runs or not, lit with its
+      windows where it runs; "Pin to panel" / "Unpin from panel" / "Open
+      another window" in a button's menu ("Keep on top" for what was
+      "Always on top"); a pin dragged to another place; Shift and a
+      press opens another window; a pin whose program is gone stays,
+      faded. Each panel shows a list (`pins`) and puts the others
+      (`running`) after the pins, among them, or nowhere. The lists are
+      the shell's (`panel/pins.json`, the zones' old list read once into
+      `main`); the order dragged into is kept (`panel/order.json`).
+      Windows are matched to programs in layers (`gevrek_system::pins`):
+      the person's `mappings`, the application user model id (Windows),
+      the desktop entry's id, `StartupWMClass` or last part (Linux), the
+      program's file. `DispatchCommand::Pins` and `gevrek pins
+      list|add|remove|move|open|focused`. To tick, on both systems: a
+      program pinned from its window's menu and from the command line,
+      started from its pin, its windows under the pin; dragged among the
+      pins; `mixed` and `hidden` seen; a packaged application (Windows
+      Terminal) and a Flatpak found under their pins.
+- [ ] **any** Pins, stage 2: motion (a gap opens where a dragged button
+      would go, the neighbours slide aside; a pin dragged off the panel
+      goes with a puff; buttons that come and go grow and shrink),
+      dropping a program, a file, a folder or an address onto the panel
+      to pin it, a lock on the pins, less motion where that is asked.
+- [ ] **any** Pins, stage 3: what a press does, chosen (focus, cycle,
+      minimize, the windows' pictures), the wheel through a program's
+      windows, Super+1..9 with numbers shown while Super is held, the
+      panel's keyboard mode, a launch shown until its window comes.
+- [ ] **any** Pins, stage 4: dots for a program's windows and a pill for
+      the one in use, counts and progress (Linux:
+      `com.canonical.Unity.LauncherEntry`; Windows: the hidden taskbar's,
+      by what it takes), a program that asks for attention, what it
+      plays, its menu's actions and recent files.
+- [ ] **any** Pins, stage 5: lists for a display or a workspace, pins
+      brought over from Windows' taskbar, GNOME, KDE, COSMIC and Plank
+      on the first start, the studio's "Pinned" page with an editor for
+      a pin, an optional magnification, a pass for screen readers.
 - [ ] **any** Left: where a panel's surface is put, and the tray's own
       menu, are each system's (a layer surface that asks for its room
       on Linux, a window at the place the window manager keeps on

@@ -46,6 +46,7 @@ impl Executor {
             | DispatchCommand::Notify { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }
+            | DispatchCommand::Pins { .. }
             | DispatchCommand::Osd { .. }
             | DispatchCommand::Exec { .. }
             | DispatchCommand::LaunchStartup { .. }

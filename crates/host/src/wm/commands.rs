@@ -194,7 +194,8 @@ pub trait Commands: WmHost {
             command @ (DispatchCommand::Notify { .. }
             | DispatchCommand::Osd { .. }
             | DispatchCommand::AppShortcut { .. }
-            | DispatchCommand::Zones { .. }) => {
+            | DispatchCommand::Zones { .. }
+            | DispatchCommand::Pins { .. }) => {
                 self.host().emit(
                     RuntimeEventKind::ShellCommand,
                     None,

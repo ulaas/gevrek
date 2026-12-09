@@ -49,6 +49,10 @@ pub struct App {
     /// What else it can be started to do ("New private window"), where
     /// its entry names such things.
     pub actions: Vec<AppAction>,
+    /// What its windows call themselves where that is not its id (a
+    /// desktop entry's `StartupWMClass`): its windows are known by it.
+    /// Empty where it says nothing.
+    pub wm_class: String,
 }
 
 /// One of the things an application can be started to do besides being
@@ -248,6 +252,7 @@ pub fn parse_as(
         icon,
         command,
         terminal: yes("Terminal"),
+        wm_class: plain("StartupWMClass").unwrap_or_default().trim().to_string(),
         dbus_activatable,
         directory: plain("Path")
             .filter(|path| !path.is_empty())
@@ -638,6 +643,7 @@ pub fn bundles_in(folders: &[PathBuf]) -> Vec<App> {
                 ],
                 terminal: false,
                 dbus_activatable: false,
+                wm_class: String::new(),
                 directory: None,
                 entry: path,
                 actions: Vec::new(),
@@ -737,6 +743,44 @@ impl Kept {
 #[cfg(windows)]
 pub fn start(app: &App) -> std::io::Result<Option<u32>> {
     crate::start_menu::start(app)
+}
+
+/// Start a program with these arguments in this folder, or open a file,
+/// a folder or an address with what opens it: the shell does, as it
+/// starts an application. (On Linux the window manager runs programs.)
+#[cfg(windows)]
+pub fn open(
+    file: &str,
+    arguments: &[String],
+    directory: Option<&str>,
+) -> std::io::Result<Option<u32>> {
+    crate::start_menu::open(file, arguments, directory)
+}
+
+/// The same on a Mac: a program with its arguments, else `open`.
+#[cfg(target_os = "macos")]
+pub fn open(
+    file: &str,
+    arguments: &[String],
+    directory: Option<&str>,
+) -> std::io::Result<Option<u32>> {
+    let program = std::path::Path::new(file);
+    let mut command = if program.is_file() && !file.ends_with(".app") {
+        let mut command = std::process::Command::new(file);
+        command.args(arguments);
+        command
+    } else {
+        let mut command = std::process::Command::new("open");
+        command.arg(file);
+        if !arguments.is_empty() {
+            command.arg("--args").args(arguments);
+        }
+        command
+    };
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    command.spawn().map(|child| Some(child.id()))
 }
 
 /// Start an application with an administrator's rights (Windows asks the
@@ -1173,6 +1217,7 @@ mod tests {
             command: vec!["x".to_string()],
             terminal: false,
             dbus_activatable: false,
+            wm_class: String::new(),
             directory: None,
             entry: PathBuf::new(),
         };

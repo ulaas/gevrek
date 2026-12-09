@@ -545,6 +545,25 @@ pub enum TaskGrouping {
     Always,
 }
 
+/// Where the taskbar shows the programs that run and are not pinned to
+/// it (its pinned programs stand first, in the order they were put in).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RunningPlace {
+    /// After the pinned ones, a thin line between them.
+    #[default]
+    AfterSeparator,
+    /// After the pinned ones, nothing between them.
+    After,
+    /// Among the pinned ones, wherever they were put down.
+    Mixed,
+    /// Not at all: the taskbar has the pinned programs only (a dock of
+    /// launchers).
+    Hidden,
+}
+
 /// Where a panel that is not as wide as the display stands along its edge.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
@@ -894,6 +913,15 @@ pub struct PanelProfile {
     /// for are listed by a button of their own.)
     #[serde(default)]
     pub task_grouping: TaskGrouping,
+    /// Which list of pinned programs the taskbar shows, by its name
+    /// (`main` unless another is said; panels that name the same list
+    /// share it). The shell keeps the lists in `panel/pins.json` of its
+    /// state folder. Empty: no pinned programs on this panel.
+    pub pins: String,
+    /// Where the taskbar shows the programs that run and are not pinned:
+    /// after the pinned ones (with a line between, or without), among
+    /// them, or not at all.
+    pub running: RunningPlace,
     /// The clock, in `strftime` form.
     pub clock_format: String,
     /// Show the icons of older programs in the tray too: those that
@@ -958,6 +986,8 @@ impl Default for PanelProfile {
             task_width: 150,
             tasks_of_all_workspaces: false,
             task_grouping: TaskGrouping::WhenFull,
+            pins: crate::command::MAIN_PINS.to_string(),
+            running: RunningPlace::AfterSeparator,
             clock_format: "%a %d %b  %H:%M".to_string(),
             older_tray_icons: true,
         }

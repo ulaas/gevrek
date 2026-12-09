@@ -3387,6 +3387,8 @@
           "task_width": 150,
           "tasks_of_all_workspaces": false,
           "task_grouping": "when_full",
+          "pins": "main",
+          "running": "after_separator",
           "clock_format": "%H:%M",
           "older_tray_icons": true,
           "custom": {

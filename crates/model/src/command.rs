@@ -821,6 +821,14 @@ pub enum DispatchCommand {
     Zones {
         action: serde_json::Value,
     },
+    /// Something asked of the programs pinned to the panels: pin one,
+    /// take one off, move one, start one. The shell keeps the pins (in
+    /// `panel/pins.json` of its state folder) and carries it out;
+    /// subscribers are told (`shell.command` with the action `pins` and
+    /// the action as `json`). Without a shell nothing happens.
+    Pins {
+        action: PinsAction,
+    },
     /// Start a program: the file to run and its arguments, as they are
     /// (no shell reads them). Every use starts another one.
     Exec {
@@ -1025,6 +1033,7 @@ impl DispatchCommand {
             Self::NightLightPreview { .. } => "Show a colour temperature for a moment",
             Self::AppShortcut { .. } => "An application's own shortcut",
             Self::Zones { .. } => "Ask something of the zones",
+            Self::Pins { .. } => "Pin a program to the panel, or take it off",
             Self::Exec { .. } => "Start a program",
             Self::LaunchStartup { .. } => "Launch startup application",
             Self::StopStartup { .. } => "Stop startup application",
@@ -1455,6 +1464,87 @@ mod tests {
     }
 }
 
+/// What is asked of the programs pinned to the panels
+/// ([`DispatchCommand::Pins`]). A pin is named by what it starts: an
+/// installed program by its id (`org.mozilla.firefox`, a Start menu
+/// shortcut's place, a packaged application's id), anything else by
+/// what its line in `panel/pins.json` says (its command, file or
+/// address). `list` is a list of pins by its name (`main` where none is
+/// said): each panel shows one (its `pins`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PinsAction {
+    /// Pin an installed program: at this place of the list (from 0), or
+    /// at its end. One that is pinned already is moved there.
+    Pin {
+        app: String,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        at: Option<usize>,
+    },
+    /// Pin the program a window belongs to (by its handle): the
+    /// installed one where it is known, else what the window runs.
+    PinWindow {
+        window: u64,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        at: Option<usize>,
+    },
+    /// Take a pin off the list.
+    Unpin {
+        pin: String,
+        #[serde(default)]
+        list: Option<String>,
+    },
+    /// Put a pin at another place of the list (from 0; past the end: at
+    /// the end).
+    Move {
+        pin: String,
+        to: usize,
+        #[serde(default)]
+        list: Option<String>,
+    },
+    /// The program of the window with the keyboard: pinned, or no longer.
+    ToggleFocused {
+        #[serde(default)]
+        list: Option<String>,
+    },
+    /// Start a pinned program (another window of it, where it runs), or
+    /// an installed one by its id.
+    Open {
+        pin: String,
+        #[serde(default)]
+        list: Option<String>,
+    },
+}
+
+impl PinsAction {
+    /// The list it names, `main` where it names none.
+    pub fn list(&self) -> &str {
+        let list = match self {
+            Self::Pin { list, .. }
+            | Self::PinWindow { list, .. }
+            | Self::Unpin { list, .. }
+            | Self::Move { list, .. }
+            | Self::ToggleFocused { list }
+            | Self::Open { list, .. } => list,
+        };
+        list.as_deref()
+            .map(str::trim)
+            .filter(|list| !list.is_empty())
+            .unwrap_or(MAIN_PINS)
+    }
+}
+
+/// The list of pins a panel shows unless it names another.
+pub const MAIN_PINS: &str = "main";
+
+/// The action `shell.command` names for something asked of the pins
+/// (`DispatchCommand::Pins`); the action itself is the field `json`.
+pub const SHELL_PINS: &str = "pins";
+
 /// What to do with display settings that are on trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1567,6 +1657,13 @@ impl DispatchCommand {
             Self::Zones { action } => Some(vec![
                 pair("action", SHELL_ZONES),
                 pair("json", &action.to_string()),
+            ]),
+            Self::Pins { action } => Some(vec![
+                pair("action", SHELL_PINS),
+                pair(
+                    "json",
+                    &serde_json::to_string(action).unwrap_or_default(),
+                ),
             ]),
             _ => None,
         }

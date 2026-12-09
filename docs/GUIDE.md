@@ -348,6 +348,49 @@ add, remove. From the command line:
   gevrek panel remove rail
   ```
 
+**Pinned programs.** A program pinned to the panel has its place on the
+taskbar whether it runs or not: a press starts it, and while it runs its
+button stands for its windows, in the same place. To pin one, press a
+window's button with the other mouse button and choose "Pin to panel"
+(the same menu has "Unpin from panel" and "Open another window"; Shift
+and a press on a button opens another window too). Drag a pinned
+program's button onto another's place to put it there. A program that is
+no longer installed keeps its pin, faded with a "?", and works again when
+it is installed again.
+
+Each panel shows one list of pins, `pins` (`main` unless another name is
+given; panels that name the same list share it; an empty name shows
+none), and has `running`, which says where the programs that run and are
+not pinned stand: `after_separator` (after the pinned ones, a thin line
+between), `after`, `mixed` (among them, wherever you drag them) or
+`hidden` (a dock of pinned programs only). The order you drag buttons
+into is kept, so it is the same after gevrek starts again.
+
+The pins are kept by the shell in `panel/pins.json` of gevrek's state
+folder, which you can edit: an ordered list for each name, each pin an
+installed program (`{"kind": "app", "id": "org.mozilla.firefox"}`), a
+command (`{"kind": "command", "exec": ["htop"], "windows": {"class":
+"htop"}}`), a `file`, a `folder`, a `url` or a `separator`, with an
+optional `label` and `icon`. A window is matched to its program by what
+it says of itself (on Windows its application user model id, its
+program's file; on Linux its application id and the desktop entry's
+`StartupWMClass`); where a program's windows say something else, a line
+in `mappings` (`{"window": {"app_id": "electron"}, "app":
+"md.obsidian.Obsidian"}`) ties them to it. The desktop zones' launchers
+are the `main` list's programs. From the command line:
+
+  ```
+  gevrek pins list
+  gevrek pins add org.mozilla.firefox --at 0
+  gevrek pins move org.mozilla.firefox 3
+  gevrek pins focused              # the program of the window in use: pinned, or no longer
+  gevrek pins open org.mozilla.firefox
+  gevrek pins remove org.mozilla.firefox
+  ```
+
+(`gevrek pin` and `gevrek unpin` are something else: they keep the window
+in use on top of the others.)
+
 A click on a workspace switches to it; a click on the layout opens the
 menu of layouts; a click on the clock shows the month; the middle button
 on a window's button of the taskbar closes the window. A click on the

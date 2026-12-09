@@ -16,10 +16,13 @@
 //! Nothing in gevrek kept pins before: the launcher only counts how often
 //! each program is started (`launcher-usage.json` in the state folder)
 //! and which were started last (`launcher-recent.json`). Both are read
-//! here as the launcher writes them. Pins are the zones' own:
-//! `zones/pinned-launchers.json`, a list of program ids in the person's
-//! order. A zone of launchers shows the pinned ones first, then the most
-//! started ones that are not pinned.
+//! here as the launcher writes them. Pins are the panel's: the programs
+//! of the `main` list of `panel/pins.json` ([`crate::pins`]), in the
+//! person's order, so a program pinned to the panel is a zone's launcher
+//! too, and the other way round. (The zones kept a list of their own,
+//! `zones/pinned-launchers.json`, before: it is read once into that.) A
+//! zone of launchers shows the pinned ones first, then the most started
+//! ones that are not pinned.
 //!
 //! # Programs that run
 //!
@@ -84,16 +87,19 @@ pub struct Kept {
     pub counts: PathBuf,
     /// Which were started last (the launcher's file).
     pub recent: PathBuf,
-    /// The pinned programs (the zones' own file).
+    /// The pinned programs (the panel's file).
     pub pins: PathBuf,
+    store: crate::pins::Store,
 }
 
 impl Kept {
     pub fn under(state_dir: &Path) -> Self {
+        let store = crate::pins::Store::under(state_dir);
         Self {
             counts: state_dir.join("launcher-usage.json"),
             recent: state_dir.join("launcher-recent.json"),
-            pins: state_dir.join("zones").join("pinned-launchers.json"),
+            pins: store.file.clone(),
+            store,
         }
     }
 
@@ -118,20 +124,15 @@ impl Kept {
     /// The pinned programs, in the person's order. Nothing where the
     /// file is not there or cannot be read.
     pub fn pins(&self) -> Vec<String> {
-        text(&self.pins)
-            .and_then(|text| understood(&self.pins, serde_json::from_str(&text)))
-            .unwrap_or_default()
+        self.store.read().apps(crate::pins::MAIN)
     }
 
-    /// Write the pinned programs down, whole or not at all.
+    /// Write the pinned programs down, whole or not at all. What else is
+    /// pinned to the panel stays.
     pub fn set_pins(&self, pins: &[String]) -> std::io::Result<()> {
-        if let Some(folder) = self.pins.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let text = serde_json::to_string_pretty(pins).map_err(std::io::Error::other)?;
-        let beside = self.pins.with_extension("json.new");
-        std::fs::write(&beside, text)?;
-        std::fs::rename(&beside, &self.pins)
+        let mut all = self.store.read();
+        all.set_apps(crate::pins::MAIN, pins);
+        self.store.write(&all)
     }
 
     /// How often each program was started.
@@ -427,6 +428,7 @@ mod tests {
             command: vec![format!("/usr/bin/{id}")],
             terminal: false,
             dbus_activatable: false,
+            wm_class: String::new(),
             directory: None,
             entry: PathBuf::new(),
             actions: Vec::new(),
@@ -507,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn pins_are_kept_in_the_zones_own_file_and_the_launchers_counts_are_read() {
+    fn pins_are_the_panels_and_the_launchers_counts_are_read() {
         let root =
             std::env::temp_dir().join(format!("gevrek-zones-kept-pins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -522,13 +524,29 @@ mod tests {
         std::fs::write(&kept.recent, r#"["mail","web"]"#).expect("written");
         assert_eq!(kept.counts().get("web"), Some(&3));
         assert_eq!(kept.recent(), ["mail", "web"]);
-        // A file that is no list is no pins, and is written over.
+        // What else the panel has pinned stays.
+        let mut all = crate::pins::Store::under(&root).read();
+        all.pin(
+            crate::pins::MAIN,
+            crate::pins::Pin::of(crate::pins::What::Url {
+                url: "https://example.org".to_string(),
+            }),
+            Some(0),
+        );
+        crate::pins::Store::under(&root).write(&all).expect("written");
+        kept.set_pins(&["mail".to_string()]).expect("written");
+        assert_eq!(kept.pins(), ["mail"]);
+        assert_eq!(
+            crate::pins::Store::under(&root).read().list(crate::pins::MAIN).len(),
+            2
+        );
+        // A file that is not understood is no pins, and is written over.
         std::fs::write(&kept.pins, "{").expect("written");
         assert_eq!(kept.pins(), Vec::<String>::new());
         assert!(kept.concerns(&root.join("launcher-usage.json")));
-        assert!(kept.concerns(&root.join("zones").join("pinned-launchers.json")));
+        assert!(kept.concerns(&root.join("panel").join("pins.json")));
         assert!(!kept.concerns(&root.join("zones").join("zones.json")));
-        assert_eq!(kept.folders(), [root.clone(), root.join("zones")]);
+        assert_eq!(kept.folders(), [root.clone(), root.join("panel")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

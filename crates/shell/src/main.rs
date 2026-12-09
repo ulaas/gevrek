@@ -72,6 +72,10 @@ mod power;
 // The menus a panel opens next to itself, the same on every system.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod panel_menus;
+// The programs pinned to the panels, the same on every system; each
+// system's half starts them.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod pins;
 // What the panel's later modules show, looked at beside the shell.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod extras;
@@ -348,6 +352,9 @@ mod linux {
         /// The order the person put the taskbar's buttons in, by window
         /// (kept while the shell runs).
         task_order: Vec<u64>,
+        /// The programs pinned to the panels, and the taskbars' kept
+        /// order.
+        pins: RefCell<crate::pins::Board>,
         /// The panel whose modules are being placed on the panel itself,
         /// by its id.
         arranging: Option<String>,
@@ -577,6 +584,7 @@ mod linux {
             panel_views: Default::default(),
             covered: Default::default(),
             task_order: Vec::new(),
+            pins: RefCell::new(crate::pins::Board::load()),
             arranging: None,
             previews: Default::default(),
             previews_taken: 0,
@@ -1215,6 +1223,10 @@ mod linux {
                                 );
                             }
                         }
+                        // Something asked of the pinned programs.
+                        Some(gevrek_model::command::SHELL_PINS) => {
+                            pins_asked(state, &fields, control)
+                        }
                         Some(other) => key_action(state, other, control),
                         None => {}
                     }
@@ -1750,8 +1762,30 @@ mod linux {
             .as_ref()
             .and_then(|wm| crate::panel::view(wm, output))
             .unwrap_or_default();
-        // (The taskbar's buttons in the order the person put them in.)
-        view.tasks = crate::panel::in_order(std::mem::take(&mut view.tasks), &state.task_order);
+        // The programs pinned to this panel, its windows' programs, and
+        // the order the person put the taskbar's buttons in. (Pins
+        // another wrote meanwhile: every panel is drawn again.)
+        let (pinned, order, fresh) = state.pins.borrow_mut().with_installed(|board, apps| {
+            let fresh = board.fresh();
+            board.mark(&mut view.tasks, apps);
+            board.mark(&mut view.all_tasks, apps);
+            view.tasks = crate::pins::in_order(
+                std::mem::take(&mut view.tasks),
+                board.order(),
+                &state.task_order,
+            );
+            view.all_tasks = crate::pins::in_order(
+                std::mem::take(&mut view.all_tasks),
+                board.order(),
+                &state.task_order,
+            );
+            (board.shown(&bar.pins, apps), board.order().to_vec(), fresh)
+        });
+        if fresh {
+            for id in state.panels.values() {
+                control.redraw(*id);
+            }
+        }
         let keyboard = state.wm.as_ref().and_then(crate::panel::keyboard_layout);
         let asked = crate::panel::draw(
             ui,
@@ -1776,6 +1810,8 @@ mod linux {
                 ),
                 slide: hiding.slide(std::time::Instant::now()),
                 editing: state.arranging.as_deref() == Some(bar.id.as_str()),
+                pins: &pinned,
+                order: &order,
             },
             Some(wheel),
         );
@@ -2008,7 +2044,8 @@ mod linux {
             }))
             .or(asked
                 .task_actions
-                .map(|(anchor, window)| (Menu::TaskActions(window), anchor)))
+                .as_ref()
+                .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
             .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
             .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)));
         // (The windows a button of the taskbar lists, as they are now.)
@@ -2017,16 +2054,12 @@ mod linux {
             .as_ref()
             .map(|(_, windows)| crate::panel::tasks_of_ids(&view, windows))
             .unwrap_or_default();
-        // (The window the other button was pressed on, as it is now, and
-        // what each line of its menu sends.)
-        let acted = asked.task_actions.and_then(|(_, window)| {
-            let task = crate::panel::tasks_of_ids(&view, &[window])
-                .into_iter()
-                .next()?;
-            let commands =
-                crate::panel::TaskAction::ALL.map(|action| (action, action.command(&view, &task)));
-            Some((task, commands))
-        });
+        // (What the other button was pressed on, as it is now, and what
+        // each line of its menu sends.)
+        let acted = asked
+            .task_actions
+            .as_ref()
+            .and_then(|(_, target)| crate::panel::task_lines(&view, target, &pinned, &bar.pins));
         let pressed = asked.pressed;
         let tray = asked.tray;
         // The wheel and the middle button on an icon of the tray.
@@ -2054,13 +2087,37 @@ mod linux {
             .map(|(id, which, _)| (*id, *which));
         drop(state);
         // A button of the taskbar was put down on another's place: the
-        // order is the person's from here on, on every panel.
-        if let Some((moved, onto)) = asked.task_moved {
+        // order is the person's from here on, on every panel (the pins'
+        // in their file, the programs' kept too).
+        if let Some((moved, onto)) = &asked.slot_moved {
             let mut state = shared.borrow_mut();
-            let shown: Vec<u64> = view.tasks.iter().map(|task| task.id).collect();
-            state.task_order = crate::panel::order_after(&state.task_order, &shown, moved, onto);
-            for id in state.panels.values() {
-                control.redraw(*id);
+            let state = &mut *state;
+            let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
+            let moved = state.pins.get_mut().moved(
+                &bar.pins,
+                mixed,
+                &asked.slots,
+                moved,
+                onto,
+                &mut state.task_order,
+            );
+            if moved {
+                for id in state.panels.values() {
+                    control.redraw(*id);
+                }
+            }
+        }
+        // A pinned program was pressed: started, its window on this
+        // panel's display.
+        if let Some(key) = &asked.open_pin {
+            let start = shared
+                .borrow()
+                .pins
+                .borrow_mut()
+                .with_installed(|board, apps| board.start_of(&bar.pins, key, apps));
+            match start {
+                Some(start) => start_pinned(&shared.borrow(), start, Some(output)),
+                None => log::info!("pins: {key:?} starts nothing"),
             }
         }
         if end_recording {
@@ -2161,10 +2218,10 @@ mod linux {
                 crate::panel_menus::Menu::Windows(listed)
             }
             Menu::TaskActions(_) => {
-                let Some((task, commands)) = acted else {
+                let Some(lines) = acted else {
                     return Flow::Continue;
                 };
-                crate::panel_menus::Menu::TaskActions(task, commands)
+                crate::panel_menus::Menu::TaskActions(lines)
             }
             // Opened when its program has answered, not from here.
             Menu::Tray | Menu::TrayList => return Flow::Continue,
@@ -3599,6 +3656,96 @@ mod linux {
     }
 
     /// Say something of the shell's own as a notification.
+    /// Something asked of the pinned programs (the `pins` command, a
+    /// line of a taskbar button's menu): done, what is to be started
+    /// started, and what cannot be said.
+    fn pins_asked(
+        shared: &Rc<RefCell<State>>,
+        fields: &[(String, String)],
+        control: &mut Control,
+    ) {
+        let Some(action) = crate::pins::asked_of(fields) else {
+            return;
+        };
+        let acted = {
+            let state = shared.borrow();
+            let acted = state
+                .pins
+                .borrow_mut()
+                .with_installed(|board, apps| board.act(&action, state.wm.as_ref(), apps));
+            acted
+        };
+        let mut refused = None;
+        let start = crate::pins::after(
+            acted,
+            |why| refused = Some(why),
+            || {
+                for id in shared.borrow().panels.values() {
+                    control.redraw(*id);
+                }
+            },
+        );
+        if let Some(why) = refused {
+            show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
+        }
+        if let Some(start) = start {
+            start_pinned(&shared.borrow(), start, None);
+        }
+    }
+
+    /// Start what a pinned program starts, as the launcher starts it: an
+    /// installed program over the bus where it wants that, else by its
+    /// command, which the window manager runs (its window on `output`
+    /// where one is said); a file, a folder or an address with what
+    /// opens it. An installed program is counted as the launcher counts
+    /// it.
+    fn start_pinned(state: &State, start: crate::pins::Start, output: Option<&str>) {
+        use crate::pins::Start;
+        let exec = |program: &str, args: &[String]| {
+            serde_json::json!({"command": "exec", "program": program, "args": args})
+        };
+        match start {
+            Start::App(app) => {
+                if let Some(output) = output {
+                    let expect = serde_json::json!({"command": "expect_window", "output": output});
+                    state.link.send(Request::Dispatch(expect.to_string()));
+                }
+                let command = crate::launcher::start_command(&app, &state.terminal);
+                if app.dbus_activatable {
+                    let tell = state.link.teller();
+                    let activation = crate::launcher::Activation {
+                        app: app.id.clone(),
+                        action: None,
+                    };
+                    crate::activate::start(activation, move || {
+                        if !command.is_null() {
+                            tell(Request::Dispatch(command.to_string()));
+                        }
+                    });
+                } else if !command.is_null() {
+                    state.link.send(Request::Dispatch(command.to_string()));
+                }
+                let path = crate::launcher::usage_file();
+                crate::launcher::Usage::load(&path).bump(&app.id, &path);
+                log::info!("pins: {} is started", app.name);
+            }
+            Start::Command { exec: words, cwd } => {
+                let Some((program, args)) = words.split_first() else {
+                    return;
+                };
+                if let Some(cwd) = cwd {
+                    log::debug!("pins: {program} is started where gevrek runs, not in {cwd}");
+                }
+                state
+                    .link
+                    .send(Request::Dispatch(exec(program, args).to_string()));
+            }
+            Start::Open(place) => state.link.send(Request::Dispatch(
+                exec("xdg-open", &[place]).to_string(),
+            )),
+        }
+    }
+
     fn tell(state: &Rc<RefCell<State>>, summary: &str, body: &str, control: &mut Control) {
         state
             .borrow_mut()

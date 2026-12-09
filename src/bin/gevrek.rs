@@ -373,6 +373,15 @@ enum Commands {
         action: PanelAction,
     },
 
+    /// The programs pinned to the panels: `gevrek pins add firefox`,
+    /// `remove`, `move`, `open`, `focused` (the program of the window
+    /// with the keyboard, pinned or no longer), `list`. (`gevrek pin`
+    /// keeps a window on top.)
+    Pins {
+        #[command(subcommand)]
+        action: PinAction,
+    },
+
     /// Run one command given as the JSON a binding holds for it:
     /// `gevrek dispatch '{"command":"exec","program":"kitty"}'`.
     /// Every command of the configuration can be sent this way.
@@ -3194,6 +3203,102 @@ fn validate_complete_config(config: &gevrek_model::Config) -> Result<()> {
     }
 }
 
+/// What `gevrek pins` does. `--list` names a list of pins (each panel
+/// shows one, `main` unless it says another).
+#[derive(Subcommand, Debug, Clone, PartialEq)]
+enum PinAction {
+    /// The pins of a list, in their order, as the shell keeps them
+    List {
+        #[arg(long)]
+        list: Option<String>,
+        /// As JSON, as the file has them
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin an installed program, by the id the launcher knows it by: at
+    /// the end, or `--at` a place (from 0)
+    Add {
+        app: String,
+        #[arg(long)]
+        list: Option<String>,
+        #[arg(long)]
+        at: Option<usize>,
+    },
+    /// Take a pin off, by its program's id (or its command, file or
+    /// address)
+    Remove {
+        pin: String,
+        #[arg(long)]
+        list: Option<String>,
+    },
+    /// Put a pin at another place (from 0)
+    Move {
+        pin: String,
+        to: usize,
+        #[arg(long)]
+        list: Option<String>,
+    },
+    /// Start a pinned program (another window of it, where it runs)
+    Open {
+        pin: String,
+        #[arg(long)]
+        list: Option<String>,
+    },
+    /// The program of the window with the keyboard: pinned, or no longer
+    Focused {
+        #[arg(long)]
+        list: Option<String>,
+    },
+}
+
+/// The command a `gevrek pins` asks for; none for `list`, which reads.
+fn pins_command(action: &PinAction) -> Option<gevrek_model::command::DispatchCommand> {
+    use gevrek_model::command::PinsAction;
+    let action = match action.clone() {
+        PinAction::List { .. } => return None,
+        PinAction::Add { app, list, at } => PinsAction::Pin { app, list, at },
+        PinAction::Remove { pin, list } => PinsAction::Unpin { pin, list },
+        PinAction::Move { pin, to, list } => PinsAction::Move { pin, to, list },
+        PinAction::Open { pin, list } => PinsAction::Open { pin, list },
+        PinAction::Focused { list } => PinsAction::ToggleFocused { list },
+    };
+    Some(gevrek_model::command::DispatchCommand::Pins { action })
+}
+
+/// What a list of pins says, a line each: its place, its kind, what it
+/// is known by and what it is called.
+fn pin_lines(file: &serde_json::Value, list: &str) -> Vec<String> {
+    file["lists"][list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(place, pin)| {
+            let kind = pin["kind"].as_str().unwrap_or("?");
+            let known = match kind {
+                "app" => pin["id"].as_str().unwrap_or_default().to_string(),
+                "command" => pin["exec"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|part| part.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                "file" | "folder" => pin["path"].as_str().unwrap_or_default().to_string(),
+                "url" => pin["url"].as_str().unwrap_or_default().to_string(),
+                _ => String::new(),
+            };
+            let label = pin["label"]
+                .as_str()
+                .map(|label| format!(" \u{201c}{label}\u{201d}"))
+                .unwrap_or_default();
+            format!("{place:>2}. {kind:<9} {known}{label}")
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
 /// What `gevrek panel` does.
 #[derive(Subcommand, Debug, Clone, PartialEq)]
 enum PanelAction {
@@ -5014,6 +5119,42 @@ async fn run() -> Result<()> {
             }
         }
 
+        Commands::Pins {
+            action: PinAction::List { list, json },
+        } => {
+            let file = gevrek_model::paths::state_dir()
+                .join("panel")
+                .join("pins.json");
+            let text = match std::fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    println!("Nothing is pinned");
+                    return Ok(());
+                }
+                Err(error) => return Err(anyhow!("{} cannot be read: {error}", file.display())),
+            };
+            let pins: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| anyhow!("{} is not understood: {error}", file.display()))?;
+            let list = list.unwrap_or_else(|| gevrek_model::command::MAIN_PINS.to_string());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&pins["lists"][&list])?);
+            } else {
+                let lines = pin_lines(&pins, &list);
+                if lines.is_empty() {
+                    println!("Nothing is pinned to {list:?}");
+                }
+                for line in lines {
+                    println!("{line}");
+                }
+            }
+        }
+
+        Commands::Pins { action } => {
+            if let Some(command) = pins_command(&action) {
+                run_json_command(&cli.address, &command).await?;
+            }
+        }
+
         Commands::Panel {
             action: PanelAction::List { json },
         } => {
@@ -6736,6 +6877,59 @@ mod tests {
                 .join()
                 .expect("the command line was read")
         })
+    }
+
+    #[test]
+    fn the_pin_command_asks_the_shell_and_lists_the_file() {
+        use super::{pin_lines, pins_command, PinAction};
+        use gevrek_model::command::{DispatchCommand, PinsAction};
+        let action = |line: &[&str]| match read(line).expect("read").command {
+            Commands::Pins { action } => action,
+            _ => panic!("not `gevrek pins`"),
+        };
+        assert_eq!(
+            pins_command(&action(&["gevrek", "pins", "add", "org.web", "--at", "0"])),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Pin {
+                    app: "org.web".to_string(),
+                    list: None,
+                    at: Some(0)
+                }
+            })
+        );
+        assert_eq!(
+            pins_command(&action(&["gevrek", "pins", "move", "org.web", "2", "--list", "side"])),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Move {
+                    pin: "org.web".to_string(),
+                    to: 2,
+                    list: Some("side".to_string())
+                }
+            })
+        );
+        assert!(matches!(
+            pins_command(&action(&["gevrek", "pins", "focused"])),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::ToggleFocused { list: None }
+            })
+        ));
+        let list = action(&["gevrek", "pins", "list"]);
+        assert!(matches!(list, PinAction::List { .. }));
+        assert_eq!(pins_command(&list), None);
+        let file = serde_json::json!({"lists": {"main": [
+            {"kind": "app", "id": "org.web"},
+            {"kind": "separator"},
+            {"kind": "command", "exec": ["htop", "-d", "5"], "label": "htop"},
+        ]}});
+        assert_eq!(
+            pin_lines(&file, "main"),
+            [
+                " 0. app       org.web",
+                " 1. separator",
+                " 2. command   htop -d 5 \u{201c}htop\u{201d}"
+            ]
+        );
+        assert!(pin_lines(&file, "other").is_empty());
     }
 
     #[test]

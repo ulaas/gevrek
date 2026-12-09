@@ -14,7 +14,8 @@
 //! and says where it is, and the surface is put there.
 
 use gevrek_model::settings::{
-    PanelAlign, PanelEdge, PanelFit, PanelModule, PanelProfile, PanelStyle, TaskGrouping,
+    PanelAlign, PanelEdge, PanelFit, PanelModule, PanelProfile, PanelStyle, RunningPlace,
+    TaskGrouping,
 };
 use gevrek_ui::brand_icons::BrandIcon;
 use gevrek_ui::theme::{self, icons};
@@ -58,8 +59,13 @@ pub struct Task {
     /// on top.
     pub floating: bool,
     /// It is kept above the other windows (always on top): its button
-    /// has a pin in its corner.
+    /// has a sign of that in its corner.
     pub on_top: bool,
+    /// What it says of the program it belongs to (to find its pin).
+    pub facts: gevrek_system::pins::Facts,
+    /// The installed program it belongs to, by id, where the shell found
+    /// one (see `crate::pins`); empty otherwise.
+    pub app: String,
 }
 
 /// What a window's picture is looked for by. The picture its program
@@ -328,6 +334,8 @@ fn tasks_of(workspace: &Value, shown: bool) -> Vec<Task> {
                 minimized: window["is_minimized"].as_bool().unwrap_or(false),
                 floating: window["is_floating"].as_bool().unwrap_or(false),
                 on_top: window["is_always_on_top"].as_bool().unwrap_or(false),
+                facts: gevrek_system::pins::Facts::of_window(window),
+                app: String::new(),
             })
         })
         .collect()
@@ -1569,6 +1577,12 @@ pub struct Shown<'a> {
     /// module is a piece to take and put down, and none does what it
     /// does otherwise.
     pub editing: bool,
+    /// The programs pinned to this panel's taskbar (its list's), in
+    /// their order.
+    pub pins: &'a [Pinned],
+    /// Where the taskbar's buttons were put down (by the programs'
+    /// keys, see [`Slot::program`]): the order the shell keeps.
+    pub order: &'a [String],
 }
 
 /// What a panel's later modules show. Each is `None` where there is
@@ -1671,7 +1685,7 @@ pub struct Asked {
     pub go: Option<u64>,
     /// The other button was pressed on a window of the taskbar: the
     /// menu of what can be done with it, next to this rectangle.
-    pub task_actions: Option<(egui::Rect, u64)>,
+    pub task_actions: Option<(egui::Rect, TaskTarget)>,
     /// A button of the taskbar that stands for several windows was
     /// pressed (the windows of one program, or those there is no room
     /// for): list these next to this rectangle.
@@ -1740,9 +1754,16 @@ pub struct Asked {
     /// The middle button was pressed on a window's button of the
     /// taskbar: that window is to be closed.
     pub close_window: Option<u64>,
-    /// A window's button of the taskbar was dragged and let go on
-    /// another's: the first is to stand where the second does.
-    pub task_moved: Option<(u64, u64)>,
+    /// A button of the taskbar was dragged and let go on another's (by
+    /// their keys, see [`Slot::key`]): the first is to stand where the
+    /// second does.
+    pub slot_moved: Option<(String, String)>,
+    /// The buttons of the taskbar as they stand, by their keys and their
+    /// programs' (see [`Slot::program`]).
+    pub slots: Vec<(String, String)>,
+    /// A pinned program was pressed (or a window's button with Shift):
+    /// start it, by its pin's key (or its installed program's id).
+    pub open_pin: Option<String>,
     /// The pointer rests on a window's button of the taskbar: the button
     /// and its window (for the window's picture beside it).
     pub over_task: Option<(egui::Rect, u64)>,
@@ -3907,15 +3928,142 @@ fn task_program(task: &Task) -> Option<&str> {
         .find(|said| !said.is_empty())
 }
 
-/// The buttons of the taskbar: the windows each stands for, in the order
-/// the windows have (a program's button where its first window is).
-/// `all_fit`: there is room for a button for every window.
-pub fn task_buttons(tasks: &[Task], grouping: TaskGrouping, all_fit: bool) -> Vec<Vec<&Task>> {
-    let together = match grouping {
-        TaskGrouping::Never => false,
-        TaskGrouping::WhenFull => !all_fit,
-        TaskGrouping::Always => true,
-    };
+/// How long the thin line between pins is along the panel.
+const TASK_LINE_LONG: f32 = 9.0;
+
+/// The sign of a window kept on top (a pin is a program pinned to the
+/// panel).
+pub const ON_TOP_SIGN: &str = icons::PICTURE_IN_PICTURE;
+
+/// A program pinned to the taskbar, as the panel shows it (the shell
+/// finds what it is: see `crate::pins`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pinned {
+    /// What it is known by in its list (what a command names it by).
+    /// Empty: it is a thin line between pins.
+    pub key: String,
+    /// What it is called: the program's name, the file's, or its own.
+    pub name: String,
+    /// What its picture is looked for by (see [`task_icon`]).
+    pub icon: String,
+    /// The pin as it is written down: which windows are its.
+    pub pin: gevrek_system::pins::Pin,
+    /// It starts an installed program that is not installed (any more):
+    /// it stays, faded, and starts nothing.
+    pub missing: bool,
+}
+
+impl Pinned {
+    /// A thin line between pins.
+    pub fn is_line(&self) -> bool {
+        self.key.is_empty()
+    }
+
+    /// Whether a window is one of its program's.
+    pub fn has(&self, task: &Task) -> bool {
+        !self.is_line()
+            && gevrek_system::pins::is_pins(
+                &self.pin,
+                &task.facts,
+                (!task.app.is_empty()).then_some(task.app.as_str()),
+            )
+    }
+}
+
+/// What the menu of a button of the taskbar is for: a window, a pinned
+/// program, or both (a window of a pinned program; a window whose
+/// program is installed is named by that program, to pin it).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TaskTarget {
+    pub window: Option<u64>,
+    pub pin: Option<String>,
+}
+
+impl TaskTarget {
+    /// One number for the menu that is open, to know a second press on
+    /// the same button.
+    pub fn menu_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+impl std::hash::Hash for TaskTarget {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.window.hash(state);
+        self.pin.hash(state);
+    }
+}
+
+/// What a window's program is known by in the order the taskbar keeps:
+/// its installed program, else the strongest of what its window says of
+/// itself; a window that says nothing stands by itself.
+pub fn task_key(task: &Task) -> String {
+    if !task.app.is_empty() {
+        return format!("app:{}", task.app.to_lowercase());
+    }
+    let facts = &task.facts;
+    [
+        ("aumid", &facts.aumid),
+        ("exe", &facts.exe),
+        ("id", &facts.app_id),
+        ("class", &facts.class),
+    ]
+    .into_iter()
+    .find(|(_, said)| !said.trim().is_empty())
+    .map(|(kind, said)| format!("{kind}:{}", said.trim().to_lowercase().replace('\\', "/")))
+    .unwrap_or_else(|| format!("lone:{}", task.id))
+}
+
+/// One place of the taskbar: a pinned program (with its windows, where
+/// it runs), the windows of a program that is not pinned, or a thin line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot<'a> {
+    pub pin: Option<&'a Pinned>,
+    pub windows: Vec<&'a Task>,
+    /// The line between the pinned programs and the others.
+    pub line: bool,
+}
+
+impl Slot<'_> {
+    /// A thin line: between pins, or after them.
+    pub fn is_line(&self) -> bool {
+        self.line || self.pin.is_some_and(Pinned::is_line)
+    }
+
+    /// What it is known by when it is taken and put down: a pinned
+    /// program by its pin, one window by itself, the windows of one
+    /// program by the program.
+    pub fn key(&self) -> String {
+        if self.is_line() {
+            return "line".to_string();
+        }
+        match (self.pin, self.windows.as_slice()) {
+            (Some(pin), _) => format!("pin:{}", pin.key),
+            (None, [one]) => format!("window:{}", one.id),
+            (None, windows) => windows.first().map(|task| task_key(task)).unwrap_or_default(),
+        }
+    }
+
+    /// What its program is known by in the order that is kept.
+    pub fn program(&self) -> String {
+        if self.is_line() {
+            return "line".to_string();
+        }
+        match (self.pin, self.windows.first()) {
+            (Some(pin), _) => format!("pin:{}", pin.key),
+            (None, Some(task)) => task_key(task),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+/// The windows of one program under one button where `together`, else a
+/// button each: in the order the windows have (a program's button where
+/// its first window is).
+fn grouped<'a>(tasks: impl IntoIterator<Item = &'a Task>, together: bool) -> Vec<Vec<&'a Task>> {
     let mut buttons: Vec<Vec<&Task>> = Vec::new();
     for task in tasks {
         let program = task_program(task).filter(|_| together);
@@ -3930,6 +4078,143 @@ pub fn task_buttons(tasks: &[Task], grouping: TaskGrouping, all_fit: bool) -> Ve
         }
     }
     buttons
+}
+
+/// The places of the taskbar, in the order they stand. `all_fit`: there
+/// is room for a button for every window.
+///
+/// Each pinned program stands where it was pinned: with the windows of
+/// its program under it, or (where they stand apart: `grouping`) a
+/// button for each of them in its place; one that does not run alone.
+/// The programs that are not pinned stand by `running`: after the pinned
+/// ones (with a line between, or none), among them where `order` puts
+/// them, or not at all. A line stands at neither end, and never twice.
+pub fn task_slots<'a>(
+    pins: &'a [Pinned],
+    tasks: &'a [Task],
+    grouping: TaskGrouping,
+    all_fit: bool,
+    running: RunningPlace,
+    order: &[String],
+) -> Vec<Slot<'a>> {
+    let together = match grouping {
+        TaskGrouping::Never => false,
+        TaskGrouping::WhenFull => !all_fit,
+        TaskGrouping::Always => true,
+    };
+    // (A window is the first pin's whose program it is.)
+    let owners: Vec<Option<usize>> = tasks
+        .iter()
+        .map(|task| pins.iter().position(|pin| pin.has(task)))
+        .collect();
+    let mut pinned: Vec<Slot> = Vec::new();
+    for (index, pin) in pins.iter().enumerate() {
+        let windows: Vec<&Task> = tasks
+            .iter()
+            .zip(&owners)
+            .filter(|(_, owner)| **owner == Some(index))
+            .map(|(task, _)| task)
+            .collect();
+        if together || windows.len() <= 1 {
+            pinned.push(Slot {
+                pin: Some(pin),
+                windows,
+                line: false,
+            });
+        } else {
+            pinned.extend(windows.into_iter().map(|task| Slot {
+                pin: Some(pin),
+                windows: vec![task],
+                line: false,
+            }));
+        }
+    }
+    let loose: Vec<Slot> = if running == RunningPlace::Hidden {
+        Vec::new()
+    } else {
+        grouped(
+            tasks
+                .iter()
+                .zip(&owners)
+                .filter(|(_, owner)| owner.is_none())
+                .map(|(task, _)| task),
+            together,
+        )
+        .into_iter()
+        .map(|windows| Slot {
+            pin: None,
+            windows,
+            line: false,
+        })
+        .collect()
+    };
+    let slots = match running {
+        RunningPlace::Mixed => mixed(pinned, loose, order),
+        _ => {
+            let mut slots = pinned;
+            if running == RunningPlace::AfterSeparator && !loose.is_empty() {
+                slots.push(Slot {
+                    pin: None,
+                    windows: Vec::new(),
+                    line: true,
+                });
+            }
+            slots.extend(loose);
+            slots
+        }
+    };
+    // (No line at an end, nor two together.)
+    let mut tidy: Vec<Slot> = Vec::with_capacity(slots.len());
+    for slot in slots {
+        if slot.is_line() && tidy.last().is_none_or(Slot::is_line) {
+            continue;
+        }
+        tidy.push(slot);
+    }
+    while tidy.last().is_some_and(Slot::is_line) {
+        tidy.pop();
+    }
+    tidy
+}
+
+/// The pinned programs and the others in one run, as `order` has them
+/// (what the taskbar keeps of where each was put down): a pinned program
+/// it does not name stands after the one pinned before it; a program
+/// that is not pinned and that it does not name comes at the end.
+fn mixed<'a>(pinned: Vec<Slot<'a>>, loose: Vec<Slot<'a>>, order: &[String]) -> Vec<Slot<'a>> {
+    let place = |slot: &Slot| {
+        let program = slot.program();
+        order
+            .iter()
+            .position(|known| *known == program)
+            .map(|at| at as f64)
+    };
+    let mut ranked: Vec<(f64, Slot)> = Vec::new();
+    let mut last = -1.0;
+    for slot in pinned {
+        let rank = place(&slot).unwrap_or(last + 0.001);
+        last = rank;
+        ranked.push((rank, slot));
+    }
+    for (index, slot) in loose.into_iter().enumerate() {
+        let rank = place(&slot).unwrap_or(1.0e9 + index as f64);
+        ranked.push((rank, slot));
+    }
+    // (Stable: two of one rank keep their order.)
+    ranked.sort_by(|one, other| one.0.total_cmp(&other.0));
+    ranked.into_iter().map(|(_, slot)| slot).collect()
+}
+
+/// The buttons of the taskbar: the windows each stands for, in the order
+/// the windows have (a program's button where its first window is).
+/// `all_fit`: there is room for a button for every window.
+pub fn task_buttons(tasks: &[Task], grouping: TaskGrouping, all_fit: bool) -> Vec<Vec<&Task>> {
+    let together = match grouping {
+        TaskGrouping::Never => false,
+        TaskGrouping::WhenFull => !all_fit,
+        TaskGrouping::Always => true,
+    };
+    grouped(tasks, together)
 }
 
 /// The windows of these ids as the view has them, in the order asked.
@@ -4070,12 +4355,16 @@ pub fn extras_of(
     }
 }
 
-/// The taskbar: its own button (whose windows it has), and a button for
-/// each window. It is never longer than the room it has (`ink.room`):
-/// the buttons get shorter, down to a window's picture alone; then the
-/// windows of one program stand under one button (where the settings let
-/// them); and the windows there is still no room for are behind a button
-/// that lists them.
+/// The taskbar: its own button (whose windows it has), the programs
+/// pinned to it, and a button for each window. Pinned programs stand in
+/// the order they were put in, each lit where it runs (with its windows
+/// under it); the windows of the programs that are not pinned stand
+/// after them, among them or not at all (`running`). It is never longer
+/// than the room it has (`ink.room`): the windows' buttons get shorter,
+/// down to a window's picture alone; then the windows of one program
+/// stand under one button (where the settings let them); and the windows
+/// there is still no room for are behind a button that lists them. A
+/// pinned program that does not run always has its place.
 fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     let (bar, view, accent) = (shown.bar, shown.view, ink.accent);
     let upright = ink.upright;
@@ -4093,6 +4382,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     // own small button says which, and changes it.
     let all = bar.tasks_of_all_workspaces;
     let tasks = if all { &view.all_tasks } else { &view.tasks };
+    let pins = shown.pins;
     let gap = if upright {
         ui.spacing().item_spacing.y
     } else {
@@ -4113,105 +4403,231 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     } else {
         bar.task_width as f32
     };
-    let all_fit = task_fit(room, gap, tasks.len(), wanted).1 == tasks.len();
-    let buttons = task_buttons(tasks, bar.task_grouping, all_fit);
-    let (each, fits) = task_fit(room, gap, buttons.len(), wanted);
+    // A pinned program that does not run is a square; a line between
+    // pins is thin. What they leave is the windows'.
+    let square = if upright {
+        TASK_LEAST
+    } else {
+        across.clamp(TASK_LEAST, 40.0)
+    };
+    let fixed_room = |slots: &[Slot]| {
+        slots
+            .iter()
+            .filter(|slot| slot.windows.is_empty())
+            .map(|slot| {
+                gap + if slot.is_line() {
+                    TASK_LINE_LONG
+                } else {
+                    square
+                }
+            })
+            .sum::<f32>()
+    };
+    let apart = task_slots(
+        pins,
+        tasks,
+        bar.task_grouping,
+        true,
+        bar.running,
+        shown.order,
+    );
+    let apart_windows = apart.iter().filter(|slot| !slot.windows.is_empty()).count();
+    let all_fit = task_fit(
+        (room - fixed_room(&apart)).max(0.0),
+        gap,
+        apart_windows,
+        wanted,
+    )
+    .1 == apart_windows;
+    let slots = if all_fit {
+        apart
+    } else {
+        task_slots(
+            pins,
+            tasks,
+            bar.task_grouping,
+            false,
+            bar.running,
+            shown.order,
+        )
+    };
+    let window_slots = slots.iter().filter(|slot| !slot.windows.is_empty()).count();
+    let (each, fits) = task_fit(
+        (room - fixed_room(&slots)).max(0.0),
+        gap,
+        window_slots,
+        wanted,
+    );
 
     // What each button says, and how long it is.
     struct Button<'a> {
+        pin: Option<&'a Pinned>,
+        /// A thin line between pins.
+        line: bool,
         windows: &'a [&'a Task],
         /// The window it shows: the one with the keyboard among its own.
-        chosen: &'a Task,
+        /// None for a pinned program that does not run.
+        chosen: Option<&'a Task>,
         picture: Option<egui::TextureHandle>,
         has_keys: bool,
         /// Every window it stands for is minimized.
         minimized: bool,
         colour: egui::Color32,
         long: f32,
+        /// What it is known by when it is taken and put down, and what
+        /// its program is known by in the order.
+        key: String,
+        program: String,
     }
     let font = egui::FontId::proportional(12.5);
-    let mut drawn: Vec<Button> = buttons
-        .iter()
-        .take(fits)
-        .map(|windows| {
-            let chosen = windows
-                .iter()
-                .find(|task| task.focused && task.shown)
-                .or_else(|| windows.iter().find(|task| task.focused))
-                .or_else(|| windows.iter().find(|task| !task.minimized))
-                .copied()
-                .unwrap_or(windows[0]);
-            let minimized = windows.iter().all(|task| task.minimized);
-            // The one with the keyboard stands out, as the shown
-            // workspace does among the tabs, more quietly.
-            let has_keys = view.focused && windows.iter().any(|task| task.focused && task.shown);
-            // (One on a workspace that is not shown reads fainter.)
-            let text = if windows.iter().any(|task| task.shown) {
-                ink.text
-            } else {
-                ink.text.gamma_multiply(0.6)
-            };
-            Button {
-                windows: windows.as_slice(),
-                chosen,
-                picture: task_picture(ui.ctx(), &chosen.icon),
-                has_keys,
-                minimized,
-                colour: if has_keys {
-                    text
-                } else if minimized {
-                    text.gamma_multiply(MINIMIZED_INK)
+    // The windows' buttons there is room for, in order, and those there
+    // is no room for.
+    let mut windows_drawn = 0;
+    let mut hidden: Vec<&Task> = Vec::new();
+    let mut drawn: Vec<Button> = Vec::new();
+    for slot in &slots {
+        let key = slot.key();
+        let program = slot.program();
+        if slot.is_line() {
+            drawn.push(Button {
+                pin: slot.pin,
+                line: true,
+                windows: &[],
+                chosen: None,
+                picture: None,
+                has_keys: false,
+                minimized: false,
+                colour: quiet,
+                long: TASK_LINE_LONG,
+                key,
+                program,
+            });
+            continue;
+        }
+        if slot.windows.is_empty() {
+            let pin = slot.pin.expect("a slot without windows is a pin's");
+            drawn.push(Button {
+                pin: Some(pin),
+                line: false,
+                windows: &[],
+                chosen: None,
+                picture: task_picture(ui.ctx(), &pin.icon),
+                has_keys: false,
+                minimized: false,
+                colour: if pin.missing {
+                    ink.text.gamma_multiply(0.45)
                 } else {
-                    text.gamma_multiply(0.78)
+                    ink.text.gamma_multiply(0.78)
                 },
-                long: each,
-            }
-        })
-        .collect();
+                long: square,
+                key,
+                program,
+            });
+            continue;
+        }
+        if windows_drawn >= fits {
+            hidden.extend(slot.windows.iter().copied());
+            continue;
+        }
+        windows_drawn += 1;
+        let windows = slot.windows.as_slice();
+        let chosen = windows
+            .iter()
+            .find(|task| task.focused && task.shown)
+            .or_else(|| windows.iter().find(|task| task.focused))
+            .or_else(|| windows.iter().find(|task| !task.minimized))
+            .copied()
+            .unwrap_or(windows[0]);
+        let minimized = windows.iter().all(|task| task.minimized);
+        // The one with the keyboard stands out, as the shown workspace
+        // does among the tabs, more quietly.
+        let has_keys = view.focused && windows.iter().any(|task| task.focused && task.shown);
+        // (One on a workspace that is not shown reads fainter.)
+        let text = if windows.iter().any(|task| task.shown) {
+            ink.text
+        } else {
+            ink.text.gamma_multiply(0.6)
+        };
+        // (A pinned program's own picture before its window's: the
+        // same as where it does not run.)
+        let picture = slot
+            .pin
+            .and_then(|pin| task_picture(ui.ctx(), &pin.icon))
+            .or_else(|| task_picture(ui.ctx(), &chosen.icon));
+        drawn.push(Button {
+            pin: slot.pin,
+            line: false,
+            windows,
+            chosen: Some(chosen),
+            picture,
+            has_keys,
+            minimized,
+            colour: if has_keys {
+                text
+            } else if minimized {
+                text.gamma_multiply(MINIMIZED_INK)
+            } else {
+                text.gamma_multiply(0.78)
+            },
+            long: each,
+            key,
+            program,
+        });
+    }
     // (The room a button's picture takes before its words, and the count
     // of its windows after them.)
     let before = |button: &Button| if button.picture.is_some() { 22.0 } else { 0.0 };
-    // (A window kept on top has a pin there, too.)
+    // (A window kept on top has a sign there, too.)
     let on_top = |button: &Button| button.windows.iter().any(|task| task.on_top);
     let after = |button: &Button| {
         let count = if button.windows.len() > 1 { 16.0 } else { 0.0 };
         count + if on_top(button) { 14.0 } else { 0.0 }
     };
+    let label_of = |button: &Button| -> String {
+        match (button.chosen, button.pin) {
+            (Some(task), _) => task_label(task),
+            (None, Some(pin)) => pin.name.clone(),
+            (None, None) => String::new(),
+        }
+    };
     if natural {
         // Each as wide as its words, while they all have room so; else
         // none wider than its share.
-        let wide: Vec<f32> = drawn
+        let windows_room = (room - fixed_room(&slots)).max(0.0);
+        let wide: Vec<Option<f32>> = drawn
             .iter()
             .map(|button| {
-                let words = ui.painter().layout_no_wrap(
-                    task_label(button.chosen),
-                    font.clone(),
-                    button.colour,
-                );
-                words.size().x + 18.0 + before(button) + after(button)
+                button.chosen.map(|_| {
+                    let words =
+                        ui.painter()
+                            .layout_no_wrap(label_of(button), font.clone(), button.colour);
+                    words.size().x + 18.0 + before(button) + after(button)
+                })
             })
             .collect();
-        let together = wide.iter().sum::<f32>() + gap * (wide.len() as f32 - 1.0).max(0.0);
+        let count = wide.iter().flatten().count();
+        let together =
+            wide.iter().flatten().sum::<f32>() + gap * (count as f32 - 1.0).max(0.0);
         for (button, wide) in drawn.iter_mut().zip(wide) {
-            button.long = if together <= room {
-                wide.max(TASK_LEAST)
-            } else {
-                wide.clamp(TASK_LEAST, each)
-            };
+            if let Some(wide) = wide {
+                button.long = if together <= windows_room {
+                    wide.max(TASK_LEAST)
+                } else {
+                    wide.clamp(TASK_LEAST, each)
+                };
+            }
         }
     }
-    // The windows there is no room for.
-    let hidden: Vec<&Task> = buttons.iter().skip(fits).flatten().copied().collect();
 
     // In the order they stand along the panel (where the panel's end is
     // laid out from its edge inwards, the last comes first).
     enum Piece {
         Own,
-        Window(usize),
+        Button(usize),
         More,
     }
     let mut pieces = vec![Piece::Own];
-    pieces.extend((0..drawn.len()).map(Piece::Window));
+    pieces.extend((0..drawn.len()).map(Piece::Button));
     if !hidden.is_empty() {
         pieces.push(Piece::More);
     }
@@ -4223,10 +4639,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     }
     let mut reached: Option<egui::Rect> = None;
     let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    // Where each window's button stands, and the one that was dragged
-    // and let go in this frame (and where): put in another place below.
-    let mut stands: Vec<(u64, egui::Rect)> = Vec::new();
-    let mut let_go: Option<(u64, egui::Pos2)> = None;
+    // Where each button stands, and the one that was dragged and let go
+    // in this frame (and where): put in another place below.
+    let mut stands: Vec<(String, egui::Rect)> = Vec::new();
+    let mut let_go: Option<(String, egui::Pos2)> = None;
+    let shift = ui.input(|input| input.modifiers.shift);
     for piece in pieces {
         let place = match piece {
             Piece::Own => {
@@ -4251,8 +4668,107 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 }
                 scope.rect
             }
-            Piece::Window(index) => {
+            Piece::Button(index) if drawn[index].line => {
+                // A thin line between pins, or between the pinned
+                // programs and the others.
+                let (place, _) = ui.allocate_exact_size(
+                    along(TASK_LINE_LONG),
+                    egui::Sense::hover(),
+                );
+                let line = if upright {
+                    egui::Rect::from_center_size(place.center(), egui::vec2(across * 0.5, 1.0))
+                } else {
+                    egui::Rect::from_center_size(place.center(), egui::vec2(1.0, across * 0.55))
+                };
+                ui.painter().rect_filled(line, 0.0, quiet.gamma_multiply(0.7));
+                place
+            }
+            Piece::Button(index) if drawn[index].chosen.is_none() => {
+                // A pinned program that does not run: its picture alone
+                // (a letter of its name where it has none), lit under
+                // the pointer. A press starts it.
                 let button = &drawn[index];
+                let pin = button.pin.expect("a pinned program");
+                let (place, response) =
+                    ui.allocate_exact_size(along(button.long), egui::Sense::click_and_drag());
+                stands.push((button.key.clone(), place));
+                if response.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+                if response.drag_stopped() {
+                    if let Some(at) = ui.ctx().pointer_interact_pos() {
+                        let_go = Some((button.key.clone(), at));
+                    }
+                }
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(place, 8.0, ink.text.gamma_multiply(0.14));
+                }
+                let side = if upright { 18.0 } else { 18.0_f32.min(place.height() - 6.0) };
+                match &button.picture {
+                    Some(picture) => {
+                        ui.painter().image(
+                            picture.id(),
+                            egui::Rect::from_center_size(place.center(), egui::Vec2::splat(side)),
+                            whole,
+                            if pin.missing {
+                                egui::Color32::WHITE.gamma_multiply(0.4)
+                            } else {
+                                egui::Color32::WHITE
+                            },
+                        );
+                    }
+                    None => {
+                        let letter = pin
+                            .name
+                            .chars()
+                            .next()
+                            .map(|letter| letter.to_uppercase().to_string())
+                            .unwrap_or_default();
+                        ui.painter().text(
+                            place.center(),
+                            egui::Align2::CENTER_CENTER,
+                            letter,
+                            egui::FontId::proportional(13.0),
+                            button.colour,
+                        );
+                    }
+                }
+                if pin.missing {
+                    // Not installed (any more): said in its corner.
+                    ui.painter().text(
+                        place.right_bottom() - egui::vec2(4.0, 2.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        "?",
+                        egui::FontId::proportional(10.0),
+                        ink.text,
+                    );
+                }
+                let response = if pin.missing {
+                    response.hint(format!(
+                        "{} is not installed. Its pin stays, and works again when it is.",
+                        pin.name
+                    ))
+                } else {
+                    response.hint(format!("{}. A press opens it.", pin.name))
+                };
+                if (response.clicked() || response.middle_clicked()) && !pin.missing {
+                    asked.open_pin = Some(pin.key.clone());
+                }
+                if response.secondary_clicked() {
+                    asked.task_actions = Some((
+                        response.rect,
+                        TaskTarget {
+                            window: None,
+                            pin: Some(pin.key.clone()),
+                        },
+                    ));
+                }
+                place
+            }
+            Piece::Button(index) => {
+                let button = &drawn[index];
+                let chosen = button.chosen.expect("a button with windows");
                 let many = button.windows.len() > 1;
                 // (No room for words: its picture alone, or a letter.)
                 let narrow = upright
@@ -4262,7 +4778,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         } else {
                             TASK_WORDS_ALONE
                         };
-                let label = task_label(button.chosen);
+                let label = label_of(button);
                 let said = if !narrow {
                     label
                 } else if button.picture.is_none() {
@@ -4285,28 +4801,29 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 }
                 let words = ui.fonts_mut(|fonts| fonts.layout_job(job));
                 // (Pressed, or taken and put down at another button's
-                // place; a button for several windows is only pressed.)
+                // place: a window's, or a pinned program's.)
+                let movable = !many || button.pin.is_some();
                 let (place, response) = ui.allocate_exact_size(
                     along(button.long),
-                    if many {
-                        egui::Sense::click()
-                    } else {
+                    if movable {
                         egui::Sense::click_and_drag()
+                    } else {
+                        egui::Sense::click()
                     },
                 );
-                if !many {
-                    stands.push((button.chosen.id, place));
+                if movable {
+                    stands.push((button.key.clone(), place));
                     if response.dragged() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     }
                     if response.drag_stopped() {
                         if let Some(at) = ui.ctx().pointer_interact_pos() {
-                            let_go = Some((button.chosen.id, at));
+                            let_go = Some((button.key.clone(), at));
                         }
                     }
-                    if response.hovered() && !response.dragged() {
-                        asked.over_task = Some((place, button.chosen.id));
-                    }
+                }
+                if !many && response.hovered() && !response.dragged() {
+                    asked.over_task = Some((place, chosen.id));
                 }
                 let look = task_look(
                     ink.text,
@@ -4406,9 +4923,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     }
                 }
                 if on_top(button) {
-                    // Kept on top: a pin of the accent's, before the count
-                    // where there are words, else small in its upper
-                    // corner (the count has the lower one).
+                    // Kept on top: a sign of the accent's, before the
+                    // count where there are words, else small in its
+                    // upper corner (the count has the lower one).
                     let (at, size) = if narrow {
                         (place.right_top() + egui::vec2(-5.0, 5.0), 9.0)
                     } else {
@@ -4421,44 +4938,67 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     ui.painter().text(
                         at,
                         egui::Align2::CENTER_CENTER,
-                        icons::PUSH_PIN,
+                        ON_TOP_SIGN,
                         egui::FontId::proportional(size),
                         accent,
                     );
                 }
+                // (What the other button's menu is for: this window, and
+                // its pin where it has one.)
+                let target = TaskTarget {
+                    window: Some(chosen.id),
+                    pin: button
+                        .pin
+                        .map(|pin| pin.key.clone())
+                        .or_else(|| (!chosen.app.is_empty()).then(|| chosen.app.clone())),
+                };
+                // (Shift and a press: another window of its program.)
+                let open_another = target.pin.clone().filter(|_| shift);
                 if many {
                     let response = response.hint(format!(
                         "{} windows: {}. A press lists them.",
                         button.windows.len(),
-                        task_label(button.chosen)
+                        label_of(button)
                     ));
                     // The windows it stands for, to choose one from.
                     if response.clicked() {
-                        let ids = button.windows.iter().map(|task| task.id).collect();
-                        asked.task_menu = Some((response.rect, ids));
+                        match open_another {
+                            Some(pin) => asked.open_pin = Some(pin),
+                            None => {
+                                let ids = button.windows.iter().map(|task| task.id).collect();
+                                asked.task_menu = Some((response.rect, ids));
+                            }
+                        }
+                    }
+                    if response.secondary_clicked() {
+                        asked.task_actions = Some((response.rect, target));
                     }
                 } else {
                     let response = if button.minimized {
                         response.hint(format!(
                             "{} (minimized). A press brings it back.",
-                            button.chosen.title
+                            chosen.title
                         ))
-                    } else if button.chosen.on_top {
-                        response.hint(format!("{} (always on top)", button.chosen.title))
+                    } else if chosen.on_top {
+                        response.hint(format!("{} (kept on top)", chosen.title))
                     } else {
-                        response.hint(&button.chosen.title)
+                        response.hint(&chosen.title)
                     };
-                    if response.clicked() && !button.has_keys {
-                        asked.go = Some(button.chosen.id);
+                    if response.clicked() {
+                        match open_another {
+                            Some(pin) => asked.open_pin = Some(pin),
+                            None if !button.has_keys => asked.go = Some(chosen.id),
+                            None => {}
+                        }
                     }
                     // The middle button closes the window, as on a tab.
                     if response.middle_clicked() {
-                        asked.close_window = Some(button.chosen.id);
+                        asked.close_window = Some(chosen.id);
                     }
                     // The other button: the menu of what can be done with
-                    // the window (`task_actions`).
+                    // the window (`task_lines`).
                     if response.secondary_clicked() {
-                        asked.task_actions = Some((response.rect, button.chosen.id));
+                        asked.task_actions = Some((response.rect, target));
                     }
                 }
                 place
@@ -4501,14 +5041,20 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         };
         reached = Some(reached.map_or(place, |reached| reached.union(place)));
     }
+    // The buttons in the order they stand, for the order that is kept.
+    asked.slots = drawn
+        .iter()
+        .filter(|button| !button.line)
+        .map(|button| (button.key.clone(), button.program.clone()))
+        .collect();
     // A button that was let go on another's place stands there from the
     // next frame on.
     if let Some((moved, at)) = let_go {
         if let Some((onto, _)) = stands
             .iter()
-            .find(|(window, place)| *window != moved && place.contains(at))
+            .find(|(key, place)| *key != moved && place.contains(at))
         {
-            asked.task_moved = Some((moved, *onto));
+            asked.slot_moved = Some((moved, onto.clone()));
         }
     }
     // How long it came to be: its group gives the rest of its room to
@@ -4596,10 +5142,14 @@ pub fn task_menu(ui: &mut egui::Ui, palette: &theme::Palette, tasks: &[Task]) ->
     chosen
 }
 
-/// What can be done with a window of the taskbar: the menu the other
-/// button opens on its button.
+/// What can be done with a button of the taskbar: the menu the other
+/// button opens on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskAction {
+    /// Start its program (another window of it, where it runs).
+    Open,
+    /// Pin its program to the panel's taskbar, or take it off.
+    Pin,
     /// To the middle of this display, floating; chosen again for the
     /// window, back as it was.
     Centre,
@@ -4609,13 +5159,13 @@ pub enum TaskAction {
 }
 
 impl TaskAction {
-    /// The lines of the menu, in order.
-    pub const ALL: [TaskAction; 2] = [TaskAction::Centre, TaskAction::OnTop];
+    /// What can be done with a window.
+    pub const OF_WINDOW: [TaskAction; 2] = [TaskAction::Centre, TaskAction::OnTop];
 
     /// Whether it can be chosen for this window.
     pub fn live(self, task: &Task) -> bool {
         match self {
-            TaskAction::Centre => true,
+            TaskAction::Centre | TaskAction::Open | TaskAction::Pin => true,
             TaskAction::OnTop => task.floating || task.on_top,
         }
     }
@@ -4624,8 +5174,10 @@ impl TaskAction {
     pub fn words(self, task: &Task) -> &'static str {
         match self {
             TaskAction::Centre => "Centre on this display, or put back",
-            TaskAction::OnTop if self.live(task) => "Always on top",
-            TaskAction::OnTop => "Always on top (floating windows only)",
+            TaskAction::OnTop if self.live(task) => "Keep on top",
+            TaskAction::OnTop => "Keep on top (floating windows only)",
+            TaskAction::Open => "Open another window",
+            TaskAction::Pin => "Pin to panel",
         }
     }
 
@@ -4639,27 +5191,142 @@ impl TaskAction {
                 enabled: !task.on_top,
             })
             .ok(),
+            TaskAction::Open | TaskAction::Pin => None,
         }
     }
 }
 
-/// How large the menu of a window of the taskbar is, in points.
-pub fn task_actions_size() -> egui::Vec2 {
-    egui::vec2(
-        320.0,
-        12.0 + (TRAY_LINE + 2.0) * TaskAction::ALL.len() as f32,
-    )
+/// One line of the menu of a button of the taskbar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskLine {
+    pub action: TaskAction,
+    pub words: String,
+    pub sign: &'static str,
+    /// It can be chosen (else it is read, not pressed).
+    pub live: bool,
+    /// It is on: a check before it.
+    pub marked: bool,
+    /// What it sends the window manager when it is chosen.
+    pub command: Option<String>,
 }
 
-/// The menu of a window of the taskbar (the other button on its button):
-/// a line for each [`TaskAction`], the one that is on marked. A line that
-/// cannot be chosen for this window is read, not pressed. What was
-/// chosen, if anything was.
+/// The command that asks something of the pins.
+pub fn pins_command(action: gevrek_model::command::PinsAction) -> Option<String> {
+    serde_json::to_string(&gevrek_model::command::DispatchCommand::Pins { action }).ok()
+}
+
+/// The lines of the menu of a button of the taskbar, for what it stands
+/// for (`target`) on this panel (its pins are `pins`, of the list
+/// `list`; none where it shows no pinned programs): start another window
+/// of its program, pin it or take it off, and what can be done with its
+/// window. None where it stands for nothing there is any more.
+pub fn task_lines(
+    view: &View,
+    target: &TaskTarget,
+    pins: &[Pinned],
+    list: &str,
+) -> Option<Vec<TaskLine>> {
+    use gevrek_model::command::PinsAction;
+    let task = target
+        .window
+        .and_then(|window| tasks_of_ids(view, &[window]).into_iter().next());
+    if target.window.is_some() && task.is_none() {
+        return None;
+    }
+    let list_named = (!list.is_empty()).then(|| list.to_string());
+    // Its pin: the one it was pressed on, or the one its window is of.
+    let pinned = target
+        .pin
+        .as_deref()
+        .and_then(|key| pins.iter().find(|pin| pin.key == key))
+        .or_else(|| {
+            task.as_ref()
+                .and_then(|task| pins.iter().find(|pin| pin.has(task)))
+        });
+    let mut lines = Vec::new();
+    // Another window of its program: of its pin, or of the installed
+    // program its window is.
+    let opened = pinned
+        .filter(|pin| !pin.missing)
+        .map(|pin| pin.key.clone())
+        .or_else(|| target.pin.clone().filter(|_| pinned.is_none()));
+    if let Some(pin) = opened {
+        lines.push(TaskLine {
+            action: TaskAction::Open,
+            words: if task.is_some() {
+                "Open another window".to_string()
+            } else {
+                "Open".to_string()
+            },
+            sign: icons::APP_WINDOW,
+            live: true,
+            marked: false,
+            command: pins_command(PinsAction::Open {
+                pin,
+                list: list_named.clone(),
+            }),
+        });
+    }
+    if !list.is_empty() {
+        match (pinned, &task) {
+            (Some(pin), _) => lines.push(TaskLine {
+                action: TaskAction::Pin,
+                words: "Unpin from panel".to_string(),
+                sign: icons::PUSH_PIN_SLASH,
+                live: true,
+                marked: false,
+                command: pins_command(PinsAction::Unpin {
+                    pin: pin.key.clone(),
+                    list: list_named.clone(),
+                }),
+            }),
+            (None, Some(task)) => lines.push(TaskLine {
+                action: TaskAction::Pin,
+                words: TaskAction::Pin.words(task).to_string(),
+                sign: icons::PUSH_PIN,
+                live: true,
+                marked: false,
+                command: pins_command(PinsAction::PinWindow {
+                    window: task.id,
+                    list: list_named.clone(),
+                    at: None,
+                }),
+            }),
+            (None, None) => {}
+        }
+    }
+    if let Some(task) = &task {
+        for action in TaskAction::OF_WINDOW {
+            let (sign, marked) = match action {
+                TaskAction::OnTop => (ON_TOP_SIGN, task.on_top),
+                _ => (icons::ARROWS_IN, false),
+            };
+            lines.push(TaskLine {
+                action,
+                words: action.words(task).to_string(),
+                sign,
+                live: action.live(task),
+                marked,
+                command: action.command(view, task),
+            });
+        }
+    }
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// How large the menu of a button of the taskbar is, in points.
+pub fn task_actions_size(lines: usize) -> egui::Vec2 {
+    egui::vec2(320.0, 12.0 + (TRAY_LINE + 2.0) * lines.max(1) as f32)
+}
+
+/// The menu of a button of the taskbar (the other button on it): its
+/// lines, the one that is on marked. A line that cannot be chosen is
+/// read, not pressed. The line that was chosen, if one was.
 pub fn task_actions(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
-    task: &Task,
-) -> Option<TaskAction> {
+    lines: &[TaskLine],
+) -> Option<usize> {
     let mut chosen = None;
     egui::CentralPanel::default()
         .frame(
@@ -4669,16 +5336,10 @@ pub fn task_actions(
         )
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let actions = TaskAction::ALL;
-            let (on, chose) = menu_keys(
-                ui.ctx(),
-                actions.len(),
-                |index| actions[index].live(task),
-                false,
-            );
+            let (on, chose) = menu_keys(ui.ctx(), lines.len(), |index| lines[index].live, false);
             let font = egui::FontId::proportional(13.0);
-            for (index, action) in actions.into_iter().enumerate() {
-                let live = action.live(task);
+            for (index, each) in lines.iter().enumerate() {
+                let live = each.live;
                 let (line, response) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), TRAY_LINE),
                     if live {
@@ -4696,11 +5357,7 @@ pub fn task_actions(
                 }
                 let ink = if live { palette.text } else { palette.muted };
                 // (A check where it is on, as a menu's switch has.)
-                let (sign, marked) = match action {
-                    TaskAction::Centre => (icons::ARROWS_IN, false),
-                    TaskAction::OnTop => (icons::PUSH_PIN, task.on_top),
-                };
-                if marked {
+                if each.marked {
                     ui.painter().text(
                         egui::pos2(line.left() + 17.0, line.center().y),
                         egui::Align2::CENTER_CENTER,
@@ -4712,19 +5369,19 @@ pub fn task_actions(
                 ui.painter().text(
                     egui::pos2(line.left() + 39.0, line.center().y),
                     egui::Align2::CENTER_CENTER,
-                    sign,
+                    each.sign,
                     font.clone(),
                     ink,
                 );
                 ui.painter().text(
                     egui::pos2(line.left() + 56.0, line.center().y),
                     egui::Align2::LEFT_CENTER,
-                    action.words(task),
+                    &each.words,
                     font.clone(),
                     ink,
                 );
                 if live && (response.clicked() || (chose && on == Some(index))) {
-                    chosen = Some(action);
+                    chosen = Some(index);
                 }
             }
         });
@@ -5349,6 +6006,8 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            facts: Default::default(),
+            app: String::new(),
         };
         let label = task_label(&long);
         // (Cut at 24 letters; a space the cut ends on is left out.)
@@ -6397,6 +7056,8 @@ mod tests {
                         extras: &Extras::default(),
                         slide: 0.0,
                         editing: false,
+                        pins: &[],
+                        order: &[],
                     },
                     Some(&mut wheel),
                 );
@@ -6831,6 +7492,8 @@ mod tests {
                             extras,
                             slide: 0.0,
                             editing: false,
+                            pins: &[],
+                            order: &[],
                         },
                         None,
                     );
@@ -6932,6 +7595,8 @@ mod tests {
                             extras: &Extras::default(),
                             slide: 0.0,
                             editing,
+                            pins: &[],
+                            order: &[],
                         },
                         None,
                     );
@@ -7130,6 +7795,8 @@ mod tests {
                             extras: &Extras::default(),
                             slide: 0.0,
                             editing: false,
+                            pins: &[],
+                            order: &[],
                         },
                         None,
                     );
@@ -7254,6 +7921,8 @@ mod tests {
                 minimized: false,
                 floating: false,
                 on_top: false,
+                facts: Default::default(),
+                app: String::new(),
             })
             .collect();
         let system = SystemView {
@@ -7295,6 +7964,8 @@ mod tests {
                         extras: &Extras::default(),
                         slide: 0.0,
                         editing: false,
+                        pins: &[],
+                        order: &[],
                     },
                     None,
                 )
@@ -7368,6 +8039,8 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            facts: Default::default(),
+            app: String::new(),
         };
         let tasks = [
             task(1, "firefox", "Navigator"),
@@ -7400,6 +8073,18 @@ mod tests {
     fn panel_drawn(
         bar: &PanelProfile,
         view: &View,
+        size: egui::Vec2,
+        frames: usize,
+        press: Option<egui::Pos2>,
+    ) -> Asked {
+        panel_drawn_pinned(bar, view, &[], size, frames, press)
+    }
+
+    /// The same, with programs pinned to the taskbar.
+    fn panel_drawn_pinned(
+        bar: &PanelProfile,
+        view: &View,
+        pins: &[Pinned],
         size: egui::Vec2,
         frames: usize,
         press: Option<egui::Pos2>,
@@ -7459,6 +8144,8 @@ mod tests {
                         extras: &Extras::default(),
                         slide: 0.0,
                         editing: false,
+                        pins,
+                        order: &[],
                     },
                     None,
                 );
@@ -7466,6 +8153,273 @@ mod tests {
             output.textures_delta.clear();
         }
         asked
+    }
+
+    fn pinned(key: &str, name: &str) -> Pinned {
+        Pinned {
+            key: key.to_string(),
+            name: name.to_string(),
+            icon: String::new(),
+            pin: gevrek_system::pins::Pin::app(key),
+            missing: false,
+        }
+    }
+
+    fn pinned_line() -> Pinned {
+        Pinned {
+            key: String::new(),
+            name: String::new(),
+            icon: String::new(),
+            pin: gevrek_system::pins::Pin::of(gevrek_system::pins::What::Separator),
+            missing: false,
+        }
+    }
+
+    fn task_of(id: u64, app: &str, class: &str) -> Task {
+        Task {
+            id,
+            title: format!("window {id}"),
+            class: class.to_string(),
+            icon: class.to_string(),
+            focused: false,
+            shown: true,
+            minimized: false,
+            floating: false,
+            on_top: false,
+            facts: gevrek_system::pins::Facts {
+                class: class.to_string(),
+                ..Default::default()
+            },
+            app: app.to_string(),
+        }
+    }
+
+    /// What the places of a taskbar are, in words: a pinned program by
+    /// its key and its windows, a line, the windows of the others.
+    fn said(slots: &[Slot]) -> Vec<String> {
+        slots
+            .iter()
+            .map(|slot| {
+                let windows: Vec<String> = slot.windows.iter().map(|task| task.id.to_string()).collect();
+                if slot.is_line() {
+                    "|".to_string()
+                } else if let Some(pin) = slot.pin {
+                    format!("{}[{}]", pin.key, windows.join(","))
+                } else {
+                    format!("({})", windows.join(","))
+                }
+            })
+            .collect()
+    }
+
+    /// Pinned programs stand in their order, lit with their windows where
+    /// they run; the others after them (a line between), among them, or
+    /// not at all.
+    #[test]
+    fn pinned_programs_have_their_places_and_the_others_stand_by_the_setting() {
+        use RunningPlace::*;
+        use TaskGrouping::*;
+        let mut htop = pinned("/usr/bin/htop", "htop");
+        htop.pin = gevrek_system::pins::Pin::of(gevrek_system::pins::What::Command {
+            exec: vec!["/usr/bin/htop".to_string()],
+            cwd: None,
+        });
+        htop.pin.windows.class = "htop".to_string();
+        let pins = vec![
+            pinned_line(),
+            pinned("org.web", "Web"),
+            pinned_line(),
+            pinned_line(),
+            htop,
+            pinned("org.mail", "Mail"),
+        ];
+        let tasks = vec![
+            task_of(1, "org.web", "web"),
+            task_of(2, "", "editor"),
+            task_of(3, "org.web", "web"),
+            task_of(4, "", "htop"),
+            task_of(5, "", "editor"),
+        ];
+        let slots = |grouping, running, order: &[String]| {
+            said(&task_slots(&pins, &tasks, grouping, false, running, order))
+        };
+        // (No line at the start; one where two were.)
+        assert_eq!(
+            slots(Always, AfterSeparator, &[]),
+            ["org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]", "|", "(2,5)"]
+        );
+        assert_eq!(
+            slots(Always, After, &[]),
+            ["org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]", "(2,5)"]
+        );
+        // A button for each window, in its pin's place.
+        assert_eq!(
+            slots(Never, Hidden, &[]),
+            ["org.web[1]", "org.web[3]", "|", "/usr/bin/htop[4]", "org.mail[]"]
+        );
+        // Among them: where the order put them; a pin the order does not
+        // name after the one before it; the rest at the end.
+        let order = ["exe:/x".to_string(), "class:editor".to_string(), "pin:org.web".to_string()];
+        assert_eq!(
+            said(&task_slots(&pins, &tasks, Always, false, Mixed, &order)),
+            ["(2,5)", "org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]"]
+        );
+        // Nothing pinned: as the taskbar was, and no line.
+        assert_eq!(
+            said(&task_slots(&[], &tasks, Always, false, AfterSeparator, &[])),
+            ["(1,3)", "(2,5)", "(4)"]
+        );
+        let none: [Task; 0] = [];
+        assert_eq!(
+            said(&task_slots(&pins, &none, Always, false, AfterSeparator, &[])),
+            ["org.web[]", "|", "/usr/bin/htop[]", "org.mail[]"]
+        );
+        // What a place is known by when it is taken and put down.
+        let all = task_slots(&pins, &tasks, Never, true, AfterSeparator, &[]);
+        let keys: Vec<(String, String)> =
+            all.iter().map(|slot| (slot.key(), slot.program())).collect();
+        assert_eq!(keys[0], ("pin:org.web".to_string(), "pin:org.web".to_string()));
+        assert_eq!(keys.last().unwrap(), &("window:5".to_string(), "class:editor".to_string()));
+    }
+
+    #[test]
+    fn a_windows_program_is_known_by_the_strongest_it_says() {
+        let mut task = task_of(9, "", "");
+        assert_eq!(task_key(&task), "lone:9");
+        task.facts.class = "Editor".to_string();
+        assert_eq!(task_key(&task), "class:editor");
+        task.facts.exe = "C:\\Tools\\Edit.exe".to_string();
+        assert_eq!(task_key(&task), "exe:c:/tools/edit.exe");
+        task.app = "Org.Edit".to_string();
+        assert_eq!(task_key(&task), "app:org.edit");
+    }
+
+    /// The menu of a button of the taskbar: a pinned program is opened
+    /// or taken off; a window's program is pinned (or taken off where it
+    /// is pinned), another window of it opened where it is installed; and
+    /// what can be done with the window.
+    #[test]
+    fn the_menu_of_a_button_pins_and_opens_its_program() {
+        use gevrek_model::command::{DispatchCommand, PinsAction};
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "web", "class": "web", "is_floating": true},
+                    {"window_id": 2, "title": "tool", "class": "tool"},
+                ]},
+            ]
+        });
+        let mut view = view_of(&monitor);
+        view.tasks[0].app = "org.web".to_string();
+        let pins = vec![pinned("org.web", "Web"), pinned("org.mail", "Mail")];
+        let words = |lines: &[TaskLine]| -> Vec<String> {
+            lines.iter().map(|line| line.words.clone()).collect()
+        };
+        let asks = |line: &TaskLine| -> PinsAction {
+            match serde_json::from_str(line.command.as_deref().unwrap()).unwrap() {
+                DispatchCommand::Pins { action } => action,
+                other => panic!("{other:?}"),
+            }
+        };
+        // A pinned program that does not run.
+        let mail = TaskTarget {
+            window: None,
+            pin: Some("org.mail".to_string()),
+        };
+        let lines = task_lines(&view, &mail, &pins, "main").unwrap();
+        assert_eq!(words(&lines), ["Open", "Unpin from panel"]);
+        assert_eq!(
+            asks(&lines[1]),
+            PinsAction::Unpin {
+                pin: "org.mail".to_string(),
+                list: Some("main".to_string())
+            }
+        );
+        // A window of a pinned program.
+        let web = TaskTarget {
+            window: Some(1),
+            pin: Some("org.web".to_string()),
+        };
+        let lines = task_lines(&view, &web, &pins, "main").unwrap();
+        assert_eq!(
+            words(&lines),
+            ["Open another window", "Unpin from panel", "Centre on this display, or put back", "Keep on top"]
+        );
+        assert!(lines[3].live && !lines[3].marked);
+        // A window of a program that is not pinned or installed.
+        let tool = TaskTarget {
+            window: Some(2),
+            pin: None,
+        };
+        let lines = task_lines(&view, &tool, &pins, "main").unwrap();
+        assert_eq!(
+            words(&lines),
+            ["Pin to panel", "Centre on this display, or put back", "Keep on top (floating windows only)"]
+        );
+        assert_eq!(
+            asks(&lines[0]),
+            PinsAction::PinWindow {
+                window: 2,
+                list: Some("main".to_string()),
+                at: None
+            }
+        );
+        assert!(!lines[2].live);
+        // A panel that shows no pinned programs pins none.
+        let lines = task_lines(&view, &tool, &[], "").unwrap();
+        assert_eq!(lines.len(), 2);
+        // A window that is gone: no menu.
+        let gone = TaskTarget {
+            window: Some(77),
+            pin: None,
+        };
+        assert_eq!(task_lines(&view, &gone, &pins, "main"), None);
+        assert_ne!(mail.menu_key(), web.menu_key());
+    }
+
+    /// A pinned program that does not run is a button of its own on the
+    /// taskbar, and a press on it asks for it to be started.
+    #[test]
+    fn a_press_on_a_pinned_program_starts_it() {
+        let bar = PanelProfile {
+            left: vec![PanelModule::Taskbar],
+            right: Vec::new(),
+            centre: Vec::new(),
+            ..PanelProfile::default()
+        };
+        let pins = vec![pinned("org.web", "Web"), pinned("org.mail", "Mail")];
+        let view = View::default();
+        let size = egui::vec2(800.0, 36.0);
+        let asked = panel_drawn_pinned(&bar, &view, &pins, size, 3, None);
+        assert_eq!(
+            asked.slots,
+            [
+                ("pin:org.web".to_string(), "pin:org.web".to_string()),
+                ("pin:org.mail".to_string(), "pin:org.mail".to_string())
+            ]
+        );
+        // Where the second stands: past the taskbar's own button and the
+        // first pin, on the panel's left.
+        let reach = asked.reach.first().copied().expect("the panel");
+        let mut found = None;
+        for x in (reach.left() as i32..reach.right() as i32).step_by(4) {
+            let at = egui::pos2(x as f32, size.y / 2.0);
+            let asked = panel_drawn_pinned(&bar, &view, &pins, size, 6, Some(at));
+            if let Some(pin) = asked.open_pin {
+                found.get_or_insert(Vec::new()).push(pin);
+            }
+        }
+        let found = found.expect("a pinned program was pressed");
+        assert!(found.contains(&"org.web".to_string()), "{found:?}");
+        assert!(found.contains(&"org.mail".to_string()), "{found:?}");
+        // One that is not installed starts nothing.
+        let mut gone = pinned("org.gone", "Gone");
+        gone.missing = true;
+        for x in (reach.left() as i32..reach.right() as i32).step_by(4) {
+            let at = egui::pos2(x as f32, size.y / 2.0);
+            let asked = panel_drawn_pinned(&bar, &view, std::slice::from_ref(&gone), size, 6, Some(at));
+            assert_eq!(asked.open_pin, None);
+        }
     }
 
     fn many_tasks(count: u64) -> Vec<Task> {
@@ -7480,6 +8434,8 @@ mod tests {
                 minimized: false,
                 floating: false,
                 on_top: false,
+                facts: Default::default(),
+                app: String::new(),
             })
             .collect()
     }
@@ -7713,6 +8669,8 @@ mod tests {
             minimized: true,
             floating: false,
             on_top: false,
+            facts: Default::default(),
+            app: String::new(),
             ..many_tasks(1).remove(0)
         }];
         let mut went = None;
@@ -7877,6 +8835,8 @@ mod tests {
             minimized: false,
             floating: false,
             on_top: false,
+            facts: Default::default(),
+            app: String::new(),
         };
         let view = View {
             tabs: vec![
@@ -7900,6 +8860,8 @@ mod tests {
                         minimized: true,
                         floating: false,
                         on_top: false,
+                        facts: Default::default(),
+                        app: String::new(),
                         ..task(4, "Notes (minimized)", false)
                     },
                 ],
@@ -7953,6 +8915,8 @@ mod tests {
                         extras: &extras,
                         slide: 0.0,
                         editing: false,
+                        pins: &[],
+                        order: &[],
                     },
                     None,
                 );

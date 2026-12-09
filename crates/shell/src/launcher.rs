@@ -1043,6 +1043,7 @@ mod tests {
             command: command.iter().map(|word| word.to_string()).collect(),
             terminal,
             dbus_activatable: false,
+            wm_class: String::new(),
             directory: None,
             entry: PathBuf::new(),
             actions: Vec::new(),

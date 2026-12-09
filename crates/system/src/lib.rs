@@ -29,6 +29,7 @@ pub mod look;
 #[cfg(target_os = "macos")]
 mod macos_cf;
 pub mod pictures;
+pub mod pins;
 pub mod playing;
 pub mod power_profile;
 pub mod priority;

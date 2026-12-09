@@ -274,6 +274,7 @@ pub fn app_of_shortcut(shortcut: &Shortcut, found: &dyn Fn(&str) -> Found) -> Op
         command,
         terminal: false,
         dbus_activatable: false,
+        wm_class: String::new(),
         directory: Some(shortcut.directory.trim().to_string()).filter(|path| !path.is_empty()),
         entry: shortcut.file.clone(),
     })
@@ -299,6 +300,7 @@ pub fn app_of_packaged(packaged: &Packaged) -> Option<App> {
         command: vec!["explorer.exe".to_string(), place],
         terminal: false,
         dbus_activatable: false,
+        wm_class: String::new(),
         directory: None,
         entry: PathBuf::new(),
     })
@@ -421,6 +423,7 @@ pub fn app_of_program(file: &std::path::Path, name: &str) -> App {
         command: vec![path],
         terminal: false,
         dbus_activatable: false,
+        wm_class: String::new(),
         directory: None,
         // Started as a shortcut is: the shell opens the file.
         entry: file.to_path_buf(),
@@ -460,7 +463,44 @@ pub fn opened_by(app: &App) -> String {
 }
 
 #[cfg(windows)]
-pub use shell::{installed, programs_folders, read_packaged, read_shortcuts, start, start_as};
+pub use shell::{
+    installed, open, programs_folders, read_packaged, read_shortcuts, start, start_as,
+};
+
+/// Arguments as one line for Windows to split again: an argument with a
+/// space, a tab or a quote in it in quotes (a quote in it after a
+/// backslash, and the backslashes before a quote doubled).
+pub fn joined_arguments(arguments: &[String]) -> String {
+    arguments
+        .iter()
+        .map(|argument| {
+            if !argument.is_empty() && !argument.contains([' ', '\t', '"']) {
+                return argument.clone();
+            }
+            let mut quoted = String::from("\"");
+            let mut slashes = 0;
+            for letter in argument.chars() {
+                match letter {
+                    '\\' => slashes += 1,
+                    '"' => {
+                        quoted.push_str(&"\\".repeat(slashes * 2 + 1));
+                        quoted.push('"');
+                        slashes = 0;
+                    }
+                    other => {
+                        quoted.push_str(&"\\".repeat(slashes));
+                        quoted.push(other);
+                        slashes = 0;
+                    }
+                }
+            }
+            quoted.push_str(&"\\".repeat(slashes * 2));
+            quoted.push('"');
+            quoted
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 #[cfg(windows)]
 mod shell {
@@ -742,8 +782,31 @@ mod shell {
     /// application cannot be started so, and one whose question was
     /// answered with no is not started: both are an error to who asked.
     pub fn start_as(app: &App, elevated: bool) -> std::io::Result<Option<u32>> {
+        run(&opened_by(app), "", None, elevated)
+    }
+
+    /// Start a program with these arguments in this folder, or open a
+    /// file, a folder or an address with what opens it, as `start` does
+    /// an application.
+    pub fn open(
+        file: &str,
+        arguments: &[String],
+        directory: Option<&str>,
+    ) -> std::io::Result<Option<u32>> {
+        run(file, &super::joined_arguments(arguments), directory, false)
+    }
+
+    /// What the shell is given to open, with what goes with it.
+    fn run(
+        file: &str,
+        arguments: &str,
+        directory: Option<&str>,
+        elevated: bool,
+    ) -> std::io::Result<Option<u32>> {
         let _com = Com::new();
-        let file = HSTRING::from(opened_by(app));
+        let file = HSTRING::from(file);
+        let arguments = HSTRING::from(arguments);
+        let directory = directory.map(HSTRING::from);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             // Done when the call returns: the thread that asks may have
@@ -755,6 +818,14 @@ mod shell {
                 PCWSTR::null()
             },
             lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: if arguments.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(arguments.as_ptr())
+            },
+            lpDirectory: directory
+                .as_ref()
+                .map_or(PCWSTR::null(), |directory| PCWSTR(directory.as_ptr())),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
@@ -776,6 +847,19 @@ mod shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_are_joined_for_windows_to_split_again() {
+        let said = |parts: &[&str]| {
+            joined_arguments(&parts.iter().map(|part| part.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(said(&["-d", "5"]), "-d 5");
+        assert_eq!(said(&["C:\\My Files\\a.txt"]), "\"C:\\My Files\\a.txt\"");
+        assert_eq!(said(&[""]), "\"\"");
+        assert_eq!(said(&["say \"hi\""]), "\"say \\\"hi\\\"\"");
+        assert_eq!(said(&["end in \\"]), "\"end in \\\\\"");
+        assert_eq!(said(&[]), "");
+    }
 
     /// The first bytes of a program of this kind.
     fn header(subsystem: u16) -> Vec<u8> {

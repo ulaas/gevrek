@@ -40,6 +40,7 @@ pub fn dispatch_command_to_proto(
         | DispatchCommand::Notify { .. }
         | DispatchCommand::AppShortcut { .. }
         | DispatchCommand::Zones { .. }
+        | DispatchCommand::Pins { .. }
         | DispatchCommand::Osd { .. } => {}
         DispatchCommand::FocusNext => request.command = proto::DispatchType::FocusNext as i32,
         DispatchCommand::FocusPrevious => {

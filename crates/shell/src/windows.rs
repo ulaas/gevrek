@@ -244,6 +244,11 @@ struct State {
     /// The order the person put the taskbar's buttons in, by window
     /// (kept while the shell runs).
     task_order: Vec<u64>,
+    /// The programs pinned to the panels, and the taskbars' kept order.
+    pins: RefCell<crate::pins::Board>,
+    /// The window manager's state as it last said it (for a window a
+    /// command names by its handle).
+    wm: Option<serde_json::Value>,
     /// The panel whose modules are being placed on the panel itself, by
     /// its id.
     arranging: Option<String>,
@@ -423,6 +428,8 @@ pub fn run() -> anyhow::Result<()> {
         notes_surface: None,
         told: HashSet::new(),
         task_order: Vec::new(),
+        pins: RefCell::new(crate::pins::Board::load()),
+        wm: None,
         arranging: None,
         task_hint: std::cell::Cell::new(None),
         overview_used: false,
@@ -632,6 +639,8 @@ pub fn run() -> anyhow::Result<()> {
                     launcher.set_apps(apps);
                     control.redraw(*surface);
                 }
+                // (The pinned programs by their names and pictures now.)
+                redraw_panels(&state, control);
             }
         }
         Message::Icon => {
@@ -1500,6 +1509,64 @@ fn redraw_control_centre(state: &State, control: &mut Control) {
     }
 }
 
+/// Something asked of the pinned programs (the `pins` command, a line of
+/// a taskbar button's menu): done, what is to be started started, and
+/// what cannot be said.
+fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control: &mut Control) {
+    let Some(action) = crate::pins::asked_of(fields) else {
+        return;
+    };
+    let acted = {
+        let state = shared.borrow();
+        let acted = state
+            .pins
+            .borrow_mut()
+            .act(&action, state.wm.as_ref(), &state.apps);
+        acted
+    };
+    let mut refused = None;
+    let start = crate::pins::after(
+        acted,
+        |why| refused = Some(why),
+        || redraw_panels(&shared.borrow(), control),
+    );
+    if let Some(why) = refused {
+        show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
+    }
+    if let Some(start) = start {
+        start_pinned(start);
+    }
+}
+
+/// Start what a pinned program starts, beside the shell (Windows takes
+/// its time to find what a shortcut means). An installed program is
+/// counted as the launcher counts it.
+fn start_pinned(start: crate::pins::Start) {
+    use crate::pins::Start;
+    if let Start::App(app) = &start {
+        let path = launcher::usage_file();
+        launcher::Usage::load(&path).bump(&app.id, &path);
+    }
+    std::thread::spawn(move || {
+        let (what, started) = match &start {
+            Start::App(app) => (app.name.clone(), gevrek_system::apps::start(app)),
+            Start::Command { exec, cwd } => match exec.split_first() {
+                Some((program, arguments)) => (
+                    program.clone(),
+                    gevrek_system::apps::open(program, arguments, cwd.as_deref()),
+                ),
+                None => return,
+            },
+            Start::Open(place) => (place.clone(), gevrek_system::apps::open(place, &[], None)),
+        };
+        match started {
+            Ok(Some(process)) => log::info!("pins: started {what} as process {process}"),
+            Ok(None) => log::info!("pins: started {what}"),
+            Err(error) => log::warn!("pins: {what} could not be started: {error}"),
+        }
+    });
+}
+
 /// Every panel is drawn again (what they all show is another).
 fn redraw_panels(state: &State, control: &mut Control) {
     for one in state.panels.values() {
@@ -1671,6 +1738,8 @@ fn shell_action(
         "power_menu" | "logout" => toggle_power(state, control),
         "control_center" => toggle_control(state, control),
         gevrek_model::command::SHELL_SHORTCUTS => toggle_shortcuts(state, control),
+        // Something asked of the pinned programs.
+        gevrek_model::command::SHELL_PINS => pins_asked(state, fields, control),
         // Said with a command (`gevrek notify`, `gevrek shell osd`).
         "notify" => tell(
             state,
@@ -2898,6 +2967,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         zones.told(&wm);
                     }
                     state.facts = gevrek_tutorial::Facts::of(&wm);
+                    state.wm = Some(wm.clone());
                     crate::tutoring::tidy_after_a_stop(
                         &wm,
                         &mut state.tidy_asked,
@@ -2982,9 +3052,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         .into_iter()
                         .enumerate()
                         .map(|(index, (name, monitor))| {
-                            let mut view = panel::view_at(monitor, Some(index));
-                            view.tasks = panel::in_order(view.tasks, &state.task_order);
-                            (name, view)
+                            (name, panel::view_at(monitor, Some(index)))
                         })
                         .collect();
                     // What every panel shows.
@@ -3247,6 +3315,31 @@ fn draw_panel(
         return Flow::Continue;
     };
     let panel_id = bar.id.clone();
+    // The programs pinned to it, its windows' programs, and the order the
+    // person put its buttons in. (Pins another wrote meanwhile: every
+    // panel is drawn again.)
+    let mut view = view;
+    let (pinned, order) = {
+        let mut board = state.pins.borrow_mut();
+        if board.fresh() {
+            redraw_panels(&state, control);
+        }
+        board.mark(&mut view.tasks, &state.apps);
+        board.mark(&mut view.all_tasks, &state.apps);
+        view.tasks = crate::pins::in_order(
+            std::mem::take(&mut view.tasks),
+            board.order(),
+            &state.task_order,
+        );
+        view.all_tasks = crate::pins::in_order(
+            std::mem::take(&mut view.all_tasks),
+            board.order(),
+            &state.task_order,
+        );
+        (board.shown(&bar.pins, &state.apps), board.order().to_vec())
+    };
+    let pins_list = bar.pins.clone();
+    let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
     // A panel that is out of sight at times: in sight while the pointer
     // is on it or a menu of a panel is open, and for a while after; out
     // of sight, its window is a strip at the display's edge that the
@@ -3314,6 +3407,8 @@ fn draw_panel(
             ),
             slide: hiding.slide(std::time::Instant::now()),
             editing: state.arranging.as_deref() == Some(panel_id.as_str()),
+            pins: &pinned,
+            order: &order,
         },
         Some(wheel),
     );
@@ -3507,19 +3602,33 @@ fn draw_panel(
         }
     }
     // A button of the taskbar was put down on another's place: the order
-    // is the person's from here on, on every panel.
-    if let Some((moved, onto)) = asked.task_moved {
+    // is the person's from here on, on every panel (the pins' in their
+    // file, the programs' kept too).
+    if let Some((moved, onto)) = &asked.slot_moved {
         let mut state = shared.borrow_mut();
         let state = &mut *state;
-        let shown: Vec<u64> = view.tasks.iter().map(|task| task.id).collect();
-        state.task_order = panel::order_after(&state.task_order, &shown, moved, onto);
-        for one in state.panels.values_mut() {
-            one.view.tasks =
-                panel::in_order(std::mem::take(&mut one.view.tasks), &state.task_order);
-            control.redraw(one.surface);
+        let moved = state.pins.get_mut().moved(
+            &pins_list,
+            mixed,
+            &asked.slots,
+            moved,
+            onto,
+            &mut state.task_order,
+        );
+        if moved {
+            redraw_panels(state, control);
         }
-        for view in state.views.values_mut() {
-            view.tasks = panel::in_order(std::mem::take(&mut view.tasks), &state.task_order);
+    }
+    // A pinned program was pressed: started.
+    if let Some(key) = &asked.open_pin {
+        let start = {
+            let state = shared.borrow();
+            let start = state.pins.borrow().start_of(&pins_list, key, &state.apps);
+            start
+        };
+        match start {
+            Some(start) => start_pinned(start),
+            None => log::info!("pins: {key:?} starts nothing"),
         }
     }
     // A right-click on a workspace's tab: its new name is asked for.
@@ -3566,7 +3675,8 @@ fn draw_panel(
         }))
         .or(asked
             .task_actions
-            .map(|(anchor, window)| (Menu::TaskActions(window), anchor)))
+            .as_ref()
+            .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
         .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
         .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)));
     // Another workspace is asked for: the menu was for this one.
@@ -3638,15 +3748,16 @@ fn draw_panel(
                     }
                     crate::panel_menus::Menu::Windows(tasks)
                 }
-                Menu::TaskActions(window) => {
-                    // The window as it is now, and what each line sends.
-                    let Some(task) = panel::tasks_of_ids(&view, &[window]).into_iter().next()
-                    else {
+                Menu::TaskActions(_) => {
+                    // What it stands for as it is now, and what each line
+                    // sends.
+                    let lines = asked.task_actions.as_ref().and_then(|(_, target)| {
+                        panel::task_lines(&view, target, &pinned, &pins_list)
+                    });
+                    let Some(lines) = lines else {
                         return Flow::Continue;
                     };
-                    let commands =
-                        panel::TaskAction::ALL.map(|action| (action, action.command(&view, &task)));
-                    crate::panel_menus::Menu::TaskActions(task, commands)
+                    crate::panel_menus::Menu::TaskActions(lines)
                 }
                 Menu::Calendar => crate::panel_menus::Menu::Calendar,
                 // (This panel as it is now.)

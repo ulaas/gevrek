@@ -18,6 +18,8 @@ gevrek-zones = { path = "../zones" }
 gevrek-model = { path = "../model" }
 # (What the window manager says of the displays, as the shell has it.)
 serde_json = { workspace = true }
+# (The programs pinned to the panels, as their file has them.)
+serde = { workspace = true }
 
 # Linux: the sound server, spoken to in its own protocol (PulseAudio's,
 # which PipeWire serves too), with no library of C.
@@ -91,12 +93,15 @@ windows = { workspace = true, features = [
     "Win32_Devices_Display",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
+    # (What the taskbar of Windows knows a window's program by: its
+    # application user model id, for the programs pinned to the panel.)
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_Packaging_Appx",
 ] }
 # The zones: what changes in the folders they show. Windows tells
 # (`ReadDirectoryChangesW`); nothing is looked at again and again.
 notify = { version = "8", default-features = false }
-# (What is written down of Explorer's own icons before they are put away.)
-serde = { workspace = true }
 # The same crate `windows` is built on, by its own name: what answers the
 # system's calls back (the sound's changes) is written with a macro that
 # names it so.

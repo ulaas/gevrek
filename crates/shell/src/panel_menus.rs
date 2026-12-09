@@ -12,7 +12,7 @@
 //! programs' own on Linux, a list of the icons on Windows), and stay with
 //! their shell.
 
-use crate::panel::{self, Notice, PanelAsk, Task, TaskAction};
+use crate::panel::{self, Notice, PanelAsk, Task, TaskLine};
 use gevrek_model::settings::PanelProfile;
 use gevrek_shellkit::host::{Control, SurfaceId};
 use gevrek_shellkit::Flow;
@@ -59,9 +59,9 @@ pub enum Menu {
     Sound,
     /// The windows a button of the taskbar stands for.
     Windows(Vec<Task>),
-    /// What can be done with a window of the taskbar, and what each
-    /// line sends.
-    TaskActions(Task, [(TaskAction, Option<String>); 2]),
+    /// What can be done with a button of the taskbar (a window, a
+    /// pinned program), and what each line sends.
+    TaskActions(Vec<TaskLine>),
     /// The month under the clock.
     Calendar,
     /// The panel's own menu, for this panel.
@@ -169,20 +169,17 @@ pub fn open<S: PanelShell>(
                 Flow::Close
             })
         }
-        Menu::TaskActions(task, commands) => {
-            control.popup(panel, anchor, panel::task_actions_size(), move |ui, _| {
+        Menu::TaskActions(lines) => {
+            let size = panel::task_actions_size(lines.len());
+            control.popup(panel, anchor, size, move |ui, _| {
                 let _held = &alive;
                 let shell = state.borrow();
                 let palette = begin!(ui, shell);
-                let Some(action) = panel::task_actions(ui, &palette, &task) else {
+                let Some(chosen) = panel::task_actions(ui, &palette, &lines) else {
                     return Flow::Continue;
                 };
-                let command = commands
-                    .iter()
-                    .find(|(each, _)| *each == action)
-                    .and_then(|(_, command)| command.clone());
-                if let Some(command) = command {
-                    shell.dispatch(command);
+                if let Some(command) = &lines[chosen].command {
+                    shell.dispatch(command.clone());
                 }
                 Flow::Close
             })

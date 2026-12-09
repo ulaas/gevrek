@@ -682,13 +682,14 @@ fn programs_are_items_that_open_and_have_no_menu_of_the_shells() {
         |event| matches!(event, BackendEvent::IconReady { request, icon: Some(_) } if *request == asked),
     );
 
-    // Pins are written down under the state folder of the test.
+    // Pins are written down under the state folder of the test, as the
+    // panel's are.
     backend.pin_launcher("editor", true).expect("pinned");
     assert_eq!(backend.pinned_launchers(), ["editor"]);
     assert!(Path::new(&root)
         .join("state")
-        .join("zones")
-        .join("pinned-launchers.json")
+        .join("panel")
+        .join("pins.json")
         .is_file());
     backend.set_pinned_launchers(&[]).expect("written");
     assert_eq!(backend.pinned_launchers(), Vec::<String>::new());

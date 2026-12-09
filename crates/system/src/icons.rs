@@ -540,6 +540,7 @@ mod tests {
             command: vec![program.to_string()],
             terminal: false,
             dbus_activatable: false,
+            wm_class: String::new(),
             directory: None,
             entry: std::path::PathBuf::new(),
             actions: Vec::new(),
