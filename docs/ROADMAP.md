@@ -1374,12 +1374,16 @@ palettes) gevrek can use, then built one by one in this order.
       windows at both ends, in the surface's overhang; narrower, into
       the display beside it; the corners it joins square, its line
       follows the curve). Headless tests: each edge, both kinds, the
-      curve's shape, both curves drawn below a top panel. Left: the
-      display's own corners (a click-through surface at each corner
-      of a display, over the panels and full-screen windows; the hosts
-      place corners in the free room, not the whole display, and a
-      layer surface there would keep clear of others' room). To tick:
-      seen on both systems.
+      curve's shape, both curves drawn below a top panel. And the
+      display's own corners (`desktop.shell.screen_corners`): four
+      small surfaces at each display's corners, `Level::Marks` (over
+      everything, the pointer going through), black outside the curve;
+      not one over all of the display, which would have everything
+      under it drawn again. Windows and macOS put them at the corners
+      of the display the window manager tells of; on Linux they are
+      anchored at the output's corners, and marks now ignore the room
+      others keep. The studio's card "Display corners". To tick: seen
+      on both systems, over a panel and a full-screen window.
 - [ ] **any** Capsules: a pill behind each module (fill, outline,
       padding, radius, opacity; the panel's for all, a module's own
       over it; a colour by the palette's role or by hand), gone where

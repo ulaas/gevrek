@@ -611,7 +611,7 @@ pub fn key_panel(key: &str) -> &str {
 
 /// The rectangle a state gives by where it is and how large, where it
 /// gives one that is a rectangle.
-fn rect_of(at: &Value, size: &Value) -> Option<Rect> {
+pub fn rect_of(at: &Value, size: &Value) -> Option<Rect> {
     let whole = |value: &Value| value.as_f64().map(|number| number.round() as i32);
     let rect = (
         whole(&at["x"])?,
@@ -1096,7 +1096,7 @@ impl Flare {
 
     /// What is drawn of it: filled in the panel's colour, the curve in
     /// its line where it has one.
-    fn shapes(&self, fill: egui::Color32, line: Option<egui::Stroke>) -> Vec<egui::Shape> {
+    pub fn shapes(&self, fill: egui::Color32, line: Option<egui::Stroke>) -> Vec<egui::Shape> {
         let curve = self.curve();
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(self.at, fill);

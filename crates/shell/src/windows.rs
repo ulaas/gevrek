@@ -204,6 +204,11 @@ struct State {
     /// display's panel shows, as of its last state.
     places: Vec<(String, panel::Rect)>,
     views: HashMap<String, View>,
+    /// Each display whole, by its name, and its scale (for its corners).
+    wholes: Vec<(String, panel::Rect, f32)>,
+    /// The surfaces of each display's rounded corners, by its name, and
+    /// where and how round they were made.
+    screen_corners: HashMap<String, (panel::Rect, u32, Vec<SurfaceId>)>,
     /// The windows that state had.
     windows: std::collections::HashSet<u64>,
     notices: Rc<Vec<Notice>>,
@@ -411,6 +416,8 @@ pub fn run() -> anyhow::Result<()> {
         bars: Vec::new(),
         places: Vec::new(),
         views: HashMap::new(),
+        wholes: Vec::new(),
+        screen_corners: HashMap::new(),
         windows: Default::default(),
         notices: Rc::new(Vec::new()),
         mode: String::new(),
@@ -3140,6 +3147,8 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     let notes = &config.desktop.shell.notifications;
                     state.notes.configure(notes.shown_at_once(), notes.stay());
                     state.notes_corner = notes.corner;
+                    // (The displays' corners as rounded as it says now.)
+                    sync_screen_corners(&mut state, control);
                     state.link.send(Request::State);
                     // The look may be another.
                     for one in state.panels.values() {
@@ -3209,6 +3218,11 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         control.redraw_all();
                     }
                     state.rooms = panel::rooms(&wm);
+                    let wholes = crate::screen_corners::wholes(&wm);
+                    if wholes != state.wholes {
+                        state.wholes = wholes;
+                        sync_screen_corners(state, control);
+                    }
                     state.windows = panel::windows(&wm);
                     state.open = launcher::open_windows(&wm);
                     state.switch_to = crate::switcher::entries(&wm);
@@ -3355,6 +3369,55 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
 /// Bring the panels in line with the window manager's state and the
 /// configuration: one on each display the window manager keeps room on
 /// while the panel is switched on, at that room.
+/// Bring the displays' rounded corners in line with the configuration
+/// (`desktop.shell.screen_corners`) and the displays: four small
+/// surfaces at each display's corners, made anew when it moved or the
+/// radius changed, closed when it went or none is asked.
+fn sync_screen_corners(state: &mut State, control: &mut Control) {
+    let radius = state.config.as_ref().map_or(0, |config| {
+        crate::screen_corners::radius_of(&config.desktop.shell)
+    });
+    let wanted: Vec<(String, panel::Rect, f32)> = if radius == 0 {
+        Vec::new()
+    } else {
+        state.wholes.clone()
+    };
+    state
+        .screen_corners
+        .retain(|name, (whole, made, surfaces)| {
+            let same = wanted
+                .iter()
+                .any(|(wanted, at, _)| wanted == name && at == whole && *made == radius);
+            if !same {
+                for surface in surfaces.iter() {
+                    control.close(*surface);
+                }
+            }
+            same
+        });
+    for (name, whole, scale) in wanted {
+        if state.screen_corners.contains_key(&name) {
+            continue;
+        }
+        let side = gevrek_shellkit::host::place::pixels(radius as i32, scale);
+        let surfaces = crate::screen_corners::CORNERS
+            .iter()
+            .map(|corner| {
+                let corner = *corner;
+                let (x, y, width, height) = crate::screen_corners::square_at(whole, corner, side);
+                let mut place = crate::screen_corners::place_of(corner, radius, None);
+                place.name = surface_name(&place.name);
+                control.open_at(place, Area::new(x, y, width, height), move |ui, _| {
+                    crate::screen_corners::draw(ui, corner);
+                    Flow::Continue
+                })
+            })
+            .collect();
+        log::debug!("the corners of {name} are rounded, {radius} points");
+        state.screen_corners.insert(name, (whole, radius, surfaces));
+    }
+}
+
 fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut shared = state.borrow_mut();
     let shared = &mut *shared;

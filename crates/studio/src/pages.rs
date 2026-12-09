@@ -355,6 +355,12 @@ impl Page {
             // (The one shadow of what the shell draws: a panel casts it
             // where it says so.)
             card("Shadow", "/desktop/shell/shadow", Show::AllBut(&[])),
+            // (How round the displays' own corners are drawn.)
+            card(
+                "Display corners",
+                "/desktop/shell",
+                Show::Only(&["screen_corners"]),
+            ),
             card(
                 "Control centre and notifications",
                 "/desktop/shell/glass",

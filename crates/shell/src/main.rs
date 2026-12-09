@@ -76,6 +76,9 @@ mod panel_menus;
 // system's half starts them.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod pins;
+// The display's own corners rounded, the same on every system.
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod screen_corners;
 // What the taskbar's buttons hear of their programs besides their windows.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod lively;
@@ -340,6 +343,9 @@ mod linux {
         /// display's name and the panel's id), and what each one's place
         /// was made from.
         panels: std::collections::HashMap<String, SurfaceId>,
+        /// The surfaces of each display's rounded corners, by its name,
+        /// and how round they were made.
+        screen_corners: std::collections::HashMap<String, (u32, Vec<SurfaceId>)>,
         panel_made: std::collections::HashMap<
             String,
             (gevrek_model::settings::PanelEdge, u32, u32, bool, u32),
@@ -601,6 +607,7 @@ mod linux {
             used: Default::default(),
             panels: Default::default(),
             panel_made: Default::default(),
+            screen_corners: Default::default(),
             menu: None,
             bars: Vec::new(),
             panel_views: Default::default(),
@@ -1807,6 +1814,43 @@ mod linux {
                 .panel_made
                 .insert(key.clone(), crate::panel::geometry(&bar, shadow.as_ref()));
             shared.panels.insert(key, id);
+        }
+        // The displays' own corners, rounded as it says (none: as they are).
+        let radius = shared.running.as_ref().map_or(0, |(config, _)| {
+            crate::screen_corners::radius_of(&config.desktop.shell)
+        });
+        let outputs = if radius == 0 {
+            Vec::new()
+        } else {
+            shared.outputs.clone()
+        };
+        shared.screen_corners.retain(|output, (made, surfaces)| {
+            let same = *made == radius && outputs.contains(output);
+            if !same {
+                for surface in surfaces.iter() {
+                    control.close(*surface);
+                }
+            }
+            same
+        });
+        for output in outputs {
+            if shared.screen_corners.contains_key(&output) {
+                continue;
+            }
+            let surfaces = crate::screen_corners::CORNERS
+                .iter()
+                .map(|corner| {
+                    let corner = *corner;
+                    let place =
+                        crate::screen_corners::place_of(corner, radius, Some(output.clone()));
+                    control.open(place, move |ui, _| {
+                        crate::screen_corners::draw(ui, corner);
+                        Flow::Continue
+                    })
+                })
+                .collect();
+            log::debug!("the corners of {output} are rounded, {radius} points");
+            shared.screen_corners.insert(output, (radius, surfaces));
         }
     }
 

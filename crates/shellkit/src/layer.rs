@@ -1250,7 +1250,8 @@ impl Host {
             layer.set_exclusive_zone(
                 reserved_depth(Some(place.edge), place.width, place.height).unwrap_or(0),
             );
-        } else if place.edge == Edge::Fill {
+        } else if place.edge == Edge::Fill || place.level == Level::Marks {
+            // (Marks too lie over the whole display: over a panel's room.)
             // The whole display, the room panels keep free too: what
             // fills a display covers it (a frozen picture of it to drag
             // a part out of was squeezed into what the panel left, and

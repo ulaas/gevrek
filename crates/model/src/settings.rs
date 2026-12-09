@@ -196,6 +196,9 @@ pub struct ShellConfig {
     /// The one shadow the shell's surfaces cast, those that cast one (a
     /// panel with `shadow`).
     pub shadow: ShellShadow,
+    /// The displays' own corners rounded off, so many pixels (0: as they
+    /// are): black over whatever is there, the pointer going through.
+    pub screen_corners: u32,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -211,6 +214,7 @@ impl Default for ShellConfig {
             glass: Default::default(),
             osd: Default::default(),
             shadow: Default::default(),
+            screen_corners: 0,
             extra: Default::default(),
         }
     }
@@ -363,6 +367,12 @@ impl ShellConfig {
     /// What is wrong with the panels, each with where it is.
     pub fn problems(&self) -> Vec<(String, String)> {
         let mut problems = Vec::new();
+        if self.screen_corners > 64 {
+            problems.push((
+                "desktop.shell.screen_corners".to_string(),
+                "A display's corners are rounded 64 pixels at most".to_string(),
+            ));
+        }
         for (index, panel) in self.panels.iter().enumerate() {
             let path = format!("desktop.shell.panels[{index}]");
             if panel.id.trim().is_empty() {

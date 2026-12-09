@@ -973,7 +973,8 @@
         "direction": "down",
         "size": 14,
         "strength": 140
-      }
+      },
+      "screen_corners": 0
     },
     "input": {
       "keyboard": {
