@@ -21,6 +21,7 @@ fn main() -> anyhow::Result<()> {
         width: 520,
         height: 260,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Never,
         margin: 0,
         output: None,

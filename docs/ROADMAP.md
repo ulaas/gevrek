@@ -1315,6 +1315,105 @@ done without a desktop to measure on)
       Windows; the programs' own menus on Linux, a list of icons on
       Windows): they are different things, not the same thing twice.
 
+## 2f. Ideas from Noctalia (2026-12-09)
+
+Asked for: what of Noctalia (github.com/noctalia-dev: its shell, its
+compositor Umbriel, its file manager, greeter, plugins, templates and
+palettes) gevrek can use, then built one by one in this order.
+
+- [ ] **any** The theme's colours for other programs. A palette made
+      from the wallpaper (`theme.palette: "wallpaper"`, Material You's
+      way through `material-colors`, of the kind `theme.scheme` names;
+      Base16's sixteen laid out from it, the hues turned towards the
+      wallpaper's, `gevrek_model::app_colours`), giving both borders
+      and the shell's accent. Programs named in `theme.apply_to` are
+      given the palette (`gevrek_system::app_colours`, on a thread of
+      the shell's): `gtk` (GTK 3 and 4 by `@define-color`, and
+      `color-scheme` by gsettings), `qt` (KDE's `Gevrek.colors` with
+      `plasma-apply-colorscheme`, qt5ct's and qt6ct's palette), `kitty`
+      (read again on SIGUSR1), `foot`, `alacritty`, `wezterm` (a scheme
+      called gevrek, chosen by hand), `windows-terminal` (a fragment, and
+      the defaults' `colorScheme`), `windows` (the accent and its
+      shades, dark or light apps, in the user's registry, then
+      `ImmersiveColorSet` told); a template of one's own
+      (`templates/<name>.json`: `input`, `output`, `requires`,
+      `post_hook`) filled in Base16's way (`{{base0D-hex}}`, named roles
+      such as `{{accent-hex}}`). `theme.light` gives them the light
+      version. Gevrek's files are written whole, a configuration of the
+      person's only given one line, each setting's earlier value kept;
+      all of it taken back when a program is no longer named
+      (`state_dir/theme/applied.json`). The studio's theme card: the
+      wallpaper's palette, its kind, a tick for each program and how it
+      went. Headless tests: the palette's contrast in every kind, light
+      and dark, templates, each program's text, lines and INI keys put
+      in and taken out, Windows Terminal's scheme put back. To tick:
+      each program seen taking the colours and giving them back, on
+      both systems; a change of wallpaper seen in a terminal.
+- [ ] **any** Panels' shadow and outline: one shadow style for the
+      shell (`desktop.shell.shadow`: direction, size, strength) that a
+      panel casts with `shadow` (a strip's, or each island's), and an
+      outline (`outline`, `outline_colour`). A surface may be deeper
+      than the room it keeps (`Place::overhang`; Linux by the layer's
+      size, Windows by the window's), the shadow drawn there; the
+      pointer goes through that part to the windows (Linux: the input
+      region; Windows: `Control::reach` now, the window let through
+      while the pointer is off its parts). Not on macOS (a surface
+      there lets the pointer through all of itself or none). The
+      studio's card "Shadow"; a panel's fields on its page. Headless
+      test: the panel keeps its size and reach, its shadow drawn below
+      it. To tick, on both systems: a top, a bottom and a side panel
+      with a shadow over a maximized window, a press in the shadow
+      reaching the window, islands with outlines, a panel that hides.
+- [ ] **any** Panels' corners: a radius for each corner; concave
+      corners where a panel meets the display's edge (a whole edge's
+      panel curves into the display, an inset one flares into its
+      margins); the display's own corners rounded, as an option.
+- [ ] **any** Capsules: a pill behind each module (fill, outline,
+      padding, radius, opacity; the panel's for all, a module's own
+      over it; a colour by the palette's role or by hand), gone where
+      the module shows nothing.
+- [ ] **any** A module's own look: scale, size of its words, font and
+      weight, colour and icon colour, passive (clicks pass through);
+      the panel's font.
+- [ ] **any** The workspaces module's styles: pills (the shown one long,
+      sliding), minimal (words alone), focus hint (dots, the shown one
+      a pill with the focused program's icon); colours for shown,
+      with windows, empty, asking for attention; empty ones hidden, a
+      label's length, separators.
+- [ ] **any** Groups of modules that fold to the first and open under
+      the pointer (accordion), and peek: the icon alone, the value
+      sliding out under the pointer.
+- [ ] **any** Smaller looks: one speed for every animation; program
+      icons tinted one colour where asked (taskbar, launcher, tray); a
+      panel raised over full-screen windows while its menu or the
+      control centre is open; `gevrek panel` showing, hiding a panel or
+      its room until the next reload.
+- [ ] **any** A panel module's presses and wheel, set in the
+      configuration (a command, a program, nothing), the panel's empty
+      ends too; copies of a module with their own settings; modules
+      grouped in one capsule.
+- [ ] **any** Rules for notifications by program (popup, history, sound,
+      Do Not Disturb); a notification its program takes back no longer
+      unread.
+- [ ] **any** Smart hiding for panels and docks: shown on an empty
+      workspace, hidden once it has windows (beside `hide: covered`,
+      which is near it already).
+- [ ] **any** A privacy module: the microphone, the camera and the
+      screen shared, by whom.
+- [ ] **any** For the window manager: why a window is not shown
+      directly; rules for the window shared and a window kept out of
+      pictures; what a share shows changed while it runs; virtual
+      displays; hidden tabs kept at full size; a one-off "tile these
+      now"; settings changed while running kept in memory only; a
+      configuration's fault shown on the screen while the last good one
+      holds; sandboxed programs kept from what they need not have.
+- [ ] **any** Smaller things: the login screen given the person's look;
+      the launcher ranked by use, a calculator, `/` alone for its
+      prefixes, a picker for scripts; the clipboard's history kept
+      encrypted and a password manager's copies left out; a surface
+      waits a moment for its icons; the first state read is no change;
+      a page saying what gevrek is not.
+
 ## 3. The tutorial
 
 The designs are in the archive under "The welcome and the tutorial". The
@@ -1866,3 +1965,4 @@ What the pass could not do on this machine, and is the person's:
 | 2026-12-01 | Windows 11 and WSL (Fedora 44) | Reported by the person: a window maximized by a double press on its title bar went under the panel and was not moved with the Windows key. Maximizing is gevrek's own now (the engine takes a window out of the system's maximizing, `own_maximize_taken_back`; the Windows backend fills the room beside the panel and keeps where the window goes back to; the Windows key drags a maximized window out at the size it had), tiled and floating alike, and Super+M does it for a tiled window too; fullscreen is above the panel while it has the keyboard. Then, asked for: what of the roadmap can be done without a desktop. The runs of chance with selectors and a hidden window given the keyboard (five faults found and mended: windows as far out as numbers go, a zone for a hidden workspace's window, where a window is after a display went, the window that is opening, the master layout); what the helper tells; the line through the window manager going and coming; what can end the program, gone through; the workspace protocol's title held by a test; the tutorial's twelve chapters, lessons that are only shown where the machine lacks what they need, the page made from the lessons (`docs/TUTORIAL.md`) and the message after an update; CI and `cargo xtask check` told to refuse a warning | The whole workspace's tests pass on Windows and, without the Windows backend, in WSL; clippy says nothing on either with warnings refused; the tree is as `cargo fmt` writes it; 3,800 runs of chance clean. **Nothing was seen on a desktop** (the items of 2026-12-01 in section 2 say what to look at), and macOS was not type-checked. Not committed |
 | 2026-12-01 | Windows 11 | Asked for: the `unsafe` of the Windows backend read through. All 362 places of `crates/backend-win32` read; a line beside each block (159 had none) and beside each `unsafe fn` (31), and the lint that refuses a block without one. Mended: regions left when their window was gone, a strip's data read of any window, gevrek's own windows closed by whoever asked, input hooks taken out twice and not tried again, the touchpad's window left, raw input's length taken on its word, and smaller things (the item in section 2 lists them) | The backend's tests and the workspace's pass on Windows; clippy says nothing with warnings refused. The hooks' new way is **not held by a test** (a test that put them in would stand between the person and their keyboard) and was not seen on a desktop. Not committed |
 | 2026-12-01 | Windows 11 | Asked for: the same reading for shellkit and the system crate. `crates/shellkit/src/win` and the Windows parts of `crates/system` read; the lines that were missing written (62 blocks, 37 `unsafe fn`) and the lint switched on for both. Mended: an address taken out of a window's message by the thread that watches the desktop (a channel now), clipboard memory left when it was not taken, `WM_COPYDATA` read without asking whether anything came, and two smaller things | The workspace's tests pass on Windows (those of the desktop's watching among them, which go through the new channel); clippy says nothing with warnings refused. The clipboard's and the tray's mending have no test of their own. Not seen on a desktop; macOS's and Linux's `unsafe` not read. Not committed |
+| 2026-12-09 | Windows 11 and WSL (Fedora 44) | Asked for: what of Noctalia gevrek can use (its shell, compositor, file manager, greeter, plugins, templates and palettes read), then those ideas built one by one (section 2f). The first: a palette made from the wallpaper (Material You's), and the theme's colours given to GTK, Qt and KDE, kitty, foot, Alacritty, WezTerm, Windows Terminal, Windows' own accent and dark or light apps, and templates of one's own, all of it taken back when no longer asked; the studio's theme card for it. Then the panel-look ideas added to the plan (2f), and panels' shadow and outline built (surfaces deeper than their room, the pointer let through it on Windows too). The tree made as `cargo fmt` writes it again (the panel's stages had left it otherwise) | The model's, system's, shell's and studio's tests pass on Windows and in WSL; clippy with warnings refused for the workspace on both. **Nothing was seen on a desktop**: no program given the colours for real. Not committed at the time of writing |

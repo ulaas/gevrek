@@ -5,13 +5,19 @@
 //! nothing of a colour: the palettes there are stand side by side as
 //! their sixteen colours, and the accent is one of the chosen palette's
 //! colours, pressed where it is. The wallpaper's own colour is the one
-//! accent that is no palette's.
+//! accent that is no palette's, and the wallpaper's colours a palette of
+//! their own (Material You's, of the kind chosen).
+//!
+//! Other programs are given the palette too: which of them, by a tick
+//! each, and how it went the last time (`state_dir/theme/applied.json`).
 
 use crate::document::Document;
 use egui::{Color32, RichText, Sense, Ui};
+use gevrek_model::app_colours::{colours_of, Colour};
+use gevrek_model::settings::{ThemeProfile, WallpaperScheme};
 use gevrek_model::theme::{
-    accent_index, find_palette, Base16Palette, BASE16_PALETTES, DEFAULT_ACCENT_INDEX,
-    WALLPAPER_ACCENT,
+    accent_index, find_palette, palette_follows_wallpaper, Base16Palette, BASE16_PALETTES,
+    DEFAULT_ACCENT_INDEX, WALLPAPER_ACCENT,
 };
 use gevrek_ui::theme;
 use gevrek_ui::widgets;
@@ -77,6 +83,16 @@ pub fn slot_name(index: usize) -> String {
 /// A palette as a tile: its sixteen colours in a strip, its name under
 /// them. `None`: no palette (the colours set by hand hold).
 fn palette_tile(ui: &mut Ui, palette: Option<&Base16Palette>, chosen: bool) -> egui::Response {
+    tile(
+        ui,
+        palette.map_or("None", |palette| palette.name),
+        palette.map(|palette| &palette.colors),
+        chosen,
+    )
+}
+
+/// A tile of a palette by its name and its colours (none: an empty strip).
+fn tile(ui: &mut Ui, name: &str, colours: Option<&[Colour; 16]>, chosen: bool) -> egui::Response {
     let p = theme::pal(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(egui::vec2(150.0, 58.0), Sense::click());
     let painter = ui.painter();
@@ -98,10 +114,10 @@ fn palette_tile(ui: &mut Ui, palette: Option<&Base16Palette>, chosen: bool) -> e
         rect.min + egui::vec2(10.0, 10.0),
         egui::vec2(rect.width() - 20.0, 16.0),
     );
-    match palette {
-        Some(palette) => {
+    match colours {
+        Some(colours) => {
             let each = strip.width() / 16.0;
-            for (index, slot) in palette.colors.iter().enumerate() {
+            for (index, slot) in colours.iter().enumerate() {
                 let piece = egui::Rect::from_min_size(
                     strip.min + egui::vec2(index as f32 * each, 0.0),
                     egui::vec2(each + 0.5, strip.height()),
@@ -136,23 +152,19 @@ fn palette_tile(ui: &mut Ui, palette: Option<&Base16Palette>, chosen: bool) -> e
     painter.text(
         egui::pos2(rect.left() + 10.0, rect.bottom() - 10.0),
         egui::Align2::LEFT_BOTTOM,
-        palette.map_or("None", |palette| palette.name),
+        name,
         egui::FontId::proportional(12.5),
         if chosen { p.text } else { p.muted },
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::RadioButton,
-            ui.is_enabled(),
-            chosen,
-            palette.map_or("None", |palette| palette.name),
-        )
+        egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, name)
     });
     response
 }
 
-/// Draw the card's inside.
-pub fn show(ui: &mut Ui, document: &mut Document) {
+/// Draw the card's inside. `wallpaper`: the wallpaper's colour, where the
+/// running desktop has it.
+pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>) {
     let palette_at = format!("{PLACE}/palette");
     let accent_at = format!("{PLACE}/accent");
     let p = theme::pal(ui.ctx());
@@ -165,6 +177,24 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
         .and_then(Value::as_str)
         .map(str::to_string);
     let palette = named.as_deref().and_then(find_palette);
+    let theme_profile: ThemeProfile = document
+        .config()
+        .map(|config| config.desktop.appearance.theme.clone())
+        .unwrap_or_default();
+    let follows = palette_follows_wallpaper(&theme_profile);
+    // The wallpaper's palette, where its colour is known.
+    let made = colours_of(
+        &ThemeProfile {
+            palette: Some(WALLPAPER_ACCENT.to_string()),
+            accent: None,
+            ..theme_profile.clone()
+        },
+        wallpaper,
+    );
+    // The sixteen the accent is chosen among.
+    let sixteen: Option<[Colour; 16]> = palette
+        .map(|palette| palette.colors)
+        .or_else(|| made.as_ref().filter(|_| follows).map(|made| made.base));
 
     widgets::caption(ui, "Palette");
     // The chosen one is what is seen; the others come when it is
@@ -173,7 +203,17 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
     let mut open: bool = ui.data(|data| data.get_temp(open_id)).unwrap_or(false);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        if palette_tile(ui, palette, true)
+        let shown = if follows {
+            tile(
+                ui,
+                "The wallpaper's",
+                made.as_ref().map(|made| &made.base),
+                true,
+            )
+        } else {
+            palette_tile(ui, palette, true)
+        };
+        if shown
             .on_hover_text(if open {
                 "The palette in use"
             } else {
@@ -205,6 +245,29 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            if tile(
+                ui,
+                "The wallpaper's",
+                made.as_ref().map(|made| &made.base),
+                follows,
+            )
+            .on_hover_text(if made.is_some() {
+                "Made from the colour that stands out in the wallpaper."
+            } else {
+                "Made from the colour that stands out in the wallpaper (seen once the desktop \
+                 runs)."
+            })
+            .clicked()
+            {
+                if !follows {
+                    choose(
+                        document,
+                        Some(("palette", Value::String(WALLPAPER_ACCENT.to_string()))),
+                        OF_THE_PALETTE,
+                    );
+                }
+                open = false;
+            }
             if palette_tile(ui, None, named.is_none())
                 .on_hover_text("No palette: the colours set by hand, or gevrek's own.")
                 .clicked()
@@ -231,7 +294,7 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
     }
     ui.data_mut(|data| data.insert_temp(open_id, open));
     // A palette the file names that is none of these.
-    if let (Some(name), None) = (&named, palette) {
+    if let (Some(name), None, false) = (&named, palette, follows) {
         ui.label(
             RichText::new(format!(
                 "The file names the palette \"{name}\", which is none of these: it is taken as no \
@@ -240,6 +303,31 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
             .color(p.warn),
         );
     }
+    if follows {
+        ui.add_space(6.0);
+        widgets::caption(ui, "Made as");
+        let options = [
+            (WallpaperScheme::TonalSpot, "Calm"),
+            (WallpaperScheme::Vibrant, "Vibrant"),
+            (WallpaperScheme::Expressive, "Expressive"),
+            (WallpaperScheme::Fidelity, "Faithful"),
+            (WallpaperScheme::Neutral, "Near grey"),
+            (WallpaperScheme::Monochrome, "Grey"),
+        ];
+        if let Some(picked) = widgets::segmented(
+            ui,
+            ui.scope_id().with("wallpaper scheme"),
+            Some(&theme_profile.scheme),
+            &options,
+            false,
+        ) {
+            if picked != theme_profile.scheme {
+                if let Ok(value) = serde_json::to_value(picked) {
+                    document.set(&format!("{PLACE}/scheme"), value);
+                }
+            }
+        }
+    }
     ui.add_space(8.0);
 
     widgets::caption(ui, "Accent");
@@ -247,10 +335,10 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
     let slot = accent.as_deref().and_then(accent_index);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        if let Some(palette) = palette {
+        if let Some(sixteen) = &sixteen {
             // The palette's colours: the one that is the accent is ringed
             // (its usual one faintly, while none is named).
-            for (index, colours) in palette.colors.iter().enumerate() {
+            for (index, colours) in sixteen.iter().enumerate() {
                 let is = slot == Some(index);
                 let usual = slot.is_none() && !from_wallpaper && index == DEFAULT_ACCENT_INDEX;
                 let (rect, response) =
@@ -287,6 +375,11 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
                     );
                 }
             }
+        } else if follows {
+            ui.label(
+                RichText::new("The wallpaper's palette's colours, once the desktop runs.")
+                    .color(p.muted),
+            );
         } else {
             ui.label(RichText::new("With a palette, one of its colours.").color(p.muted));
         }
@@ -302,7 +395,7 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
         let options = [
             (
                 0,
-                if palette.is_some() {
+                if palette.is_some() || follows {
                     "The palette's usual"
                 } else {
                     "None"
@@ -326,7 +419,7 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
             };
             // (Without a palette and without the wallpaper's colour the
             // theme gives nothing: the colours set by hand stay.)
-            let gives = picked == 1 || palette.is_some();
+            let gives = picked == 1 || palette.is_some() || follows;
             choose(
                 document,
                 Some(("accent", new)),
@@ -336,7 +429,7 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
     });
     // Colours set by hand hold over the theme: said here, where a theme
     // that changes nothing would be looked at.
-    let given = if palette.is_some() {
+    let given = if palette.is_some() || follows {
         OF_THE_PALETTE
     } else if from_wallpaper {
         OF_THE_ACCENT
@@ -371,6 +464,123 @@ pub fn show(ui: &mut Ui, document: &mut Document) {
             ))
             .color(p.warn),
         );
+    }
+    ui.add_space(10.0);
+    other_programs(ui, document, &theme_profile, palette.is_some() || follows);
+}
+
+/// How it went the last time the colours were given, read again when the
+/// record changed.
+fn applied(ui: &Ui) -> std::sync::Arc<gevrek_system::app_colours::Record> {
+    let file = gevrek_model::paths::state_dir()
+        .join("theme")
+        .join("applied.json");
+    let changed = std::fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let id = ui.scope_id().with("theme card: applied");
+    type Kept = (
+        Option<std::time::SystemTime>,
+        std::sync::Arc<gevrek_system::app_colours::Record>,
+    );
+    if let Some((when, record)) = ui.data(|data| data.get_temp::<Kept>(id)) {
+        if when == changed {
+            return record;
+        }
+    }
+    let record = std::sync::Arc::new(gevrek_system::app_colours::Record::read(&file));
+    ui.data_mut(|data| data.insert_temp::<Kept>(id, (changed, record.clone())));
+    record
+}
+
+/// What each program gevrek knows is called on the card.
+fn program_title(name: &str) -> &str {
+    match name {
+        "gtk" => "GTK apps (and the desktop's dark or light wish)",
+        "qt" => "Qt and KDE apps",
+        "kitty" => "kitty",
+        "foot" => "foot",
+        "alacritty" => "Alacritty",
+        "wezterm" => "WezTerm",
+        "windows-terminal" => "Windows Terminal",
+        "windows" => "Windows' own accent, and dark or light apps",
+        other => other,
+    }
+}
+
+/// The programs the palette is given to: a tick each.
+fn other_programs(ui: &mut Ui, document: &mut Document, theme_profile: &ThemeProfile, has: bool) {
+    let p = theme::pal(ui.ctx());
+    widgets::caption(ui, "Other programs");
+    if !has {
+        ui.label(
+            RichText::new("With a palette, other programs can be given its colours too.")
+                .color(p.muted),
+        );
+    }
+    let named = &theme_profile.apply_to;
+    let mut all: Vec<String> = gevrek_system::app_colours::known()
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    // (Templates of one's own, and others the file names.)
+    for name in named {
+        if !all.contains(name) {
+            all.push(name.clone());
+        }
+    }
+    let mut wanted = named.clone();
+    ui.add_enabled_ui(has, |ui| {
+        for name in &all {
+            let mut on = named.contains(name);
+            if widgets::checkbox(ui, &mut on, program_title(name)).changed() {
+                if on {
+                    wanted.push(name.clone());
+                } else {
+                    wanted.retain(|there| there != name);
+                }
+            }
+        }
+        let mut light = theme_profile.light;
+        if widgets::checkbox(ui, &mut light, "Give them the palette's light version").changed() {
+            document.set(&format!("{PLACE}/light"), Value::Bool(light));
+        }
+    });
+    if wanted != *named {
+        document.set(
+            &format!("{PLACE}/apply_to"),
+            Value::Array(wanted.into_iter().map(Value::String).collect()),
+        );
+    }
+    ui.label(
+        RichText::new(
+            "A template of your own: templates/<name>.json beside the configuration, its name \
+             added to the list in the file.",
+        )
+        .color(p.faint),
+    );
+    let record = applied(ui);
+    if !record.applied.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "Given the colours{}: {}.",
+                record
+                    .palette
+                    .as_deref()
+                    .map(|name| format!(" of {name}"))
+                    .unwrap_or_default(),
+                record
+                    .applied
+                    .iter()
+                    .map(|name| program_title(name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .color(p.muted),
+        );
+    }
+    for problem in &record.problems {
+        ui.label(RichText::new(problem).color(p.warn));
     }
 }
 
@@ -440,11 +650,13 @@ mod tests {
             Value::Null,
             Value::String("Ocean".into()),
             Value::String("no such".into()),
+            Value::String("wallpaper".into()),
         ] {
             document.set("/desktop/appearance/theme/palette", palette.clone());
             for _ in 0..2 {
                 let mut drawn = context.run_ui(egui::RawInput::default(), |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| show(ui, &mut document));
+                    egui::CentralPanel::default()
+                        .show(ui, |ui| show(ui, &mut document, Some((40, 90, 200))));
                 });
                 drawn.textures_delta.clear();
             }

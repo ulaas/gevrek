@@ -193,6 +193,9 @@ pub struct ShellConfig {
     pub glass: GlassProfile,
     /// What is said in the middle of the screen for a moment.
     pub osd: OsdProfile,
+    /// The one shadow the shell's surfaces cast, those that cast one (a
+    /// panel with `shadow`).
+    pub shadow: ShellShadow,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -207,8 +210,82 @@ impl Default for ShellConfig {
             screenshots: Default::default(),
             glass: Default::default(),
             osd: Default::default(),
+            shadow: Default::default(),
             extra: Default::default(),
         }
+    }
+}
+
+/// Where a shadow falls from what casts it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ShadowDirection {
+    /// All around it.
+    Centre,
+    Up,
+    /// Below it, as from a light above.
+    #[default]
+    Down,
+    Left,
+    Right,
+    UpLeft,
+    UpRight,
+    DownLeft,
+    DownRight,
+}
+
+/// The shadow of the shell's surfaces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct ShellShadow {
+    pub direction: ShadowDirection,
+    /// How far it fades out, in pixels (0-48).
+    pub size: u32,
+    /// How dark it is where it begins, 0-255 (times the surface's own
+    /// opacity).
+    pub strength: u8,
+    /// Keys this version does not know: kept, and written back as they
+    /// were, so a file from a newer gevrek survives being edited here.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for ShellShadow {
+    fn default() -> Self {
+        Self {
+            direction: ShadowDirection::Down,
+            size: 14,
+            strength: 140,
+            extra: Default::default(),
+        }
+    }
+}
+
+impl ShellShadow {
+    /// How far it lies from what casts it, in pixels, across and down.
+    pub fn offset(&self) -> (f32, f32) {
+        let step = self.size.min(48) as f32 / 3.0;
+        let (x, y) = match self.direction {
+            ShadowDirection::Centre => (0.0, 0.0),
+            ShadowDirection::Up => (0.0, -1.0),
+            ShadowDirection::Down => (0.0, 1.0),
+            ShadowDirection::Left => (-1.0, 0.0),
+            ShadowDirection::Right => (1.0, 0.0),
+            ShadowDirection::UpLeft => (-0.7, -0.7),
+            ShadowDirection::UpRight => (0.7, -0.7),
+            ShadowDirection::DownLeft => (-0.7, 0.7),
+            ShadowDirection::DownRight => (0.7, 0.7),
+        };
+        (x * step, y * step)
+    }
+
+    /// How far beyond what casts it the shadow reaches, at most, in
+    /// pixels.
+    pub fn reach(&self) -> u32 {
+        let (x, y) = self.offset();
+        (self.size.min(48) as f32 + x.abs().max(y.abs())).ceil() as u32
     }
 }
 
@@ -310,6 +387,12 @@ impl ShellConfig {
                 problems.push((
                     format!("{path}.only_on"),
                     "A panel that is on named displays only names none".to_string(),
+                ));
+            }
+            if panel.outline > 16 {
+                problems.push((
+                    format!("{path}.outline"),
+                    "A panel's line is 16 pixels wide at most".to_string(),
                 ));
             }
             if panel.magnify > 100 {
@@ -903,6 +986,13 @@ pub struct PanelProfile {
     /// What is behind it is blurred, where the system can do that and
     /// the panel is not solid.
     pub blur: bool,
+    /// It casts the shell's shadow (`desktop.shell.shadow`) on what is
+    /// beside it: the windows, the desktop.
+    pub shadow: bool,
+    /// A line around it, so many pixels wide (0: none).
+    pub outline: u8,
+    /// The line's colour; none: its words' colour, faint.
+    pub outline_colour: Option<(u8, u8, u8)>,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -999,6 +1089,9 @@ impl Default for PanelProfile {
             not_on: Vec::new(),
             hide: PanelHide::Never,
             blur: false,
+            shadow: false,
+            outline: 0,
+            outline_colour: None,
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,
@@ -1939,7 +2032,9 @@ impl DesktopConfig {
             ));
         }
         if let Some(palette) = &self.appearance.theme.palette {
-            if crate::theme::find_palette(palette).is_none() {
+            if crate::theme::find_palette(palette).is_none()
+                && !crate::theme::palette_follows_wallpaper(&self.appearance.theme)
+            {
                 issues.push(ConfigIssue::error(
                     "desktop.appearance.theme.palette",
                     format!(
@@ -3266,16 +3361,52 @@ impl Default for FloatingAppearance {
 #[serde(default)]
 pub struct ThemeProfile {
     /// Built-in Base16 palette name (see `crate::theme::BASE16_PALETTES`);
-    /// `None` disables theming.
+    /// `None` disables theming. `wallpaper`: a whole palette made from the
+    /// colour that stands out in the wallpaper (Material You's way, as
+    /// `scheme` says), its accent that colour.
     pub palette: Option<String>,
     /// Base16 accent slot (`base00`..`base0F`); defaults to `base0D` when a
     /// palette is configured. `wallpaper`: the colour that stands out in
     /// the wallpaper, with or without a palette.
     pub accent: Option<String>,
+    /// The kind of palette made from the wallpaper (`palette: wallpaper`).
+    pub scheme: WallpaperScheme,
+    /// Other programs given the palette's colours, by name: `gtk` (GTK 3
+    /// and 4, and the desktop's dark or light wish), `qt` (KDE's colour
+    /// scheme, qt5ct and qt6ct), `kitty`, `foot`, `alacritty`, `wezterm`,
+    /// `windows-terminal` (a colour scheme called gevrek), `windows`
+    /// (Windows' own accent colour and dark or light apps), or a template
+    /// of one's own (`templates/<name>.toml` beside the configuration).
+    /// What gevrek wrote for one that is no longer named is taken back.
+    pub apply_to: Vec<String>,
+    /// Other programs are given the light version of the palette.
+    pub light: bool,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
     pub extra: crate::Extra,
+}
+
+/// What kind of palette is made from the wallpaper's colour (Material
+/// You's schemes).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WallpaperScheme {
+    /// Calm: the colour, softened, and neutrals tinted by it.
+    #[default]
+    TonalSpot,
+    /// Strong colours.
+    Vibrant,
+    /// Its hue turned, playful.
+    Expressive,
+    /// Close to grey.
+    Neutral,
+    /// As near the wallpaper's colour as can be read.
+    Fidelity,
+    /// Greys alone, the accent too.
+    Monochrome,
 }
 
 /// Transparent border reservation: tiled
@@ -5107,9 +5238,9 @@ mod tests {
         let unknown_palette = DesktopConfig {
             appearance: AppearanceProfile {
                 theme: ThemeProfile {
-                    extra: Default::default(),
                     palette: Some("dracula".to_string()),
                     accent: None,
+                    ..ThemeProfile::default()
                 },
                 ..AppearanceProfile::default()
             },
@@ -5123,9 +5254,9 @@ mod tests {
         let unknown_accent = DesktopConfig {
             appearance: AppearanceProfile {
                 theme: ThemeProfile {
-                    extra: Default::default(),
                     palette: Some("Ocean".to_string()),
                     accent: Some("red".to_string()),
+                    ..ThemeProfile::default()
                 },
                 ..AppearanceProfile::default()
             },
@@ -5139,9 +5270,9 @@ mod tests {
         let valid = DesktopConfig {
             appearance: AppearanceProfile {
                 theme: ThemeProfile {
-                    extra: Default::default(),
                     palette: Some("gruvbox-dark".to_string()),
                     accent: Some("base0b".to_string()),
+                    ..ThemeProfile::default()
                 },
                 ..AppearanceProfile::default()
             },

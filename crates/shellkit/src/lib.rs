@@ -117,6 +117,12 @@ pub struct Place {
     pub height: u32,
     /// Windows keep clear of the surface (a panel), or lie under it.
     pub reserve: bool,
+    /// How much deeper the surface is than `width` or `height` on its
+    /// side away from its edge, in logical pixels: room to draw beyond
+    /// what it keeps free (a panel's shadow). Windows keep clear of the
+    /// surface's own depth only, and the pointer reaches only what
+    /// `Control::reach` says. 0 for a surface at no single edge.
+    pub overhang: u32,
     pub keyboard: Keyboard,
     /// Room between the surface and the screen's edges.
     pub margin: i32,
@@ -143,6 +149,7 @@ impl Place {
             width: if upright { depth } else { 0 },
             height: if upright { 0 } else { depth },
             reserve: true,
+            overhang: 0,
             keyboard: Keyboard::Never,
             margin: 0,
             output,
@@ -158,6 +165,7 @@ impl Place {
             width: 0,
             height,
             reserve: true,
+            overhang: 0,
             keyboard: Keyboard::OnDemand,
             margin: 0,
             output: None,

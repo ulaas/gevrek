@@ -988,9 +988,57 @@ impl Wheel {
     }
 }
 
+/// How much deeper than the panel its surface is, on its side away from
+/// its edge, in points: room for its shadow (none without one).
+pub fn overhang(bar: &PanelProfile, shadow: Option<&gevrek_model::settings::ShellShadow>) -> u32 {
+    // (Not on macOS: a surface there lets the pointer through all of
+    // itself or none, and the room of a shadow would take the presses
+    // meant for the windows beside the panel.)
+    if cfg!(target_os = "macos") {
+        return 0;
+    }
+    match shadow {
+        Some(shadow) if bar.shadow && bar.style != PanelStyle::Bare && shadow.strength > 0 => {
+            shadow.reach()
+        }
+        _ => 0,
+    }
+}
+
+/// The shadow a panel's piece casts, as egui paints it.
+fn shadow_of(
+    bar: &PanelProfile,
+    shadow: Option<&gevrek_model::settings::ShellShadow>,
+) -> Option<egui::epaint::Shadow> {
+    let shadow = shadow.filter(|_| overhang(bar, shadow) > 0)?;
+    let (x, y) = shadow.offset();
+    // (As dark as it is asked, times how solid the panel is.)
+    let alpha = (u32::from(shadow.strength) * u32::from(bar.opacity) / 255) as u8;
+    Some(egui::epaint::Shadow {
+        offset: [x.round() as i8, y.round() as i8],
+        blur: shadow.size.min(48) as u8,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(alpha),
+    })
+}
+
+/// The line around a panel's piece, where it has one.
+fn outline_of(bar: &PanelProfile, text: egui::Color32) -> Option<egui::Stroke> {
+    (bar.outline > 0).then(|| {
+        let colour = match bar.outline_colour {
+            Some((red, green, blue)) => egui::Color32::from_rgb(red, green, blue),
+            None => text.gamma_multiply(0.22),
+        };
+        egui::Stroke::new(f32::from(bar.outline.min(16)), colour)
+    })
+}
+
 /// What decides where a panel's surface is: when it changes, the surface
-/// is made anew.
-pub fn geometry(bar: &PanelProfile) -> (PanelEdge, u32, u32, bool) {
+/// is made anew. (Its overhang is the last.)
+pub fn geometry(
+    bar: &PanelProfile,
+    shadow: Option<&gevrek_model::settings::ShellShadow>,
+) -> (PanelEdge, u32, u32, bool, u32) {
     (
         bar.edge,
         bar.height.clamp(16, 200),
@@ -1003,6 +1051,7 @@ pub fn geometry(bar: &PanelProfile) -> (PanelEdge, u32, u32, bool) {
         },
         // Over the windows: no room is kept for it.
         !bar.keeps_room(),
+        overhang(bar, shadow),
     )
 }
 
@@ -1617,6 +1666,8 @@ pub fn notices_label(count: usize) -> String {
 /// What a panel is drawn from.
 pub struct Shown<'a> {
     pub bar: &'a PanelProfile,
+    /// The shell's shadow, for a panel that casts it (none: no shadow).
+    pub shadow: Option<&'a gevrek_model::settings::ShellShadow>,
     pub view: &'a View,
     /// The colour of what is active where the panel has none of its own:
     /// the colour around the focused window.
@@ -2224,7 +2275,15 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
             // (Slid towards its edge by as much of its thickness as it is
             // out of sight: what stands on it goes with it.)
             let whole = {
+                // (Without its overhang, which only its shadow is drawn on.)
+                let deeper = overhang(bar, shown.shadow) as f32;
                 let rect = ui.max_rect();
+                let rect = match bar.edge {
+                    PanelEdge::Top => rect.with_max_y(rect.max.y - deeper),
+                    PanelEdge::Bottom => rect.with_min_y(rect.min.y + deeper),
+                    PanelEdge::Left => rect.with_max_x(rect.max.x - deeper),
+                    PanelEdge::Right => rect.with_min_x(rect.min.x + deeper),
+                };
                 let by = eased(shown.slide) * if upright { rect.width() } else { rect.height() };
                 rect.translate(match bar.edge {
                     PanelEdge::Top => egui::vec2(0.0, -by),
@@ -2489,8 +2548,17 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
             .min(long(whole))
             .max(1.0);
             let strip = strip_of(whole, length, bar.align, upright);
+            let cast = shadow_of(bar, shown.shadow);
+            let outline = outline_of(bar, ink.text);
             if bar.style == PanelStyle::Bar {
+                if let Some(cast) = cast {
+                    ui.painter().add(cast.as_shape(strip, radius));
+                }
                 ui.painter().rect_filled(strip, radius, background);
+                if let Some(outline) = outline {
+                    ui.painter()
+                        .rect_stroke(strip, radius, outline, egui::StrokeKind::Inside);
+                }
             }
             // The panel itself, under what stands on it: the other button
             // on it, where nothing stands, asks for the panel's own menu.
@@ -2510,6 +2578,10 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
             // The pieces of an island panel are painted behind what
             // stands on them, once that has its place.
             let islands: Vec<egui::layers::ShapeIdx> = (0..3)
+                .map(|_| ui.painter().add(egui::Shape::Noop))
+                .collect();
+            // (Their shadows under all of them, their lines on each.)
+            let island_lines: Vec<egui::layers::ShapeIdx> = (0..3)
                 .map(|_| ui.painter().add(egui::Shape::Noop))
                 .collect();
             let inner = strip.shrink2(along(padding.min(long(strip) / 2.0), 0.0));
@@ -2739,9 +2811,28 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     .collect(),
             };
             if bar.style == PanelStyle::Islands {
-                for (slot, piece) in islands.iter().zip(&asked.reach) {
-                    ui.painter()
-                        .set(*slot, egui::Shape::rect_filled(*piece, radius, background));
+                for ((slot, line), piece) in islands.iter().zip(&island_lines).zip(&asked.reach) {
+                    let filled = egui::Shape::rect_filled(*piece, radius, background);
+                    ui.painter().set(
+                        *slot,
+                        match cast {
+                            Some(cast) => {
+                                egui::Shape::Vec(vec![cast.as_shape(*piece, radius).into(), filled])
+                            }
+                            None => filled,
+                        },
+                    );
+                    if let Some(outline) = outline {
+                        ui.painter().set(
+                            *line,
+                            egui::Shape::rect_stroke(
+                                *piece,
+                                radius,
+                                outline,
+                                egui::StrokeKind::Inside,
+                            ),
+                        );
+                    }
                 }
             }
         });
@@ -8981,15 +9072,15 @@ mod tests {
     #[test]
     fn the_surface_follows_the_bars_edge_height_and_margin() {
         let mut bar = PanelProfile::default();
-        let before = geometry(&bar);
+        let before = geometry(&bar, None);
         bar.right.clear();
         assert_eq!(
-            geometry(&bar),
+            geometry(&bar, None),
             before,
             "what it shows does not move the surface"
         );
         bar.height += 6;
-        assert_ne!(geometry(&bar), before);
+        assert_ne!(geometry(&bar, None), before);
     }
 
     #[test]
@@ -9048,6 +9139,7 @@ mod tests {
                     ui,
                     &Shown {
                         bar: &bar,
+                        shadow: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -9095,6 +9187,100 @@ mod tests {
         };
         let asked = frame(vec![notch], 0, "");
         assert_eq!(asked.show, Some(1));
+    }
+
+    #[test]
+    fn a_panels_shadow_lies_beyond_it_where_the_pointer_does_not_reach() {
+        use gevrek_model::settings::{ShadowDirection, ShellShadow};
+        let shadow = ShellShadow::default();
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            ..Default::default()
+        };
+        // No shadow asked: the surface is the panel.
+        assert_eq!(overhang(&bar, Some(&shadow)), 0);
+        bar.shadow = true;
+        bar.outline = 2;
+        let deeper = overhang(&bar, Some(&shadow));
+        assert!(!cfg!(target_os = "macos") || deeper == 0);
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        // Its size and how far it lies, as far as it can reach.
+        assert_eq!(deeper, shadow.reach());
+        assert!(deeper >= shadow.size);
+        assert_eq!(overhang(&bar, None), 0);
+        let none = ShellShadow {
+            strength: 0,
+            ..ShellShadow::default()
+        };
+        assert_eq!(overhang(&bar, Some(&none)), 0);
+        let round = ShellShadow {
+            direction: ShadowDirection::Centre,
+            ..ShellShadow::default()
+        };
+        assert_eq!(round.offset(), (0.0, 0.0));
+        // The surface is deeper than the panel; what is drawn and reached
+        // is the panel's own 36 points at the top.
+        let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let system = SystemView::default();
+        let context = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 36.0 + deeper as f32),
+            )),
+            ..Default::default()
+        };
+        let mut asked = Asked::default();
+        let mut output = context.run_ui(input, |ui| {
+            asked = draw(
+                ui,
+                &Shown {
+                    bar: &bar,
+                    shadow: Some(&shadow),
+                    view: &view,
+                    accent: egui::Color32::from_rgb(64, 224, 208),
+                    quiet: false,
+                    notices: 0,
+                    mode: "",
+                    recording: false,
+                    sharing: false,
+                    output: "Monitor ACM2702 (1)",
+                    tray: &[],
+                    system: &system,
+                    keyboard: None,
+                    extras: &Extras::default(),
+                    slide: 0.0,
+                    editing: false,
+                    pins: &[],
+                    order: &[],
+                    pins_locked: false,
+                    drop_over: None,
+                    numbers: false,
+                    keys: false,
+                    lively: &Lively::default(),
+                },
+                None,
+            );
+        });
+        output.textures_delta.clear();
+        assert_eq!(asked.reach.len(), 1);
+        assert_eq!(asked.reach[0].top(), 0.0);
+        assert_eq!(asked.reach[0].height(), 36.0);
+        // Something is drawn below the panel: its shadow.
+        let below = output.shapes.iter().any(|clipped| {
+            let bounds = clipped.shape.visual_bounding_rect();
+            bounds.is_positive() && bounds.bottom() > 36.5
+        });
+        assert!(below, "the shadow is drawn beyond the panel");
+        // The geometry says so: the surface is made anew for it.
+        assert_eq!(geometry(&bar, Some(&shadow)).4, deeper);
+        // And the line around it.
+        assert!(outline_of(&bar, egui::Color32::WHITE).is_some());
+        bar.outline = 0;
+        assert!(outline_of(&bar, egui::Color32::WHITE).is_none());
     }
 
     #[test]
@@ -9280,9 +9466,9 @@ mod tests {
         );
         // A panel that hides stands at the display's edge and keeps no room.
         let mut bar = PanelProfile::default();
-        assert_eq!(geometry(&bar), (PanelEdge::Top, 36, 6, false));
+        assert_eq!(geometry(&bar, None), (PanelEdge::Top, 36, 6, false, 0));
         bar.hide = gevrek_model::settings::PanelHide::Always;
-        assert_eq!(geometry(&bar), (PanelEdge::Top, 36, 0, true));
+        assert_eq!(geometry(&bar, None), (PanelEdge::Top, 36, 0, true, 0));
     }
 
     #[test]
@@ -9489,6 +9675,7 @@ mod tests {
                         ui,
                         &Shown {
                             bar,
+                            shadow: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -9597,6 +9784,7 @@ mod tests {
                         ui,
                         &Shown {
                             bar: &bar,
+                            shadow: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -9802,6 +9990,7 @@ mod tests {
                         ui,
                         &Shown {
                             bar: &bar,
+                            shadow: None,
                             view: &view,
                             accent: egui::Color32::from_rgb(64, 224, 208),
                             quiet: false,
@@ -9977,6 +10166,7 @@ mod tests {
                     ui,
                     &Shown {
                         bar: &bar,
+                        shadow: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -10163,6 +10353,7 @@ mod tests {
                     ui,
                     &Shown {
                         bar,
+                        shadow: None,
                         view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -10587,6 +10778,7 @@ mod tests {
                     ui,
                     &Shown {
                         bar: &self.bar,
+                        shadow: None,
                         view: &self.view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,
@@ -11880,6 +12072,7 @@ mod tests {
                     ui,
                     &Shown {
                         bar: &bar,
+                        shadow: None,
                         view: &view,
                         accent: egui::Color32::from_rgb(64, 224, 208),
                         quiet: false,

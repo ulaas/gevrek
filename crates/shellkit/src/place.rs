@@ -272,6 +272,54 @@ pub fn placed_in_strip(place: &Place, side: Side, kept: Area, scale: f32) -> Are
     placed(place, room, scale)
 }
 
+/// A surface's rectangle made deeper by its overhang (`Place::overhang`)
+/// on its side away from its edge: the room it keeps is `area`, what it
+/// draws on is this.
+pub fn with_overhang(place: &Place, area: Area, scale: f32) -> Area {
+    let more = pixels(place.overhang as i32, scale);
+    if more <= 0 {
+        return area;
+    }
+    match place.edge {
+        Edge::Top => Area::new(area.x, area.y, area.width, area.height + more),
+        Edge::Bottom => Area::new(area.x, area.y - more, area.width, area.height + more),
+        Edge::Left => Area::new(area.x, area.y, area.width + more, area.height),
+        Edge::Right => Area::new(area.x - more, area.y, area.width + more, area.height),
+        _ => area,
+    }
+}
+
+/// The rectangle a surface keeps, without its overhang.
+pub fn without_overhang(place: &Place, area: Area, scale: f32) -> Area {
+    let more = pixels(place.overhang as i32, scale);
+    if more <= 0 {
+        return area;
+    }
+    match place.edge {
+        Edge::Top => Area::new(area.x, area.y, area.width, (area.height - more).max(1)),
+        Edge::Bottom => Area::new(
+            area.x,
+            area.y + more,
+            area.width,
+            (area.height - more).max(1),
+        ),
+        Edge::Left => Area::new(area.x, area.y, (area.width - more).max(1), area.height),
+        Edge::Right => Area::new(
+            area.x + more,
+            area.y,
+            (area.width - more).max(1),
+            area.height,
+        ),
+        _ => area,
+    }
+}
+
+/// Whether a press at a point of a surface (in its points) is one it
+/// takes: no parts said, all of it; else one of the parts.
+pub fn reaches(parts: Option<&[egui::Rect]>, at: egui::Pos2) -> bool {
+    parts.is_none_or(|parts| parts.iter().any(|part| part.contains(at)))
+}
+
 /// Where a popup goes: below the rectangle it belongs to, their left
 /// edges in line; above it where it would leave the display below, and
 /// slid along where it would leave it at a side. As the Linux host asks
@@ -470,6 +518,44 @@ mod tests {
     /// menus; anywhere else on the shell (the panel beside it, the
     /// desktop) closes them.
     #[test]
+    fn an_overhang_deepens_a_surface_away_from_its_edge_only() {
+        let area = Area::new(0, 0, 1920, 40);
+        let mut top = place(Edge::Top, 0, 40, 0);
+        assert_eq!(with_overhang(&top, area, 1.0), area);
+        top.overhang = 12;
+        let deeper = with_overhang(&top, area, 1.5);
+        assert_eq!(deeper, Area::new(0, 0, 1920, 58));
+        assert_eq!(without_overhang(&top, deeper, 1.5), area);
+        let mut bottom = place(Edge::Bottom, 0, 40, 0);
+        bottom.overhang = 10;
+        let low = Area::new(0, 1040, 1920, 40);
+        assert_eq!(
+            with_overhang(&bottom, low, 1.0),
+            Area::new(0, 1030, 1920, 50)
+        );
+        let mut right = place(Edge::Right, 40, 0, 0);
+        right.overhang = 10;
+        let side = Area::new(1880, 0, 40, 1080);
+        assert_eq!(
+            with_overhang(&right, side, 1.0),
+            Area::new(1870, 0, 50, 1080)
+        );
+        assert_eq!(
+            without_overhang(&right, Area::new(1870, 0, 50, 1080), 1.0),
+            side
+        );
+        // Parts: only where they are.
+        let parts = [egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(100.0, 40.0),
+        )];
+        assert!(reaches(None, egui::pos2(500.0, 50.0)));
+        assert!(reaches(Some(&parts), egui::pos2(50.0, 20.0)));
+        assert!(!reaches(Some(&parts), egui::pos2(50.0, 45.0)));
+        assert!(!reaches(Some(&[]), egui::pos2(50.0, 20.0)));
+    }
+
+    #[test]
     fn a_surface_keeps_clear_of_the_panels_unless_there_is_no_other_way() {
         let display = Area::new(0, 0, 1920, 1080);
         let panels = [
@@ -553,6 +639,7 @@ mod tests {
             width,
             height,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Never,
             margin,
             output: None,

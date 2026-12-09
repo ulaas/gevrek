@@ -46,6 +46,7 @@ fn main() -> anyhow::Result<()> {
         width: 0,
         height: 40,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Never,
         margin: 0,
         output: None,

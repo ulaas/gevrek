@@ -161,6 +161,9 @@ struct One {
     surface: SurfaceId,
     /// Where the window manager keeps its room.
     at: panel::Rect,
+    /// How much deeper its surface is, for its shadow (`panel::overhang`):
+    /// another, and it is made anew.
+    overhang: u32,
     view: View,
 }
 
@@ -236,6 +239,9 @@ struct State {
     /// The wallpaper's colour, where the window manager says the desktop
     /// has its accent from there.
     wallpaper_accent: Option<(u8, u8, u8)>,
+    /// The theme's colours given to other programs
+    /// (`desktop.appearance.theme.apply_to`).
+    app_colours: gevrek_system::app_colours::Applier,
     /// The displays' rooms as of the window manager's last state.
     rooms: Vec<panel::Room>,
     /// What gevrek has told: what is shown now, and what arrived.
@@ -429,6 +435,7 @@ pub fn run() -> anyhow::Result<()> {
         asked_look: (false, false),
         accent: egui::Color32::from_rgb(64, 224, 208),
         wallpaper_accent: None,
+        app_colours: Default::default(),
         rooms: Vec::new(),
         notes: {
             // What arrived before the shell was started anew is still
@@ -774,6 +781,18 @@ use crate::tray_choice::{
     keep_tray_choice, read_tray_choice, tray_list_draw, tray_list_size, TrayAsk, TRAY_MORE,
 };
 
+/// The theme's colours given to the programs it names, as the
+/// configuration and the wallpaper have them now.
+fn give_colours(state: &mut State) {
+    let Some(config) = &state.config else {
+        return;
+    };
+    let theme = &config.desktop.appearance.theme;
+    let colours = gevrek_model::app_colours::colours_of(theme, state.wallpaper_accent);
+    let programs = theme.apply_to.clone();
+    state.app_colours.want(colours, &programs);
+}
+
 /// What the panel shows of the tray (see `tray_choice::for_panel`).
 fn tray_for_panel(state: &mut State) {
     let colour = state
@@ -932,6 +951,7 @@ fn show_notes(state: &Rc<RefCell<State>>, control: &mut Control) {
                 height,
                 reserve: false,
                 // A notification never takes the keyboard from a window.
+                overhang: 0,
                 keyboard: Keyboard::Never,
                 margin: NOTES_GAP,
                 output: None,
@@ -1024,6 +1044,7 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
         reserve: false,
         // (It does not take the keyboard from the window that has it:
         // it has the keyboard when something in it is pressed.)
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: NOTES_GAP,
         output: None,
@@ -1165,6 +1186,7 @@ fn ask_workspace_name(
         width: panel::RENAME_SIZE.0,
         height: panel::RENAME_SIZE.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         // (The display the pointer is on, which is the one of the panel
@@ -1327,6 +1349,7 @@ fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
         width: power::SIZE.0,
         height: power::SIZE.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         output: None,
@@ -1416,6 +1439,7 @@ fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
                 width: osd::SIZE.0,
                 height: osd::SIZE.1,
                 reserve: false,
+                overhang: 0,
                 keyboard: Keyboard::Never,
                 margin: osd::MARGIN,
                 output: None,
@@ -1795,6 +1819,7 @@ fn toggle_shortcuts(state: &Rc<RefCell<State>>, control: &mut Control) {
         width: shortcuts::SIZE.0,
         height: shortcuts::SIZE.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 24,
         output: None,
@@ -2014,6 +2039,7 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
         reserve: false,
         // (It does not take the keyboard from the window that has it:
         // it has the keyboard when something in it is pressed.)
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 12,
         output: None,
@@ -2332,6 +2358,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
         width: crate::coach::SIZE.0,
         height: crate::coach::SIZE.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Never,
         margin: crate::tutoring::CARD_MARGIN as i32,
         output: None,
@@ -2477,6 +2504,7 @@ fn put_ring(
                     width: side.2.max(1) as u32,
                     height: side.3.max(1) as u32,
                     reserve: false,
+                    overhang: 0,
                     keyboard: Keyboard::Never,
                     margin: 0,
                     output: None,
@@ -2582,6 +2610,7 @@ fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         width,
         height,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         output: None,
@@ -2736,6 +2765,7 @@ fn toggle_overview(state: &Rc<RefCell<State>>, control: &mut Control) {
         width: size.0,
         height: size.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         output: None,
@@ -2821,6 +2851,7 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         width: launcher::SIZE.0,
         height: launcher::SIZE.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         output: None,
@@ -3065,9 +3096,17 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     // drawn: the theme's, where the theme gives it. The
                     // wallpaper's colour, where the window manager says
                     // the desktop has it, comes first.)
-                    let (red, green, blue) = state.wallpaper_accent.unwrap_or_else(|| {
-                        gevrek_model::theme::accent_of(&config.desktop.appearance, None)
-                    });
+                    let (red, green, blue) = state
+                        .wallpaper_accent
+                        .map(|colour| {
+                            gevrek_model::app_colours::accent_for_wallpaper(
+                                &config.desktop.appearance.theme,
+                                colour,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            gevrek_model::theme::accent_of(&config.desktop.appearance, None)
+                        });
                     state.accent = egui::Color32::from_rgb(red, green, blue);
                     state.asked_look = (
                         config.desktop.animations.reduce_motion,
@@ -3094,6 +3133,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     watch_extras(&mut state);
                     state.keys = Some(gevrek_model::shortcuts::shortcuts_of(&config));
                     state.config = Some(config.clone());
+                    give_colours(&mut state);
                     state.night_light = config.desktop.night_light.enabled;
                     state.show_volume = config.desktop.shell.osd.volume;
                     // Notifications: where, how many at once, how long.
@@ -3155,9 +3195,17 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         let own = state.config.as_ref().map(|config| {
                             gevrek_model::theme::accent_of(&config.desktop.appearance, None)
                         });
-                        if let Some((red, green, blue)) = from_wallpaper.or(own) {
+                        let shown = from_wallpaper.map(|colour| match &state.config {
+                            Some(config) => gevrek_model::app_colours::accent_for_wallpaper(
+                                &config.desktop.appearance.theme,
+                                colour,
+                            ),
+                            None => colour,
+                        });
+                        if let Some((red, green, blue)) = shown.or(own) {
                             state.accent = egui::Color32::from_rgb(red, green, blue);
                         }
+                        give_colours(state);
                         control.redraw_all();
                     }
                     state.rooms = panel::rooms(&wm);
@@ -3372,8 +3420,21 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
         shared.tray_items.clear();
         shared.tray_all.clear();
     }
-    // A panel the host closed itself (its display went) is not open.
-    shared.panels.retain(|_, one| control.is_open(one.surface));
+    // A panel the host closed itself (its display went) is not open; one
+    // whose shadow wants other room is made anew.
+    let shadow = shared
+        .config
+        .as_ref()
+        .map(|config| config.desktop.shell.shadow.clone());
+    let views = shared.views.clone();
+    shared.panels.retain(|key, one| {
+        let same = bar_of(&views, key)
+            .is_none_or(|bar| panel::overhang(&bar, shadow.as_ref()) == one.overhang);
+        if !same {
+            control.close(one.surface);
+        }
+        same && control.is_open(one.surface)
+    });
     let open: Vec<(String, panel::Rect)> = shared
         .panels
         .iter()
@@ -3421,6 +3482,9 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
             height: at.3.max(1) as u32,
             // The window manager keeps the room.
             reserve: false,
+            // Deeper than its room by its shadow (the room is the window
+            // manager's, `at`).
+            overhang: panel::overhang(&bar, shadow.as_ref()),
             // A click on the panel leaves the keyboard where it is.
             keyboard: Keyboard::Never,
             margin: 0,
@@ -3458,7 +3522,16 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
             .get(panel::key_display(&name))
             .cloned()
             .unwrap_or_default();
-        shared.panels.insert(name, One { surface, at, view });
+        let overhang = panel::overhang(&bar, shadow.as_ref());
+        shared.panels.insert(
+            name,
+            One {
+                surface,
+                at,
+                overhang,
+                view,
+            },
+        );
     }
 }
 
@@ -3566,6 +3639,12 @@ fn draw_panel(
                 *put_away = true;
                 log::debug!("the panel {panel_id:?} of {display} goes out of sight");
             }
+            // (The pointer reaches the strip, not the room beyond it the
+            // shadow would have.)
+            control.reach(
+                surface,
+                vec![panel::hidden_reach(context.content_rect(), bar.edge)],
+            );
             panel::draw_nothing(ui);
             return Flow::Continue;
         }
@@ -3579,6 +3658,10 @@ fn draw_panel(
         ui,
         &panel::Shown {
             bar,
+            shadow: state
+                .config
+                .as_ref()
+                .map(|config| &config.desktop.shell.shadow),
             view: &view,
             accent: state.accent,
             quiet: state.notes.quiet,
@@ -3622,6 +3705,11 @@ fn draw_panel(
     panel::carry_out(&asked, bar, |command| {
         state.link.send(Request::Dispatch(command));
     });
+    // The pointer reaches what is drawn: the room beyond it that its
+    // shadow is drawn on lets it through to the windows.
+    if !asked.reach.is_empty() {
+        control.reach(surface, asked.reach.clone());
+    }
     // What is behind the panel is shown soft, where it is to be and the
     // system can do it (told when it is other parts than before).
     {

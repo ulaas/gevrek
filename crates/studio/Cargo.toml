@@ -18,6 +18,9 @@ gevrek-ui = { path = "../ui" }
 gevrek-build = { path = "../build" }
 gevrek-schema = { path = "../schema" }
 gevrek-model = { path = "../model" }
+# The system's own idle times, shown on the Session page; the record of the
+# theme's colours given to other programs, on the theme's card.
+gevrek-system = { path = "../system" }
 gevrek-engine = { path = "../engine" }
 gevrek-protocol = { path = "../protocol" }
 gevrek-link = { path = "../link" }
@@ -36,10 +39,6 @@ dirs = { workspace = true }
 jiff = { workspace = true }
 # The wallpaper's picture, read to be shown small on the wallpaper's page.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-
-# The system's own idle times, shown on the Session page.
-[target.'cfg(windows)'.dependencies]
-gevrek-system = { path = "../system" }
 
 # Recording a binding's keys: asking the compositor for every key, on the
 # toolkit's own connection (all_keys.rs).

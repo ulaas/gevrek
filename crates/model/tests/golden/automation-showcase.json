@@ -61,7 +61,10 @@
       "high_contrast": false,
       "theme": {
         "palette": null,
-        "accent": null
+        "accent": null,
+        "scheme": "tonal_spot",
+        "apply_to": [],
+        "light": false
       },
       "invisible_borders": {
         "enabled": false,
@@ -585,6 +588,9 @@
           "floating": false,
           "hide": "never",
           "blur": false,
+          "shadow": false,
+          "outline": 0,
+          "outline_colour": null,
           "side_text": "rotated",
           "height": 36,
           "margin": 6,
@@ -655,6 +661,11 @@
       },
       "osd": {
         "volume": true
+      },
+      "shadow": {
+        "direction": "down",
+        "size": 14,
+        "strength": 140
       }
     },
     "input": {

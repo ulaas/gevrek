@@ -16,6 +16,7 @@
 // is refused where warnings are. (The other systems' are not read yet.)
 #![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
 
+pub mod app_colours;
 pub mod apps;
 pub mod badges;
 pub mod bluetooth;

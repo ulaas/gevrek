@@ -85,20 +85,21 @@ use windows::Win32::UI::Shell::{
     ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    GetForegroundWindow, GetMessageTime, GetSystemMetrics, GetWindowLongPtrW, IsWindow,
-    LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostThreadMessageW, RegisterClassExW,
-    SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND,
-    GWL_EXSTYLE, HCURSOR, HHOOK, HTCLIENT, HWND_BOTTOM, HWND_TOPMOST, KBDLLHOOKSTRUCT, LWA_ALPHA,
-    MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
+    GetCursorPos, GetForegroundWindow, GetMessageTime, GetSystemMetrics, GetWindowLongPtrW,
+    IsWindow, KillTimer, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW,
+    PostThreadMessageW, RegisterClassExW, SetCursor, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, EVENT_SYSTEM_FOREGROUND,
+    GA_ROOT, GWL_EXSTYLE, HCURSOR, HHOOK, HTCLIENT, HWND_BOTTOM, HWND_TOPMOST, KBDLLHOOKSTRUCT,
+    LWA_ALPHA, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
     SM_CXDOUBLECLK, SM_CYDOUBLECLK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE,
     WM_APP, WM_CHAR, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-    WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_WINDOWPOSCHANGED,
+    WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WINDOWPOSCHANGED,
     WM_WINDOWPOSCHANGING, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
@@ -135,6 +136,8 @@ pub struct Control {
     resize: Vec<(SurfaceId, u32, u32)>,
     popups: Vec<(SurfaceId, SurfaceId, egui::Rect, egui::Vec2, Popped, Draw)>,
     put: Vec<(SurfaceId, Area)>,
+    /// The parts of surfaces the pointer reaches (`reach`).
+    reach: Vec<(SurfaceId, Vec<egui::Rect>)>,
     /// The surfaces that keep clear of the shell's panels.
     clear_of_panels: Vec<SurfaceId>,
     quit: bool,
@@ -194,6 +197,15 @@ impl Control {
         if !self.clear_of_panels.contains(&id) {
             self.clear_of_panels.push(id);
         }
+    }
+
+    /// The parts of a surface (in its points) the pointer reaches, as on
+    /// Linux: elsewhere on it the pointer and its presses go through to
+    /// whatever is under it. A surface that was never told reaches all of
+    /// itself.
+    pub fn reach(&mut self, id: SurfaceId, parts: Vec<egui::Rect>) {
+        self.reach.retain(|(told, _)| *told != id);
+        self.reach.push((id, parts));
     }
 
     /// Open a surface; it is there after this handler returns.
@@ -852,6 +864,9 @@ const BAR_NEWS: u32 = WM_APP + 2;
 /// (at these pixels of the screen), Escape, and another window coming to
 /// the front, heard while a popup is open.
 const PRESSED_AT: u32 = WM_APP + 3;
+/// The timer of a surface that lets the pointer through (`Surface::pass`):
+/// it looks whether the pointer is back on a part it reaches.
+const PASS_TIMER: usize = 0x6765;
 const ESCAPE: u32 = WM_APP + 4;
 const IN_FRONT: u32 = WM_APP + 5;
 
@@ -986,6 +1001,10 @@ unsafe extern "system" fn procedure(
 ) -> LRESULT {
     let keep = || hear(window.0 as isize, message, wparam.0, lparam.0);
     match message {
+        WM_TIMER if wparam.0 == PASS_TIMER => {
+            keep();
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             // Asked for each time: Windows tells once that the pointer left.
             let mut track = TRACKMOUSEEVENT {
@@ -1823,9 +1842,41 @@ struct Surface {
     backdrops: look::Backdrops,
     /// Left out of pictures of the screen.
     hidden_from_capture: bool,
+    /// The parts the pointer reaches (`Control::reach`); none: all of it.
+    parts: Option<Vec<egui::Rect>>,
+    /// The pointer is on a part it does not reach: the window lets it
+    /// through, and is looked at again until it is on a part (`PASS_TIMER`).
+    passing: bool,
 }
 
 impl Surface {
+    /// Let the pointer through the surface's window (to whatever is under
+    /// it) or take it again; while it goes through, a timer looks where
+    /// it is.
+    fn pass(&mut self, through: bool) {
+        if self.passing == through {
+            return;
+        }
+        self.passing = through;
+        let window = self.window.handle;
+        // SAFETY: a window of this thread's own (the surface's), which the
+        // loop alone destroys; its timer goes with it.
+        unsafe {
+            let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+            let style = if through {
+                style | WS_EX_TRANSPARENT.0 as isize
+            } else {
+                style & !(WS_EX_TRANSPARENT.0 as isize)
+            };
+            SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+            if through {
+                SetTimer(window, PASS_TIMER, 40, None);
+            } else {
+                let _ = KillTimer(window, PASS_TIMER);
+            }
+        }
+    }
+
     fn configure_target(&mut self, device: &wgpu::Device) {
         let (width, height) = (self.area.width, self.area.height);
         if width <= 0 || height <= 0 {
@@ -2244,6 +2295,11 @@ impl Host {
                 Err(error) => log::error!("a popup could not be opened: {error:#}"),
             }
         }
+        for (id, parts) in std::mem::take(&mut self.control.reach) {
+            if let Some(surface) = self.surfaces.iter_mut().find(|surface| surface.id == id) {
+                surface.parts = Some(parts);
+            }
+        }
         for (id, area) in std::mem::take(&mut self.control.put) {
             let Some(index) = self.surfaces.iter().position(|surface| surface.id == id) else {
                 continue;
@@ -2389,6 +2445,13 @@ impl Host {
             // window is under it; and it is never the active window.
             style |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
         }
+        // (A surface deeper than it reaches lets the pointer through its
+        // other parts by being made see-through to it at times: a window
+        // of this kind can be.)
+        let passes = place.overhang > 0 && place.level != Level::Marks;
+        if passes {
+            style |= WS_EX_LAYERED;
+        }
         if self.see_through {
             // No picture of the window's own behind the layer drawn on.
             style |= WS_EX_NOREDIRECTIONBITMAP;
@@ -2418,6 +2481,15 @@ impl Host {
             reserved: false,
             accepts: false,
         };
+        if passes {
+            // (A window of this kind is not shown until it is said how
+            // much of it is seen: all of it.)
+            // SAFETY: a window of this thread's own (the surface's), which
+            // the loop alone destroys.
+            unsafe {
+                let _ = SetLayeredWindowAttributes(handle, COLORREF(0), 255, LWA_ALPHA);
+            }
+        }
         change_facts(handle, |facts| {
             facts.activates = place.keyboard != Keyboard::Never;
             facts.bottom = place::stays_below(place.level);
@@ -2657,6 +2729,8 @@ impl Host {
             blur: Vec::new(),
             backdrops: look::Backdrops::default(),
             hidden_from_capture: false,
+            parts: None,
+            passing: false,
         })
     }
 
@@ -2743,16 +2817,25 @@ impl Host {
                         if self.control.clear_of_panels.contains(&surface.id) {
                             let panels =
                                 self.surfaces.iter().filter_map(|panel| match &panel.role {
-                                    Role::Placed(at)
-                                        if at.level == Level::Above
-                                            && panel.id != surface.id
-                                            && panel.display == display.device
-                                            && !panel.window.reserved =>
-                                    {
-                                        Some((at.edge, panel.area))
-                                    }
-                                    _ => None,
-                                });
+                                Role::Placed(at)
+                                    // (Not one that asked Windows for its
+                                    // room: the room above is without it.
+                                    // A panel put where the window manager
+                                    // keeps its room is registered with
+                                    // Windows too, to hear of full-screen
+                                    // windows, and is counted.)
+                                    if at.level == Level::Above
+                                        && panel.id != surface.id
+                                        && panel.display == display.device
+                                        && !at.reserve =>
+                                {
+                                    Some((
+                                        at.edge,
+                                        place::without_overhang(at, panel.area, panel.scale),
+                                    ))
+                                }
+                                _ => None,
+                            });
                             let reach = place::panels_reach(room, panels);
                             let least = (
                                 place::pixels(place.width as i32 + 2 * place.margin, display.scale),
@@ -2800,6 +2883,12 @@ impl Host {
                 };
                 (at, scale, owner.display.clone(), false)
             }
+        };
+        // (Deeper by its overhang, away from its edge: the room it keeps
+        // is what was reckoned.)
+        let area = match &self.surfaces[index].role {
+            Role::Placed(place) => place::with_overhang(place, area, scale),
+            Role::Popup(..) => area,
         };
         let surface = &mut self.surfaces[index];
         surface.window.reserved |= reserve;
@@ -3014,11 +3103,19 @@ impl Host {
                 // not on a menu, nor on the place a menu was opened from
                 // (its button puts it away itself).
                 let (x, y) = (news.wparam as u32 as i32, news.lparam as i32);
-                // (A hint is not in the way: the press went through it.)
-                let under = self
-                    .surfaces
-                    .iter()
-                    .find(|surface| !surface.is_hint() && surface.area.holds(x, y));
+                // The surface the press is on: the window Windows finds
+                // there, which is the one in front (a menu over the zones
+                // of the desktop, which hold every point; a hint, or a
+                // panel's shadow, the press goes through, is none).
+                // SAFETY: plain questions about windows; the point is ours.
+                let found = unsafe {
+                    let at = WindowFromPoint(POINT { x, y });
+                    (at.0 as isize, GetAncestor(at, GA_ROOT).0 as isize)
+                };
+                let under = self.surfaces.iter().find(|surface| {
+                    let own = surface.window.handle.0 as isize;
+                    !surface.is_hint() && (own == found.0 || own == found.1)
+                });
                 if let Some(under) = under {
                     let opened_from = self.surfaces.iter().filter_map(|menu| match &menu.role {
                         Role::Popup(parent, anchor, ..)
@@ -3090,11 +3187,40 @@ impl Host {
         let surface = &mut self.surfaces[index];
         match news.message {
             WM_MOUSEMOVE => {
-                self.pointer_on = Some(surface.id);
-                surface.events.push(egui::Event::PointerMoved(input::point(
-                    news.lparam,
-                    surface.scale,
-                )));
+                let at = input::point(news.lparam, surface.scale);
+                if !place::reaches(surface.parts.as_deref(), at) {
+                    // On a part it does not reach: through to what is
+                    // under it, until the pointer is on a part again.
+                    surface.pass(true);
+                    surface.events.push(egui::Event::PointerGone);
+                    if self.pointer_on == Some(surface.id) {
+                        self.pointer_on = None;
+                    }
+                } else {
+                    self.pointer_on = Some(surface.id);
+                    surface.events.push(egui::Event::PointerMoved(at));
+                }
+            }
+            WM_TIMER if news.wparam == PASS_TIMER => {
+                let mut at = POINT::default();
+                // SAFETY: a plain question; the point is ours.
+                unsafe {
+                    let _ = GetCursorPos(&mut at);
+                }
+                let on = surface.area.holds(at.x, at.y)
+                    && place::reaches(
+                        surface.parts.as_deref(),
+                        egui::pos2(
+                            (at.x - surface.area.x) as f32 / surface.scale,
+                            (at.y - surface.area.y) as f32 / surface.scale,
+                        ),
+                    );
+                // On a part again, or off the surface: it takes the
+                // pointer again (and hears of it when it comes back).
+                if on || !surface.area.holds(at.x, at.y) {
+                    surface.pass(false);
+                }
+                return;
             }
             WM_MOUSELEAVE => {
                 log::trace!("the pointer left surface {:?}", surface.id);

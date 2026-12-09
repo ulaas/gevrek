@@ -340,8 +340,10 @@ mod linux {
         /// display's name and the panel's id), and what each one's place
         /// was made from.
         panels: std::collections::HashMap<String, SurfaceId>,
-        panel_made:
-            std::collections::HashMap<String, (gevrek_model::settings::PanelEdge, u32, u32, bool)>,
+        panel_made: std::collections::HashMap<
+            String,
+            (gevrek_model::settings::PanelEdge, u32, u32, bool, u32),
+        >,
         /// The menu of a panel that is open, which one it is, and what
         /// tells that it still is (its drawing holds the other end).
         menu: Option<(SurfaceId, Menu, std::rc::Weak<()>)>,
@@ -564,6 +566,9 @@ mod linux {
         /// contrast takes their place while it is on).
         own_preset: gevrek_ui::theme::Preset,
         wallpaper_accent: Option<egui::Color32>,
+        /// The theme's colours given to other programs
+        /// (`desktop.appearance.theme.apply_to`).
+        app_colours: gevrek_system::app_colours::Applier,
         terminal: String,
         /// The zones of the desktop, once `desktop.zones.enabled` was set.
         zones: Option<crate::zones::surfaces::Running>,
@@ -693,6 +698,7 @@ mod linux {
             own_accent: egui::Color32::from_rgb(64, 224, 208),
             own_preset: gevrek_ui::Settings::load(&appearance).preset,
             wallpaper_accent: None,
+            app_colours: Default::default(),
             terminal: gevrek_model::examples::default_terminal().to_string(),
             zones: None,
         }));
@@ -1100,6 +1106,35 @@ mod linux {
 
     /// What applications are told of the desktop's look: dark or light as
     /// gevrek's own programs are, and the colour around the focused window.
+    /// The accent the wallpaper gives, as the desktop shows it (a
+    /// palette made from the wallpaper has an accent of its own).
+    fn shown_wallpaper_accent(state: &State) -> Option<egui::Color32> {
+        let colour = state.wallpaper_accent?;
+        let Some((config, _)) = &state.running else {
+            return Some(colour);
+        };
+        let (red, green, blue) = gevrek_model::app_colours::accent_for_wallpaper(
+            &config.desktop.appearance.theme,
+            (colour.r(), colour.g(), colour.b()),
+        );
+        Some(egui::Color32::from_rgb(red, green, blue))
+    }
+
+    /// The theme's colours given to the programs it names, as the
+    /// configuration and the wallpaper have them now.
+    fn give_colours(state: &mut State) {
+        let Some((config, _)) = &state.running else {
+            return;
+        };
+        let theme = &config.desktop.appearance.theme;
+        let wallpaper = state
+            .wallpaper_accent
+            .map(|colour| (colour.r(), colour.g(), colour.b()));
+        let colours = gevrek_model::app_colours::colours_of(theme, wallpaper);
+        let programs = theme.apply_to.clone();
+        state.app_colours.want(colours, &programs);
+    }
+
     fn look_of(state: &State) -> crate::portal::Look {
         let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
         let part = |value: u8| f64::from(value) / 255.0;
@@ -1327,7 +1362,8 @@ mod linux {
                         state.own_accent = egui::Color32::from_rgb(red, green, blue);
                         // (The wallpaper's colour, where the window
                         // manager says the desktop has it, comes first.)
-                        state.accent = state.wallpaper_accent.unwrap_or(state.own_accent);
+                        state.accent = shown_wallpaper_accent(&state).unwrap_or(state.own_accent);
+                        give_colours(&mut state);
                         state.bars = config.desktop.shell.panels.clone();
                         watch_extras(&mut state);
                         // The icons of older programs, carried over to the
@@ -1448,7 +1484,9 @@ mod linux {
                             .map(|(red, green, blue)| egui::Color32::from_rgb(red, green, blue));
                         if from_wallpaper != state.wallpaper_accent {
                             state.wallpaper_accent = from_wallpaper;
-                            state.accent = from_wallpaper.unwrap_or(state.own_accent);
+                            state.accent =
+                                shown_wallpaper_accent(state).unwrap_or(state.own_accent);
+                            give_colours(state);
                             if let Some(portal) = &state.portal {
                                 portal.set(look_of(state));
                             }
@@ -1678,13 +1716,18 @@ mod linux {
         // What is open and not wanted any more, or wanted at another
         // place (another edge, another height): its surface goes. (One
         // panel's, not all of them: the others stay as they are.)
+        // (The shell's shadow: a panel that casts it has room for it.)
+        let shadow = shared
+            .running
+            .as_ref()
+            .map(|(config, _)| config.desktop.shell.shadow.clone());
         let gone: Vec<String> = shared
             .panels
             .keys()
             .filter(|key| {
                 let made = shared.panel_made.get(*key);
                 !wanted.iter().any(|(wanted, _, bar)| {
-                    wanted == *key && made == Some(&crate::panel::geometry(bar))
+                    wanted == *key && made == Some(&crate::panel::geometry(bar, shadow.as_ref()))
                 })
             })
             .cloned()
@@ -1708,7 +1751,8 @@ mod linux {
             if shared.panels.contains_key(&key) {
                 continue;
             }
-            let (edge, height, margin, floating) = crate::panel::geometry(&bar);
+            let (edge, height, margin, floating, overhang) =
+                crate::panel::geometry(&bar, shadow.as_ref());
             let place = Place {
                 name: "gevrek-panel".to_string(),
                 edge: match edge {
@@ -1724,6 +1768,7 @@ mod linux {
                 height: if edge.is_upright() { 0 } else { height },
                 // Windows keep clear of it, unless it floats over them.
                 reserve: !floating,
+                overhang,
                 keyboard: Keyboard::Never,
                 margin: margin as i32,
                 output: Some(name.clone()),
@@ -1760,7 +1805,7 @@ mod linux {
             control.accept_drops(id, Some(crate::pins::PANEL_DROPS));
             shared
                 .panel_made
-                .insert(key.clone(), crate::panel::geometry(&bar));
+                .insert(key.clone(), crate::panel::geometry(&bar, shadow.as_ref()));
             shared.panels.insert(key, id);
         }
     }
@@ -1893,6 +1938,10 @@ mod linux {
             ui,
             &crate::panel::Shown {
                 bar: &bar,
+                shadow: state
+                    .running
+                    .as_ref()
+                    .map(|(config, _)| &config.desktop.shell.shadow),
                 view: &view,
                 accent: state.accent,
                 quiet: state.notes.quiet,
@@ -2898,6 +2947,7 @@ mod linux {
             width,
             height,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -3242,6 +3292,7 @@ mod linux {
             width: 460,
             height: 190,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -3367,6 +3418,7 @@ mod linux {
             width: 520,
             height: (200 + 28 * planned.len().min(12)) as u32,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -3547,6 +3599,7 @@ mod linux {
             width: 520,
             height: 236,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -4259,6 +4312,7 @@ mod linux {
                     width: 0,
                     height: 0,
                     reserve: false,
+                    overhang: 0,
                     keyboard: Keyboard::Exclusive,
                     margin: 0,
                     output,
@@ -4590,6 +4644,7 @@ mod linux {
             reserve: false,
             // (It does not take the keyboard from the window that has
             // it: it has the keyboard when something in it is pressed.)
+            overhang: 0,
             keyboard: Keyboard::OnDemand,
             margin: 12,
             output: None,
@@ -4683,6 +4738,7 @@ mod linux {
             reserve: false,
             // (It does not take the keyboard from the window that has
             // it: it has the keyboard when something in it is pressed.)
+            overhang: 0,
             keyboard: Keyboard::OnDemand,
             margin: 12,
             output: None,
@@ -5076,6 +5132,7 @@ mod linux {
             width: crate::power::SIZE.0,
             height: crate::power::SIZE.1,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -5184,6 +5241,7 @@ mod linux {
             width: crate::panel::RENAME_SIZE.0,
             height: crate::panel::RENAME_SIZE.1,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: Some(display.to_string()),
@@ -5309,6 +5367,7 @@ mod linux {
                     width: crate::osd::SIZE.0,
                     height: crate::osd::SIZE.1,
                     reserve: false,
+                    overhang: 0,
                     keyboard: Keyboard::Never,
                     margin: crate::osd::MARGIN,
                     output: None,
@@ -5564,6 +5623,7 @@ mod linux {
                     width: NOTE_WIDTH,
                     height,
                     reserve: false,
+                    overhang: 0,
                     keyboard: Keyboard::Never,
                     margin: 12,
                     output: None,
@@ -5681,6 +5741,7 @@ mod linux {
             width,
             height,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: None,
@@ -5782,6 +5843,7 @@ mod linux {
             width: crate::coach::SIZE.0,
             height: crate::coach::SIZE.1,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Never,
             margin: crate::tutoring::CARD_MARGIN as i32,
             output: None,
@@ -5938,6 +6000,7 @@ mod linux {
             width: crate::launcher::SIZE.0,
             height: crate::launcher::SIZE.1,
             reserve: false,
+            overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
             output: shown_on.clone(),

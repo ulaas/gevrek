@@ -13,3 +13,6 @@ log = { workspace = true }
 regex = { workspace = true }
 dirs = { workspace = true }
 schemars = { workspace = true }
+# A whole palette made from the wallpaper's colour, Material You's way
+# (`app_colours`): its colour space (HCT) and schemes.
+material-colors = { version = "0.5", default-features = false, features = ["std"] }

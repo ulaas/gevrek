@@ -27,6 +27,7 @@ macro_rules! tolerant_enum {
     };
 }
 
+pub mod app_colours;
 pub mod command;
 pub mod config;
 pub mod examples;

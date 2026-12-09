@@ -251,6 +251,7 @@ fn place(spot: &Spot) -> Place {
         height: 0,
         reserve: false,
         // The keyboard comes with a press on the surface, and no other way.
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 0,
         output: Some(spot.output.clone()),
@@ -2214,6 +2215,7 @@ fn auto_zones(
         height: AUTO_SHEET.1,
         reserve: false,
         // (It is read and pressed; the keyboard comes with a press on it.)
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 0,
         output: spot.map(|spot| spot.output),
@@ -2559,6 +2561,7 @@ fn typing(
         width: BOX.0,
         height: BOX.1,
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
         output: spot.as_ref().map(|spot| spot.output.clone()),
@@ -2763,6 +2766,7 @@ fn properties(
         width: 460,
         height: (96 + 24 * lines.len() as u32).min(560),
         reserve: false,
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 0,
         output: spots
@@ -2863,6 +2867,7 @@ fn choose_folder(
         height: CHOOSER.1,
         reserve: false,
         // (It is pressed, and typed into where the person presses to type.)
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 0,
         output: spot.map(|spot| spot.output),
@@ -2958,6 +2963,7 @@ fn rules(
         height: SHEET.1,
         reserve: false,
         // (It is read and pressed; the keyboard comes with a press on it.)
+        overhang: 0,
         keyboard: Keyboard::OnDemand,
         margin: 0,
         output: spot.map(|spot| spot.output),

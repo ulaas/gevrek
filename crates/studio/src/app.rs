@@ -1027,6 +1027,14 @@ impl Studio {
             .as_ref()
             .and_then(|state| state["accent_rgb"].as_u64())
             .map(|colour| ((colour >> 16) as u8, (colour >> 8) as u8, colour as u8));
+        // (A palette made from the wallpaper has an accent of its own.)
+        let from_wallpaper = from_wallpaper.map(|colour| match self.document.config() {
+            Some(config) => gevrek_model::app_colours::accent_for_wallpaper(
+                &config.desktop.appearance.theme,
+                colour,
+            ),
+            None => colour,
+        });
         let ring = from_wallpaper
             .or_else(|| {
                 self.document
@@ -1879,8 +1887,15 @@ impl Studio {
                     // The theme's palette and accent are colours: chosen
                     // by looking at them, not by their names.
                     if card.pointer == "/desktop/appearance/theme" {
+                        let wallpaper = self
+                            .state
+                            .as_ref()
+                            .and_then(|state| state["accent_rgb"].as_u64())
+                            .map(|colour| {
+                                ((colour >> 16) as u8, (colour >> 8) as u8, colour as u8)
+                            });
                         widgets::card(ui, card.title, |ui| {
-                            crate::theme_card::show(ui, &mut self.document);
+                            crate::theme_card::show(ui, &mut self.document, wallpaper);
                         });
                         continue;
                     }

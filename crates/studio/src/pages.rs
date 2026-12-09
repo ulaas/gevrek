@@ -352,6 +352,9 @@ impl Page {
             // (Drawn by the page of its own, `crate::panels_page`: one
             // panel at a time, what stands on it placed by dragging.)
             card("Panels", "/desktop/shell/panels", Show::Place),
+            // (The one shadow of what the shell draws: a panel casts it
+            // where it says so.)
+            card("Shadow", "/desktop/shell/shadow", Show::AllBut(&[])),
             card(
                 "Control centre and notifications",
                 "/desktop/shell/glass",

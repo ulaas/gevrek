@@ -1200,7 +1200,14 @@ impl Host {
             self.upright.push(id);
         }
         layer.set_anchor(anchor);
-        layer.set_size(place.width, place.height);
+        // (Deeper by its overhang, away from its edge; the room it keeps
+        // is its own depth, below.)
+        let (deep_width, deep_height) = match place.edge {
+            Edge::Top | Edge::Bottom => (place.width, place.height + place.overhang),
+            Edge::Left | Edge::Right => (place.width + place.overhang, place.height),
+            _ => (place.width, place.height),
+        };
+        layer.set_size(deep_width, deep_height);
         // (Further from the panels that do not keep their room, where it
         // asked: on its display, or on any where the compositor picks.)
         let insets = if self.control.clear_of_panels.contains(&id) {

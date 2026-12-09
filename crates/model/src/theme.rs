@@ -179,8 +179,20 @@ pub fn accent_index(name: &str) -> Option<usize> {
 /// in the wallpaper.
 pub const WALLPAPER_ACCENT: &str = "wallpaper";
 
-/// Whether the theme's accent is taken from the wallpaper.
+/// Whether the theme's whole palette is made from the wallpaper.
+pub fn palette_follows_wallpaper(theme: &ThemeProfile) -> bool {
+    theme
+        .palette
+        .as_deref()
+        .is_some_and(|palette| normalize_name(palette) == WALLPAPER_ACCENT)
+}
+
+/// Whether the theme's accent is taken from the wallpaper (so it is where
+/// the whole palette is).
 pub fn follows_wallpaper(theme: &ThemeProfile) -> bool {
+    if palette_follows_wallpaper(theme) {
+        return true;
+    }
     theme
         .accent
         .as_deref()
@@ -358,7 +370,18 @@ pub fn apply_theme_with_wallpaper(
     wallpaper: Option<(u8, u8, u8)>,
 ) {
     let from_wallpaper = wallpaper.filter(|_| follows_wallpaper(&appearance.theme));
-    let palette = resolve_theme_colors(&appearance.theme);
+    // (A palette made from the wallpaper is known once its colour is.)
+    let palette = resolve_theme_colors(&appearance.theme).or_else(|| {
+        let made = crate::app_colours::colours_of(&appearance.theme, from_wallpaper)?;
+        Some(ThemeColors {
+            active_border: made.accent,
+            inactive_border: made.base[INACTIVE_BORDER_INDEX],
+            stackbar_accent: made.accent,
+        })
+    });
+    // (A palette made from the wallpaper has its own accent, made from
+    // the wallpaper's colour.)
+    let from_wallpaper = from_wallpaper.filter(|_| !palette_follows_wallpaper(&appearance.theme));
     let colors = match (palette, from_wallpaper) {
         (Some(colors), Some(accent)) => ThemeColors {
             active_border: accent,
@@ -467,6 +490,23 @@ mod tests {
     }
 
     #[test]
+    fn a_palette_from_the_wallpaper_gives_both_borders() {
+        let mut appearance = AppearanceProfile::default();
+        appearance.theme.palette = Some("wallpaper".to_string());
+        assert!(follows_wallpaper(&appearance.theme));
+        let mut unknown = appearance.clone();
+        apply_theme_with_wallpaper(&mut unknown, None);
+        assert_eq!(
+            unknown.active_border_color,
+            AppearanceProfile::default().active_border_color
+        );
+        apply_theme_with_wallpaper(&mut appearance, Some((40, 90, 200)));
+        let made = crate::app_colours::colours_of(&appearance.theme, Some((40, 90, 200))).unwrap();
+        assert_eq!(appearance.active_border_color, made.accent);
+        assert_eq!(appearance.inactive_border_color, made.base[3]);
+    }
+
+    #[test]
     fn a_theme_can_take_its_accent_from_the_wallpaper() {
         let mut appearance = AppearanceProfile::default();
         appearance.theme.accent = Some("Wallpaper".to_string());
@@ -545,9 +585,9 @@ mod tests {
     #[test]
     fn theme_resolution_uses_accent_and_base03() {
         let theme = ThemeProfile {
-            extra: Default::default(),
             palette: Some("Solarized Dark".to_string()),
             accent: Some("base08".to_string()),
+            ..ThemeProfile::default()
         };
         let colors = resolve_theme_colors(&theme).unwrap();
         assert_eq!(colors.active_border, (0xdc, 0x32, 0x2f));
@@ -558,9 +598,9 @@ mod tests {
     #[test]
     fn theme_resolution_defaults_accent_to_base0d() {
         let theme = ThemeProfile {
-            extra: Default::default(),
             palette: Some("ocean".to_string()),
             accent: None,
+            ..ThemeProfile::default()
         };
         let colors = resolve_theme_colors(&theme).unwrap();
         assert_eq!(colors.active_border, (0x8f, 0xa1, 0xb3));
@@ -571,9 +611,9 @@ mod tests {
     fn no_palette_resolves_to_nothing() {
         assert!(resolve_theme_colors(&ThemeProfile::default()).is_none());
         assert!(resolve_theme_colors(&ThemeProfile {
-            extra: Default::default(),
             palette: Some("dracula".to_string()),
             accent: None,
+            ..ThemeProfile::default()
         })
         .is_none());
     }
@@ -582,9 +622,9 @@ mod tests {
     fn explicit_colors_override_theme_derived_colors() {
         let mut appearance = AppearanceProfile {
             theme: ThemeProfile {
-                extra: Default::default(),
                 palette: Some("Monokai".to_string()),
                 accent: None,
+                ..ThemeProfile::default()
             },
             // Explicitly configured colors survive the theme.
             active_border_color: (1, 2, 3),
@@ -601,9 +641,9 @@ mod tests {
     fn theme_applies_all_derived_colors_when_untouched() {
         let mut appearance = AppearanceProfile {
             theme: ThemeProfile {
-                extra: Default::default(),
                 palette: Some("Gruvbox Dark".to_string()),
                 accent: Some("base0b".to_string()),
+                ..ThemeProfile::default()
             },
             ..AppearanceProfile::default()
         };
