@@ -1401,6 +1401,16 @@ palettes) gevrek can use, then built one by one in this order.
 - [ ] **any** A module's own look: scale, size of its words, font and
       weight, colour and icon colour, passive (clicks pass through);
       the panel's font.
+      Done: `looks` by the module's name (`clock`, `control_centre`):
+      `size` (50-200 percent: its words, its signs and the room in its
+      cells, the taskbar's words too), `colour`, `icon_colour` (the
+      signs that are in its words' colour), `passive` (what it asks is
+      dropped), a `capsule` of its own or `no_capsule`. The panel's
+      font was there already (the font area "Panel and taskbar").
+      Headless tests: the look over the panel's, a larger clock longer
+      and in its colour, its own pill and none. Left: a module's own
+      font file (and so its weight), which needs its own font family
+      put in each surface's fonts. To tick: seen on both systems.
 - [ ] **any** The workspaces module's styles: pills (the shown one long,
       sliding), minimal (words alone), focus hint (dots, the shown one
       a pill with the focused program's icon); colours for shown,

@@ -257,6 +257,38 @@ pub enum CapsuleFill {
     Text,
 }
 
+/// A module's own look on a panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct ModuleLook {
+    /// How large its words and signs are, in percent of the panel's
+    /// (50-200).
+    pub size: u32,
+    /// Its words' colour instead of the panel's.
+    pub colour: Option<(u8, u8, u8)>,
+    /// Its signs' colour, where they are in its words' colour.
+    pub icon_colour: Option<(u8, u8, u8)>,
+    /// A press on it does nothing: it only shows.
+    pub passive: bool,
+    /// A pill of its own instead of the panel's.
+    pub capsule: Option<PanelCapsule>,
+    /// No pill behind it, though the panel has them.
+    pub no_capsule: bool,
+}
+
+impl Default for ModuleLook {
+    fn default() -> Self {
+        Self {
+            size: 100,
+            colour: None,
+            icon_colour: None,
+            passive: false,
+            capsule: None,
+            no_capsule: false,
+        }
+    }
+}
+
 /// The pill behind each of a panel's modules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -458,6 +490,14 @@ impl ShellConfig {
                     format!("{path}.flare"),
                     "A panel's corners curve outward 64 pixels at most".to_string(),
                 ));
+            }
+            for (name, look) in &panel.looks {
+                if !(50..=200).contains(&look.size) {
+                    problems.push((
+                        format!("{path}.looks.{name}.size"),
+                        "A module is drawn at 50 to 200 percent".to_string(),
+                    ));
+                }
             }
             if let Some(capsule) = &panel.capsule {
                 if capsule.padding > 40 || capsule.inset > 20 || capsule.outline > 8 {
@@ -1019,6 +1059,18 @@ impl PanelModule {
         ]
     }
 
+    /// The name it is written by (`clock`; one this version does not
+    /// know, by its own).
+    pub fn key(&self) -> String {
+        match self {
+            Self::Other(name) => name.clone(),
+            known => serde_json::to_value(known)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        }
+    }
+
     /// The modules a panel may have more than once.
     pub fn may_repeat(&self) -> bool {
         matches!(self, Self::Spacer | Self::Separator)
@@ -1075,6 +1127,9 @@ pub struct PanelProfile {
     /// A pill behind each module it shows (none: no pills). A module that
     /// shows nothing has none, and gaps and lines never do.
     pub capsule: Option<PanelCapsule>,
+    /// A module's own look, by its name (`clock`, `workspaces`...): over
+    /// the panel's.
+    pub looks: BTreeMap<String, ModuleLook>,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1184,6 +1239,7 @@ impl Default for PanelProfile {
             outline: 0,
             outline_colour: None,
             capsule: None,
+            looks: BTreeMap::new(),
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,

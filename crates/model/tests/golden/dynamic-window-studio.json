@@ -897,6 +897,7 @@
           "outline": 0,
           "outline_colour": null,
           "capsule": null,
+          "looks": {},
           "side_text": "rotated",
           "height": 36,
           "margin": 6,

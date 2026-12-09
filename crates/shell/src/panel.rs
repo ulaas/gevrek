@@ -2543,6 +2543,12 @@ struct Ink {
     /// may be: as long as its group may be, less what else stands in
     /// the group.
     room: f32,
+    /// How large its words and signs are, of the panel's (a module's own
+    /// look, `size`).
+    size: f32,
+    /// The colour of its signs that are in its words' colour (a module's
+    /// own look); none: that colour.
+    icon: Option<egui::Color32>,
 }
 
 /// Draw a panel. `wheel` is what the wheel has turned over this panel and
@@ -2558,6 +2564,8 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
         upright: bar.edge.is_upright(),
         side: bar.side_text,
         room: f32::INFINITY,
+        size: 1.0,
+        icon: None,
     };
     let (red, green, blue) = bar.background;
     let background = egui::Color32::from_rgba_unmultiplied(red, green, blue, bar.opacity);
@@ -2653,8 +2661,22 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 };
                 let one = |ui: &mut egui::Ui, index: usize, asked: &mut Asked| {
                     let module = &modules[index];
+                    // Its own look over the panel's; one that only shows
+                    // asks for nothing.
+                    let look = bar.looks.get(&module.key());
+                    let own = ink.with_look(look);
+                    let ink = &own;
+                    let passive = look.is_some_and(|look| look.passive);
+                    let mut nothing = Asked::default();
+                    let asked = if passive { &mut nothing } else { asked };
                     // (On a pill of its own, where the panel has them.)
-                    if let Some(capsule) = bar.capsule.as_ref().filter(|_| has_capsule(module)) {
+                    let capsule = match look {
+                        Some(look) if look.no_capsule => None,
+                        Some(look) => look.capsule.as_ref().or(bar.capsule.as_ref()),
+                        None => bar.capsule.as_ref(),
+                    }
+                    .filter(|_| has_capsule(module));
+                    if let Some(capsule) = capsule {
                         let stood = in_capsule(ui, bar, capsule, ink, (side, index), |ui, ink| {
                             draw_module(ui, module, shown, ink, asked);
                         });
@@ -3752,6 +3774,26 @@ struct Cell<'a> {
 }
 
 impl Ink {
+    /// The font of words this many points large on the panel, as large
+    /// as they are drawn here.
+    fn font(&self, points: f32) -> egui::FontId {
+        egui::FontId::proportional(points * self.size)
+    }
+
+    /// This drawn with a module's own look over it.
+    fn with_look(&self, look: Option<&gevrek_model::settings::ModuleLook>) -> Ink {
+        let Some(look) = look else {
+            return *self;
+        };
+        let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+        Ink {
+            text: look.colour.map_or(self.text, rgb),
+            icon: look.icon_colour.map(rgb).or(self.icon),
+            size: look.size.clamp(50, 200) as f32 / 100.0,
+            ..*self
+        }
+    }
+
     /// Words are written turned a quarter here: down a side, and wanted so.
     fn turned(&self) -> bool {
         self.upright && self.side == gevrek_model::settings::SideText::Rotated
@@ -3808,7 +3850,9 @@ fn across_of(ui: &egui::Ui, upright: bool) -> f32 {
 fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
     let across = across_of(ui, ink.upright);
     let turned = ink.turned();
-    let font = egui::FontId::proportional(if turned {
+    // (Everything in it as large as the module is drawn.)
+    let k = ink.size;
+    let font = ink.font(if turned {
         TURNED_SIZE
     } else if ink.upright {
         10.5
@@ -3828,24 +3872,24 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
         });
     let size = if turned {
         // The sign, and under it the words, turned: as long as they are.
-        let high = 5.0
-            + if has_sign { 17.0 } else { 0.0 }
+        let high = 5.0 * k
+            + if has_sign { 17.0 * k } else { 0.0 }
             + words.as_ref().map_or(0.0, |words| {
-                words.size().x + if has_sign { 3.0 } else { 0.0 }
+                words.size().x + if has_sign { 3.0 * k } else { 0.0 }
             })
-            + 5.0;
-        egui::vec2(across, high.max(22.0))
+            + 5.0 * k;
+        egui::vec2(across, high.max(22.0 * k))
     } else if ink.upright {
-        let high = 5.0
-            + if has_sign { 17.0 } else { 0.0 }
-            + words.as_ref().map_or(0.0, |words| words.size().y + 1.0)
-            + 5.0;
-        egui::vec2(across, high.max(22.0))
+        let high = 5.0 * k
+            + if has_sign { 17.0 * k } else { 0.0 }
+            + words.as_ref().map_or(0.0, |words| words.size().y + 1.0 * k)
+            + 5.0 * k;
+        egui::vec2(across, high.max(22.0 * k))
     } else {
         let wide = match (&words, has_sign) {
-            (Some(words), true) => 8.0 + 16.0 + 5.0 + words.size().x + 8.0,
-            (Some(words), false) => 9.0 + words.size().x + 9.0,
-            (None, _) => across.max(26.0),
+            (Some(words), true) => (8.0 + 16.0 + 5.0) * k + words.size().x + 8.0 * k,
+            (Some(words), false) => 9.0 * k + words.size().x + 9.0 * k,
+            (None, _) => across.max(26.0 * k),
         };
         egui::vec2(wide, across)
     };
@@ -3870,43 +3914,49 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
         egui::pos2(
             rect.center().x,
             if words.is_some() {
-                rect.top() + 5.0 + 8.5
+                rect.top() + (5.0 + 8.5) * k
             } else {
                 rect.center().y
             },
         )
     } else if words.is_some() {
-        egui::pos2(rect.left() + 8.0 + 8.0, rect.center().y)
+        egui::pos2(rect.left() + (8.0 + 8.0) * k, rect.center().y)
     } else {
         rect.center()
+    };
+    // (Its signs in a colour of their own, where they would be in the
+    // words' colour.)
+    let sign_colour = match ink.icon {
+        Some(icon) if cell.colour == ink.text => icon,
+        _ => cell.colour,
     };
     let font_sign = |ui: &egui::Ui, sign: &str| {
         ui.painter().text(
             sign_at,
             egui::Align2::CENTER_CENTER,
             sign,
-            egui::FontId::proportional(16.0),
-            cell.colour,
+            ink.font(16.0),
+            sign_colour,
         );
     };
     match cell.sign {
         Sign::None => {}
         Sign::Font(sign) => font_sign(ui, sign),
         Sign::Brand(icon, or) => {
-            match gevrek_ui::brand_icons::image(ui.ctx(), icon, 15.0, cell.colour) {
+            match gevrek_ui::brand_icons::image(ui.ctx(), icon, 15.0 * k, sign_colour) {
                 Some(image) => image.paint_at(
                     ui,
-                    egui::Rect::from_center_size(sign_at, egui::Vec2::splat(15.0)),
+                    egui::Rect::from_center_size(sign_at, egui::Vec2::splat(15.0 * k)),
                 ),
                 None => font_sign(ui, or),
             }
         }
     }
     if let (Some(words), true) = (&words, turned) {
-        let top = rect.top() + 5.0 + if has_sign { 17.0 + 3.0 } else { 0.0 };
+        let top = rect.top() + 5.0 * k + if has_sign { (17.0 + 3.0) * k } else { 0.0 };
         // (In the middle of what room there is, where the cell is longer
         // than its words: one that is 22 high at the least.)
-        let room = rect.bottom() - 5.0 - top;
+        let room = rect.bottom() - 5.0 * k - top;
         let top = top + ((room - words.size().x) / 2.0).max(0.0);
         paint_turned(
             ui.painter(),
@@ -3922,14 +3972,19 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
             egui::pos2(
                 rect.center().x - words.size().x / 2.0,
                 if has_sign {
-                    rect.top() + 5.0 + 17.0 + 1.0
+                    rect.top() + (5.0 + 17.0 + 1.0) * k
                 } else {
                     rect.center().y - words.size().y / 2.0
                 },
             )
         } else {
             egui::pos2(
-                rect.left() + if has_sign { 8.0 + 16.0 + 5.0 } else { 9.0 },
+                rect.left()
+                    + if has_sign {
+                        (8.0 + 16.0 + 5.0) * k
+                    } else {
+                        9.0 * k
+                    },
                 rect.center().y - words.size().y / 2.0,
             )
         };
@@ -4051,11 +4106,7 @@ fn draw_module(
                         } else {
                             text.gamma_multiply(0.45)
                         };
-                        let words = ui.painter().layout_no_wrap(
-                            said,
-                            egui::FontId::proportional(12.5),
-                            colour,
-                        );
+                        let words = ui.painter().layout_no_wrap(said, ink.font(12.5), colour);
                         let size = if ink.turned() {
                             // As long as its name, which is turned.
                             egui::vec2(across, (words.size().x + 16.0).max(26.0))
@@ -4160,11 +4211,8 @@ fn draw_module(
                 return;
             }
             let title: String = view.title.chars().take(200).collect();
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                title,
-                egui::FontId::proportional(TURNED_SIZE),
-                colour,
-            );
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(title, ink.font(TURNED_SIZE), colour);
             job.wrap = egui::text::TextWrapping::truncate_at_width(most - 8.0);
             let words = ui.painter().layout_job(job);
             let long = if bar.title_width == 0 {
@@ -4256,11 +4304,7 @@ fn draw_module(
                     .into_iter()
                     .map(|(line, size, colour)| {
                         (
-                            ui.painter().layout_no_wrap(
-                                line,
-                                egui::FontId::proportional(size),
-                                colour,
-                            ),
+                            ui.painter().layout_no_wrap(line, ink.font(size), colour),
                             colour,
                         )
                     })
@@ -5474,7 +5518,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         key: String,
         program: String,
     }
-    let font = egui::FontId::proportional(12.5);
+    let font = ink.font(12.5);
     // The windows' buttons there is room for, in order, and those there
     // is no room for.
     let mut windows_drawn = 0;
@@ -6011,7 +6055,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 centre,
                 egui::Align2::CENTER_CENTER,
                 (number + 1).to_string(),
-                egui::FontId::proportional(9.5),
+                ink.font(9.5),
                 egui::Color32::BLACK,
             );
         }
@@ -6264,7 +6308,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     shown_place.center(),
                     egui::Align2::CENTER_CENTER,
                     "+",
-                    egui::FontId::proportional(15.0),
+                    ink.font(15.0),
                     accent,
                 );
                 place
@@ -6356,7 +6400,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             place.center(),
                             egui::Align2::CENTER_CENTER,
                             letter,
-                            egui::FontId::proportional(13.0),
+                            ink.font(13.0),
                             button.colour,
                         );
                     }
@@ -6390,7 +6434,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         place.right_bottom() - egui::vec2(4.0, 2.0),
                         egui::Align2::RIGHT_BOTTOM,
                         "?",
-                        egui::FontId::proportional(10.0),
+                        ink.font(10.0),
                         ink.text,
                     );
                 }
@@ -6566,7 +6610,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             place.right_bottom() - egui::vec2(2.0, 1.0),
                             egui::Align2::RIGHT_BOTTOM,
                             count,
-                            egui::FontId::proportional(9.0),
+                            ink.font(9.0),
                             ink.text,
                         );
                     } else {
@@ -6574,7 +6618,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             egui::pos2(place.right() - 8.0, place.center().y),
                             egui::Align2::RIGHT_CENTER,
                             count,
-                            egui::FontId::proportional(11.0),
+                            ink.font(11.0),
                             quiet,
                         );
                     }
@@ -6596,7 +6640,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         at,
                         egui::Align2::CENTER_CENTER,
                         ON_TOP_SIGN,
-                        egui::FontId::proportional(size),
+                        ink.font(size),
                         accent,
                     );
                 }
@@ -6754,7 +6798,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     } else {
                         format!("+{}", hidden.len())
                     },
-                    egui::FontId::proportional(if hidden.len() > 9 { 10.5 } else { 12.0 }),
+                    ink.font(if hidden.len() > 9 { 10.5 } else { 12.0 }),
                     if has_keys { ink.text } else { quiet },
                 );
                 let response = response.hint(format!(
@@ -9734,6 +9778,8 @@ mod tests {
             upright: false,
             side: Default::default(),
             room: 100.0,
+            size: 1.0,
+            icon: None,
         };
         // Raised: the words, faint; the words as they are.
         let (fill, on) = capsule_colours(&bar, &PanelCapsule::default(), &ink);
@@ -9872,6 +9918,174 @@ mod tests {
         assert_eq!(pills[0].height(), 26.0);
         // The panel is longer by the pill's room at both ends.
         assert!((wider - bare - 20.0).abs() < 0.6, "{bare} {wider}");
+    }
+
+    /// A panel drawn twice (it settles), headless: what it asked and what
+    /// it drew, every shape flattened.
+    fn drawn_twice(bar: &PanelProfile, accent: egui::Color32) -> (Asked, Vec<egui::Shape>) {
+        let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let system = SystemView::default();
+        let context = egui::Context::default();
+        let mut asked = Asked::default();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 36.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                asked = draw(
+                    ui,
+                    &Shown {
+                        bar,
+                        shadow: None,
+                        view: &view,
+                        accent,
+                        quiet: false,
+                        notices: 0,
+                        mode: "",
+                        recording: false,
+                        sharing: false,
+                        output: "Monitor ACM2702 (1)",
+                        tray: &[],
+                        system: &system,
+                        keyboard: None,
+                        extras: &Extras::default(),
+                        slide: 0.0,
+                        editing: false,
+                        pins: &[],
+                        order: &[],
+                        pins_locked: false,
+                        drop_over: None,
+                        numbers: false,
+                        keys: false,
+                        lively: &Lively::default(),
+                    },
+                    None,
+                );
+            });
+            output.textures_delta.clear();
+            shapes = output
+                .shapes
+                .into_iter()
+                .map(|clipped| clipped.shape)
+                .collect();
+        }
+        fn flat(shape: egui::Shape, into: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        flat(shape, into);
+                    }
+                }
+                shape => into.push(shape),
+            }
+        }
+        let mut all = Vec::new();
+        for shape in shapes {
+            flat(shape, &mut all);
+        }
+        (asked, all)
+    }
+
+    #[test]
+    fn a_module_has_a_look_of_its_own_over_the_panels() {
+        use gevrek_model::settings::{CapsuleFill, ModuleLook, PanelCapsule};
+        assert_eq!(PanelModule::Clock.key(), "clock");
+        assert_eq!(PanelModule::ControlCentre.key(), "control_centre");
+        assert_eq!(PanelModule::Other("weather".to_string()).key(), "weather");
+        let ink = Ink {
+            text: egui::Color32::WHITE,
+            accent: egui::Color32::RED,
+            upright: false,
+            side: Default::default(),
+            room: 100.0,
+            size: 1.0,
+            icon: None,
+        };
+        let look = ModuleLook {
+            size: 150,
+            colour: Some((1, 2, 3)),
+            icon_colour: Some((4, 5, 6)),
+            ..Default::default()
+        };
+        let own = ink.with_look(Some(&look));
+        assert_eq!(own.size, 1.5);
+        assert_eq!(own.text, egui::Color32::from_rgb(1, 2, 3));
+        assert_eq!(own.icon, Some(egui::Color32::from_rgb(4, 5, 6)));
+        assert_eq!(own.accent, egui::Color32::RED);
+        assert_eq!(own.font(12.0).size, 18.0);
+        assert_eq!(ink.with_look(None).size, 1.0);
+
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            fit: PanelFit::Content,
+            left: vec![PanelModule::Clock],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..Default::default()
+        };
+        let (plain, _) = drawn_twice(&bar, accent);
+        // Larger: longer, and in its own colour.
+        bar.looks.insert("clock".to_string(), look);
+        let (larger, shapes) = drawn_twice(&bar, accent);
+        assert!(larger.reach[0].width() > plain.reach[0].width() + 10.0);
+        let coloured = shapes.iter().any(|shape| match shape {
+            egui::Shape::Text(text) => {
+                text.fallback_color == egui::Color32::from_rgb(1, 2, 3)
+                    || text
+                        .galley
+                        .job
+                        .sections
+                        .iter()
+                        .any(|section| section.format.color == egui::Color32::from_rgb(1, 2, 3))
+            }
+            _ => false,
+        });
+        assert!(coloured, "the clock is in its own colour");
+
+        // The panel's pills: the clock's own, or none.
+        let pill = |shapes: &[egui::Shape], colour: egui::Color32| {
+            shapes
+                .iter()
+                .filter(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == colour))
+                .count()
+        };
+        bar.capsule = Some(PanelCapsule {
+            fill: CapsuleFill::Text,
+            ..Default::default()
+        });
+        bar.looks.insert(
+            "clock".to_string(),
+            ModuleLook {
+                capsule: Some(PanelCapsule {
+                    fill: CapsuleFill::Accent,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let (_, shapes) = drawn_twice(&bar, accent);
+        assert_eq!(pill(&shapes, accent), 1);
+        bar.looks.insert(
+            "clock".to_string(),
+            ModuleLook {
+                no_capsule: true,
+                ..Default::default()
+            },
+        );
+        let (_, shapes) = drawn_twice(&bar, accent);
+        assert_eq!(pill(&shapes, accent), 0);
+        assert_eq!(pill(&shapes, rgb_of(bar.text)), 0);
+    }
+
+    fn rgb_of((red, green, blue): (u8, u8, u8)) -> egui::Color32 {
+        egui::Color32::from_rgb(red, green, blue)
     }
 
     #[test]
