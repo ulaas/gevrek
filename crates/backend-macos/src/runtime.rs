@@ -102,6 +102,7 @@ impl MacRuntime {
         executor.set_workspace_profiles(
             config.desktop.workspaces.clone(),
             config.desktop.appearance.clone(),
+            config.desktop.layouts.clone(),
         );
         let outputs = Outputs::new();
         let snap_zones = gevrek_engine::config_apply::build_snap_zone_manager(

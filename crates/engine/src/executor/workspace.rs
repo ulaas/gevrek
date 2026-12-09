@@ -93,7 +93,7 @@ impl Executor {
         monitor_manager: &mut MonitorManager,
         monitor: MonitorHandle,
         name: String,
-        fallback_layout: crate::layouts::LayoutType,
+        named_layout: Option<crate::layouts::LayoutType>,
         run_created_empty: bool,
     ) -> Result<usize> {
         // A display has one workspace of a name: the one that is there is
@@ -113,10 +113,13 @@ impl Executor {
         let like = profile
             .clone()
             .or_else(|| self.profile_of_the_moment(monitor_manager, monitor, name.trim()));
+        // (Its entry's, the one it was asked for with, or every
+        // workspace's.)
         let layout = profile
             .as_ref()
-            .map(|profile| profile.layout)
-            .unwrap_or(fallback_layout);
+            .map(|profile| profile.layout_in(&self.layout_defaults))
+            .or(named_layout)
+            .unwrap_or(self.layout_defaults.layout);
         let workspace_name = profile
             .as_ref()
             .map(|profile| profile.name.trim().to_string())
@@ -137,10 +140,11 @@ impl Executor {
                         &self.workspace_appearance,
                         self.wallpaper_accent,
                     ),
+                    &self.layout_defaults,
                 );
             }
             if profile.is_none() {
-                workspace.layout = layout;
+                workspace.set_layout(layout);
                 workspace.title = None;
                 workspace.configured = false;
                 workspace.persistent = false;
@@ -897,7 +901,7 @@ impl Executor {
                         monitor_manager,
                         monitor,
                         name,
-                        crate::layouts::LayoutType::BSP,
+                        None,
                         run_created_empty,
                     )?;
                     let after = monitor_manager
@@ -926,7 +930,7 @@ impl Executor {
                         monitor_manager,
                         monitor,
                         name.clone(),
-                        crate::layouts::LayoutType::BSP,
+                        None,
                         run_created_empty,
                     )?
                 }
@@ -969,7 +973,7 @@ impl Executor {
                         monitor_manager,
                         monitor,
                         name,
-                        crate::layouts::LayoutType::BSP,
+                        None,
                         run_created_empty,
                     )?
                 }
@@ -1525,13 +1529,8 @@ impl Executor {
             }
             None => self.next_workspace_name(monitor_manager, monitor),
         };
-        let index = self.create_workspace_for_selector(
-            monitor_manager,
-            monitor,
-            name.clone(),
-            crate::layouts::LayoutType::BSP,
-            true,
-        )?;
+        let index =
+            self.create_workspace_for_selector(monitor_manager, monitor, name.clone(), None, true)?;
         log::debug!("Created workspace '{}' at index {}", name, index);
         Ok(())
     }
@@ -1590,13 +1589,8 @@ impl Executor {
             < count
         {
             let name = self.next_workspace_name(monitor_manager, monitor);
-            let index = self.create_workspace_for_selector(
-                monitor_manager,
-                monitor,
-                name,
-                crate::layouts::LayoutType::BSP,
-                true,
-            )?;
+            let index =
+                self.create_workspace_for_selector(monitor_manager, monitor, name, None, true)?;
             // (Asked for by their number: they stay.)
             if let Some(workspace) = monitor_manager
                 .get_workspaces_mut(monitor)
@@ -1653,7 +1647,7 @@ impl Executor {
                     })
                     .is_some_and(|workspace| {
                         let changed = workspace.layout != layout;
-                        workspace.layout = layout;
+                        workspace.set_layout(layout);
                         changed
                     });
                 if changed {
@@ -1666,7 +1660,7 @@ impl Executor {
             monitor_manager,
             monitor,
             name.to_string(),
-            layout.unwrap_or(crate::layouts::LayoutType::BSP),
+            layout,
             true,
         )?;
         log::debug!(

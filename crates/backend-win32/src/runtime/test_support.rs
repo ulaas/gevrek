@@ -117,6 +117,7 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
     executor.set_workspace_profiles(
         config.desktop.workspaces.clone(),
         config.desktop.appearance.clone(),
+        config.desktop.layouts.clone(),
     );
     let snap_zone_manager =
         Runtime::build_snap_zone_manager(&config.desktop.snap_zones, &monitor_manager);

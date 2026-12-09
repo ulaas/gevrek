@@ -1417,7 +1417,7 @@ fn a_workspace_titled_on_one_display_keeps_its_name_and_its_windows() {
     let mut profiles = vec![profile("1"), profile("2")];
     let appearance = AppearanceProfile::default();
     core.executor
-        .set_workspace_profiles(profiles.clone(), appearance.clone());
+        .set_workspace_profiles(profiles.clone(), appearance.clone(), Default::default());
     core.apply_workspace_profile_set(&profiles, &appearance, |_| true, true);
     let names = |core: &WmCore, output: MonitorHandle| -> Vec<String> {
         core.monitor_manager
@@ -1447,8 +1447,11 @@ fn a_workspace_titled_on_one_display_keeps_its_name_and_its_windows() {
     );
     for title in ["web", "mail"] {
         profiles[1].title = Some(title.to_string());
-        core.executor
-            .set_workspace_profiles(profiles.clone(), appearance.clone());
+        core.executor.set_workspace_profiles(
+            profiles.clone(),
+            appearance.clone(),
+            Default::default(),
+        );
         core.apply_workspace_profile_set(&profiles, &appearance, |_| true, false);
         // Where it was, with its window, and by the name it had; no
         // second workspace made beside it; the other display's as before.
@@ -1499,8 +1502,11 @@ fn a_displays_workspaces_follow_the_configuration() {
     };
     let appearance = AppearanceProfile::default();
     let apply = |core: &mut WmCore, profiles: &[WorkspaceProfile], first: bool| {
-        core.executor
-            .set_workspace_profiles(profiles.to_vec(), appearance.clone());
+        core.executor.set_workspace_profiles(
+            profiles.to_vec(),
+            appearance.clone(),
+            Default::default(),
+        );
         core.apply_workspace_profile_set(profiles, &appearance, |_| true, first);
     };
     let names = |core: &WmCore| -> Vec<String> {
@@ -1570,13 +1576,16 @@ fn workspaces_of_the_moment_are_numbered_and_go_when_left_empty() {
         name: name.to_string(),
         monitor: MonitorSelector::Any,
         persistent,
-        gaps_out: 17,
+        overrides: gevrek_model::layout::LayoutOverrides {
+            gaps_out: Some(17),
+            ..Default::default()
+        },
         ..WorkspaceProfile::default()
     };
     let profiles = vec![profile("1", true), profile("2", true), profile("3", false)];
     let appearance = AppearanceProfile::default();
     core.executor
-        .set_workspace_profiles(profiles.clone(), appearance.clone());
+        .set_workspace_profiles(profiles.clone(), appearance.clone(), Default::default());
     core.apply_workspace_profile_set(&profiles, &appearance, |_| true, true);
     let names = |core: &WmCore| -> Vec<String> {
         core.monitor_manager
@@ -1637,6 +1646,97 @@ fn workspaces_of_the_moment_are_numbered_and_go_when_left_empty() {
     // The next one has the number of its place.
     new(&mut core, &mut desktop, None);
     assert_eq!(names(&core), ["1", "2", "3", "7", "5"]);
+}
+
+#[test]
+fn every_workspace_has_the_configurations_layout_settings_but_for_its_own() {
+    use gevrek_model::layout::{LayoutDefaults, LayoutOverrides, LayoutType};
+    use gevrek_model::settings::{AppearanceProfile, MonitorSelector, WorkspaceProfile};
+    let (mut core, mut desktop) = setup(&[]);
+    let profiles = vec![
+        WorkspaceProfile {
+            name: "1".to_string(),
+            monitor: MonitorSelector::Any,
+            persistent: true,
+            default: true,
+            ..WorkspaceProfile::default()
+        },
+        WorkspaceProfile {
+            name: "2".to_string(),
+            monitor: MonitorSelector::Any,
+            persistent: true,
+            layout: Some(LayoutType::MasterStack),
+            overrides: LayoutOverrides {
+                gaps_out: Some(3),
+                master_count: Some(2),
+                ..LayoutOverrides::default()
+            },
+            ..WorkspaceProfile::default()
+        },
+    ];
+    let mut layouts = LayoutDefaults {
+        layout: LayoutType::Dwindle,
+        gaps_out: 21,
+        ..LayoutDefaults::default()
+    };
+    layouts.dwindle.ratio = 0.4;
+    layouts.master.ratio = 0.7;
+    let appearance = AppearanceProfile::default();
+    let apply = |core: &mut WmCore, layouts: &LayoutDefaults| {
+        core.executor
+            .set_workspace_profiles(profiles.clone(), appearance.clone(), layouts.clone());
+        core.apply_workspace_profile_set(&profiles, &appearance, |_| true, false);
+    };
+    apply(&mut core, &layouts);
+    let seen = |core: &WmCore, name: &str| {
+        core.monitor_manager
+            .get_workspaces(OUTPUT)
+            .and_then(|workspaces| workspaces.iter().find(|w| w.name == name))
+            .map(|w| (w.layout, w.padding.left, w.master_ratio, w.master_count))
+    };
+    // The one without settings of its own has every workspace's, under
+    // the layout every workspace has; the other its own over them.
+    assert_eq!(seen(&core, "1"), Some((LayoutType::Dwindle, 21, 0.4, 1)));
+    assert_eq!(seen(&core, "2"), Some((LayoutType::MasterStack, 3, 0.7, 2)));
+
+    // Given another layout, it has that layout's settings.
+    core.dispatch(
+        &mut desktop,
+        DispatchCommand::SetLayout {
+            layout: LayoutType::MasterStack,
+        },
+    )
+    .expect("a layout");
+    assert_eq!(
+        seen(&core, "1"),
+        Some((LayoutType::MasterStack, 21, 0.7, 1))
+    );
+
+    // One made for the moment, by a name the configuration does not
+    // have, is laid out as the others are.
+    core.dispatch(
+        &mut desktop,
+        DispatchCommand::NewWorkspace {
+            name: Some("9".to_string()),
+        },
+    )
+    .expect("a new workspace");
+    assert_eq!(seen(&core, "9").map(|seen| seen.1), Some(21));
+
+    // Other settings for every workspace: each has them at once, but
+    // what it has of its own.
+    layouts.gaps_out = 30;
+    layouts.master.ratio = 0.55;
+    apply(&mut core, &layouts);
+    assert_eq!(
+        seen(&core, "1").map(|seen| (seen.1, seen.2)),
+        Some((30, 0.4))
+    );
+    assert_eq!(
+        seen(&core, "2"),
+        Some((LayoutType::MasterStack, 3, 0.55, 2))
+    );
+    assert_eq!(seen(&core, "9").map(|seen| seen.1), Some(30));
 }
 
 /// A second display beside the first, with the workspaces `names`.

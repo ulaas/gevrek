@@ -2,16 +2,14 @@ use crate::command::{DispatchCommand, WindowSelector, WorkspaceSelector};
 use crate::focus::FocusConfig;
 use crate::geometry::Rect;
 use crate::graph::BorderStyle;
-use crate::layout::{
-    DwindleDirection, LayoutType, MasterPosition, NewWindowPlacement, WindowSizes,
-};
+use crate::layout::{LayoutDefaults, LayoutOverrides, LayoutType, WindowSizes};
 use crate::platform::windows::{SystemBackdrop, WindowCorner};
 use crate::rules::{MatchKind, MatchStrategy};
 use crate::snap_zones::{presets as snap_zone_presets, SnapZoneConfig, SnapZoneLayout};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 27;
+pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 28;
 
 /// What is wrong with the pattern in a command's window selector, where
 /// it has one that cannot be read (`re:` and what follows is a regular
@@ -103,6 +101,10 @@ pub struct DesktopConfig {
     /// work area and per-monitor reservations.
     pub work_area_offset: ReservedArea,
     pub monitors: Vec<MonitorProfile>,
+    /// The layout settings of every workspace: the gaps, the layout, and
+    /// each layout's own. A workspace gives itself any of them to have
+    /// another (`workspaces`).
+    pub layouts: LayoutDefaults,
     pub workspaces: Vec<WorkspaceProfile>,
     pub snap_zones: SnapZoneSettings,
     /// Zones: containers on the desktop that hold its icons. Off until
@@ -156,6 +158,7 @@ impl Default for DesktopConfig {
             animations: AnimationProfile::default(),
             work_area_offset: ReservedArea::default(),
             monitors: Vec::new(),
+            layouts: LayoutDefaults::default(),
             workspaces: Vec::new(),
             snap_zones: SnapZoneSettings::default(),
             zones: Default::default(),
@@ -2080,7 +2083,6 @@ impl DesktopConfig {
             .cloned();
         let mut entry = like.unwrap_or_else(|| WorkspaceProfile {
             appearance_override: false,
-            layout: crate::layout::LayoutType::Dwindle,
             ..WorkspaceProfile::default()
         });
         entry.name = self.free_workspace_name();
@@ -2464,6 +2466,8 @@ impl DesktopConfig {
         }
 
         let mut workspace_names = HashSet::new();
+        // The layout settings of every workspace.
+        LayoutChecks::of_defaults(&self.layouts).check("desktop.layouts", &mut issues);
         for (index, workspace) in self.workspaces.iter().enumerate() {
             let path = format!("desktop.workspaces[{index}]");
             if workspace.enabled && workspace.name.trim().is_empty() {
@@ -2499,69 +2503,44 @@ impl DesktopConfig {
                     "A workspace's title cannot be longer than 64 letters",
                 ));
             }
-            // Room between and around the windows: nothing less than
-            // none, and nothing that leaves the windows no room at all.
-            for (name, gap) in [
-                ("gaps_in", workspace.gaps_in),
-                ("gaps_out", workspace.gaps_out),
-            ] {
-                if !(0..=500).contains(&gap) {
-                    issues.push(ConfigIssue::error(
-                        format!("{path}.{name}"),
-                        "A gap must be between 0 and 500 pixels",
-                    ));
-                }
+            // (The gaps, shares and sizes it gives itself: as those of
+            // every workspace are held.)
+            let own = &workspace.overrides;
+            let mut asked = LayoutChecks::default();
+            asked
+                .gaps
+                .extend(own.gaps_in.map(|gap| ("gaps_in".to_string(), gap)));
+            asked
+                .gaps
+                .extend(own.gaps_out.map(|gap| ("gaps_out".to_string(), gap)));
+            asked.ratios.extend(
+                own.master_ratio
+                    .map(|ratio| ("master_ratio".to_string(), ratio)),
+            );
+            asked.counts.extend(
+                own.master_count
+                    .map(|count| ("master_count".to_string(), count)),
+            );
+            asked.widths.extend(
+                own.sizes
+                    .column_width
+                    .map(|width| ("sizes.column_width".to_string(), width)),
+            );
+            if let Some(places) = &own.sizes.by_place {
+                asked
+                    .places
+                    .push(("sizes.by_place".to_string(), places.clone()));
             }
+            asked.splits.extend(
+                own.sizes
+                    .split
+                    .map(|split| ("sizes.split".to_string(), split)),
+            );
+            asked.check(&path, &mut issues);
             if workspace.appearance_override && !(1..=32).contains(&workspace.border_width) {
                 issues.push(ConfigIssue::error(
                     format!("{path}.border_width"),
                     "Border width must be between 1 and 32 pixels",
-                ));
-            }
-            if !(0.1..=0.9).contains(&workspace.master_ratio) {
-                issues.push(ConfigIssue::error(
-                    format!("{path}.master_ratio"),
-                    "Master ratio must be between 0.1 and 0.9",
-                ));
-            }
-            let (least, most) = WindowSizes::RANGE;
-            let sized = |share: f32| share.is_finite() && (least..=most).contains(&share);
-            if !sized(workspace.sizes.column_width) {
-                issues.push(ConfigIssue::error(
-                    format!("{path}.sizes.column_width"),
-                    "A column's width must be between 0.1 and 1.0 of the display",
-                ));
-            }
-            if workspace.sizes.by_place.len() > WindowSizes::MOST_PLACES {
-                issues.push(ConfigIssue::error(
-                    format!("{path}.sizes.by_place"),
-                    format!(
-                        "No more than {} places can be given a size of their own",
-                        WindowSizes::MOST_PLACES
-                    ),
-                ));
-            }
-            for (place, share) in workspace.sizes.by_place.iter().enumerate() {
-                if !sized(*share) {
-                    issues.push(ConfigIssue::error(
-                        format!("{path}.sizes.by_place.{place}"),
-                        "A window's size must be between 0.1 and 1.0 of the display",
-                    ));
-                }
-            }
-            if let Some(split) = workspace.sizes.split {
-                let (least, most) = WindowSizes::SPLIT_RANGE;
-                if !(split.is_finite() && (least..=most).contains(&split)) {
-                    issues.push(ConfigIssue::error(
-                        format!("{path}.sizes.split"),
-                        "The share kept at a split must be between 0.1 and 0.9",
-                    ));
-                }
-            }
-            if !(1..=8).contains(&workspace.master_count) {
-                issues.push(ConfigIssue::error(
-                    format!("{path}.master_count"),
-                    "Master count must be between 1 and 8",
                 ));
             }
             if workspace.appearance_override && !is_supported_border_style(&workspace.border_style)
@@ -4468,31 +4447,23 @@ pub struct WorkspaceProfile {
     /// workspace something else, lay it out another way, or (with
     /// `enabled` off) not have it.
     pub monitor: MonitorSelector,
-    pub layout: LayoutType,
+    /// Its layout; not given: `desktop.layouts.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutType>,
     pub default: bool,
     pub persistent: bool,
     /// Structured command launched whenever this profile is materialized as an
     /// empty workspace through a workspace switch.
     pub on_created_empty: Option<LaunchProfile>,
-    pub gaps_in: i32,
-    pub gaps_out: i32,
     /// Per-edge offset applied to this workspace's work area after the
     /// monitor reservations and the global work-area offset.
     pub work_area_offset: ReservedArea,
-    pub master_ratio: f32,
-    pub master_count: usize,
-    pub master_position: MasterPosition,
-    pub new_window_placement: NewWindowPlacement,
-    /// Whether new windows on this workspace get their own container (Column)
-    /// or append to the focused container (Append).
-    pub window_container_behaviour: crate::layout::WindowContainerBehaviour,
-    pub dwindle_direction: DwindleDirection,
-    pub dwindle_preserve_split: bool,
-    /// How big the windows are where the layout lets them be sized:
-    /// scrolling columns' widths, the widths of columns and heights of
-    /// rows by their place, the share BSP and Spiral keep at a split.
-    #[serde(default, skip_serializing_if = "WindowSizes::is_default")]
-    pub sizes: WindowSizes,
+    /// The gaps and the layouts' settings this workspace has of its own
+    /// (`gaps_in`, `master_ratio`, `sizes`, ...): each that is given
+    /// overrides `desktop.layouts`; the others come from there, from the
+    /// section of the layout the workspace has.
+    #[serde(flatten)]
+    pub overrides: LayoutOverrides,
     pub appearance_override: bool,
     pub border_enabled: bool,
     pub border_width: i32,
@@ -4520,21 +4491,12 @@ impl Default for WorkspaceProfile {
             // while every name the keys know is on the primary. A
             // workspace meant for one display names it.
             monitor: MonitorSelector::Any,
-            layout: LayoutType::BSP,
+            layout: None,
             default: false,
             persistent: true,
             on_created_empty: None,
-            gaps_in: 5,
-            gaps_out: 10,
             work_area_offset: ReservedArea::default(),
-            master_ratio: 0.5,
-            master_count: 1,
-            master_position: MasterPosition::Left,
-            new_window_placement: NewWindowPlacement::StackEnd,
-            window_container_behaviour: crate::layout::WindowContainerBehaviour::Column,
-            dwindle_direction: DwindleDirection::Alternate,
-            dwindle_preserve_split: false,
-            sizes: WindowSizes::default(),
+            overrides: LayoutOverrides::default(),
             appearance_override: true,
             border_enabled: true,
             border_width: 4,
@@ -4548,7 +4510,133 @@ impl Default for WorkspaceProfile {
     }
 }
 
-impl WorkspaceProfile {}
+/// The gaps, shares and sizes of a place of the configuration that has
+/// layout settings (`desktop.layouts`, a workspace's own), each by its
+/// name under that place, to be held to the same bounds.
+#[derive(Default)]
+struct LayoutChecks {
+    gaps: Vec<(String, i32)>,
+    ratios: Vec<(String, f32)>,
+    counts: Vec<(String, usize)>,
+    widths: Vec<(String, f32)>,
+    places: Vec<(String, Vec<f32>)>,
+    splits: Vec<(String, f32)>,
+}
+
+impl LayoutChecks {
+    fn of_defaults(defaults: &LayoutDefaults) -> Self {
+        let named = |name: &str| name.to_string();
+        Self {
+            gaps: vec![
+                (named("gaps_in"), defaults.gaps_in),
+                (named("gaps_out"), defaults.gaps_out),
+            ],
+            ratios: vec![
+                (named("master.ratio"), defaults.master.ratio),
+                (named("centered.ratio"), defaults.centered.ratio),
+                (named("ultrawide.ratio"), defaults.ultrawide.ratio),
+                (named("dwindle.ratio"), defaults.dwindle.ratio),
+            ],
+            counts: vec![
+                (named("master.count"), defaults.master.count),
+                (named("centered.count"), defaults.centered.count),
+            ],
+            widths: vec![(
+                named("scrolling.column_width"),
+                defaults.scrolling.column_width,
+            )],
+            places: vec![
+                (named("columns.by_place"), defaults.columns.by_place.clone()),
+                (named("rows.by_place"), defaults.rows.by_place.clone()),
+                (
+                    named("scrolling.by_place"),
+                    defaults.scrolling.by_place.clone(),
+                ),
+            ],
+            splits: [
+                ("bsp.split", defaults.bsp.split),
+                ("spiral.split", defaults.spiral.split),
+            ]
+            .into_iter()
+            .filter_map(|(name, split)| Some((named(name), split?)))
+            .collect(),
+        }
+    }
+
+    fn check(&self, path: &str, issues: &mut Vec<ConfigIssue>) {
+        // Room between and around the windows: nothing less than none,
+        // and nothing that leaves the windows no room at all.
+        for (name, gap) in &self.gaps {
+            if !(0..=500).contains(gap) {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    "A gap must be between 0 and 500 pixels",
+                ));
+            }
+        }
+        for (name, ratio) in &self.ratios {
+            if !(0.1..=0.9).contains(ratio) {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    "Master ratio must be between 0.1 and 0.9",
+                ));
+            }
+        }
+        for (name, count) in &self.counts {
+            if !(1..=8).contains(count) {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    "Master count must be between 1 and 8",
+                ));
+            }
+        }
+        let (least, most) = WindowSizes::RANGE;
+        let sized = |share: f32| share.is_finite() && (least..=most).contains(&share);
+        for (name, width) in &self.widths {
+            if !sized(*width) {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    "A column's width must be between 0.1 and 1.0 of the display",
+                ));
+            }
+        }
+        for (name, places) in &self.places {
+            if places.len() > WindowSizes::MOST_PLACES {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    format!(
+                        "No more than {} places can be given a size of their own",
+                        WindowSizes::MOST_PLACES
+                    ),
+                ));
+            }
+            for (place, share) in places.iter().enumerate() {
+                if !sized(*share) {
+                    issues.push(ConfigIssue::error(
+                        format!("{path}.{name}.{place}"),
+                        "A window's size must be between 0.1 and 1.0 of the display",
+                    ));
+                }
+            }
+        }
+        let (least, most) = WindowSizes::SPLIT_RANGE;
+        for (name, split) in &self.splits {
+            if !(split.is_finite() && (least..=most).contains(split)) {
+                issues.push(ConfigIssue::error(
+                    format!("{path}.{name}"),
+                    "The share kept at a split must be between 0.1 and 0.9",
+                ));
+            }
+        }
+    }
+}
+
+impl WorkspaceProfile {
+    /// The layout it has: its own, or the one every workspace has.
+    pub fn layout_in(&self, defaults: &crate::layout::LayoutDefaults) -> LayoutType {
+        self.layout.unwrap_or(defaults.layout)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -5698,16 +5786,17 @@ mod tests {
     #[test]
     fn workspace_profile_container_behaviour_defaults_to_column_and_round_trips() {
         let profile = WorkspaceProfile::default();
+        assert_eq!(profile.overrides.window_container_behaviour, None);
         assert_eq!(
-            profile.window_container_behaviour,
+            LayoutDefaults::default().window_container_behaviour,
             crate::layout::WindowContainerBehaviour::Column
         );
 
         let append: WorkspaceProfile =
             serde_json::from_str(r#"{"window_container_behaviour": "append"}"#).unwrap();
         assert_eq!(
-            append.window_container_behaviour,
-            crate::layout::WindowContainerBehaviour::Append
+            append.overrides.window_container_behaviour,
+            Some(crate::layout::WindowContainerBehaviour::Append)
         );
         let json = serde_json::to_string(&append).unwrap();
         assert!(json.contains(r#""window_container_behaviour":"append""#));
@@ -5942,17 +6031,24 @@ mod tests {
 
     #[test]
     fn dwindle_workspace_profile_round_trips() {
+        use crate::layout::DwindleDirection;
         let profile = WorkspaceProfile {
-            layout: LayoutType::Dwindle,
-            dwindle_direction: DwindleDirection::Vertical,
-            dwindle_preserve_split: true,
+            layout: Some(LayoutType::Dwindle),
+            overrides: LayoutOverrides {
+                dwindle_direction: Some(DwindleDirection::Vertical),
+                dwindle_preserve_split: Some(true),
+                ..LayoutOverrides::default()
+            },
             ..WorkspaceProfile::default()
         };
         let json = serde_json::to_string(&profile).unwrap();
         let decoded: WorkspaceProfile = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.layout, LayoutType::Dwindle);
-        assert_eq!(decoded.dwindle_direction, DwindleDirection::Vertical);
-        assert!(decoded.dwindle_preserve_split);
+        assert_eq!(decoded.layout, Some(LayoutType::Dwindle));
+        assert_eq!(
+            decoded.overrides.dwindle_direction,
+            Some(DwindleDirection::Vertical)
+        );
+        assert_eq!(decoded.overrides.dwindle_preserve_split, Some(true));
     }
 
     #[test]
@@ -6008,9 +6104,12 @@ mod tests {
                 ..MonitorProfile::default()
             }],
             workspaces: vec![WorkspaceProfile {
-                layout: LayoutType::MasterStack,
-                master_position: MasterPosition::Bottom,
-                new_window_placement: NewWindowPlacement::Master,
+                layout: Some(LayoutType::MasterStack),
+                overrides: LayoutOverrides {
+                    master_position: Some(crate::layout::MasterPosition::Bottom),
+                    new_window_placement: Some(crate::layout::NewWindowPlacement::Master),
+                    ..LayoutOverrides::default()
+                },
                 ..WorkspaceProfile::default()
             }],
             ..DesktopConfig::default()
@@ -6021,12 +6120,12 @@ mod tests {
         assert!(decoded.validate().is_empty());
         assert_eq!(decoded.monitors[0].reserved.right, 280);
         assert_eq!(
-            decoded.workspaces[0].master_position,
-            MasterPosition::Bottom
+            decoded.workspaces[0].overrides.master_position,
+            Some(crate::layout::MasterPosition::Bottom)
         );
         assert_eq!(
-            decoded.workspaces[0].new_window_placement,
-            NewWindowPlacement::Master
+            decoded.workspaces[0].overrides.new_window_placement,
+            Some(crate::layout::NewWindowPlacement::Master)
         );
         assert_eq!(
             decoded.monitors[0]
@@ -6354,10 +6453,34 @@ mod odd_value_tests {
                 problems(&desktop)
             );
         };
-        told(&|desktop| desktop.workspaces[0].gaps_in = -4, "gaps_in");
         told(
-            &|desktop| desktop.workspaces[0].gaps_out = 100_000,
+            &|desktop| desktop.workspaces[0].overrides.gaps_in = Some(-4),
+            "workspaces[0].gaps_in",
+        );
+        told(
+            &|desktop| desktop.workspaces[0].overrides.gaps_out = Some(100_000),
             "gaps_out",
+        );
+        told(&|desktop| desktop.layouts.gaps_in = -1, "layouts.gaps_in");
+        told(
+            &|desktop| desktop.layouts.master.ratio = 0.95,
+            "layouts.master.ratio",
+        );
+        told(
+            &|desktop| desktop.layouts.centered.count = 0,
+            "layouts.centered.count",
+        );
+        told(
+            &|desktop| desktop.layouts.scrolling.column_width = 2.0,
+            "layouts.scrolling.column_width",
+        );
+        told(
+            &|desktop| desktop.layouts.rows.by_place = vec![0.05],
+            "layouts.rows.by_place.0",
+        );
+        told(
+            &|desktop| desktop.layouts.bsp.split = Some(1.0),
+            "layouts.bsp.split",
         );
         told(
             &|desktop| desktop.appearance.effects.shadow.radius = u32::MAX,
@@ -6528,7 +6651,7 @@ mod workspace_per_display_tests {
         // DP-1 lays workspace 2 out another way, and does not have 3.
         let mut own = desktop.workspaces[shared].clone();
         own.monitor = MonitorSelector::Name("dp-1".to_string());
-        own.layout = crate::layout::LayoutType::Monocle;
+        own.layout = Some(crate::layout::LayoutType::Monocle);
         desktop.workspaces.push(own);
         let mut off = desktop
             .workspaces
@@ -6552,12 +6675,12 @@ mod workspace_per_display_tests {
         assert_eq!(&there[..3], ["1", "2", "4"]);
         assert_eq!(
             desktop.workspace_on(&one, "2").unwrap().layout,
-            crate::layout::LayoutType::Monocle
+            Some(crate::layout::LayoutType::Monocle)
         );
         let two = DisplayRef::named("DP-2");
         assert_ne!(
             desktop.workspace_on(&two, "2").unwrap().layout,
-            crate::layout::LayoutType::Monocle
+            Some(crate::layout::LayoutType::Monocle)
         );
         assert!(desktop.workspace_on(&two, "3").is_some());
 
@@ -6594,9 +6717,11 @@ mod workspace_per_display_tests {
         let layout = |desktop: &DesktopConfig, display: &DisplayRef, name: &str| {
             desktop
                 .workspace_on(display, name)
-                .map(|profile| profile.layout)
+                .map(|profile| profile.layout_in(&desktop.layouts))
         };
         let shared = layout(&desktop, &one, "2").unwrap();
+        // (As every display's entry says it: its own, or none.)
+        let shared_written = desktop.workspace_on(&one, "2").unwrap().layout;
         let other = if shared == LayoutType::Monocle {
             LayoutType::BSP
         } else {
@@ -6605,7 +6730,7 @@ mod workspace_per_display_tests {
 
         // For one display: an entry of its own, and gone again when it
         // says what every display has.
-        assert!(desktop.edit_workspace_on(&one, "2", |profile| profile.layout = other));
+        assert!(desktop.edit_workspace_on(&one, "2", |profile| profile.layout = Some(other)));
         assert_eq!(desktop.workspaces.len(), before + 1);
         assert_eq!(layout(&desktop, &one, "2"), Some(other));
         assert_eq!(layout(&desktop, &two, "2"), Some(shared));
@@ -6616,13 +6741,13 @@ mod workspace_per_display_tests {
             profile.monitor = MonitorSelector::Any;
         }));
         assert_eq!(layout(&desktop, &one, "2"), Some(other));
-        assert!(desktop.edit_workspace_on(&one, "2", |profile| profile.layout = shared));
+        assert!(desktop.edit_workspace_on(&one, "2", |profile| profile.layout = shared_written));
         assert_eq!(desktop.workspaces.len(), before);
         assert!(!desktop.edit_workspace_on(&one, "nothing", |_| {}));
 
         // For every display: in every entry.
         assert!(desktop.title_workspace_on(&one, "2", "mail").changed());
-        assert!(desktop.edit_workspace("2", |profile| profile.layout = other));
+        assert!(desktop.edit_workspace("2", |profile| profile.layout = Some(other)));
         assert_eq!(layout(&desktop, &one, "2"), Some(other));
         assert_eq!(layout(&desktop, &two, "2"), Some(other));
         // As every display has it again.

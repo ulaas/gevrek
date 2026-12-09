@@ -108,7 +108,9 @@ impl Default for Welcome {
             layout: start
                 .workspaces
                 .first()
-                .map_or(LayoutType::Dwindle, |workspace| workspace.layout),
+                .map_or(LayoutType::Dwindle, |workspace| {
+                    workspace.layout_in(&start.layouts)
+                }),
             edge: start
                 .shell
                 .panel()
@@ -141,15 +143,19 @@ fn along(seconds: f64, still: bool) -> f32 {
 /// places them: parts of the display (left, top, width, height).
 pub fn placed(layout: LayoutType, windows: usize) -> Vec<[f32; 4]> {
     let profile = gevrek_model::settings::WorkspaceProfile {
-        layout,
-        gaps_in: 6,
-        gaps_out: 8,
+        layout: Some(layout),
+        overrides: gevrek_model::layout::LayoutOverrides {
+            gaps_in: Some(6),
+            gaps_out: Some(8),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let area = (640, 400);
     crate::preview::layout_rects(
         &profile,
         &gevrek_model::settings::AppearanceProfile::default(),
+        &gevrek_model::layout::LayoutDefaults::default(),
         windows,
         area,
     )
@@ -240,8 +246,10 @@ impl Welcome {
             .get(self.look)
             .map(|look| look.config.clone())
             .unwrap_or_else(gevrek_model::examples::starting_configuration);
+        // (Every workspace's layout: none has one of its own.)
+        config.desktop.layouts.layout = self.layout;
         for workspace in &mut config.desktop.workspaces {
-            workspace.layout = self.layout;
+            workspace.layout = None;
         }
         let panel = config.desktop.shell.panel_mut();
         match self.edge {
@@ -268,8 +276,9 @@ impl Welcome {
     pub fn laid_over(&self, running: &Config) -> Config {
         let mut config = running.clone();
         if self.touched[0] {
+            config.desktop.layouts.layout = self.layout;
             for workspace in &mut config.desktop.workspaces {
-                workspace.layout = self.layout;
+                workspace.layout = None;
             }
         }
         if let (true, Some(look)) = (self.touched[1], self.looks.get(self.look)) {
@@ -1062,7 +1071,7 @@ mod tests {
             .desktop
             .workspaces
             .iter()
-            .all(|workspace| workspace.layout == LayoutType::Columns));
+            .all(|workspace| workspace.layout_in(&chosen.desktop.layouts) == LayoutType::Columns));
         assert!(chosen.desktop.shell.panels[0].enabled);
         assert_eq!(chosen.desktop.shell.panels[0].edge, PanelEdge::Bottom);
         assert_eq!(
@@ -1114,7 +1123,7 @@ mod tests {
             .desktop
             .workspaces
             .iter()
-            .all(|workspace| workspace.layout == LayoutType::Columns));
+            .all(|workspace| workspace.layout_in(&over.desktop.layouts) == LayoutType::Columns));
         assert_eq!(
             over.desktop.focus.history_size,
             theirs.desktop.focus.history_size

@@ -200,6 +200,7 @@ impl AppearancePreview {
 pub fn layout_rects(
     profile: &gevrek_model::settings::WorkspaceProfile,
     appearance: &AppearanceProfile,
+    layouts: &gevrek_model::layout::LayoutDefaults,
     windows: usize,
     area: (i32, i32),
 ) -> Vec<gevrek_engine::Rect> {
@@ -208,7 +209,7 @@ pub fn layout_rects(
     // the middle, two thirds of the display where it has no size of its
     // own. Shown so, each a little beside the one before, so that they
     // can be counted (on the desktop they lie on one another).
-    if profile.layout == gevrek_model::layout::LayoutType::Floating {
+    if profile.layout_in(layouts) == gevrek_model::layout::LayoutType::Floating {
         let size = (area.0 * 2 / 3, area.1 * 2 / 3);
         let step = ((area.0 - size.0) / 2 / windows.max(1) as i32).clamp(0, 18);
         let first = (
@@ -228,7 +229,7 @@ pub fn layout_rects(
             .collect();
     }
     let mut workspace = gevrek_engine::workspace::Workspace::new(1, profile.name.clone());
-    profile.apply_to_workspace(&mut workspace, appearance);
+    profile.apply_to_workspace(&mut workspace, appearance, layouts);
     for index in 0..windows {
         workspace.add_window(gevrek_engine::WindowHandle(index as isize + 1), true);
     }
@@ -291,8 +292,18 @@ impl LayoutPreview {
         });
         ui.add_space(6.0);
         let profile = &profiles[self.workspace];
-        let rects = layout_rects(profile, &config.desktop.appearance, self.windows, DISPLAY);
-        let floats = profile.layout == gevrek_model::layout::LayoutType::Floating;
+        let layouts = &config.desktop.layouts;
+        let rects = layout_rects(
+            profile,
+            &config.desktop.appearance,
+            layouts,
+            self.windows,
+            DISPLAY,
+        );
+        let layout = profile.layout_in(layouts);
+        let floats = layout == gevrek_model::layout::LayoutType::Floating;
+        // (Its own gaps, or every workspace's.)
+        let values = layouts.values(layout, &profile.overrides);
         let width = 560.0_f32.min(ui.available_width());
         let scale = width / DISPLAY.0 as f32;
         let (stage, _) = ui.allocate_exact_size(
@@ -353,9 +364,9 @@ impl LayoutPreview {
         } else {
             format!(
                 "{} · gaps {} inside, {} outside · laid out by the tiling engine itself",
-                gevrek_schema::title(&format!("{:?}", profile.layout)),
-                profile.gaps_in,
-                profile.gaps_out
+                gevrek_schema::title(&format!("{layout:?}")),
+                values.gaps_in,
+                values.gaps_out
             )
         };
         ui.label(egui::RichText::new(said).color(palette.muted));
@@ -643,9 +654,15 @@ mod tests {
             LayoutType::MasterStack,
             LayoutType::CenteredMaster,
         ] {
-            profile.layout = layout;
+            profile.layout = Some(layout);
             for windows in [1, 2, 5] {
-                let rects = layout_rects(&profile, &config.desktop.appearance, windows, DISPLAY);
+                let rects = layout_rects(
+                    &profile,
+                    &config.desktop.appearance,
+                    &config.desktop.layouts,
+                    windows,
+                    DISPLAY,
+                );
                 assert_eq!(
                     rects.len(),
                     windows,
@@ -687,9 +704,15 @@ mod tests {
             .first()
             .cloned()
             .unwrap_or_default();
-        profile.layout = LayoutType::Floating;
+        profile.layout = Some(LayoutType::Floating);
         for windows in [1, 3, 9] {
-            let rects = layout_rects(&profile, &config.desktop.appearance, windows, DISPLAY);
+            let rects = layout_rects(
+                &profile,
+                &config.desktop.appearance,
+                &config.desktop.layouts,
+                windows,
+                DISPLAY,
+            );
             assert_eq!(rects.len(), windows, "one place for each window");
             for rect in &rects {
                 assert_eq!(
@@ -708,7 +731,13 @@ mod tests {
             assert!(rects.windows(2).all(|pair| pair[0].x != pair[1].x));
         }
         // One window: in the very middle.
-        let one = layout_rects(&profile, &config.desktop.appearance, 1, DISPLAY)[0];
+        let one = layout_rects(
+            &profile,
+            &config.desktop.appearance,
+            &config.desktop.layouts,
+            1,
+            DISPLAY,
+        )[0];
         assert_eq!(one.x * 2 + one.width, DISPLAY.0);
     }
 
@@ -721,19 +750,31 @@ mod tests {
             .first()
             .cloned()
             .unwrap_or_default();
-        profile.layout = LayoutType::Columns;
-        profile.gaps_in = 0;
-        profile.gaps_out = 0;
-        let tight: i32 = layout_rects(&profile, &config.desktop.appearance, 3, DISPLAY)
-            .iter()
-            .map(|rect| rect.width)
-            .sum();
-        profile.gaps_in = 40;
-        profile.gaps_out = 40;
-        let loose: i32 = layout_rects(&profile, &config.desktop.appearance, 3, DISPLAY)
-            .iter()
-            .map(|rect| rect.width)
-            .sum();
+        profile.layout = Some(LayoutType::Columns);
+        profile.overrides.gaps_in = Some(0);
+        profile.overrides.gaps_out = Some(0);
+        let tight: i32 = layout_rects(
+            &profile,
+            &config.desktop.appearance,
+            &config.desktop.layouts,
+            3,
+            DISPLAY,
+        )
+        .iter()
+        .map(|rect| rect.width)
+        .sum();
+        profile.overrides.gaps_in = Some(40);
+        profile.overrides.gaps_out = Some(40);
+        let loose: i32 = layout_rects(
+            &profile,
+            &config.desktop.appearance,
+            &config.desktop.layouts,
+            3,
+            DISPLAY,
+        )
+        .iter()
+        .map(|rect| rect.width)
+        .sum();
         assert_eq!(tight, DISPLAY.0);
         assert!(loose < tight - 100, "{loose} against {tight}");
     }

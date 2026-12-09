@@ -117,6 +117,7 @@ impl Wm {
         executor.set_workspace_profiles(
             config.desktop.workspaces.clone(),
             config.desktop.appearance.clone(),
+            config.desktop.layouts.clone(),
         );
         let mut outputs = Outputs::with_workspace_count(0);
         outputs.add_test_monitor(OUTPUT, "Primary");

@@ -179,7 +179,7 @@ impl Page {
         match self {
             Page::Overview => "The window manager this window talks to, and where to start.",
             Page::Displays => "Mode, place and scale of each display. A new mode is on trial for 15 seconds.",
-            Page::Workspaces => "The workspaces each display has: what they are called, how they are laid out, and which stay when they are empty.",
+            Page::Workspaces => "The layout and gaps every workspace has, each layout's own settings, and the workspaces each display has: what they are called, what they lay out their own way, and which stay when they are empty.",
             Page::Appearance => "Borders, opacity, and the drawn effects around windows.",
             Page::Animations => "How windows and workspaces move.",
             Page::Wallpaper => "The picture, or the colour, behind the windows. A display can have its own.",
@@ -346,7 +346,32 @@ impl Page {
             ),
         ];
         // (Drawn by the page of its own, `crate::workspaces`.)
-        const WORKSPACES: &[Card] = &[card("Workspaces", "/desktop/workspaces", Show::Place)];
+        // (What every workspace has first: the layout and the gaps, then
+        // each layout's own settings. A workspace below sets any of them
+        // for itself.)
+        const WORKSPACES: &[Card] = &[
+            card(
+                "Every workspace",
+                "/desktop/layouts",
+                Show::Only(&[
+                    "layout",
+                    "gaps_in",
+                    "gaps_out",
+                    "window_container_behaviour",
+                ]),
+            ),
+            card(
+                "Each layout",
+                "/desktop/layouts",
+                Show::AllBut(&[
+                    "layout",
+                    "gaps_in",
+                    "gaps_out",
+                    "window_container_behaviour",
+                ]),
+            ),
+            card("Workspaces", "/desktop/workspaces", Show::Place),
+        ];
         const ANIMATIONS: &[Card] = &[card("Animations", "/desktop/animations", Show::AllBut(&[]))];
         const BAR: &[Card] = &[
             // (Drawn by the page of its own, `crate::panels_page`: one

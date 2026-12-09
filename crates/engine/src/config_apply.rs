@@ -170,6 +170,11 @@ impl WmCore {
         // (As `apply_workspace_appearance` dresses it: a profile takes
         // the appearance's borders where it has none of its own.)
         let appearance = &gevrek_model::theme::dressed(appearance, self.wallpaper_accent);
+        // The layout settings of every workspace: those there are now
+        // take them (one without an entry of its own keeps them), and
+        // each entry below is applied over them.
+        let layouts = self.executor.layout_defaults().clone();
+        self.monitor_manager.set_layout_defaults(&layouts);
         let mut created_workspaces = Vec::new();
         let monitors = self.monitor_manager.get_all_monitors_ordered();
         for profile in profiles.iter().filter(|profile| profile.enabled) {
@@ -220,7 +225,7 @@ impl WmCore {
                     self.monitor_manager.create_workspace(
                         monitor,
                         profile.name.trim().to_string(),
-                        profile.layout,
+                        profile.layout_in(&layouts),
                     )
                 });
                 let Some(index) = index else {
@@ -233,7 +238,7 @@ impl WmCore {
                     .and_then(|workspaces| workspaces.get_mut(index))
                 {
                     let before = workspace.label().to_string();
-                    profile.apply_to_workspace(workspace, appearance);
+                    profile.apply_to_workspace(workspace, appearance, &layouts);
                     if !created && before != workspace.label() {
                         shown_as = Some((workspace.id, before, workspace.label().to_string()));
                     }

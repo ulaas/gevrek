@@ -693,12 +693,16 @@ mod manual_trigger_tests {
             vec![WorkspaceProfile {
                 name: "Notes".to_string(),
                 persistent: false,
-                layout: crate::dwm::layouts::LayoutType::Monocle,
-                gaps_in: 17,
-                gaps_out: 23,
+                layout: Some(crate::dwm::layouts::LayoutType::Monocle),
+                overrides: gevrek_model::layout::LayoutOverrides {
+                    gaps_in: Some(17),
+                    gaps_out: Some(23),
+                    ..Default::default()
+                },
                 ..WorkspaceProfile::default()
             }],
             AppearanceProfile::default(),
+            Default::default(),
         );
 
         let notes = executor

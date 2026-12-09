@@ -21,8 +21,12 @@
 use crate::document::Document;
 use crate::form::Form;
 use egui::{RichText, Ui};
-use gevrek_model::layout::{LayoutType, WindowSizes};
-use gevrek_model::settings::{DesktopConfig, DisplayRef, MonitorSelector, Titled};
+use gevrek_model::layout::{
+    LayoutDefaults, LayoutOverrides, LayoutType, SizesOverride, WindowSizes,
+};
+use gevrek_model::settings::{
+    DesktopConfig, DisplayRef, MonitorSelector, Titled, WorkspaceProfile,
+};
 use gevrek_ui::theme::{self, icons};
 use gevrek_ui::widgets;
 use serde_json::Value;
@@ -192,13 +196,16 @@ pub fn lines(desktop: &DesktopConfig, display: Option<&DisplayRef>, live: &[Live
                     && same(&entry.name, name)
                     && display.is_none_or(|display| display.is_meant_by(&entry.monitor))
             });
+            // (What it has: its own, and every workspace's for the rest.)
+            let layout = profile.layout_in(&desktop.layouts);
+            let values = desktop.layouts.values(layout, &profile.overrides);
             Some(Line {
                 name: profile.name.trim().to_string(),
                 label: profile.label().to_string(),
-                layout: profile.layout,
-                sizes: profile.sizes.clone(),
-                master_ratio: profile.master_ratio,
-                master_count: profile.master_count,
+                layout,
+                sizes: values.sizes,
+                master_ratio: values.master_ratio,
+                master_count: values.master_count,
                 persistent: profile.persistent,
                 starts: profile.default,
                 own,
@@ -249,6 +256,29 @@ pub enum Do {
     Name(String, String),
 }
 
+/// The sizes a workspace is to have, each part its own where it is not
+/// what every workspace has under its layout.
+fn own_sizes(layouts: &LayoutDefaults, profile: &mut WorkspaceProfile, sizes: &WindowSizes) {
+    let layout = profile.layout_in(layouts);
+    let theirs = layouts.values(layout, &LayoutOverrides::default()).sizes;
+    profile.overrides.sizes = SizesOverride {
+        column_width: (sizes.column_width != theirs.column_width).then_some(sizes.column_width),
+        by_place: (sizes.by_place != theirs.by_place).then(|| sizes.by_place.clone()),
+        split: (sizes.split != theirs.split)
+            .then_some(sizes.split)
+            .flatten(),
+    };
+}
+
+/// The master area's share and count a workspace is to have, its own
+/// where they are not what every workspace has under its layout.
+fn own_master(layouts: &LayoutDefaults, profile: &mut WorkspaceProfile, ratio: f32, count: usize) {
+    let layout = profile.layout_in(layouts);
+    let theirs = layouts.values(layout, &LayoutOverrides::default());
+    profile.overrides.master_ratio = (ratio != theirs.master_ratio).then_some(ratio);
+    profile.overrides.master_count = (count != theirs.master_count).then_some(count);
+}
+
 /// Carry out what was asked, on a display's workspaces or (`None`) on
 /// every display's. An answer in words where it cannot be done.
 pub fn carry_out(
@@ -270,33 +300,37 @@ pub fn carry_out(
         }
         (Do::Title(name, title), None) => titled(desktop.title_workspace(&name, &title), &title),
         (Do::Layout(name, layout), Some(display)) => {
-            desktop.edit_workspace_on(display, &name, |profile| profile.layout = layout);
+            desktop.edit_workspace_on(display, &name, |profile| profile.layout = Some(layout));
             Ok(())
         }
         (Do::Layout(name, layout), None) => {
-            desktop.edit_workspace(&name, |profile| profile.layout = layout);
+            desktop.edit_workspace(&name, |profile| profile.layout = Some(layout));
             Ok(())
         }
+        // (Sizes and shares are its own where they are not every
+        // workspace's: one set as every workspace has it follows them.)
         (Do::Sizes(name, sizes), Some(display)) => {
-            desktop.edit_workspace_on(display, &name, |profile| profile.sizes = sizes.clone());
+            let layouts = desktop.layouts.clone();
+            desktop.edit_workspace_on(display, &name, |profile| {
+                own_sizes(&layouts, profile, &sizes)
+            });
             Ok(())
         }
         (Do::Sizes(name, sizes), None) => {
-            desktop.edit_workspace(&name, |profile| profile.sizes = sizes.clone());
+            let layouts = desktop.layouts.clone();
+            desktop.edit_workspace(&name, |profile| own_sizes(&layouts, profile, &sizes));
             Ok(())
         }
         (Do::Master(name, ratio, count), Some(display)) => {
+            let layouts = desktop.layouts.clone();
             desktop.edit_workspace_on(display, &name, |profile| {
-                profile.master_ratio = ratio;
-                profile.master_count = count;
+                own_master(&layouts, profile, ratio, count)
             });
             Ok(())
         }
         (Do::Master(name, ratio, count), None) => {
-            desktop.edit_workspace(&name, |profile| {
-                profile.master_ratio = ratio;
-                profile.master_count = count;
-            });
+            let layouts = desktop.layouts.clone();
+            desktop.edit_workspace(&name, |profile| own_master(&layouts, profile, ratio, count));
             Ok(())
         }
         (Do::Persistent(name, keep), Some(display)) => {
@@ -1169,17 +1203,41 @@ mod tests {
             Do::Sizes("1".into(), wide.clone())
         )
         .is_ok());
-        assert_eq!(desktop.workspace_on(&left, "1").unwrap().sizes, wide);
+        // (Its own where they are not every workspace's: the width of a
+        // column that opens is that of every workspace.)
+        let own = &desktop.workspace_on(&left, "1").unwrap().overrides.sizes;
+        assert_eq!(own.by_place, Some(vec![0.7]));
+        assert_eq!(own.column_width, Some(0.4));
         assert!(desktop
             .workspace_on(&right, "1")
             .unwrap()
+            .overrides
             .sizes
-            .is_default());
+            .is_empty());
+        // Set back to every workspace's: none of its own.
+        let theirs = lines(&desktop, Some(&right), &[])
+            .into_iter()
+            .find(|line| line.name == "1")
+            .unwrap()
+            .sizes;
+        assert!(carry_out(&mut desktop, None, Do::Sizes("1".into(), theirs)).is_ok());
+        assert!(desktop
+            .workspace_on(&right, "1")
+            .unwrap()
+            .overrides
+            .sizes
+            .is_empty());
+        assert!(carry_out(
+            &mut desktop,
+            Some(&left),
+            Do::Sizes("1".into(), wide.clone())
+        )
+        .is_ok());
         // Every display's.
         assert!(carry_out(&mut desktop, None, Do::Master("2".into(), 0.65, 2)).is_ok());
         for display in [&left, &right] {
-            let profile = desktop.workspace_on(display, "2").unwrap();
-            assert_eq!((profile.master_ratio, profile.master_count), (0.65, 2));
+            let own = &desktop.workspace_on(display, "2").unwrap().overrides;
+            assert_eq!((own.master_ratio, own.master_count), (Some(0.65), Some(2)));
         }
         assert!(desktop.validate().is_empty(), "{:?}", desktop.validate());
         // The line shows them.

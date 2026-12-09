@@ -1349,7 +1349,7 @@ impl Executor {
                     entry.workspace_index
                 );
             }
-            workspace.layout = entry.layout;
+            workspace.set_layout(entry.layout);
             workspace.master_ratio = entry.master_ratio.clamp(0.1, 0.9);
             workspace.master_count = entry.master_count.clamp(1, 8);
             workspace.bsp_split_ratios = entry

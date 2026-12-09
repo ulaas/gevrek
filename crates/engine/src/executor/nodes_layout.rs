@@ -44,7 +44,7 @@ impl Executor {
                             // Get the workspace at the specified index
                             if let Some(workspace) = workspaces.get_mut(workspace_idx) {
                                 // Set the new layout
-                                workspace.layout = *layout;
+                                workspace.set_layout(*layout);
                                 log::trace!(
                                     "Changed workspace {} layout to {:?}",
                                     workspace.name,

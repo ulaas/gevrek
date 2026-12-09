@@ -69,7 +69,7 @@ mod tests {
         for (name, layout) in [("web", LayoutType::BSP), ("chat", LayoutType::Columns)] {
             config.desktop.workspaces.push(WorkspaceProfile {
                 name: name.to_string(),
-                layout,
+                layout: Some(layout),
                 persistent: true,
                 ..WorkspaceProfile::default()
             });
@@ -265,7 +265,7 @@ mod tests {
         let before = workspace_state(&runtime);
 
         let mut edited = profile_config();
-        edited.desktop.workspaces[1].layout = LayoutType::Rows;
+        edited.desktop.workspaces[1].layout = Some(LayoutType::Rows);
         edited.desktop.workspaces[1].default = true;
         runtime.reload_configuration(edited);
 

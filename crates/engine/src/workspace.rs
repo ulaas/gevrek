@@ -7,7 +7,7 @@ use super::ring::Ring;
 use crate::WindowHandle;
 use gevrek_model::graph::BorderStyle;
 pub use gevrek_model::layout::WindowContainerBehaviour;
-use gevrek_model::layout::WindowSizes;
+use gevrek_model::layout::{LayoutDefaults, LayoutOverrides, WindowSizes};
 use gevrek_model::settings::StackbarProfile;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -272,6 +272,15 @@ pub struct Workspace {
     /// Direction history by Dwindle tree depth.
     #[serde(default)]
     pub dwindle_split_history: Vec<DwindleDirection>,
+    /// The layout settings of every workspace, as the configuration last
+    /// gave them (`desktop.layouts`): what this one has under the layout
+    /// it is given, but for what it has of its own.
+    #[serde(skip)]
+    pub layout_defaults: LayoutDefaults,
+    /// The layout settings it has of its own (its entry in the
+    /// configuration, or the entry it was made like).
+    #[serde(skip)]
+    pub layout_overrides: LayoutOverrides,
     /// Preferred client size for per-window pseudotiling.
     #[serde(skip)]
     pub pseudotile_sizes: HashMap<WindowHandle, (i32, i32)>,
@@ -476,6 +485,8 @@ impl Workspace {
             dwindle_direction: DwindleDirection::Alternate,
             dwindle_preserve_split: false,
             dwindle_split_history: Vec::new(),
+            layout_defaults: LayoutDefaults::default(),
+            layout_overrides: LayoutOverrides::default(),
             pseudotile_sizes: HashMap::new(),
             smallest_sizes: HashMap::new(),
             split_ratios: Vec::new(),
@@ -2005,9 +2016,49 @@ impl Workspace {
         any
     }
 
-    /// Set the layout type
+    /// The layout settings the configuration gives it: those of every
+    /// workspace (`defaults`) but for those it has of its own (`own`),
+    /// under the layout it has. The gaps and how a new window is held are
+    /// set again too; what was changed of them by hand since is not kept.
+    pub fn take_layout_settings(&mut self, defaults: &LayoutDefaults, own: &LayoutOverrides) {
+        self.layout_defaults = defaults.clone();
+        self.layout_overrides = own.clone();
+        let values = defaults.values(self.layout, own);
+        self.padding = Padding::uniform(values.gaps_out);
+        self.container_padding = Padding::uniform(values.gaps_in);
+        self.window_container_behaviour = values.window_container_behaviour;
+        self.take_layout_values();
+    }
+
+    /// The settings of the layout it has now: its own, and the rest from
+    /// that layout's defaults (a ratio, a direction, the windows' sizes).
+    fn take_layout_values(&mut self) {
+        let values = self
+            .layout_defaults
+            .values(self.layout, &self.layout_overrides);
+        self.master_ratio = values.master_ratio;
+        self.master_count = values.master_count;
+        self.master_position = values.master_position;
+        self.new_window_placement = values.new_window_placement;
+        self.dwindle_direction = values.dwindle_direction;
+        self.dwindle_preserve_split = values.dwindle_preserve_split;
+        self.set_sizes(&values.sizes);
+    }
+
+    /// Give it another layout, with that layout's settings
+    /// (`take_layout_values`). The same layout again changes nothing.
     pub fn set_layout(&mut self, layout: LayoutType) {
+        if self.layout == layout {
+            return;
+        }
+        log::debug!(
+            "workspace '{}' is given the layout {:?} (was {:?}), with its settings",
+            self.name,
+            layout,
+            self.layout
+        );
         self.layout = layout;
+        self.take_layout_values();
     }
 
     /// Cycle to next layout
@@ -2018,7 +2069,7 @@ impl Workspace {
             .position(|&l| l == self.layout)
             .unwrap_or(0);
         let next_idx = (current_idx + 1) % all_layouts.len();
-        self.layout = all_layouts[next_idx];
+        self.set_layout(all_layouts[next_idx]);
     }
 
     /// Get the focused container
@@ -2211,6 +2262,38 @@ mod tests {
         assert!(workspace.focus_window(WindowHandle(3)));
         assert_eq!(workspace.focused_window(), Some(WindowHandle(3)));
         assert!(!workspace.focus_window(WindowHandle(99)));
+    }
+
+    #[test]
+    fn a_workspace_has_the_settings_of_the_layout_it_is_given_but_its_own() {
+        use gevrek_model::layout::{LayoutDefaults, LayoutOverrides};
+        let mut defaults = LayoutDefaults::default();
+        defaults.master.ratio = 0.6;
+        defaults.dwindle.ratio = 0.4;
+        defaults.gaps_in = 12;
+        defaults.bsp.split = Some(0.7);
+        let mut workspace = Workspace::new(0, "Layouts".to_string());
+        workspace.layout = LayoutType::MasterStack;
+        workspace.take_layout_settings(
+            &defaults,
+            &LayoutOverrides {
+                master_count: Some(2),
+                ..LayoutOverrides::default()
+            },
+        );
+        assert_eq!((workspace.master_ratio, workspace.master_count), (0.6, 2));
+        assert_eq!(workspace.container_padding.left, 12);
+        workspace.set_layout(LayoutType::Dwindle);
+        assert_eq!((workspace.master_ratio, workspace.master_count), (0.4, 2));
+        workspace.set_layout(LayoutType::BSP);
+        assert_eq!(workspace.sizes.split, Some(0.7));
+        // The same layout again, and monocle and back: what was set by
+        // hand stays.
+        workspace.master_ratio = 0.8;
+        workspace.set_layout(LayoutType::BSP);
+        assert_eq!(workspace.toggle_monocle(), Ok(true));
+        assert_eq!(workspace.toggle_monocle(), Ok(false));
+        assert_eq!(workspace.master_ratio, 0.8);
     }
 
     #[test]

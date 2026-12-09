@@ -748,6 +748,7 @@ fn run(seed: u64, steps: usize, commands: &[serde_json::Value]) -> Result<(), St
                 core.executor.set_workspace_profiles(
                     config.desktop.workspaces.clone(),
                     config.desktop.appearance.clone(),
+                    config.desktop.layouts.clone(),
                 );
                 core.executor.set_graph(config.node_graph.clone());
                 // (Every other time with a graph nobody drew.)

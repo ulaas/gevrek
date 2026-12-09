@@ -441,6 +441,8 @@ pub struct Executor {
     /// means the display does not have the workspace).
     workspace_profiles: Vec<WorkspaceProfile>,
     workspace_appearance: AppearanceProfile,
+    /// The layout settings of every workspace (`desktop.layouts`).
+    layout_defaults: gevrek_model::layout::LayoutDefaults,
     /// The wallpaper's colour, for a theme that takes its accent from it
     /// (kept current by `WmCore::apply_workspace_appearance`).
     pub wallpaper_accent: Option<(u8, u8, u8)>,
@@ -692,6 +694,7 @@ impl Executor {
             scratchpads: Scratchpads::new(),
             workspace_profiles: Vec::new(),
             workspace_appearance: AppearanceProfile::default(),
+            layout_defaults: Default::default(),
             wallpaper_accent: None,
             expose_workspaces: HashSet::new(),
             locked_groups: HashSet::new(),
@@ -706,13 +709,24 @@ impl Executor {
         self.scratchpads.set_profiles(profiles);
     }
 
+    /// The configuration's workspace entries, how they look and the
+    /// layout settings of every workspace, for the workspaces made from
+    /// now on (`WmCore::apply_workspace_profile_set` gives them to those
+    /// there are).
     pub fn set_workspace_profiles(
         &mut self,
         profiles: Vec<WorkspaceProfile>,
         appearance: AppearanceProfile,
+        layouts: gevrek_model::layout::LayoutDefaults,
     ) {
         self.workspace_profiles = profiles;
         self.workspace_appearance = appearance;
+        self.layout_defaults = layouts;
+    }
+
+    /// The layout settings of every workspace.
+    pub fn layout_defaults(&self) -> &gevrek_model::layout::LayoutDefaults {
+        &self.layout_defaults
     }
 
     pub fn set_persistent_window_sizes(&mut self, sizes: Vec<PersistentWindowSize>) {

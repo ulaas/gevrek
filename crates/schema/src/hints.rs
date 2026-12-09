@@ -29,6 +29,21 @@ const fn of(min: f64, max: f64, step: f64, unit: &'static str) -> Hint {
 /// By the whole pointer, for the names that mean different things in
 /// different places.
 const PLACES: &[(&str, Hint)] = &[
+    // The layout settings of every workspace (`desktop.layouts`).
+    ("/desktop/layouts/gaps_in", of(0.0, 100.0, 1.0, "px")),
+    ("/desktop/layouts/gaps_out", of(0.0, 100.0, 1.0, "px")),
+    ("/desktop/layouts/master/ratio", of(0.1, 0.9, 0.01, "")),
+    ("/desktop/layouts/centered/ratio", of(0.1, 0.9, 0.01, "")),
+    ("/desktop/layouts/ultrawide/ratio", of(0.1, 0.9, 0.01, "")),
+    ("/desktop/layouts/dwindle/ratio", of(0.1, 0.9, 0.01, "")),
+    ("/desktop/layouts/master/count", of(1.0, 8.0, 1.0, "")),
+    ("/desktop/layouts/centered/count", of(1.0, 8.0, 1.0, "")),
+    ("/desktop/layouts/bsp/split", of(0.1, 0.9, 0.01, "")),
+    ("/desktop/layouts/spiral/split", of(0.1, 0.9, 0.01, "")),
+    (
+        "/desktop/layouts/scrolling/column_width",
+        of(0.1, 1.0, 0.05, ""),
+    ),
     (
         "/desktop/animations/session/duration_ms",
         of(100.0, 3000.0, 20.0, "ms"),
@@ -267,6 +282,17 @@ mod tests {
         // the parts' own), each with what it accepts.
         let limits: &[(&str, f64, f64)] = &[
             ("/desktop/appearance/border_width", 1.0, 32.0),
+            ("/desktop/layouts/gaps_in", 0.0, 500.0),
+            ("/desktop/layouts/gaps_out", 0.0, 500.0),
+            ("/desktop/layouts/master/ratio", 0.1, 0.9),
+            ("/desktop/layouts/centered/ratio", 0.1, 0.9),
+            ("/desktop/layouts/ultrawide/ratio", 0.1, 0.9),
+            ("/desktop/layouts/dwindle/ratio", 0.1, 0.9),
+            ("/desktop/layouts/master/count", 1.0, 8.0),
+            ("/desktop/layouts/centered/count", 1.0, 8.0),
+            ("/desktop/layouts/bsp/split", 0.1, 0.9),
+            ("/desktop/layouts/spiral/split", 0.1, 0.9),
+            ("/desktop/layouts/scrolling/column_width", 0.1, 1.0),
             ("/desktop/workspaces/0/border_width", 1.0, 32.0),
             ("/desktop/appearance/window_opacity", 20.0, 255.0),
             ("/desktop/appearance/inactive_window_opacity", 20.0, 255.0),

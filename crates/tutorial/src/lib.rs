@@ -89,19 +89,20 @@ pub fn first_launch(has_configuration: bool) -> bool {
 /// they were asked. Every workspace of this configuration gets the
 /// floating layout (for this session; it is written nowhere).
 pub fn float_first(config: &mut gevrek_model::Config) {
+    // (Every workspace's, and each one's own, which would be another.)
+    config.desktop.layouts.layout = gevrek_model::layout::LayoutType::Floating;
     for workspace in &mut config.desktop.workspaces {
-        workspace.layout = gevrek_model::layout::LayoutType::Floating;
+        workspace.layout = None;
     }
 }
 
 /// Whether a configuration is one that floats as the first launch does.
 pub fn floats_first(config: &gevrek_model::Config) -> bool {
     !config.desktop.workspaces.is_empty()
-        && config
-            .desktop
-            .workspaces
-            .iter()
-            .all(|workspace| workspace.layout == gevrek_model::layout::LayoutType::Floating)
+        && config.desktop.workspaces.iter().all(|workspace| {
+            workspace.layout_in(&config.desktop.layouts)
+                == gevrek_model::layout::LayoutType::Floating
+        })
 }
 
 /// Whether the person is to be welcomed now, by what runs: a first

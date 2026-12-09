@@ -240,7 +240,7 @@ pub struct WorkspaceSettings {
 
 impl WorkspaceSettings {
     pub fn apply_to(&self, workspace: &mut Workspace) {
-        workspace.layout = self.layout;
+        workspace.set_layout(self.layout);
         // Workspace padding (outer margin around the workspace)
         workspace.padding = crate::container::Padding::new(
             self.workspace_padding_x,
@@ -325,6 +325,10 @@ pub struct Outputs {
     /// order: each has a place on the displays it is on, and room is kept
     /// there for those that are always in sight.
     panels: Vec<gevrek_model::settings::PanelProfile>,
+    /// The layout settings of every workspace (`desktop.layouts`): a
+    /// workspace made here has them, until its entry in the configuration
+    /// is applied to it.
+    layout_defaults: gevrek_model::layout::LayoutDefaults,
     /// The displays are measured in their own pixels (Windows), not in
     /// pixels that already count the scale in (a compositor): the lengths
     /// the configuration gives as they are seen - the panel's height and
@@ -562,6 +566,50 @@ impl Outputs {
     /// Keep a place for each of these panels on the displays it is on
     /// (not for one that is switched off). Returns whether that changed
     /// anything.
+    /// The layout settings of every workspace, as the configuration
+    /// gives them.
+    pub fn layout_defaults(&self) -> &gevrek_model::layout::LayoutDefaults {
+        &self.layout_defaults
+    }
+
+    /// Every workspace has these layout settings from now on, but for
+    /// what it has of its own. The workspaces there are take them at once
+    /// (their gaps and settings set by hand are set again); `false` where
+    /// they are as they were, and nothing is changed.
+    pub fn set_layout_defaults(&mut self, defaults: &gevrek_model::layout::LayoutDefaults) -> bool {
+        if self.layout_defaults == *defaults {
+            return false;
+        }
+        log::debug!("every workspace is given the layout settings of the configuration anew");
+        self.layout_defaults = defaults.clone();
+        for workspace in self
+            .workspaces
+            .values_mut()
+            .flat_map(|ring| ring.iter_mut())
+        {
+            let own = workspace.layout_overrides.clone();
+            workspace.take_layout_settings(defaults, &own);
+        }
+        true
+    }
+
+    /// A workspace made here: with the layout settings of every
+    /// workspace, under `layout` (`None`: theirs).
+    fn new_workspace(
+        &mut self,
+        name: String,
+        layout: Option<crate::layouts::LayoutType>,
+    ) -> crate::workspace::Workspace {
+        let mut workspace = crate::workspace::Workspace::new(self.next_workspace_id, name);
+        self.next_workspace_id += 1;
+        workspace.layout = layout.unwrap_or(self.layout_defaults.layout);
+        workspace.take_layout_settings(
+            &self.layout_defaults,
+            &gevrek_model::layout::LayoutOverrides::default(),
+        );
+        workspace
+    }
+
     pub fn set_panels(&mut self, panels: &[gevrek_model::settings::PanelProfile]) -> bool {
         let panels: Vec<_> = panels
             .iter()
@@ -723,6 +771,7 @@ impl Outputs {
             workspaces: HashMap::new(),
             window_places: Default::default(),
             next_workspace_id: 0,
+            layout_defaults: Default::default(),
             previous_workspace: HashMap::new(),
             reserved_areas: HashMap::new(),
             details: HashMap::new(),
@@ -943,8 +992,7 @@ impl Outputs {
                 }
                 ordinal += 1;
             };
-            let replacement = Workspace::new(self.next_workspace_id, replacement_name);
-            self.next_workspace_id += 1;
+            let replacement = self.new_workspace(replacement_name, None);
             self.workspaces
                 .get_mut(&source)
                 .expect("source workspace ring was validated")
@@ -1082,13 +1130,11 @@ impl Outputs {
         layout: crate::layouts::LayoutType,
     ) -> Option<usize> {
         self.window_places.get_mut().take();
-        if let Some(workspaces) = self.workspaces.get_mut(&monitor) {
-            let mut workspace =
-                crate::workspace::Workspace::new(self.next_workspace_id, name.clone());
-            workspace.layout = layout;
+        if self.workspaces.contains_key(&monitor) {
+            let workspace = self.new_workspace(name.clone(), Some(layout));
+            let workspaces = self.workspaces.get_mut(&monitor)?;
             workspaces.push(workspace);
             let new_index = workspaces.len() - 1; // Index of the newly added workspace
-            self.next_workspace_id += 1;
             log::debug!(
                 "Created workspace '{}' with layout {:?} at index {} on monitor {:?}",
                 name,
@@ -1236,13 +1282,12 @@ impl Outputs {
             workspace_padding_y,
             ..
         } = *settings;
-        if let Some(workspaces) = self.workspaces.get_mut(&monitor) {
-            let mut workspace =
-                crate::workspace::Workspace::new(self.next_workspace_id, name.clone());
+        if self.workspaces.contains_key(&monitor) {
+            let mut workspace = self.new_workspace(name.clone(), Some(layout));
             settings.apply_to(&mut workspace);
+            let workspaces = self.workspaces.get_mut(&monitor)?;
             workspaces.push(workspace);
             let new_index = workspaces.len() - 1; // Index of the newly added workspace
-            self.next_workspace_id += 1;
             log::info!("Created workspace '{}' with layout {:?}, container padding (x:{}, y:{}), and workspace padding (x:{}, y:{}) at index {} on monitor {:?}",
                 name, layout, container_padding_x, container_padding_y, workspace_padding_x, workspace_padding_y, new_index, monitor);
             Some(new_index)

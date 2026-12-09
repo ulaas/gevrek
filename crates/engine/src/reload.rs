@@ -98,6 +98,8 @@ pub struct ConfigDiff {
     pub monitors: bool,
     pub snap_zones: bool,
     pub scratchpads: bool,
+    /// The layout settings of every workspace (`desktop.layouts`).
+    pub layouts: bool,
     /// Workspace profiles that are new or edited (lower-case names).
     pub profiles: HashSet<String>,
 }
@@ -126,18 +128,20 @@ impl ConfigDiff {
                 || !same(&before.shell.panels, &after.shell.panels),
             snap_zones: !same(&before.snap_zones, &after.snap_zones),
             scratchpads: !same(&before.scratchpads, &after.scratchpads),
+            layouts: !same(&before.layouts, &after.layouts),
             profiles: changed_profile_names(&before.workspaces, &after.workspaces),
         }
     }
 
     /// Whether a workspace profile must be applied again. When the
-    /// appearance changed, every profile is.
+    /// appearance or the layout settings of every workspace changed,
+    /// every profile is.
     pub fn reapplies_profile(&self, name: &str) -> bool {
-        self.appearance || self.profiles.contains(&profile_key(name))
+        self.appearance || self.layouts || self.profiles.contains(&profile_key(name))
     }
 
     pub fn reapplies_any_profile(&self) -> bool {
-        self.appearance || !self.profiles.is_empty()
+        self.appearance || self.layouts || !self.profiles.is_empty()
     }
 
     /// Snap zone layouts depend on the monitors as well.
@@ -344,6 +348,17 @@ mod tests {
             name: name.to_string(),
             ..WorkspaceProfile::default()
         }
+    }
+
+    #[test]
+    fn other_layout_settings_for_every_workspace_reapply_every_workspace() {
+        let old = Config::default();
+        let mut new = old.clone();
+        new.desktop.layouts.gaps_in = 9;
+        let diff = ConfigDiff::between(&old, &new);
+        assert!(diff.layouts);
+        assert!(diff.reapplies_profile("any"));
+        assert!(diff.steps().contains(&ReloadStep::ReapplyProfiles));
     }
 
     #[test]

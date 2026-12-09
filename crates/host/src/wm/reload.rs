@@ -106,10 +106,11 @@ pub trait Reload: WmHost {
                 }
                 ReloadStep::StoreProfiles => {
                     let appearance = self.system_appearance(&desktop.appearance);
-                    self.parts()
-                        .core
-                        .executor
-                        .set_workspace_profiles(desktop.workspaces.clone(), appearance);
+                    self.parts().core.executor.set_workspace_profiles(
+                        desktop.workspaces.clone(),
+                        appearance,
+                        desktop.layouts.clone(),
+                    );
                 }
                 ReloadStep::PruneWindows => {
                     self.prune_windows();

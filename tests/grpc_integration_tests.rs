@@ -441,8 +441,11 @@ async fn complete_configuration_round_trips_validates_and_persists() {
     config.desktop.focus.history_size = 42;
     config.desktop.workspaces.push(WorkspaceProfile {
         name: "Development".to_string(),
-        master_position: MasterPosition::Right,
-        new_window_placement: NewWindowPlacement::AfterFocused,
+        overrides: gevrek_model::layout::LayoutOverrides {
+            master_position: Some(MasterPosition::Right),
+            new_window_placement: Some(NewWindowPlacement::AfterFocused),
+            ..Default::default()
+        },
         ..WorkspaceProfile::default()
     });
     config.desktop.monitors.push(MonitorProfile {
@@ -479,8 +482,8 @@ async fn complete_configuration_round_trips_validates_and_persists() {
     assert_eq!(fetched.desktop.focus.history_size, 42);
     assert_eq!(fetched.desktop.workspaces[0].name, "Development");
     assert_eq!(
-        fetched.desktop.workspaces[0].master_position,
-        MasterPosition::Right
+        fetched.desktop.workspaces[0].overrides.master_position,
+        Some(MasterPosition::Right)
     );
     assert_eq!(fetched.desktop.monitors[0].reserved.right, 240);
     assert_eq!(fetched.desktop.bindings[0].key, "J");

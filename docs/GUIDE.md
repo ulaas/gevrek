@@ -284,6 +284,43 @@ immediately. After using **Load editable copy**, use **Run this starter** on
 the Home page (or **Apply configuration**) when the draft is ready. Running
 examples requires the WM connection indicator to be online.
 
+### Layout settings for every workspace
+
+`desktop.layouts` holds what every workspace has: the layout of a workspace
+that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets
+a container of its own (`window_container_behaviour`), and each layout's own
+settings, one section per layout: `master` (ratio, count, position, where a
+new window goes), `centered`, `ultrawide`, `dwindle` (direction, kept splits,
+the first split's share), `bsp` and `spiral` (the share kept at a split),
+`columns` and `rows` (sizes by place) and `scrolling` (a new column's width,
+sizes by place). The studio shows them first on **Workspaces and layout**.
+
+```json
+"layouts": {
+  "layout": "Dwindle",
+  "gaps_in": 8,
+  "gaps_out": 12,
+  "master": { "ratio": 0.6, "count": 1, "position": "Left" },
+  "dwindle": { "ratio": 0.55 }
+}
+```
+
+A workspace's entry in `desktop.workspaces` overrides any of them for that
+workspace alone: `layout`, `gaps_in`, `gaps_out`,
+`window_container_behaviour`, `master_ratio`, `master_count`,
+`master_position`, `new_window_placement`, `dwindle_direction`,
+`dwindle_preserve_split`, and parts of `sizes`. What it leaves out comes
+from `desktop.layouts`, from the section of the layout the workspace has
+at the moment: a workspace switched from Master-Stack to Dwindle takes
+Dwindle's ratio unless it sets `master_ratio` itself. Toggling monocle on and
+off keeps the ratio as it was.
+
+A file from before (schema 27 and older) is read as it was meant: what every
+workspace had the same of (the layout, the gaps) moves to `desktop.layouts`,
+and a workspace's value that was only the old default is dropped, so the
+workspace follows `desktop.layouts` from then on. The file itself changes
+only when it is saved.
+
 ## Look: effects, the bar, the examples
 
 **Drawn effects** (`desktop.appearance.effects`, Configure page, "Global

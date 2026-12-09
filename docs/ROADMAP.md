@@ -125,11 +125,13 @@ be seen nested (`scripts/run-nested.sh`); those marked *(hardware)* want
 
 ### 1a. The ground, first
 
-- [ ] **L** It builds natively and every test passes, the studio's
+- [x] **L** It builds natively and every test passes, the studio's
       picture test among them (`cargo test -p gevrek-studio`). The
       pictures were drawn in WSL by the processor's Vulkan driver. If a
       page is off here, write down by how much before anything is drawn
-      anew.
+      anew. (2026-12-10, Fedora natively: 1855 tests pass; every page
+      within the picture test's 0.4 %; only the Workspaces page's picture
+      drawn anew, for its new cards.)
 - [ ] **L** The CI's Linux job green to its end on a push (it used to
       fail at that picture test, and the nested checks were never
       reached).
@@ -183,6 +185,12 @@ be seen nested (`scripts/run-nested.sh`); those marked *(hardware)* want
       borders as they come (`7e1cd7a`).
 - [ ] **person, L** An X11 tool window with no frame that says where it
       goes is left where its program puts it (`013b953`).
+- [ ] **person, L** Layout settings for every workspace
+      (`desktop.layouts`, the studio's "Every workspace" and "Each
+      layout"): the gaps or a layout's ratio changed there, every
+      workspace follows but for what it sets itself; a workspace cycled
+      through the layouts takes each one's settings; the configuration of
+      before (schema 27) lays every workspace out as it did.
 
 ### 1d. Lock, login and session *(hardware)*
 
@@ -637,3 +645,4 @@ Nothing here is decided; move one up when it is wanted.
 | When | Where | What | State |
 |---|---|---|---|
 | 2026-12-09 | Windows 11 | The roadmap rewritten from scratch for going on from Linux: how to work there (section 0), what is built and not seen on a Linux desktop (section 1), what to build next (section 2). The old one is in git at `bcd9b6e` | Tests and clippy pass on Windows and in WSL. `bcd9b6e` not pushed |
+| 2026-12-10 | Fedora | Layout settings for every workspace (`desktop.layouts`, schema 28), a workspace's own as overrides; Linux, Windows and macOS sides checked; item 1a ticked | Tests and clippy pass natively; Windows and macOS type-checked |

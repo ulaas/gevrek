@@ -112,7 +112,98 @@ const STEPS: &[(u32, Step)] = &[
             to_27(desktop);
         }
     }),
+    // 28: the layout settings of every workspace are `desktop.layouts`;
+    // what a workspace says of them itself overrides those. Each
+    // workspace said all of them before.
+    (28, |config| {
+        if let Some(desktop) = config.get_mut("desktop").and_then(Value::as_object_mut) {
+            to_28(desktop);
+        }
+    }),
 ];
+
+/// 27 -> 28: every workspace wrote its layout, its gaps and every layout
+/// setting, most of them as they were by default. Now what a workspace
+/// writes is its own, over `desktop.layouts`. So what every workspace had
+/// the same of (the layout, the gaps, how new windows are held) is
+/// `desktop.layouts`' and no workspace's; and what one had as it was by
+/// default is not written, so that it follows `desktop.layouts`. Each
+/// workspace is laid out as before: what `desktop.layouts` does not say
+/// is what was the default.
+fn to_28(desktop: &mut serde_json::Map<String, Value>) {
+    // (Written by hand already: left as it is.)
+    if desktop.contains_key("layouts") {
+        return;
+    }
+    let Some(workspaces) = desktop.get_mut("workspaces").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut entries: Vec<&mut serde_json::Map<String, Value>> = workspaces
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .collect();
+    let mut layouts = serde_json::Map::new();
+    for key in [
+        "layout",
+        "gaps_in",
+        "gaps_out",
+        "window_container_behaviour",
+    ] {
+        let first = entries.first().and_then(|entry| entry.get(key)).cloned();
+        let Some(first) = first else {
+            continue;
+        };
+        if entries.iter().all(|entry| entry.get(key) == Some(&first)) {
+            for entry in &mut entries {
+                entry.remove(key);
+            }
+            layouts.insert(key.to_string(), first);
+        }
+    }
+    let was_default = |key: &str, value: &Value| -> bool {
+        match key {
+            "layout" => value == "BSP",
+            "gaps_in" => value.as_f64() == Some(5.0),
+            "gaps_out" => value.as_f64() == Some(10.0),
+            "master_ratio" => value.as_f64() == Some(0.5),
+            "master_count" => value.as_f64() == Some(1.0),
+            "master_position" => value == "Left",
+            "new_window_placement" => value == "StackEnd",
+            "window_container_behaviour" => value == "column",
+            "dwindle_direction" => value == "Alternate",
+            "dwindle_preserve_split" => value == false,
+            _ => false,
+        }
+    };
+    for entry in &mut entries {
+        entry.retain(|key, value| !was_default(key, value));
+        // (A scrolling column's width as it was by default, and sizes
+        // with nothing else in them.)
+        let empty = entry
+            .get_mut("sizes")
+            .and_then(Value::as_object_mut)
+            .map(|sizes| {
+                if sizes.get("column_width").and_then(Value::as_f64) == Some(0.5) {
+                    sizes.remove("column_width");
+                }
+                if sizes
+                    .get("by_place")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty)
+                {
+                    sizes.remove("by_place");
+                }
+                sizes.retain(|_, value| !value.is_null());
+                sizes.is_empty()
+            });
+        if empty == Some(true) {
+            entry.remove("sizes");
+        }
+    }
+    if !layouts.is_empty() {
+        desktop.insert("layouts".to_string(), Value::Object(layouts));
+    }
+}
 
 /// 26 -> 27: `desktop.shell.panel` became the first of
 /// `desktop.shell.panels`. What it had for single displays (`displays`)
@@ -484,6 +575,62 @@ mod chain_tests {
         migrate(&mut old);
         assert!(old["desktop"].get("zones").is_none());
         assert!(old["desktop"]["snap_zones"].get("behavior").is_some());
+    }
+
+    #[test]
+    fn what_every_workspace_had_the_same_of_is_every_workspaces_and_defaults_are_not_written() {
+        let mut document = serde_json::json!({ "desktop": { "schema_version": 27, "workspaces": [
+            { "name": "1", "layout": "Dwindle", "gaps_in": 20, "gaps_out": 16,
+              "master_ratio": 0.5, "master_count": 1, "master_position": "Left",
+              "new_window_placement": "StackEnd", "window_container_behaviour": "column",
+              "dwindle_direction": "Alternate", "dwindle_preserve_split": false },
+            { "name": "1", "monitor": { "Name": "DP-3" }, "layout": "Floating", "gaps_in": 5,
+              "gaps_out": 16, "master_ratio": 0.62, "master_position": "Right",
+              "window_container_behaviour": "column", "sizes": { "column_width": 0.5, "split": 0.7 } },
+            { "name": "2", "layout": "BSP", "gaps_in": 10, "gaps_out": 16,
+              "window_container_behaviour": "column", "sizes": { "column_width": 0.5 } }
+        ] } });
+        migrate(&mut document);
+        let desktop = &document["desktop"];
+        assert_eq!(
+            desktop["layouts"],
+            serde_json::json!({ "gaps_out": 16, "window_container_behaviour": "column" })
+        );
+        assert_eq!(
+            desktop["workspaces"],
+            serde_json::json!([
+                { "name": "1", "layout": "Dwindle", "gaps_in": 20 },
+                { "name": "1", "monitor": { "Name": "DP-3" }, "layout": "Floating",
+                  "master_ratio": 0.62, "master_position": "Right", "sizes": { "split": 0.7 } },
+                { "name": "2", "gaps_in": 10 }
+            ])
+        );
+        // Read into the model, each workspace has what it had.
+        let config: crate::Config = serde_json::from_value(document).unwrap();
+        let layouts = &config.desktop.layouts;
+        let values = |index: usize| {
+            let workspace = &config.desktop.workspaces[index];
+            layouts.values(workspace.layout_in(layouts), &workspace.overrides)
+        };
+        assert_eq!((values(0).gaps_in, values(0).gaps_out), (20, 16));
+        assert_eq!((values(1).gaps_in, values(1).master_ratio), (5, 0.62));
+        assert_eq!(values(1).sizes.split, Some(0.7));
+        assert_eq!(
+            config.desktop.workspaces[2].layout_in(layouts),
+            crate::layout::LayoutType::BSP
+        );
+        assert_eq!(values(2).sizes.column_width, 0.5);
+
+        // Layouts written already are left as they are.
+        let mut written = serde_json::json!({ "desktop": { "schema_version": 27,
+            "layouts": { "gaps_in": 3 },
+            "workspaces": [ { "name": "1", "gaps_in": 5 } ] } });
+        migrate(&mut written);
+        assert_eq!(written["desktop"]["workspaces"][0]["gaps_in"], 5);
+        assert_eq!(
+            written["desktop"]["layouts"],
+            serde_json::json!({ "gaps_in": 3 })
+        );
     }
 
     #[test]

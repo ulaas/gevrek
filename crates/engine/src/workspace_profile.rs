@@ -1,5 +1,6 @@
 //! Applying a workspace profile from the configuration to a live workspace.
 
+use gevrek_model::layout::LayoutDefaults;
 use gevrek_model::settings::{AppearanceProfile, WorkspaceProfile};
 
 /// Apply a workspace profile to a live workspace.
@@ -8,6 +9,7 @@ pub trait WorkspaceProfileApply {
         &self,
         workspace: &mut crate::workspace::Workspace,
         appearance: &AppearanceProfile,
+        layouts: &LayoutDefaults,
     );
 }
 
@@ -17,26 +19,21 @@ impl WorkspaceProfileApply for WorkspaceProfile {
     /// Keeping this mapping in one place ensures eagerly-created persistent
     /// workspaces and lazily-created non-persistent workspaces behave exactly
     /// the same.
+    ///
+    /// Its layout and its layouts' settings are its own where it gives
+    /// them, and every workspace's (`layouts`) where it does not.
     fn apply_to_workspace(
         &self,
         workspace: &mut crate::workspace::Workspace,
         appearance: &AppearanceProfile,
+        layouts: &LayoutDefaults,
     ) {
         workspace.title = self.title_for(self.label());
         workspace.configured = true;
         workspace.persistent = self.persistent || self.default;
-        workspace.layout = self.layout;
-        workspace.padding = crate::container::Padding::uniform(self.gaps_out);
-        workspace.container_padding = crate::container::Padding::uniform(self.gaps_in);
+        workspace.layout = self.layout_in(layouts);
+        workspace.take_layout_settings(layouts, &self.overrides);
         workspace.work_area_offset = self.work_area_offset;
-        workspace.master_ratio = self.master_ratio;
-        workspace.master_count = self.master_count;
-        workspace.master_position = self.master_position;
-        workspace.new_window_placement = self.new_window_placement;
-        workspace.window_container_behaviour = self.window_container_behaviour;
-        workspace.dwindle_direction = self.dwindle_direction;
-        workspace.dwindle_preserve_split = self.dwindle_preserve_split;
-        workspace.set_sizes(&self.sizes);
         // (Floating windows: the configuration's look for them, on every
         // workspace.)
         workspace.floating_look = appearance.floating.clone();

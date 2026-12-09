@@ -72,14 +72,14 @@ pub fn apply_layout_command(
             } else {
                 layouts.len() - 1
             };
-            workspace.layout = layouts[(current + step) % layouts.len()];
+            workspace.set_layout(layouts[(current + step) % layouts.len()]);
             log::debug!(
                 "Cycled to layout {:?} on workspace {}",
                 workspace.layout,
                 workspace.name
             );
         }
-        SetLayout { layout } => workspace.layout = *layout,
+        SetLayout { layout } => workspace.set_layout(*layout),
         SetLayoutRatio { ratio } => workspace.master_ratio = ratio.clamp(0.1, 0.9),
         AdjustLayoutRatio { delta } => {
             workspace.master_ratio = (workspace.master_ratio + delta).clamp(0.1, 0.9)

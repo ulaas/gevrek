@@ -3,7 +3,9 @@ use crate::command::{
 };
 use crate::config::Config;
 use crate::graph::{LogLevel, NodeGraph, NodeType, SystemBackdropType, WindowCornerType};
-use crate::layout::{DwindleDirection, LayoutType, MasterPosition, NewWindowPlacement};
+use crate::layout::{
+    DwindleDirection, LayoutOverrides, LayoutType, MasterPosition, NewWindowPlacement,
+};
 use crate::platform::windows::{SystemBackdrop, WindowCorner};
 use crate::rules::{MatchKind, MatchStrategy};
 use crate::settings::{
@@ -98,7 +100,7 @@ fn example(
 fn workspace(name: &str, layout: LayoutType, default: bool) -> WorkspaceProfile {
     WorkspaceProfile {
         name: name.to_string(),
-        layout,
+        layout: Some(layout),
         default,
         ..WorkspaceProfile::default()
     }
@@ -729,12 +731,16 @@ pub fn starting_configuration() -> Config {
 fn showcase_base(layout: LayoutType, gaps_in: i32, gaps_out: i32) -> Config {
     let mut config = Config::new();
     config.node_graph = showcase_graph();
+    // (The layout and the gaps of every workspace: none gives itself
+    // others.)
+    config.desktop.layouts.layout = layout;
+    config.desktop.layouts.gaps_in = gaps_in;
+    config.desktop.layouts.gaps_out = gaps_out;
     config.desktop.workspaces = ["1", "2", "3", "4"]
         .iter()
         .enumerate()
         .map(|(index, name)| WorkspaceProfile {
-            gaps_in,
-            gaps_out,
+            layout: None,
             // The look is the configuration's, not each workspace's own.
             appearance_override: false,
             ..workspace(name, layout, index == 0)
@@ -744,8 +750,7 @@ fn showcase_base(layout: LayoutType, gaps_in: i32, gaps_out: i32) -> Config {
     // left empty.
     for name in ["5", "6", "7", "8", "9"] {
         config.desktop.workspaces.push(WorkspaceProfile {
-            gaps_in,
-            gaps_out,
+            layout: None,
             appearance_override: false,
             persistent: false,
             ..workspace(name, layout, false)
@@ -854,9 +859,7 @@ fn example_focus_stage() -> BuiltInExample {
     animate(&mut config, 260, AnimationCurve::EaseInOut);
     config.desktop.animations.window_enter_style = WindowTransitionStyle::Fade;
     config.desktop.animations.window_exit_style = WindowTransitionStyle::Fade;
-    for profile in &mut config.desktop.workspaces {
-        profile.master_ratio = 0.56;
-    }
+    config.desktop.layouts.centered.ratio = 0.56;
     let appearance = &mut config.desktop.appearance;
     appearance.border_width = 2;
     appearance.active_border_color = (236, 240, 248);
@@ -971,10 +974,13 @@ fn example_dwindle_desktop() -> BuiltInExample {
     config.node_graph = startup_filter_graph();
     config.desktop.workspaces = vec![
         WorkspaceProfile {
-            dwindle_direction: DwindleDirection::Alternate,
-            dwindle_preserve_split: true,
-            gaps_in: 7,
-            gaps_out: 12,
+            overrides: LayoutOverrides {
+                dwindle_direction: Some(DwindleDirection::Alternate),
+                dwindle_preserve_split: Some(true),
+                gaps_in: Some(7),
+                gaps_out: Some(12),
+                ..LayoutOverrides::default()
+            },
             ..workspace("main", LayoutType::Dwindle, true)
         },
         workspace("web", LayoutType::Dwindle, false),
@@ -1030,10 +1036,13 @@ fn example_master_productivity() -> BuiltInExample {
     config.node_graph = startup_filter_graph();
     config.desktop.workspaces = vec![
         WorkspaceProfile {
-            master_ratio: 0.62,
-            master_count: 1,
-            master_position: MasterPosition::Right,
-            new_window_placement: NewWindowPlacement::AfterFocused,
+            overrides: LayoutOverrides {
+                master_ratio: Some(0.62),
+                master_count: Some(1),
+                master_position: Some(MasterPosition::Right),
+                new_window_placement: Some(NewWindowPlacement::AfterFocused),
+                ..LayoutOverrides::default()
+            },
             ..workspace("code", LayoutType::MasterStack, true)
         },
         workspace("web", LayoutType::CenteredMaster, false),
@@ -1848,11 +1857,9 @@ fn example_accessible_focus() -> BuiltInExample {
         channel.duration_ms = 320;
         channel.curve = AnimationCurve::EaseOut;
     }
-    config.desktop.workspaces = vec![WorkspaceProfile {
-        gaps_in: 14,
-        gaps_out: 22,
-        ..workspace("focus", LayoutType::Grid, true)
-    }];
+    config.desktop.layouts.gaps_in = 14;
+    config.desktop.layouts.gaps_out = 22;
+    config.desktop.workspaces = vec![workspace("focus", LayoutType::Grid, true)];
     config.desktop.window_rules = vec![rule(
         "Magnifier stays visible",
         true,
@@ -2709,8 +2716,14 @@ mod tests {
         }));
         assert!(examples.iter().any(|example| {
             example.config.desktop.workspaces.iter().any(|workspace| {
-                workspace.master_position != MasterPosition::Left
-                    || workspace.new_window_placement != NewWindowPlacement::StackEnd
+                workspace
+                    .overrides
+                    .master_position
+                    .is_some_and(|position| position != MasterPosition::Left)
+                    || workspace
+                        .overrides
+                        .new_window_placement
+                        .is_some_and(|placement| placement != NewWindowPlacement::StackEnd)
             })
         }));
         assert!(examples.iter().any(|example| {

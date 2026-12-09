@@ -441,6 +441,464 @@ impl WindowSizes {
     }
 }
 
+/// The layout settings of every workspace, where the workspace does not
+/// give them itself (`WorkspaceProfile`, whose own settings of these are
+/// overrides). The gaps and the layout first, then each layout's own:
+/// what a workspace has under one layout is what that layout's section
+/// says, and when it is given another layout it has what the other's
+/// says, but for what the workspace gives itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct LayoutDefaults {
+    /// The layout of a workspace that names none.
+    pub layout: LayoutType,
+    /// The room between two windows, in pixels (0 to 500).
+    pub gaps_in: i32,
+    /// The room between the windows and the edges of the display, in
+    /// pixels (0 to 500).
+    pub gaps_out: i32,
+    /// Whether a new window gets a container of its own (`column`) or
+    /// joins the one with the keyboard as a tab (`append`).
+    pub window_container_behaviour: WindowContainerBehaviour,
+    /// Master-Stack.
+    pub master: MasterDefaults,
+    /// Centered Master.
+    pub centered: CenteredDefaults,
+    /// Ultrawide Vertical Stack.
+    pub ultrawide: UltrawideDefaults,
+    /// Dwindle.
+    pub dwindle: DwindleDefaults,
+    /// Binary Space Partition.
+    pub bsp: SplitDefaults,
+    /// Spiral.
+    pub spiral: SplitDefaults,
+    /// Columns: each column's width by its place.
+    pub columns: PlacesDefaults,
+    /// Rows: each row's height by its place.
+    pub rows: PlacesDefaults,
+    /// Scrolling.
+    pub scrolling: ScrollingDefaults,
+    /// Keys this version does not know: kept, and written back as they
+    /// were, so a file from a newer gevrek survives being edited here.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for LayoutDefaults {
+    fn default() -> Self {
+        Self {
+            layout: LayoutType::BSP,
+            gaps_in: 5,
+            gaps_out: 10,
+            window_container_behaviour: WindowContainerBehaviour::Column,
+            master: MasterDefaults::default(),
+            centered: CenteredDefaults::default(),
+            ultrawide: UltrawideDefaults::default(),
+            dwindle: DwindleDefaults::default(),
+            bsp: SplitDefaults::default(),
+            spiral: SplitDefaults::default(),
+            columns: PlacesDefaults::default(),
+            rows: PlacesDefaults::default(),
+            scrolling: ScrollingDefaults::default(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// Master-Stack's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct MasterDefaults {
+    /// The master area's share of the display (0.1 to 0.9).
+    pub ratio: f32,
+    /// How many windows the master area holds (1 to 8).
+    pub count: usize,
+    /// Which edge the master area is at.
+    pub position: MasterPosition,
+    /// Where a new window goes.
+    pub new_window_placement: NewWindowPlacement,
+}
+
+impl Default for MasterDefaults {
+    fn default() -> Self {
+        Self {
+            ratio: 0.5,
+            count: 1,
+            position: MasterPosition::Left,
+            new_window_placement: NewWindowPlacement::StackEnd,
+        }
+    }
+}
+
+/// Centered Master's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct CenteredDefaults {
+    /// The middle's share of the display (0.1 to 0.9).
+    pub ratio: f32,
+    /// How many windows the middle holds (1 to 8).
+    pub count: usize,
+    /// Where a new window goes.
+    pub new_window_placement: NewWindowPlacement,
+}
+
+impl Default for CenteredDefaults {
+    fn default() -> Self {
+        Self {
+            ratio: 0.5,
+            count: 1,
+            new_window_placement: NewWindowPlacement::StackEnd,
+        }
+    }
+}
+
+/// Ultrawide Vertical Stack's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct UltrawideDefaults {
+    /// The large window's share of the display (0.1 to 0.9).
+    pub ratio: f32,
+    /// Where a new window goes.
+    pub new_window_placement: NewWindowPlacement,
+}
+
+impl Default for UltrawideDefaults {
+    fn default() -> Self {
+        Self {
+            ratio: 0.5,
+            new_window_placement: NewWindowPlacement::StackEnd,
+        }
+    }
+}
+
+/// Dwindle's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct DwindleDefaults {
+    /// Which way the room is split.
+    pub direction: DwindleDirection,
+    /// Each split keeps the way it was split when the windows change.
+    pub preserve_split: bool,
+    /// The share the first window keeps at the first split (0.1 to 0.9).
+    pub ratio: f32,
+}
+
+impl Default for DwindleDefaults {
+    fn default() -> Self {
+        Self {
+            direction: DwindleDirection::Alternate,
+            preserve_split: false,
+            ratio: 0.5,
+        }
+    }
+}
+
+/// BSP's or Spiral's settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SplitDefaults {
+    /// The share of its room a window keeps when the next window splits
+    /// it (0.1 to 0.9). Not given: BSP halves, Spiral keeps the golden
+    /// share.
+    pub split: Option<f32>,
+}
+
+/// Columns' or Rows' settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PlacesDefaults {
+    /// The sizes of the first windows, by their place, each a share of
+    /// the display (0.1 to 1.0); the windows past those given share what
+    /// is left evenly.
+    pub by_place: Vec<f32>,
+}
+
+/// Scrolling's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct ScrollingDefaults {
+    /// How wide a column is when its window opens, as a share of the
+    /// display's width (0.1 to 1.0).
+    pub column_width: f32,
+    /// The width of the column at each place in view, counted from the
+    /// first column in view (0.1 to 1.0 each).
+    pub by_place: Vec<f32>,
+}
+
+impl Default for ScrollingDefaults {
+    fn default() -> Self {
+        Self {
+            column_width: WindowSizes::COLUMN_WIDTH,
+            by_place: Vec::new(),
+        }
+    }
+}
+
+/// The layout settings one workspace gives itself (`WorkspaceProfile`):
+/// each that is given is the workspace's whatever its layout; each that
+/// is not comes from `LayoutDefaults`, from the section of the layout the
+/// workspace has.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct LayoutOverrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gaps_in: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gaps_out: Option<i32>,
+    /// Whether new windows on this workspace get their own container
+    /// (Column) or append to the focused container (Append).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_container_behaviour: Option<WindowContainerBehaviour>,
+    /// The master area's share (Master-Stack, Centered Master, Ultrawide)
+    /// or the first split's (Dwindle).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_ratio: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_position: Option<MasterPosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_window_placement: Option<NewWindowPlacement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dwindle_direction: Option<DwindleDirection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dwindle_preserve_split: Option<bool>,
+    /// How big the windows are where the layout lets them be sized:
+    /// scrolling columns' widths, the widths of columns and heights of
+    /// rows by their place, the share BSP and Spiral keep at a split.
+    #[serde(skip_serializing_if = "SizesOverride::is_empty")]
+    pub sizes: SizesOverride,
+}
+
+impl LayoutOverrides {
+    /// Nothing is given: the workspace has the defaults.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The sizes one workspace gives itself (`WindowSizes`, each part that
+/// is given).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SizesOverride {
+    /// Scrolling: how wide a column is when its window opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_width: Option<f32>,
+    /// The sizes of the first windows by their place (Columns, Rows,
+    /// Scrolling).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_place: Option<Vec<f32>>,
+    /// BSP and Spiral: the share a window keeps when it is split.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<f32>,
+}
+
+impl SizesOverride {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Every part given: a workspace that has these sizes, whatever the
+    /// defaults are.
+    pub fn all_of(sizes: &WindowSizes) -> Self {
+        Self {
+            column_width: Some(sizes.column_width),
+            by_place: Some(sizes.by_place.clone()),
+            split: sizes.split,
+        }
+    }
+}
+
+/// The layout settings a workspace has under one layout: what it gives
+/// itself, and the rest from the defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutValues {
+    pub gaps_in: i32,
+    pub gaps_out: i32,
+    pub window_container_behaviour: WindowContainerBehaviour,
+    pub master_ratio: f32,
+    pub master_count: usize,
+    pub master_position: MasterPosition,
+    pub new_window_placement: NewWindowPlacement,
+    pub dwindle_direction: DwindleDirection,
+    pub dwindle_preserve_split: bool,
+    pub sizes: WindowSizes,
+}
+
+impl LayoutDefaults {
+    /// What a workspace that gives itself `own` has under `layout`.
+    pub fn values(&self, layout: LayoutType, own: &LayoutOverrides) -> LayoutValues {
+        // (The share and the count of the layouts that have a master
+        // area; one that has none keeps Master-Stack's, which it does not
+        // use.)
+        let (ratio, count, placement) = match layout {
+            LayoutType::CenteredMaster => (
+                self.centered.ratio,
+                self.centered.count,
+                self.centered.new_window_placement,
+            ),
+            LayoutType::UltrawideVerticalStack => (
+                self.ultrawide.ratio,
+                self.master.count,
+                self.ultrawide.new_window_placement,
+            ),
+            LayoutType::Dwindle => (
+                self.dwindle.ratio,
+                self.master.count,
+                self.master.new_window_placement,
+            ),
+            _ => (
+                self.master.ratio,
+                self.master.count,
+                self.master.new_window_placement,
+            ),
+        };
+        let by_place = match layout {
+            LayoutType::Columns => &self.columns.by_place,
+            LayoutType::Rows => &self.rows.by_place,
+            LayoutType::Scrolling => &self.scrolling.by_place,
+            _ => &Vec::new(),
+        };
+        let split = match layout {
+            LayoutType::BSP => self.bsp.split,
+            LayoutType::Spiral => self.spiral.split,
+            _ => None,
+        };
+        LayoutValues {
+            gaps_in: own.gaps_in.unwrap_or(self.gaps_in),
+            gaps_out: own.gaps_out.unwrap_or(self.gaps_out),
+            window_container_behaviour: own
+                .window_container_behaviour
+                .unwrap_or(self.window_container_behaviour),
+            master_ratio: own.master_ratio.unwrap_or(ratio),
+            master_count: own.master_count.unwrap_or(count),
+            master_position: own.master_position.unwrap_or(self.master.position),
+            new_window_placement: own.new_window_placement.unwrap_or(placement),
+            dwindle_direction: own.dwindle_direction.unwrap_or(self.dwindle.direction),
+            dwindle_preserve_split: own
+                .dwindle_preserve_split
+                .unwrap_or(self.dwindle.preserve_split),
+            sizes: WindowSizes {
+                // (A scrolling column's width whatever the layout: the
+                // columns keep it when the workspace is given Scrolling.)
+                column_width: own
+                    .sizes
+                    .column_width
+                    .unwrap_or(self.scrolling.column_width),
+                by_place: own
+                    .sizes
+                    .by_place
+                    .clone()
+                    .unwrap_or_else(|| by_place.clone()),
+                split: own.sizes.split.or(split),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod layout_defaults_tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_has_its_layouts_defaults_but_for_what_it_gives_itself() {
+        let mut defaults = LayoutDefaults::default();
+        defaults.gaps_in = 12;
+        defaults.master.ratio = 0.6;
+        defaults.centered.ratio = 0.4;
+        defaults.dwindle.ratio = 0.55;
+        defaults.bsp.split = Some(0.7);
+        defaults.columns.by_place = vec![0.6];
+        defaults.scrolling.column_width = 0.8;
+        let nothing = LayoutOverrides::default();
+
+        let master = defaults.values(LayoutType::MasterStack, &nothing);
+        assert_eq!((master.gaps_in, master.gaps_out), (12, 10));
+        assert_eq!(master.master_ratio, 0.6);
+        assert_eq!(master.sizes.column_width, 0.8);
+        assert!(master.sizes.by_place.is_empty());
+        assert_eq!(
+            defaults
+                .values(LayoutType::CenteredMaster, &nothing)
+                .master_ratio,
+            0.4
+        );
+        assert_eq!(
+            defaults.values(LayoutType::Dwindle, &nothing).master_ratio,
+            0.55
+        );
+        assert_eq!(
+            defaults.values(LayoutType::BSP, &nothing).sizes.split,
+            Some(0.7)
+        );
+        assert_eq!(
+            defaults.values(LayoutType::Spiral, &nothing).sizes.split,
+            None
+        );
+        assert_eq!(
+            defaults
+                .values(LayoutType::Columns, &nothing)
+                .sizes
+                .by_place,
+            vec![0.6]
+        );
+        assert!(defaults
+            .values(LayoutType::Rows, &nothing)
+            .sizes
+            .by_place
+            .is_empty());
+
+        // What the workspace gives itself is its under every layout.
+        let own = LayoutOverrides {
+            gaps_in: Some(0),
+            master_ratio: Some(0.3),
+            sizes: SizesOverride {
+                by_place: Some(vec![0.2]),
+                ..SizesOverride::default()
+            },
+            ..LayoutOverrides::default()
+        };
+        for layout in [
+            LayoutType::MasterStack,
+            LayoutType::CenteredMaster,
+            LayoutType::Dwindle,
+        ] {
+            let values = defaults.values(layout, &own);
+            assert_eq!((values.gaps_in, values.master_ratio), (0, 0.3));
+            assert_eq!(values.sizes.by_place, vec![0.2]);
+        }
+    }
+
+    #[test]
+    fn the_built_in_defaults_are_what_a_workspace_had_before() {
+        let values = LayoutDefaults::default().values(LayoutType::BSP, &LayoutOverrides::default());
+        assert_eq!((values.gaps_in, values.gaps_out), (5, 10));
+        assert_eq!((values.master_ratio, values.master_count), (0.5, 1));
+        assert_eq!(values.sizes, WindowSizes::default());
+    }
+
+    #[test]
+    fn a_workspaces_own_settings_are_written_and_read_as_they_were() {
+        let own: LayoutOverrides = serde_json::from_value(serde_json::json!({
+            "gaps_in": 20, "master_ratio": 0.625, "sizes": { "split": 0.75 }
+        }))
+        .unwrap();
+        assert_eq!(own.gaps_in, Some(20));
+        assert_eq!(own.gaps_out, None);
+        assert_eq!(own.sizes.split, Some(0.75));
+        assert_eq!(own.sizes.column_width, None);
+        assert_eq!(
+            serde_json::to_value(&own).unwrap(),
+            serde_json::json!({ "gaps_in": 20, "master_ratio": 0.625, "sizes": { "split": 0.75 } })
+        );
+        assert_eq!(
+            serde_json::to_value(LayoutOverrides::default()).unwrap(),
+            serde_json::json!({})
+        );
+    }
+}
+
 #[cfg(test)]
 mod window_sizes_tests {
     use super::WindowSizes;

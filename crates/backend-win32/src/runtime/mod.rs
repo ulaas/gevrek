@@ -389,6 +389,7 @@ impl Runtime {
         executor.set_workspace_profiles(
             config.desktop.workspaces.clone(),
             crate::system_look::appearance(&config.desktop.appearance),
+            config.desktop.layouts.clone(),
         );
         log::debug!("Executor created");
 
@@ -850,6 +851,7 @@ impl Runtime {
                     self.core.executor.set_workspace_profiles(
                         self.config.desktop.workspaces.clone(),
                         crate::system_look::appearance(&self.config.desktop.appearance),
+                        self.config.desktop.layouts.clone(),
                     );
                     self.apply_appearance_profile();
                 }
