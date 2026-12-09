@@ -2404,6 +2404,130 @@ pub fn strip_of(whole: egui::Rect, length: f32, align: PanelAlign, upright: bool
     }
 }
 
+/// A module has a pill behind it where the panel has them: not a gap
+/// nor a line between two others.
+fn has_capsule(module: &PanelModule) -> bool {
+    !matches!(module, PanelModule::Spacer | PanelModule::Separator)
+}
+
+/// What a pill is filled with, and the colours of what is drawn on it:
+/// on the accent, the words' colour or one of its own, in what reads on
+/// it.
+fn capsule_colours(
+    bar: &PanelProfile,
+    capsule: &gevrek_model::settings::PanelCapsule,
+    ink: &Ink,
+) -> (egui::Color32, Ink) {
+    use gevrek_model::settings::CapsuleFill;
+    let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+    let solid = match (capsule.colour, capsule.fill) {
+        (Some(own), _) => Some(rgb(own)),
+        (None, CapsuleFill::Accent) => Some(ink.accent),
+        (None, CapsuleFill::Text) => Some(ink.text),
+        (None, CapsuleFill::Panel) => None,
+        (None, CapsuleFill::Raised) => None,
+    };
+    let fill = match (solid, capsule.fill) {
+        (Some(colour), _) => colour,
+        (None, CapsuleFill::Panel) => rgb(bar.background),
+        (None, _) => ink.text.gamma_multiply(0.12),
+    }
+    .gamma_multiply(f32::from(capsule.opacity) / 255.0);
+    let mut on = *ink;
+    // (Where it is solid enough to be what the words lie on.)
+    if solid.is_some() && capsule.opacity >= 128 {
+        let reads = if theme::luminance(fill) > 0.5 {
+            egui::Color32::from_rgb(20, 20, 24)
+        } else {
+            egui::Color32::WHITE
+        };
+        on.text = reads;
+        on.accent = reads;
+    }
+    (fill, on)
+}
+
+/// Draw a module on a pill: room at its ends (`padding`), the pill across
+/// the panel less `inset`, behind it. Where the module draws nothing,
+/// nothing is drawn and no room is taken. Where it stands.
+fn in_capsule(
+    ui: &mut egui::Ui,
+    bar: &PanelProfile,
+    capsule: &gevrek_model::settings::PanelCapsule,
+    ink: &Ink,
+    salt: (usize, usize),
+    draw: impl FnOnce(&mut egui::Ui, &Ink),
+) -> egui::Rect {
+    let pad = capsule.padding.min(40) as f32;
+    let inset = capsule.inset.min(20) as f32;
+    let (fill, on) = capsule_colours(bar, capsule, ink);
+    // (Painted before what is on it.)
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let room = ui.available_rect_before_wrap();
+    let direction = ui.layout().main_dir();
+    let inner = match direction {
+        egui::Direction::LeftToRight => room.with_min_x(room.min.x + pad),
+        egui::Direction::RightToLeft => room.with_max_x(room.max.x - pad),
+        egui::Direction::TopDown => room.with_min_y(room.min.y + pad),
+        egui::Direction::BottomUp => room.with_max_y(room.max.y - pad),
+    };
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("panel-capsule", salt))
+            .max_rect(inner)
+            .layout(*ui.layout()),
+    );
+    draw(&mut child, &on);
+    let content = child.min_rect();
+    let across = direction.is_horizontal();
+    let long = if across {
+        content.width()
+    } else {
+        content.height()
+    };
+    if long < 0.5 {
+        return egui::Rect::NOTHING;
+    }
+    // Along the panel: the module and its room; across it: the panel's
+    // thickness, less the inset.
+    let (taken, pill) = if across {
+        let along = (content.left() - pad)..=(content.right() + pad);
+        (
+            egui::Rect::from_x_y_ranges(along.clone(), room.y_range()),
+            egui::Rect::from_x_y_ranges(along, (room.top() + inset)..=(room.bottom() - inset)),
+        )
+    } else {
+        let along = (content.top() - pad)..=(content.bottom() + pad);
+        (
+            egui::Rect::from_x_y_ranges(room.x_range(), along.clone()),
+            egui::Rect::from_x_y_ranges((room.left() + inset)..=(room.right() - inset), along),
+        )
+    };
+    ui.allocate_rect(taken, egui::Sense::hover());
+    let thick = if across { pill.height() } else { pill.width() };
+    let radius = capsule
+        .radius
+        .map_or(thick / 2.0, |radius| radius.min(100) as f32)
+        .min(thick / 2.0)
+        .max(0.0);
+    let mut shapes = vec![egui::Shape::rect_filled(pill, radius, fill)];
+    if capsule.outline > 0 {
+        let colour = capsule
+            .outline_colour
+            .map_or(ink.text.gamma_multiply(0.22), |(r, g, b)| {
+                egui::Color32::from_rgb(r, g, b)
+            });
+        shapes.push(egui::Shape::rect_stroke(
+            pill,
+            radius,
+            egui::Stroke::new(f32::from(capsule.outline.min(8)), colour),
+            egui::StrokeKind::Inside,
+        ));
+    }
+    ui.painter().set(behind, egui::Shape::Vec(shapes));
+    taken
+}
+
 /// The colours the modules are drawn in.
 #[derive(Clone, Copy)]
 struct Ink {
@@ -2529,6 +2653,16 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 };
                 let one = |ui: &mut egui::Ui, index: usize, asked: &mut Asked| {
                     let module = &modules[index];
+                    // (On a pill of its own, where the panel has them.)
+                    if let Some(capsule) = bar.capsule.as_ref().filter(|_| has_capsule(module)) {
+                        let stood = in_capsule(ui, bar, capsule, ink, (side, index), |ui, ink| {
+                            draw_module(ui, module, shown, ink, asked);
+                        });
+                        if shown.editing && long(stood) > 0.5 {
+                            asked.pieces.push((side, index, stood));
+                        }
+                        return;
+                    }
                     if !shown.editing {
                         draw_module(ui, module, shown, ink, asked);
                         return;
@@ -9585,6 +9719,159 @@ mod tests {
         assert!(below
             .iter()
             .any(|bounds| bounds.right() > 1199.0 && bounds.left() >= 1185.0));
+    }
+
+    #[test]
+    fn a_pill_is_filled_from_the_panels_colours_and_what_is_on_it_reads() {
+        use gevrek_model::settings::{CapsuleFill, PanelCapsule};
+        let bar = PanelProfile {
+            background: (10, 10, 10),
+            ..Default::default()
+        };
+        let ink = Ink {
+            text: egui::Color32::from_rgb(230, 230, 230),
+            accent: egui::Color32::from_rgb(250, 220, 60),
+            upright: false,
+            side: Default::default(),
+            room: 100.0,
+        };
+        // Raised: the words, faint; the words as they are.
+        let (fill, on) = capsule_colours(&bar, &PanelCapsule::default(), &ink);
+        assert!(fill.a() < 60);
+        assert_eq!(on.text, ink.text);
+        // The panel's own colour, solid.
+        let panel = PanelCapsule {
+            fill: CapsuleFill::Panel,
+            ..Default::default()
+        };
+        assert_eq!(
+            capsule_colours(&bar, &panel, &ink).0,
+            egui::Color32::from_rgb(10, 10, 10)
+        );
+        // On the (light) accent, dark words; on a dark colour of its own,
+        // light ones; faint, the words as they are.
+        let accent = PanelCapsule {
+            fill: CapsuleFill::Accent,
+            ..Default::default()
+        };
+        let (fill, on) = capsule_colours(&bar, &accent, &ink);
+        assert_eq!(fill, ink.accent);
+        assert!(theme::luminance(on.text) < 0.2);
+        let own = PanelCapsule {
+            colour: Some((20, 40, 120)),
+            ..Default::default()
+        };
+        assert_eq!(
+            capsule_colours(&bar, &own, &ink).1.text,
+            egui::Color32::WHITE
+        );
+        let faint = PanelCapsule {
+            opacity: 60,
+            ..accent
+        };
+        assert_eq!(capsule_colours(&bar, &faint, &ink).1.text, ink.text);
+    }
+
+    #[test]
+    fn each_module_that_shows_something_stands_on_a_pill() {
+        use gevrek_model::settings::{CapsuleFill, PanelCapsule};
+        let view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        let system = SystemView::default();
+        let context = egui::Context::default();
+        // A clock, a module that shows nothing here, a gap.
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            fit: PanelFit::Content,
+            left: vec![
+                PanelModule::Clock,
+                PanelModule::Other("nothing-here".to_string()),
+                PanelModule::Spacer,
+            ],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..Default::default()
+        };
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let frame = |bar: &PanelProfile| {
+            let mut asked = Asked::default();
+            let mut shapes = Vec::new();
+            // (Twice: a panel as wide as what it shows settles in one.)
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 36.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    asked = draw(
+                        ui,
+                        &Shown {
+                            bar,
+                            shadow: None,
+                            view: &view,
+                            accent,
+                            quiet: false,
+                            notices: 0,
+                            mode: "",
+                            recording: false,
+                            sharing: false,
+                            output: "Monitor ACM2702 (1)",
+                            tray: &[],
+                            system: &system,
+                            keyboard: None,
+                            extras: &Extras::default(),
+                            slide: 0.0,
+                            editing: false,
+                            pins: &[],
+                            order: &[],
+                            pins_locked: false,
+                            drop_over: None,
+                            numbers: false,
+                            keys: false,
+                            lively: &Lively::default(),
+                        },
+                        None,
+                    );
+                });
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            // The rectangles filled with the accent, among all drawn.
+            fn filled(shape: &egui::Shape, colour: egui::Color32, found: &mut Vec<egui::Rect>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            filled(shape, colour, found);
+                        }
+                    }
+                    egui::Shape::Rect(rect) if rect.fill == colour => found.push(rect.rect),
+                    _ => {}
+                }
+            }
+            let mut pills = Vec::new();
+            for clipped in &shapes {
+                filled(&clipped.shape, accent, &mut pills);
+            }
+            (asked.reach[0].width(), pills)
+        };
+        let (bare, none) = frame(&bar);
+        assert!(none.is_empty());
+        bar.capsule = Some(PanelCapsule {
+            fill: CapsuleFill::Accent,
+            padding: 10,
+            inset: 5,
+            ..Default::default()
+        });
+        let (wider, pills) = frame(&bar);
+        // One pill: the clock's; across the panel less the inset.
+        assert_eq!(pills.len(), 1, "{pills:?}");
+        assert_eq!(pills[0].top(), 5.0);
+        assert_eq!(pills[0].height(), 26.0);
+        // The panel is longer by the pill's room at both ends.
+        assert!((wider - bare - 20.0).abs() < 0.6, "{bare} {wider}");
     }
 
     #[test]

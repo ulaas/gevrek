@@ -1388,6 +1388,16 @@ palettes) gevrek can use, then built one by one in this order.
       padding, radius, opacity; the panel's for all, a module's own
       over it; a colour by the palette's role or by hand), gone where
       the module shows nothing.
+      Done for the panel's for all (`capsule`: `fill` raised, panel,
+      accent or text, or a `colour` of its own, with what is on it in
+      what reads on it; `opacity`, `outline`, `padding` at its ends,
+      `inset` across, `radius` or round ends). A module that draws
+      nothing takes no room and has no pill; gaps and lines never do.
+      Measured with the rest, so a panel as wide as what it shows is
+      as wide as its pills. Headless tests: the colours, one pill for
+      a clock beside a module that shows nothing and a gap, the panel
+      longer by the pill's room. A module's own pill over the panel's
+      goes with "A module's own look". To tick: seen on both systems.
 - [ ] **any** A module's own look: scale, size of its words, font and
       weight, colour and icon colour, passive (clicks pass through);
       the panel's font.

@@ -693,6 +693,7 @@
           "shadow": false,
           "outline": 0,
           "outline_colour": null,
+          "capsule": null,
           "side_text": "rotated",
           "height": 36,
           "margin": 6,

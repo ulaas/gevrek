@@ -240,6 +240,60 @@ pub enum ShadowDirection {
     DownRight,
 }
 
+/// What colour a pill behind a panel's module is, from the panel's own.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CapsuleFill {
+    /// A little lighter or darker than the panel: its words, faint.
+    #[default]
+    Raised,
+    /// The panel's colour, solid.
+    Panel,
+    /// The accent; what is on it is written in what reads on it.
+    Accent,
+    /// The panel's words' colour; what is on it in what reads on it.
+    Text,
+}
+
+/// The pill behind each of a panel's modules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PanelCapsule {
+    /// Its colour, from the panel's.
+    pub fill: CapsuleFill,
+    /// A colour of its own instead (what is on it in what reads on it).
+    pub colour: Option<(u8, u8, u8)>,
+    /// 0-255: how solid it is.
+    pub opacity: u8,
+    /// A line around it, so many pixels wide (0: none).
+    pub outline: u8,
+    /// The line's colour; none: the panel's words' colour, faint.
+    pub outline_colour: Option<(u8, u8, u8)>,
+    /// Room between its ends and the module, in pixels.
+    pub padding: u32,
+    /// Room between it and the panel's edges across it, in pixels.
+    pub inset: u32,
+    /// How round its corners are, in pixels; none: its ends are round.
+    pub radius: Option<u32>,
+}
+
+impl Default for PanelCapsule {
+    fn default() -> Self {
+        Self {
+            fill: CapsuleFill::Raised,
+            colour: None,
+            opacity: 255,
+            outline: 0,
+            outline_colour: None,
+            padding: 8,
+            inset: 4,
+            radius: None,
+        }
+    }
+}
+
 /// The shadow of the shell's surfaces.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -404,6 +458,15 @@ impl ShellConfig {
                     format!("{path}.flare"),
                     "A panel's corners curve outward 64 pixels at most".to_string(),
                 ));
+            }
+            if let Some(capsule) = &panel.capsule {
+                if capsule.padding > 40 || capsule.inset > 20 || capsule.outline > 8 {
+                    problems.push((
+                        format!("{path}.capsule"),
+                        "A pill has 40 pixels of room at its ends at most, 20 across, and a line 8 wide"
+                            .to_string(),
+                    ));
+                }
             }
             if panel.outline > 16 {
                 problems.push((
@@ -1009,6 +1072,9 @@ pub struct PanelProfile {
     pub outline: u8,
     /// The line's colour; none: its words' colour, faint.
     pub outline_colour: Option<(u8, u8, u8)>,
+    /// A pill behind each module it shows (none: no pills). A module that
+    /// shows nothing has none, and gaps and lines never do.
+    pub capsule: Option<PanelCapsule>,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1117,6 +1183,7 @@ impl Default for PanelProfile {
             shadow: false,
             outline: 0,
             outline_colour: None,
+            capsule: None,
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             edge: PanelEdge::Top,
