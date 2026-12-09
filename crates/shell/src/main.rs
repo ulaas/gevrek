@@ -4657,6 +4657,8 @@ mod linux {
             }
             Flow::Continue
         });
+        // (Beside the panels, not over them, where there is room.)
+        control.keep_clear_of_panels(id);
         state.borrow_mut().centre = Some((id, crate::frost::Coming::new(Instant::now())));
     }
 
@@ -4944,6 +4946,8 @@ mod linux {
         }
         let mut state = state.borrow_mut();
         state.power_profiles = profiles;
+        // (Beside the panels, not over them, where there is room.)
+        control.keep_clear_of_panels(id);
         state.control_centre = Some((
             id,
             Default::default(),

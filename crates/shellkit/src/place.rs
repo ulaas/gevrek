@@ -39,6 +39,73 @@ impl Area {
     }
 }
 
+/// Whether a press on one of the shell's own surfaces leaves the menus
+/// that are open: where it is on a menu itself (one opened from it stays
+/// too), or on the place a menu was opened from, whose button puts its
+/// menu away itself. Anywhere else (the panel beside it, another panel,
+/// the desktop) it closes them, as a press on another program does.
+pub fn press_keeps_menus(
+    on_a_menu: bool,
+    opened_from: impl IntoIterator<Item = Area>,
+    x: i32,
+    y: i32,
+) -> bool {
+    on_a_menu || opened_from.into_iter().any(|place| place.holds(x, y))
+}
+
+/// How far in from each edge of a room (top, right, bottom, left) a
+/// surface keeps, to stay clear of the shell's panels there: as far as
+/// each says, unless what is left between two opposite edges would be
+/// less than `least` (its width, its height); then it keeps clear of
+/// neither of the two, and lies over them, there being no other way.
+pub fn clear_insets(room: (i32, i32), wanted: [i32; 4], least: (i32, i32)) -> [i32; 4] {
+    let [top, right, bottom, left] = wanted.map(|inset| inset.max(0));
+    let (width, height) = room;
+    let (top, bottom) = if height - top - bottom >= least.1 {
+        (top, bottom)
+    } else {
+        (0, 0)
+    };
+    let (right, left) = if width - left - right >= least.0 {
+        (right, left)
+    } else {
+        (0, 0)
+    };
+    [top, right, bottom, left]
+}
+
+/// How far in from each edge of `room` (top, right, bottom, left) the
+/// panels at its edges reach, by their edges and rectangles.
+pub fn panels_reach(room: Area, panels: impl IntoIterator<Item = (Edge, Area)>) -> [i32; 4] {
+    let mut reach = [0; 4];
+    for (edge, panel) in panels {
+        // (Only one that lies in the room: on its display.)
+        if shared(room, panel) <= 0 {
+            continue;
+        }
+        let (at, deep) = match edge {
+            Edge::Top => (0, panel.bottom() - room.y),
+            Edge::Right => (1, room.right() - panel.x),
+            Edge::Bottom => (2, room.bottom() - panel.y),
+            Edge::Left => (3, panel.right() - room.x),
+            _ => continue,
+        };
+        reach[at] = reach[at].max(deep);
+    }
+    reach
+}
+
+/// A room made smaller by insets (top, right, bottom, left).
+pub fn inset(room: Area, insets: [i32; 4]) -> Area {
+    let [top, right, bottom, left] = insets;
+    Area {
+        x: room.x + left,
+        y: room.y + top,
+        width: (room.width - left - right).max(1),
+        height: (room.height - top - bottom).max(1),
+    }
+}
+
 /// How much of one rectangle lies in another, in pixels.
 pub fn shared(one: Area, other: Area) -> i64 {
     let width = one.right().min(other.right()) - one.x.max(other.x);
@@ -399,6 +466,41 @@ mod tests {
     /// A bar steps down for a program's window that fills its display,
     /// and for nothing else: not for the desktop, not for the surface the
     /// zones are drawn on, not for a window that leaves room.
+    /// A press on a menu, or on the button it was opened from, leaves the
+    /// menus; anywhere else on the shell (the panel beside it, the
+    /// desktop) closes them.
+    #[test]
+    fn a_surface_keeps_clear_of_the_panels_unless_there_is_no_other_way() {
+        let display = Area::new(0, 0, 1920, 1080);
+        let panels = [
+            (Edge::Top, Area::new(0, 0, 1920, 32)),
+            // A dock in the middle of the bottom, off the edge a little.
+            (Edge::Bottom, Area::new(700, 1004, 520, 64)),
+            // Another display's: nothing to this one.
+            (Edge::Left, Area::new(-1920, 0, 48, 1080)),
+        ];
+        let reach = panels_reach(display, panels);
+        assert_eq!(reach, [32, 0, 76, 0]);
+        assert_eq!(clear_insets((1920, 1080), reach, (380, 320)), reach);
+        assert_eq!(inset(display, reach), Area::new(0, 32, 1920, 972));
+        // Too little left between them: over them, there being no other way.
+        assert_eq!(clear_insets((1920, 400), reach, (380, 320)), [0, 0, 0, 0]);
+        // A side's panel is kept clear of across, the others still.
+        assert_eq!(
+            clear_insets((500, 1080), [32, 200, 0, 0], (380, 320)),
+            [32, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn a_press_elsewhere_on_the_shell_closes_its_menus() {
+        let button = Area::new(100, 0, 40, 32);
+        assert!(press_keeps_menus(true, [], 500, 500));
+        assert!(press_keeps_menus(false, [button], 120, 16));
+        assert!(!press_keeps_menus(false, [button], 160, 16));
+        assert!(!press_keeps_menus(false, [], 120, 16));
+    }
+
     #[test]
     fn only_a_programs_window_that_fills_the_display_covers_it() {
         let second = Area {

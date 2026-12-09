@@ -120,6 +120,8 @@ pub struct Control {
     /// (The flag: it takes the pointer, so that a click outside closes it.)
     popups: Vec<(SurfaceId, SurfaceId, egui::Rect, egui::Vec2, Popped, Draw)>,
     reach: Vec<(SurfaceId, Vec<egui::Rect>)>,
+    /// The surfaces that keep clear of the shell's panels.
+    clear_of_panels: Vec<SurfaceId>,
     lock: Option<Box<dyn FnMut() -> Draw>>,
     unlock: bool,
     quit: bool,
@@ -155,6 +157,16 @@ pub struct Control {
 const PRESSES_KEPT: usize = 32;
 
 impl Control {
+    /// The surface keeps clear of the shell's panels that do not keep
+    /// their own room (those that float over the windows, or slide away):
+    /// the compositor keeps it clear of the others. Unless that leaves it
+    /// too little room; then it lies over them.
+    pub fn keep_clear_of_panels(&mut self, id: SurfaceId) {
+        if !self.clear_of_panels.contains(&id) {
+            self.clear_of_panels.push(id);
+        }
+    }
+
     /// Open a surface; it is there after this handler returns.
     pub fn open(
         &mut self,
@@ -726,6 +738,10 @@ struct Gpu {
     adapter: wgpu::Adapter,
 }
 
+/// The least a surface that keeps clear of the panels is left between
+/// two of them, in logical pixels: else it lies over them.
+const LEAST_ROOM: i32 = 320;
+
 /// What a surface is to the compositor.
 enum Role {
     Layer(LayerSurface),
@@ -793,6 +809,11 @@ struct Surface {
     /// The edge it keeps room free at, when it does: the room is as deep
     /// as the surface, whatever size it is given later.
     reserves: Option<Edge>,
+    /// Where it was put, where it is a layer of its own.
+    placed: Option<Place>,
+    /// A menu (not a hint): the place on the surface it belongs to that
+    /// it was opened from, in that surface's points.
+    menu_of: Option<egui::Rect>,
     /// What the compositor is told the desktop is to be soft behind, once
     /// the surface asked for it.
     effect: Option<ExtBackgroundEffectSurfaceV1>,
@@ -1116,6 +1137,9 @@ impl Host {
         }
         self.carry_out_drags();
         self.control.known = self.surfaces.iter().map(|surface| surface.id).collect();
+        let known = std::mem::take(&mut self.control.known);
+        self.control.clear_of_panels.retain(|id| known.contains(id));
+        self.control.known = known;
     }
 
     fn make(
@@ -1177,7 +1201,42 @@ impl Host {
         }
         layer.set_anchor(anchor);
         layer.set_size(place.width, place.height);
-        layer.set_margin(place.margin, place.margin, place.margin, place.margin);
+        // (Further from the panels that do not keep their room, where it
+        // asked: on its display, or on any where the compositor picks.)
+        let insets = if self.control.clear_of_panels.contains(&id) {
+            let mut reach = [0; 4];
+            for panel in &self.surfaces {
+                let Some(at) = &panel.placed else { continue };
+                if at.level != Level::Above || at.reserve {
+                    continue;
+                }
+                if place.output.is_some() && at.output != place.output {
+                    continue;
+                }
+                let (side, deep) = match at.edge {
+                    Edge::Top => (0, at.height),
+                    Edge::Right => (1, at.width),
+                    Edge::Bottom => (2, at.height),
+                    Edge::Left => (3, at.width),
+                    _ => continue,
+                };
+                reach[side] = reach[side].max(deep as i32 + at.margin);
+            }
+            let room = output
+                .as_ref()
+                .and_then(|output| self.outputs.info(output))
+                .and_then(|info| info.logical_size)
+                .unwrap_or((i32::MAX / 4, i32::MAX / 4));
+            crate::place::clear_insets(
+                room,
+                reach,
+                (place.width as i32 + 2 * place.margin, LEAST_ROOM),
+            )
+        } else {
+            [0; 4]
+        };
+        let [top, right, bottom, left] = insets.map(|inset| inset + place.margin);
+        layer.set_margin(top, right, bottom, left);
         if place.reserve {
             // (Its own thickness: the room between it and the display's
             // edge is added by the compositor, as the protocol says.)
@@ -1206,6 +1265,7 @@ impl Host {
         made.level = Some(place.level);
         made.keyboard = Some(place.keyboard);
         made.reserves = place.reserve.then_some(place.edge);
+        made.placed = Some(place.clone());
         Ok(made)
     }
 
@@ -1352,6 +1412,7 @@ impl Host {
         }
         popup.wl_surface().commit();
         let mut made = self.finish(id, Role::Popup(popup, parent), draw)?;
+        made.menu_of = matches!(kind, Popped::Menu | Popped::Sub).then_some(anchor);
         made.size = (
             size.x.round().max(1.0) as u32,
             size.y.round().max(1.0) as u32,
@@ -1502,6 +1563,8 @@ impl Host {
             level: None,
             keyboard: None,
             reserves: None,
+            placed: None,
+            menu_of: None,
             effect: None,
         })
     }
@@ -2046,6 +2109,42 @@ impl SeatHandler for Host {
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 
+impl Host {
+    /// The menus that are open closed by a press at `at` on the surface at
+    /// `index`, unless it is on a menu or where a menu was opened from.
+    fn press_closes_menus(&mut self, index: usize, at: egui::Pos2) {
+        let here = self.surfaces[index].id;
+        let on_a_menu = self.surfaces[index].menu_of.is_some();
+        let point = |at: f32| at.round() as i32;
+        let opened_from = self
+            .surfaces
+            .iter()
+            .filter(|menu| matches!(&menu.role, Role::Popup(_, parent) if *parent == here))
+            .filter_map(|menu| menu.menu_of)
+            .map(|place| {
+                crate::place::Area::new(
+                    point(place.min.x),
+                    point(place.min.y),
+                    point(place.width()).max(1),
+                    point(place.height()).max(1),
+                )
+            });
+        if crate::place::press_keeps_menus(on_a_menu, opened_from, point(at.x), point(at.y)) {
+            return;
+        }
+        let menus: Vec<SurfaceId> = self
+            .surfaces
+            .iter()
+            .filter(|menu| menu.menu_of.is_some())
+            .map(|menu| menu.id)
+            .collect();
+        for menu in menus {
+            log::debug!("a press elsewhere closes menu {menu:?}");
+            self.control.close(menu);
+        }
+    }
+}
+
 impl PointerHandler for Host {
     fn pointer_frame(
         &mut self,
@@ -2059,8 +2158,15 @@ impl PointerHandler for Host {
             let Some(index) = self.index_of(&event.surface) else {
                 continue;
             };
-            let surface = &mut self.surfaces[index];
             let at = egui::pos2(event.position.0 as f32, event.position.1 as f32);
+            // A press on one of the shell's own surfaces closes its menus
+            // too (the compositor leaves it to the shell): not on a menu,
+            // nor on the place a menu was opened from (its button puts it
+            // away itself).
+            if matches!(event.kind, PointerEventKind::Press { .. }) {
+                self.press_closes_menus(index, at);
+            }
+            let surface = &mut self.surfaces[index];
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                     self.pointer_on = Some(surface.id);

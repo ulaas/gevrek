@@ -129,6 +129,9 @@ pub struct Control {
 }
 
 impl Control {
+    /// (As on the other systems; nothing is done here.)
+    pub fn keep_clear_of_panels(&mut self, _id: SurfaceId) {}
+
     /// Open a surface; it is there after this handler returns.
     pub fn open(
         &mut self,

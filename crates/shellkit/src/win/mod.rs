@@ -135,6 +135,8 @@ pub struct Control {
     resize: Vec<(SurfaceId, u32, u32)>,
     popups: Vec<(SurfaceId, SurfaceId, egui::Rect, egui::Vec2, Popped, Draw)>,
     put: Vec<(SurfaceId, Area)>,
+    /// The surfaces that keep clear of the shell's panels.
+    clear_of_panels: Vec<SurfaceId>,
     quit: bool,
     next_id: u32,
     known: Vec<SurfaceId>,
@@ -184,6 +186,16 @@ enum Dragged {
 }
 
 impl Control {
+    /// The surface keeps clear of the shell's panels on its display (on
+    /// Windows the window manager keeps their room, not Windows: the room
+    /// a display has for surfaces holds them), unless that leaves it too
+    /// little room; then it lies over them.
+    pub fn keep_clear_of_panels(&mut self, id: SurfaceId) {
+        if !self.clear_of_panels.contains(&id) {
+            self.clear_of_panels.push(id);
+        }
+    }
+
     /// Open a surface; it is there after this handler returns.
     pub fn open(
         &mut self,
@@ -1115,6 +1127,10 @@ unsafe extern "system" fn mouse_heard(code: i32, wparam: WPARAM, lparam: LPARAM)
 /// the key is the window's then.)
 static ESCAPE_IS_A_POPUPS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The least a surface that keeps clear of the panels is left between
+/// two of them, in logical pixels: else it lies over them.
+const LEAST_ROOM: i32 = 320;
 
 /// While a popup is open: Escape, whichever window has the keyboard (a
 /// popup never has it). The key goes no further, as with a menu.
@@ -2332,6 +2348,9 @@ impl Host {
             self.hooks = None;
         }
         self.control.known = self.surfaces.iter().map(|surface| surface.id).collect();
+        let known = std::mem::take(&mut self.control.known);
+        self.control.clear_of_panels.retain(|id| known.contains(id));
+        self.control.known = known;
         self.control.windows = self
             .surfaces
             .iter()
@@ -2715,11 +2734,33 @@ impl Host {
                     None => {
                         // Everything but a cover keeps clear of the bars,
                         // the taskbar among them.
-                        let room = if place.edge == Edge::Fill {
+                        let mut room = if place.edge == Edge::Fill {
                             display.whole
                         } else {
                             display.work
                         };
+                        // (And of the shell's own panels, where it asked.)
+                        if self.control.clear_of_panels.contains(&surface.id) {
+                            let panels = self.surfaces.iter().filter_map(|panel| match &panel.role {
+                                Role::Placed(at)
+                                    if at.level == Level::Above
+                                        && panel.id != surface.id
+                                        && panel.display == display.device
+                                        && !panel.window.reserved =>
+                                {
+                                    Some((at.edge, panel.area))
+                                }
+                                _ => None,
+                            });
+                            let reach = place::panels_reach(room, panels);
+                            let least = (
+                                place::pixels(place.width as i32 + 2 * place.margin, display.scale),
+                                place::pixels(LEAST_ROOM, display.scale),
+                            );
+                            let insets =
+                                place::clear_insets((room.width, room.height), reach, least);
+                            room = place::inset(room, insets);
+                        }
                         (
                             place::placed(place, room, display.scale),
                             display.scale,
@@ -2967,16 +3008,33 @@ impl Host {
                 return;
             }
             PRESSED_AT => {
-                // A press on one of the shell's own surfaces is for that
-                // surface to act on (the button that opened a menu puts
-                // it away); anywhere else it closes the popups.
+                // A press closes the popups, on one of the shell's own
+                // surfaces too (the panel beside the menu, the desktop):
+                // not on a menu, nor on the place a menu was opened from
+                // (its button puts it away itself).
                 let (x, y) = (news.wparam as u32 as i32, news.lparam as i32);
                 // (A hint is not in the way: the press went through it.)
-                if !self
+                let under = self
                     .surfaces
                     .iter()
-                    .any(|surface| !surface.is_hint() && surface.area.holds(x, y))
-                {
+                    .find(|surface| !surface.is_hint() && surface.area.holds(x, y));
+                if let Some(under) = under {
+                    let opened_from = self.surfaces.iter().filter_map(|menu| match &menu.role {
+                        Role::Popup(parent, anchor, ..) if menu.is_popup() && *parent == under.id => {
+                            let across = |points: f32| (points * under.scale).round() as i32;
+                            Some(crate::place::Area::new(
+                                under.area.x + across(anchor.min.x),
+                                under.area.y + across(anchor.min.y),
+                                across(anchor.width()).max(1),
+                                across(anchor.height()).max(1),
+                            ))
+                        }
+                        _ => None,
+                    });
+                    if !crate::place::press_keeps_menus(under.is_popup(), opened_from, x, y) {
+                        self.close_popups();
+                    }
+                } else {
                     self.close_popups();
                     for surface in &mut self.surfaces {
                         if surface.is_beside() {

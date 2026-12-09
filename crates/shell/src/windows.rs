@@ -1108,6 +1108,8 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
         Some(area) => control.open_at(place, area, draw),
         None => control.open(place, draw),
     };
+    // (Beside the panels, not over them, where there is room.)
+    control.keep_clear_of_panels(id);
     state.borrow_mut().centre = Some(id);
 }
 
@@ -2289,6 +2291,8 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
             look_for_networks(&sender);
         }
     });
+    // (Beside the panels, not over them, where there is room.)
+    control.keep_clear_of_panels(id);
     state.borrow_mut().control_centre = Some((id, crate::control::Held::default(), mixer));
 }
 
