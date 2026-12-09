@@ -1583,6 +1583,19 @@ pub struct Shown<'a> {
     /// Where the taskbar's buttons were put down (by the programs'
     /// keys, see [`Slot::program`]): the order the shell keeps.
     pub order: &'a [String],
+    /// The list of pins is locked: nothing is dragged to another place
+    /// among them, off the panel or onto it.
+    pub pins_locked: bool,
+    /// Something another program drags is over the panel, here: where it
+    /// would be pinned is shown (and said, [`Asked::pin_drop`]).
+    pub drop_over: Option<egui::Pos2>,
+}
+
+/// Where among the pins of a taskbar something is put: in front of a pin
+/// (by its key), or after the last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PinPlace {
+    pub before: Option<String>,
 }
 
 /// What a panel's later modules show. Each is `None` where there is
@@ -1764,6 +1777,14 @@ pub struct Asked {
     /// A pinned program was pressed (or a window's button with Shift):
     /// start it, by its pin's key (or its installed program's id).
     pub open_pin: Option<String>,
+    /// What is dragged over the panel would be pinned here, if it were
+    /// dropped now (none: it is no place to drop on).
+    pub pin_drop: Option<PinPlace>,
+    /// A window's button was put down among the pins: its program is to
+    /// be pinned there.
+    pub window_pinned: Option<(u64, PinPlace)>,
+    /// A pin was dragged off the panel and let go: take it off (its key).
+    pub unpin: Option<String>,
     /// The pointer rests on a window's button of the taskbar: the button
     /// and its window (for the window's picture beside it).
     pub over_task: Option<(egui::Rect, u64)>,
@@ -4576,7 +4597,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     }
     // (The room a button's picture takes before its words, and the count
     // of its windows after them.)
-    let before = |button: &Button| if button.picture.is_some() { 22.0 } else { 0.0 };
+    let before_words = |button: &Button| if button.picture.is_some() { 22.0 } else { 0.0 };
     // (A window kept on top has a sign there, too.)
     let on_top = |button: &Button| button.windows.iter().any(|task| task.on_top);
     let after = |button: &Button| {
@@ -4601,7 +4622,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     let words =
                         ui.painter()
                             .layout_no_wrap(label_of(button), font.clone(), button.colour);
-                    words.size().x + 18.0 + before(button) + after(button)
+                    words.size().x + 18.0 + before_words(button) + after(button)
                 })
             })
             .collect();
@@ -4619,31 +4640,366 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         }
     }
 
+    // How the buttons move: where each was drawn, on its way to where it
+    // stands now; the one that is taken and carried; those that came.
+    let context = ui.ctx().clone();
+    let now = ui.input(|input| input.time);
+    // (Less motion, where that is asked: the style has no animation then.)
+    let still = ui.style().animation_time <= 0.0;
+    let (slide_time, grow_time) = if still { (0.0, 0.0) } else { (TASK_SLIDE, TASK_GROW) };
+    let motion_id = egui::Id::unique("gevrek-taskbar-motion");
+    // (The panel lays its groups out once where nothing is seen, to know
+    // how long they are: that reads what is kept and keeps nothing.)
+    let measuring = !ui.is_visible();
+    let mut motion: Motion = context
+        .data_mut(|data| data.get_temp(motion_id))
+        .unwrap_or_default();
+    let reversed = matches!(
+        ui.layout().main_dir(),
+        egui::Direction::RightToLeft | egui::Direction::BottomUp
+    );
+    let along_of = |at: egui::Pos2| if upright { at.y } else { at.x };
+    let min_along = |place: egui::Rect| if upright { place.top() } else { place.left() };
+    // (Places are kept from where the taskbar begins, which goes with
+    // the panel when it slides and with what stands before it.)
+    let origin = {
+        let room = ui.max_rect();
+        match (upright, reversed) {
+            (false, false) => room.left(),
+            (false, true) => room.right(),
+            (true, false) => room.top(),
+            (true, true) => room.bottom(),
+        }
+    };
+    let pins_open = !bar.pins.is_empty() && !shown.pins_locked;
+
+    // The buttons in blocks: a pinned program's windows that have a button
+    // each go together, as one.
+    let mut blocks: Vec<Block> = Vec::new();
+    for (index, button) in drawn.iter().enumerate() {
+        match blocks.last_mut() {
+            Some(block) if !button.line && !drawn[block.last].line && block.key == button.key => {
+                block.last = index;
+            }
+            _ => blocks.push(Block {
+                key: button.key.clone(),
+                first: index,
+                last: index,
+                pinned: button.pin.is_some_and(|pin| !pin.is_line()),
+                line: button.line,
+                // (The line between the pinned programs and the others.)
+                parting: button.line && button.pin.is_none(),
+            }),
+        }
+    }
+    // (Where the pointer was last, while something is carried: a system
+    // may say the pointer left the panel though the button is held.)
+    let pointer = ui
+        .input(|input| input.pointer.interact_pos())
+        .or(motion.lifted.as_ref().and(motion.pointer));
+    // The block that is carried: still held, and still there.
+    if let Some(lifted) = &motion.lifted {
+        let held = context.is_being_dragged(lifted.grabbed)
+            || context.drag_stopped_id() == Some(lifted.grabbed);
+        if !held || pointer.is_none() || !blocks.iter().any(|block| block.key == lifted.key) {
+            motion.lifted = None;
+        }
+    }
+    let let_go = motion
+        .lifted
+        .as_ref()
+        .is_some_and(|lifted| context.drag_stopped_id() == Some(lifted.grabbed));
+    let lifted_block = motion
+        .lifted
+        .as_ref()
+        .and_then(|lifted| blocks.iter().position(|block| block.key == lifted.key));
+    // What a button is known by from frame to frame: its block's key and
+    // its place in the block; a line by what stands before it.
+    let tween_key = |index: usize, block: &Block| -> String {
+        if block.line {
+            match index.checked_sub(1) {
+                Some(previous) => format!("line:{}", drawn[previous].key),
+                None => "line:".to_string(),
+            }
+        } else {
+            format!("{}#{}", block.key, index - block.first)
+        }
+    };
+    // Where a block stood in the last frame.
+    let reach_of = |motion: &Motion, block: &Block| -> Option<egui::Rect> {
+        let mut reach: Option<egui::Rect> = None;
+        for index in block.first..=block.last {
+            if let Some(home) = motion.homes.get(&tween_key(index, block)) {
+                reach = Some(reach.map_or(*home, |reach| reach.union(*home)));
+            }
+        }
+        reach
+    };
+    let middle_of =
+        |motion: &Motion, block: &Block| reach_of(motion, block).map(|reach| along_of(reach.center()));
+    // (The middle of the taskbar's row, across the panel.)
+    let row = {
+        let room = ui.max_rect();
+        if upright {
+            room.center().x
+        } else {
+            room.center().y
+        }
+    };
+    // (Before another, in the order they stand: further from where the
+    // taskbar begins is after.)
+    let earlier = |one: f32, other: f32| if reversed { one > other } else { one < other };
+    // Where a block put down among `candidates` (blocks in their order)
+    // goes, with its middle at `at`: in front of the first whose middle
+    // is past it.
+    let place_among = |motion: &Motion, candidates: &[usize], at: f32| -> usize {
+        candidates
+            .iter()
+            .filter(|candidate| {
+                middle_of(motion, &blocks[**candidate]).is_some_and(|middle| earlier(middle, at))
+            })
+            .count()
+    };
+    // Put `spot` into `order` in front of the `place`-th of `candidates`
+    // (after the last of them where it is past them all).
+    fn put_in(order: &mut Vec<Spot>, spot: Spot, candidates: &[usize], place: usize) {
+        let at = match candidates.get(place) {
+            Some(next) => order
+                .iter()
+                .position(|known| *known == Spot::Block(*next))
+                .unwrap_or(order.len()),
+            None => match candidates.last() {
+                Some(last) => order
+                    .iter()
+                    .position(|known| *known == Spot::Block(*last))
+                    .map_or(order.len(), |at| at + 1),
+                None => 0,
+            },
+        };
+        order.insert(at, spot);
+    }
+    let mut order: Vec<Spot> = (0..blocks.len()).map(Spot::Block).collect();
+    // The carried block: where it would go, or nowhere when it is off the
+    // panel (a pin that is let go there is taken off).
+    let mut carried: Option<(usize, f32, bool)> = None;
+    if let (Some(lifted), Some(index), Some(at)) = (&motion.lifted, lifted_block, pointer) {
+        let block = &blocks[index];
+        let whole = context.content_rect();
+        let across_at = if upright { at.x } else { at.y };
+        let (low, high) = if upright {
+            (whole.left(), whole.right())
+        } else {
+            (whole.top(), whole.bottom())
+        };
+        let off = block.pinned && pins_open && (across_at < low - 6.0 || across_at > high + 6.0);
+        let length: f32 = (block.first..=block.last)
+            .map(|button| drawn[button].long)
+            .sum::<f32>()
+            + gap * (block.last - block.first) as f32;
+        let start = along_of(at) - lifted.grab;
+        let middle = start + length / 2.0;
+        order.retain(|spot| *spot != Spot::Block(index));
+        if !off {
+            let mixed = bar.running == RunningPlace::Mixed;
+            let candidates: Vec<usize> = (0..blocks.len())
+                .filter(|other| *other != index)
+                .filter(|other| {
+                    let other = &blocks[*other];
+                    if mixed {
+                        !other.line
+                    } else if block.pinned {
+                        other.pinned
+                    } else {
+                        // (A window's button may go among the pins, and is
+                        // pinned there.)
+                        (!other.line && !other.pinned)
+                            || (pins_open && (other.pinned || other.parting))
+                    }
+                })
+                .collect();
+            let place = place_among(&motion, &candidates, middle);
+            put_in(&mut order, Spot::Block(index), &candidates, place);
+        }
+        carried = Some((index, start, off));
+    }
+    // Something another program drags over the panel: a place among the
+    // pins opens where it would be pinned.
+    if let (Some(at), true) = (shown.drop_over, pins_open) {
+        let candidates: Vec<usize> = (0..blocks.len()).filter(|one| blocks[*one].pinned).collect();
+        let place = place_among(&motion, &candidates, along_of(at));
+        put_in(&mut order, Spot::Phantom, &candidates, place);
+        asked.pin_drop = Some(PinPlace {
+            before: candidates
+                .get(place)
+                .and_then(|next| blocks[*next].key.strip_prefix("pin:"))
+                .map(str::to_string),
+        });
+    }
+
     // In the order they stand along the panel (where the panel's end is
     // laid out from its edge inwards, the last comes first).
     enum Piece {
         Own,
         Button(usize),
+        Phantom,
         More,
     }
     let mut pieces = vec![Piece::Own];
-    pieces.extend((0..drawn.len()).map(Piece::Button));
+    for spot in &order {
+        match spot {
+            Spot::Block(index) => {
+                pieces.extend((blocks[*index].first..=blocks[*index].last).map(Piece::Button))
+            }
+            Spot::Phantom => pieces.push(Piece::Phantom),
+        }
+    }
     if !hidden.is_empty() {
         pieces.push(Piece::More);
     }
-    if matches!(
-        ui.layout().main_dir(),
-        egui::Direction::RightToLeft | egui::Direction::BottomUp
-    ) {
+    if reversed {
         pieces.reverse();
     }
     let mut reached: Option<egui::Rect> = None;
     let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    // Where each button stands, and the one that was dragged and let go
-    // in this frame (and where): put in another place below.
-    let mut stands: Vec<(String, egui::Rect)> = Vec::new();
-    let mut let_go: Option<(String, egui::Pos2)> = None;
     let shift = ui.input(|input| input.modifiers.shift);
+    let mut homes: std::collections::HashMap<String, egui::Rect> = Default::default();
+    let mut places: std::collections::HashMap<String, Tween> = Default::default();
+    let mut moving = false;
+    // Where a button is put, how it is pressed, and what draws it: on a
+    // layer of its own, moved from where it was drawn last towards where
+    // it stands (or carried under the pointer), and grown when it is new.
+    let mut stage = |ui: &mut egui::Ui,
+                     motion: &mut Motion,
+                     index: usize,
+                     long: f32,
+                     sense: egui::Sense|
+     -> (egui::Rect, egui::Response, egui::Painter) {
+        let block_index = blocks
+            .iter()
+            .position(|block| (block.first..=block.last).contains(&index))
+            .expect("every button is in a block");
+        let block = &blocks[block_index];
+        let key = tween_key(index, block);
+        let id = egui::Id::unique(("gevrek-task", &key));
+        let carried_here = carried.filter(|(carried, ..)| *carried == block_index);
+        // (Off the panel it has no place on it: only the pointer's.)
+        let place = match carried_here {
+            Some((_, start, true)) => {
+                // (Drawn on the panel's row still, faded.)
+                let start = if upright {
+                    egui::pos2(row - across / 2.0, start)
+                } else {
+                    egui::pos2(start, row - across / 2.0)
+                };
+                egui::Rect::from_min_size(start, egui::Vec2::ZERO)
+            }
+            _ => ui.allocate_exact_size(along(long), egui::Sense::hover()).0,
+        };
+        let response = ui.interact(place, id, sense);
+        let size = along(long);
+        let drawn_place = egui::Rect::from_min_size(place.min, size);
+        homes.insert(key.clone(), drawn_place);
+        let target = min_along(drawn_place) - origin;
+        let mut tween = motion.places.get(&key).copied();
+        let mut grown = 1.0;
+        let offset;
+        let layer_order;
+        match carried_here {
+            Some((_, start, _)) => {
+                // Carried: its block's start under the pointer, as it
+                // was taken; this button where it is in the block.
+                let mut along_block = start;
+                let visual: Vec<usize> = if reversed {
+                    (block.first..=block.last).rev().collect()
+                } else {
+                    (block.first..=block.last).collect()
+                };
+                for one in visual {
+                    if one == index {
+                        break;
+                    }
+                    along_block += drawn[one].long + gap;
+                }
+                let at = along_block - origin;
+                offset = at - target;
+                tween = Some(Tween::at(at));
+                layer_order = egui::Order::Foreground;
+            }
+            None => {
+                match &mut tween {
+                    Some(tween) => tween.toward(target, now, slide_time),
+                    None => {
+                        tween = Some(Tween::at(target));
+                        if motion.seen && grow_time > 0.0 {
+                            motion.born.insert(key.clone(), now);
+                        }
+                    }
+                }
+                let tween = tween.as_ref().expect("set");
+                offset = tween.value(now, slide_time) - target;
+                if tween.moving(now, slide_time) {
+                    moving = true;
+                }
+                if let Some(born) = motion.born.get(&key) {
+                    let part = ((now - born) / grow_time.max(0.001) as f64).clamp(0.0, 1.0) as f32;
+                    grown = ease(part);
+                    if part < 1.0 {
+                        moving = true;
+                    }
+                }
+                layer_order = egui::Order::Middle;
+            }
+        }
+        places.insert(key.clone(), tween.expect("set"));
+        let layer = egui::LayerId::new(layer_order, id);
+        let centre = drawn_place.center().to_vec2();
+        let moved = if upright {
+            egui::vec2(0.0, offset)
+        } else {
+            egui::vec2(offset, 0.0)
+        };
+        if !measuring {
+            context.set_transform_layer(
+                layer,
+                egui::emath::TSTransform::new(moved + centre * (1.0 - grown), grown),
+            );
+        }
+        let mut painter = ui.painter().clone().with_layer_id(layer);
+        painter.set_clip_rect(context.content_rect().expand(across * 4.0));
+        let off = carried_here.is_some_and(|(_, _, off)| off);
+        painter.multiply_opacity(grown * if off { 0.55 } else { 1.0 });
+        (drawn_place, response, painter)
+    };
+    // A button that is taken begins to be carried, with its block (a
+    // pin only where the pins are not locked).
+    let take = |motion: &mut Motion, response: &egui::Response, index: usize| {
+        if !response.drag_started() || motion.lifted.is_some() {
+            return;
+        }
+        let Some(block) = blocks
+            .iter()
+            .find(|block| (block.first..=block.last).contains(&index))
+        else {
+            return;
+        };
+        if block.line || (block.pinned && !pins_open) {
+            return;
+        }
+        let start = reach_of(motion, block)
+            .unwrap_or(response.rect)
+            .union(response.rect);
+        // (Where it was pressed: a drag is known only once the pointer
+        // has gone a little way.)
+        let pressed = response.ctx.input(|input| input.pointer.press_origin());
+        if let Some(at) = pressed.or(pointer) {
+            motion.lifted = Some(Lifted {
+                key: block.key.clone(),
+                grabbed: response.id,
+                grab: along_of(at) - min_along(start),
+            });
+        }
+    };
+    let mut phantom_moving = false;
     for piece in pieces {
         let place = match piece {
             Piece::Own => {
@@ -4668,19 +5024,47 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 }
                 scope.rect
             }
+            Piece::Phantom => {
+                // Where what is dragged over the panel would be pinned:
+                // a place that opens, outlined in the accent.
+                let (place, _) = ui.allocate_exact_size(along(square), egui::Sense::hover());
+                let born = *motion.born.entry("drop".to_string()).or_insert(now);
+                let part = if grow_time > 0.0 {
+                    ((now - born) / grow_time as f64).clamp(0.0, 1.0) as f32
+                } else {
+                    1.0
+                };
+                if part < 1.0 {
+                    phantom_moving = true;
+                }
+                let shown_place = place.shrink(3.0 + 6.0 * (1.0 - ease(part)));
+                ui.painter().rect_filled(shown_place, 8.0, accent.gamma_multiply(0.16));
+                ui.painter().rect_stroke(
+                    shown_place,
+                    8.0,
+                    egui::Stroke::new(1.5, accent.gamma_multiply(0.9)),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    shown_place.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "+",
+                    egui::FontId::proportional(15.0),
+                    accent,
+                );
+                place
+            }
             Piece::Button(index) if drawn[index].line => {
                 // A thin line between pins, or between the pinned
                 // programs and the others.
-                let (place, _) = ui.allocate_exact_size(
-                    along(TASK_LINE_LONG),
-                    egui::Sense::hover(),
-                );
+                let (place, _, painter) =
+                    stage(ui, &mut motion, index, TASK_LINE_LONG, egui::Sense::hover());
                 let line = if upright {
                     egui::Rect::from_center_size(place.center(), egui::vec2(across * 0.5, 1.0))
                 } else {
                     egui::Rect::from_center_size(place.center(), egui::vec2(1.0, across * 0.55))
                 };
-                ui.painter().rect_filled(line, 0.0, quiet.gamma_multiply(0.7));
+                painter.rect_filled(line, 0.0, quiet.gamma_multiply(0.7));
                 place
             }
             Piece::Button(index) if drawn[index].chosen.is_none() => {
@@ -4689,25 +5073,18 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 // the pointer. A press starts it.
                 let button = &drawn[index];
                 let pin = button.pin.expect("a pinned program");
-                let (place, response) =
-                    ui.allocate_exact_size(along(button.long), egui::Sense::click_and_drag());
-                stands.push((button.key.clone(), place));
-                if response.dragged() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                }
-                if response.drag_stopped() {
-                    if let Some(at) = ui.ctx().pointer_interact_pos() {
-                        let_go = Some((button.key.clone(), at));
-                    }
-                }
-                if response.hovered() {
-                    ui.painter()
-                        .rect_filled(place, 8.0, ink.text.gamma_multiply(0.14));
+                let long = button.long;
+                let (place, response, painter) =
+                    stage(ui, &mut motion, index, long, egui::Sense::click_and_drag());
+                let button = &drawn[index];
+                take(&mut motion, &response, index);
+                if response.hovered() && motion.lifted.is_none() {
+                    painter.rect_filled(place, 8.0, ink.text.gamma_multiply(0.14));
                 }
                 let side = if upright { 18.0 } else { 18.0_f32.min(place.height() - 6.0) };
                 match &button.picture {
                     Some(picture) => {
-                        ui.painter().image(
+                        painter.image(
                             picture.id(),
                             egui::Rect::from_center_size(place.center(), egui::Vec2::splat(side)),
                             whole,
@@ -4725,7 +5102,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             .next()
                             .map(|letter| letter.to_uppercase().to_string())
                             .unwrap_or_default();
-                        ui.painter().text(
+                        painter.text(
                             place.center(),
                             egui::Align2::CENTER_CENTER,
                             letter,
@@ -4736,7 +5113,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 }
                 if pin.missing {
                     // Not installed (any more): said in its corner.
-                    ui.painter().text(
+                    painter.text(
                         place.right_bottom() - egui::vec2(4.0, 2.0),
                         egui::Align2::RIGHT_BOTTOM,
                         "?",
@@ -4796,45 +5173,29 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     // A button is as wide as it is, whatever its title
                     // says: a title that changes moves no button.
                     job.wrap = egui::text::TextWrapping::truncate_at_width(
-                        (button.long - 18.0 - before(button) - after(button)).max(8.0),
+                        (button.long - 18.0 - before_words(button) - after(button)).max(8.0),
                     );
                 }
                 let words = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                // (Pressed, or taken and put down at another button's
-                // place: a window's, or a pinned program's.)
-                let movable = !many || button.pin.is_some();
-                let (place, response) = ui.allocate_exact_size(
-                    along(button.long),
-                    if movable {
-                        egui::Sense::click_and_drag()
-                    } else {
-                        egui::Sense::click()
-                    },
-                );
-                if movable {
-                    stands.push((button.key.clone(), place));
-                    if response.dragged() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    }
-                    if response.drag_stopped() {
-                        if let Some(at) = ui.ctx().pointer_interact_pos() {
-                            let_go = Some((button.key.clone(), at));
-                        }
-                    }
-                }
+                // (Pressed, or taken and put down at another place.)
+                let long = button.long;
+                let (place, response, painter) =
+                    stage(ui, &mut motion, index, long, egui::Sense::click_and_drag());
+                let button = &drawn[index];
+                take(&mut motion, &response, index);
                 if !many && response.hovered() && !response.dragged() {
                     asked.over_task = Some((place, chosen.id));
                 }
                 let look = task_look(
                     ink.text,
                     accent,
-                    response.hovered(),
+                    response.hovered() && motion.lifted.is_none(),
                     button.has_keys,
                     button.minimized,
                 );
-                ui.painter().rect_filled(place, 8.0, look.fill);
+                painter.rect_filled(place, 8.0, look.fill);
                 if let Some(outline) = look.outline {
-                    ui.painter().rect_stroke(
+                    painter.rect_stroke(
                         place,
                         8.0,
                         egui::Stroke::new(1.0, outline),
@@ -4855,12 +5216,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             egui::pos2(place.right() - in_by, place.bottom()),
                         )
                     };
-                    ui.painter().rect_filled(line, 1.0, accent);
+                    painter.rect_filled(line, 1.0, accent);
                 }
                 match (&button.picture, narrow) {
                     (Some(picture), true) => {
                         let side = if upright { 18.0 } else { 16.0 };
-                        ui.painter().image(
+                        painter.image(
                             picture.id(),
                             egui::Rect::from_center_size(place.center(), egui::Vec2::splat(side)),
                             whole,
@@ -4868,7 +5229,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         );
                     }
                     (Some(picture), false) => {
-                        ui.painter().image(
+                        painter.image(
                             picture.id(),
                             egui::Rect::from_center_size(
                                 egui::pos2(place.left() + 17.0, place.center().y),
@@ -4877,9 +5238,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             whole,
                             look.picture,
                         );
-                        ui.painter().galley(
+                        painter.galley(
                             egui::pos2(
-                                place.left() + 9.0 + before(button),
+                                place.left() + 9.0 + before_words(button),
                                 place.center().y - words.size().y / 2.0,
                             ),
                             words,
@@ -4887,17 +5248,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         );
                     }
                     (None, true) => {
-                        ui.painter().galley(
-                            place.center() - words.size() / 2.0,
-                            words,
-                            button.colour,
-                        );
+                        painter.galley(place.center() - words.size() / 2.0, words, button.colour);
                     }
                     (None, false) => {
                         // (In the middle of what the count leaves.)
                         let middle = place.center() - egui::vec2(after(button) / 2.0, 0.0);
-                        ui.painter()
-                            .galley(middle - words.size() / 2.0, words, button.colour);
+                        painter.galley(middle - words.size() / 2.0, words, button.colour);
                     }
                 }
                 if many {
@@ -4905,7 +5261,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     // or small in its corner where it has none.
                     let count = button.windows.len().to_string();
                     if narrow {
-                        ui.painter().text(
+                        painter.text(
                             place.right_bottom() - egui::vec2(2.0, 1.0),
                             egui::Align2::RIGHT_BOTTOM,
                             count,
@@ -4913,7 +5269,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             ink.text,
                         );
                     } else {
-                        ui.painter().text(
+                        painter.text(
                             egui::pos2(place.right() - 8.0, place.center().y),
                             egui::Align2::RIGHT_CENTER,
                             count,
@@ -4935,7 +5291,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             11.0,
                         )
                     };
-                    ui.painter().text(
+                    painter.text(
                         at,
                         egui::Align2::CENTER_CENTER,
                         ON_TOP_SIGN,
@@ -5039,7 +5395,10 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 place
             }
         };
-        reached = Some(reached.map_or(place, |reached| reached.union(place)));
+        // (One carried off the panel takes no room on it.)
+        if place.area() > 0.0 {
+            reached = Some(reached.map_or(place, |reached| reached.union(place)));
+        }
     }
     // The buttons in the order they stand, for the order that is kept.
     asked.slots = drawn
@@ -5047,16 +5406,140 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         .filter(|button| !button.line)
         .map(|button| (button.key.clone(), button.program.clone()))
         .collect();
-    // A button that was let go on another's place stands there from the
-    // next frame on.
-    if let Some((moved, at)) = let_go {
-        if let Some((onto, _)) = stands
-            .iter()
-            .find(|(key, place)| *key != moved && place.contains(at))
-        {
-            asked.slot_moved = Some((moved, onto.clone()));
+    // The carried block was let go: where it stands now is kept, it is
+    // pinned where it was put among the pins, or it is taken off where it
+    // was let go off the panel (in a puff).
+    if let (true, Some((index, start, off))) = (let_go, carried) {
+        let block = &blocks[index];
+        if off {
+            if let Some(pin) = drawn[block.first].pin {
+                asked.unpin = Some(pin.key.clone());
+                if !still {
+                    let centre = if upright {
+                        egui::pos2(row, start + square / 2.0)
+                    } else {
+                        egui::pos2(start + square / 2.0, row)
+                    };
+                    motion.puffs.push((centre, now));
+                }
+            }
+        } else {
+            let spots: Vec<usize> = order
+                .iter()
+                .filter_map(|spot| match spot {
+                    Spot::Block(one) => Some(*one),
+                    Spot::Phantom => None,
+                })
+                .collect();
+            let parting = spots.iter().position(|one| blocks[*one].parting);
+            let now_at = spots.iter().position(|one| *one == index).unwrap_or(0);
+            let among_pins = !block.pinned
+                && bar.running != RunningPlace::Mixed
+                && blocks.iter().any(|one| one.parting)
+                && parting.is_some_and(|parting| now_at < parting);
+            if among_pins {
+                let next = spots[now_at + 1..]
+                    .iter()
+                    .map(|one| &blocks[*one])
+                    .take_while(|one| !one.parting)
+                    .find(|one| one.pinned)
+                    .and_then(|one| one.key.strip_prefix("pin:"))
+                    .map(str::to_string);
+                if let Some(chosen) = drawn[block.first].chosen {
+                    asked.window_pinned = Some((chosen.id, PinPlace { before: next }));
+                }
+            } else {
+                let keys = |spots: &[usize]| -> Vec<String> {
+                    spots
+                        .iter()
+                        .map(|one| &blocks[*one])
+                        .filter(|one| !one.line)
+                        .map(|one| one.key.clone())
+                        .collect()
+                };
+                let was: Vec<usize> = (0..blocks.len()).collect();
+                let (was, is) = (keys(&was), keys(&spots));
+                if was != is {
+                    if let Some(onto) = is
+                        .iter()
+                        .position(|key| *key == block.key)
+                        .and_then(|at| was.get(at))
+                    {
+                        asked.slot_moved = Some((block.key.clone(), onto.clone()));
+                    }
+                }
+            }
         }
+        motion.lifted = None;
     }
+    if measuring {
+        // (Its length, as below; nothing else.)
+        let long = reached.map_or(0.0, |reached| {
+            if upright {
+                reached.height()
+            } else {
+                reached.width()
+            }
+        });
+        context.data_mut(|data| data.insert_temp(task_long_id(), long));
+        return;
+    }
+    if motion.lifted.is_some() {
+        context.set_cursor_icon(egui::CursorIcon::Grabbing);
+        // (No word about what the pointer passes over while it carries
+        // something; where it would take a pin off, that.)
+        let words = carried.filter(|(.., off)| *off).and_then(|(index, ..)| {
+            drawn[blocks[index].first]
+                .pin
+                .map(|pin| format!("Let go to unpin {}", pin.name))
+        });
+        let noted = words.and_then(|words| pointer.map(|at| (egui::Rect::from_center_size(at, egui::Vec2::splat(24.0)), words)));
+        context.data_mut(|data| data.insert_temp(hint_id(), noted));
+    }
+    moving |= phantom_moving;
+    // A pin that was taken off goes in a puff: a ring that grows and
+    // fades, and bits that fly from it.
+    motion.puffs.retain(|(_, since)| now - since < PUFF_TIME as f64);
+    if !motion.puffs.is_empty() {
+        let painter = context.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("gevrek-taskbar-puffs"),
+        ));
+        for (centre, since) in &motion.puffs {
+            let part = ((now - since) / PUFF_TIME as f64) as f32;
+            let fading = (1.0 - part).powi(2);
+            painter.circle_stroke(
+                *centre,
+                5.0 + 13.0 * ease(part),
+                egui::Stroke::new(2.0 * (1.0 - part) + 0.5, ink.text.gamma_multiply(0.7 * fading)),
+            );
+            for bit in 0..8 {
+                let angle = bit as f32 * std::f32::consts::TAU / 8.0 + 0.3;
+                let reach = 4.0 + 18.0 * ease(part);
+                let at = *centre + egui::vec2(angle.cos(), angle.sin()) * reach;
+                painter.circle_filled(at, 1.8 * (1.0 - part) + 0.4, accent.gamma_multiply(fading));
+            }
+        }
+        moving = true;
+    }
+    // (A place that opened for something dragged over the panel opens
+    // again the next time.)
+    if shown.drop_over.is_none() {
+        motion.born.remove("drop");
+    }
+    // Those that are no longer there are forgotten; one that comes back
+    // grows again.
+    motion.born.retain(|key, born| {
+        (places.contains_key(key) || key == "drop") && now - *born < grow_time as f64 + 0.1
+    });
+    motion.places = places;
+    motion.homes = homes;
+    motion.pointer = pointer;
+    motion.seen = true;
+    if moving {
+        context.request_repaint();
+    }
+    context.data_mut(|data| data.insert_temp(motion_id, motion));
     // How long it came to be: its group gives the rest of its room to
     // what else stands in it.
     let long = reached.map_or(0.0, |reached| {
@@ -5068,6 +5551,108 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     });
     ui.ctx()
         .data_mut(|data| data.insert_temp(task_long_id(), long));
+}
+
+/// How long a button of the taskbar takes to slide to its new place, and
+/// to grow when it comes, in seconds.
+const TASK_SLIDE: f32 = 0.2;
+const TASK_GROW: f32 = 0.22;
+/// How long the puff of a pin that is taken off lasts.
+const PUFF_TIME: f32 = 0.42;
+
+/// Fast at first, slow at the end.
+fn ease(part: f32) -> f32 {
+    let part = part.clamp(0.0, 1.0);
+    1.0 - (1.0 - part).powi(3)
+}
+
+/// A value on its way from one to another, from a moment on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tween {
+    from: f32,
+    to: f32,
+    since: f64,
+}
+
+impl Tween {
+    fn at(value: f32) -> Tween {
+        Tween {
+            from: value,
+            to: value,
+            since: 0.0,
+        }
+    }
+
+    fn value(&self, now: f64, time: f32) -> f32 {
+        if time <= 0.0 {
+            return self.to;
+        }
+        let part = ((now - self.since) / time as f64) as f32;
+        self.from + (self.to - self.from) * ease(part)
+    }
+
+    fn moving(&self, now: f64, time: f32) -> bool {
+        self.from != self.to && now - self.since < time as f64
+    }
+
+    /// On its way to another value from where it is now.
+    fn toward(&mut self, to: f32, now: f64, time: f32) {
+        if (to - self.to).abs() > 0.01 {
+            self.from = self.value(now, time);
+            self.to = to;
+            self.since = now;
+        }
+    }
+}
+
+/// What the taskbar keeps of its buttons from frame to frame.
+#[derive(Debug, Clone, Default)]
+struct Motion {
+    /// Where each was drawn (from where the taskbar begins), and on its
+    /// way to.
+    places: std::collections::HashMap<String, Tween>,
+    /// Where each stood in the last frame.
+    homes: std::collections::HashMap<String, egui::Rect>,
+    /// When those that came came.
+    born: std::collections::HashMap<String, f64>,
+    /// The block that is taken and carried.
+    lifted: Option<Lifted>,
+    /// Where pins were taken off, and when.
+    puffs: Vec<(egui::Pos2, f64)>,
+    /// Where the pointer was in the last frame.
+    pointer: Option<egui::Pos2>,
+    /// A frame was drawn before (the first draws nothing growing).
+    seen: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Lifted {
+    /// Its block's key.
+    key: String,
+    /// The button that was taken.
+    grabbed: egui::Id,
+    /// How far along the block from its start it was taken.
+    grab: f32,
+}
+
+/// Buttons that go together: a pinned program's windows with a button
+/// each; else one button.
+#[derive(Debug, Clone)]
+struct Block {
+    key: String,
+    first: usize,
+    last: usize,
+    pinned: bool,
+    line: bool,
+    parting: bool,
+}
+
+/// What stands along the taskbar, in its order: a block, or the place
+/// that opens for something dragged over the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Block(usize),
+    Phantom,
 }
 
 /// How many windows the list of them shows at once (more are scrolled).
@@ -5156,6 +5741,8 @@ pub enum TaskAction {
     /// Kept above the other windows, or not: a floating window only, one
     /// on each workspace (the window manager lets the one before go).
     OnTop,
+    /// The pins locked, or no longer.
+    Lock,
 }
 
 impl TaskAction {
@@ -5165,7 +5752,7 @@ impl TaskAction {
     /// Whether it can be chosen for this window.
     pub fn live(self, task: &Task) -> bool {
         match self {
-            TaskAction::Centre | TaskAction::Open | TaskAction::Pin => true,
+            TaskAction::Centre | TaskAction::Open | TaskAction::Pin | TaskAction::Lock => true,
             TaskAction::OnTop => task.floating || task.on_top,
         }
     }
@@ -5178,6 +5765,7 @@ impl TaskAction {
             TaskAction::OnTop => "Keep on top (floating windows only)",
             TaskAction::Open => "Open another window",
             TaskAction::Pin => "Pin to panel",
+            TaskAction::Lock => "Lock pinned programs",
         }
     }
 
@@ -5191,7 +5779,7 @@ impl TaskAction {
                 enabled: !task.on_top,
             })
             .ok(),
-            TaskAction::Open | TaskAction::Pin => None,
+            TaskAction::Open | TaskAction::Pin | TaskAction::Lock => None,
         }
     }
 }
@@ -5217,14 +5805,16 @@ pub fn pins_command(action: gevrek_model::command::PinsAction) -> Option<String>
 
 /// The lines of the menu of a button of the taskbar, for what it stands
 /// for (`target`) on this panel (its pins are `pins`, of the list
-/// `list`; none where it shows no pinned programs): start another window
-/// of its program, pin it or take it off, and what can be done with its
-/// window. None where it stands for nothing there is any more.
+/// `list`, `locked` or not; none where it shows no pinned programs):
+/// start another window of its program, pin it or take it off, lock the
+/// pins, and what can be done with its window. None where it stands for
+/// nothing there is any more.
 pub fn task_lines(
     view: &View,
     target: &TaskTarget,
     pins: &[Pinned],
     list: &str,
+    locked: bool,
 ) -> Option<Vec<TaskLine>> {
     use gevrek_model::command::PinsAction;
     let task = target
@@ -5293,6 +5883,20 @@ pub fn task_lines(
                 }),
             }),
             (None, None) => {}
+        }
+        // (On a pin: the pins kept where they are, or free again.)
+        if pinned.is_some() {
+            lines.push(TaskLine {
+                action: TaskAction::Lock,
+                words: "Lock pinned programs".to_string(),
+                sign: if locked { icons::LOCK } else { icons::LOCK_OPEN },
+                live: true,
+                marked: locked,
+                command: pins_command(PinsAction::Lock {
+                    locked: Some(!locked),
+                    list: list_named.clone(),
+                }),
+            });
         }
     }
     if let Some(task) = &task {
@@ -7058,6 +7662,8 @@ mod tests {
                         editing: false,
                         pins: &[],
                         order: &[],
+                        pins_locked: false,
+                        drop_over: None,
                     },
                     Some(&mut wheel),
                 );
@@ -7494,6 +8100,8 @@ mod tests {
                             editing: false,
                             pins: &[],
                             order: &[],
+                            pins_locked: false,
+                            drop_over: None,
                         },
                         None,
                     );
@@ -7597,6 +8205,8 @@ mod tests {
                             editing,
                             pins: &[],
                             order: &[],
+                            pins_locked: false,
+                            drop_over: None,
                         },
                         None,
                     );
@@ -7797,6 +8407,8 @@ mod tests {
                             editing: false,
                             pins: &[],
                             order: &[],
+                            pins_locked: false,
+                            drop_over: None,
                         },
                         None,
                     );
@@ -7966,6 +8578,8 @@ mod tests {
                         editing: false,
                         pins: &[],
                         order: &[],
+                        pins_locked: false,
+                        drop_over: None,
                     },
                     None,
                 )
@@ -8146,6 +8760,8 @@ mod tests {
                         editing: false,
                         pins,
                         order: &[],
+                        pins_locked: false,
+                        drop_over: None,
                     },
                     None,
                 );
@@ -8326,8 +8942,18 @@ mod tests {
             window: None,
             pin: Some("org.mail".to_string()),
         };
-        let lines = task_lines(&view, &mail, &pins, "main").unwrap();
-        assert_eq!(words(&lines), ["Open", "Unpin from panel"]);
+        let lines = task_lines(&view, &mail, &pins, "main", false).unwrap();
+        assert_eq!(words(&lines), ["Open", "Unpin from panel", "Lock pinned programs"]);
+        assert!(!lines[2].marked);
+        assert_eq!(
+            asks(&lines[2]),
+            PinsAction::Lock {
+                locked: Some(true),
+                list: Some("main".to_string())
+            }
+        );
+        let locked = task_lines(&view, &mail, &pins, "main", true).unwrap();
+        assert!(locked[2].marked);
         assert_eq!(
             asks(&lines[1]),
             PinsAction::Unpin {
@@ -8340,18 +8966,24 @@ mod tests {
             window: Some(1),
             pin: Some("org.web".to_string()),
         };
-        let lines = task_lines(&view, &web, &pins, "main").unwrap();
+        let lines = task_lines(&view, &web, &pins, "main", false).unwrap();
         assert_eq!(
             words(&lines),
-            ["Open another window", "Unpin from panel", "Centre on this display, or put back", "Keep on top"]
+            [
+                "Open another window",
+                "Unpin from panel",
+                "Lock pinned programs",
+                "Centre on this display, or put back",
+                "Keep on top"
+            ]
         );
-        assert!(lines[3].live && !lines[3].marked);
+        assert!(lines[4].live && !lines[4].marked);
         // A window of a program that is not pinned or installed.
         let tool = TaskTarget {
             window: Some(2),
             pin: None,
         };
-        let lines = task_lines(&view, &tool, &pins, "main").unwrap();
+        let lines = task_lines(&view, &tool, &pins, "main", false).unwrap();
         assert_eq!(
             words(&lines),
             ["Pin to panel", "Centre on this display, or put back", "Keep on top (floating windows only)"]
@@ -8366,15 +8998,303 @@ mod tests {
         );
         assert!(!lines[2].live);
         // A panel that shows no pinned programs pins none.
-        let lines = task_lines(&view, &tool, &[], "").unwrap();
+        let lines = task_lines(&view, &tool, &[], "", false).unwrap();
         assert_eq!(lines.len(), 2);
         // A window that is gone: no menu.
         let gone = TaskTarget {
             window: Some(77),
             pin: None,
         };
-        assert_eq!(task_lines(&view, &gone, &pins, "main"), None);
+        assert_eq!(task_lines(&view, &gone, &pins, "main", false), None);
         assert_ne!(mail.menu_key(), web.menu_key());
+    }
+
+    /// A frame of a panel drawn again and again in one context: what
+    /// happens in it, and where something is dragged over it.
+    struct Frame {
+        events: Vec<egui::Event>,
+        drop_over: Option<egui::Pos2>,
+    }
+
+    fn at_rest() -> Frame {
+        Frame {
+            events: Vec::new(),
+            drop_over: None,
+        }
+    }
+
+    fn moved_to(at: egui::Pos2) -> Frame {
+        Frame {
+            events: vec![egui::Event::PointerMoved(at)],
+            drop_over: None,
+        }
+    }
+
+    fn button(at: egui::Pos2, pressed: bool) -> Frame {
+        Frame {
+            events: vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+            drop_over: None,
+        }
+    }
+
+    /// A taskbar and its pins, drawn a frame after another.
+    struct Bench {
+        bar: PanelProfile,
+        view: View,
+        pins: Vec<Pinned>,
+        locked: bool,
+        size: egui::Vec2,
+        context: egui::Context,
+        time: f64,
+    }
+
+    impl Bench {
+        fn new(view: View, pins: Vec<Pinned>) -> Bench {
+            Bench {
+                bar: PanelProfile {
+                    left: vec![PanelModule::Taskbar],
+                    right: Vec::new(),
+                    centre: Vec::new(),
+                    ..PanelProfile::default()
+                },
+                view,
+                pins,
+                locked: false,
+                size: egui::vec2(800.0, 36.0),
+                context: egui::Context::default(),
+                time: 0.0,
+            }
+        }
+
+        fn frame(&mut self, frame: Frame) -> Asked {
+            let system = SystemView {
+                volume: None,
+                battery: None,
+                network: None,
+                brightness: None,
+            };
+            self.time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                events: frame.events,
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let mut asked = Asked::default();
+            let mut output = self.context.run_ui(input, |ui| {
+                asked = draw(
+                    ui,
+                    &Shown {
+                        bar: &self.bar,
+                        view: &self.view,
+                        accent: egui::Color32::from_rgb(64, 224, 208),
+                        quiet: false,
+                        notices: 0,
+                        mode: "",
+                        recording: false,
+                        sharing: false,
+                        output: "Monitor ACM2702 (1)",
+                        tray: &[],
+                        system: &system,
+                        keyboard: None,
+                        extras: &Extras::default(),
+                        slide: 0.0,
+                        editing: false,
+                        pins: &self.pins,
+                        order: &[],
+                        pins_locked: self.locked,
+                        drop_over: frame.drop_over,
+                    },
+                    None,
+                );
+            });
+            output.textures_delta.clear();
+            asked
+        }
+
+        /// Where the button that says these words stands (found by its
+        /// hint, the pointer passed along the panel).
+        fn find(&mut self, words: &str) -> egui::Rect {
+            for _ in 0..3 {
+                self.frame(at_rest());
+            }
+            let mut x = 0.0;
+            while x < self.size.x {
+                let asked = self.frame(moved_to(egui::pos2(x, self.size.y / 2.0)));
+                if let Some((place, said)) = asked.hint {
+                    if said.starts_with(words) {
+                        self.frame(moved_to(egui::pos2(-50.0, -50.0)));
+                        return place;
+                    }
+                }
+                x += 4.0;
+            }
+            panic!("no button says {words:?}");
+        }
+
+        /// Take what stands at `from` and carry it to `to` in steps, let
+        /// it go there, and let it settle: all that was asked meanwhile.
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) -> Vec<Asked> {
+            let mut all = vec![self.frame(moved_to(from)), self.frame(button(from, true))];
+            for step in 1..=12 {
+                let part = step as f32 / 12.0;
+                all.push(self.frame(moved_to(from + (to - from) * part)));
+            }
+            all.push(self.frame(button(to, false)));
+            for _ in 0..3 {
+                all.push(self.frame(at_rest()));
+            }
+            all
+        }
+    }
+
+    /// A pin taken and put down past another stands there; one let go off
+    /// the panel is taken off; with the pins locked, neither.
+    #[test]
+    fn a_pin_is_carried_to_another_place_or_off_the_panel() {
+        let pins = vec![
+            pinned("org.web", "Web"),
+            pinned("org.mail", "Mail"),
+            pinned("org.files", "Files"),
+        ];
+        let mut bench = Bench::new(View::default(), pins);
+        let web = bench.find("Web.");
+        let files = bench.find("Files.");
+        let asked = bench.drag(web.center(), files.center() + egui::vec2(6.0, 0.0));
+        let moved: Vec<_> = asked.iter().filter_map(|asked| asked.slot_moved.clone()).collect();
+        assert_eq!(
+            moved,
+            [("pin:org.web".to_string(), "pin:org.files".to_string())]
+        );
+        // (While it is carried, nothing under it says a word.)
+        assert!(asked[4..12].iter().all(|asked| asked.hint.is_none()));
+        // Off the panel: let go, it is taken off, and says so before.
+        let mail = bench.find("Mail.");
+        let asked = bench.drag(mail.center(), mail.center() + egui::vec2(0.0, -60.0));
+        let unpinned: Vec<_> = asked.iter().filter_map(|asked| asked.unpin.clone()).collect();
+        assert_eq!(unpinned, ["org.mail"]);
+        assert!(asked
+            .iter()
+            .any(|asked| asked.hint.as_ref().is_some_and(|(_, said)| said == "Let go to unpin Mail")));
+        assert!(asked.iter().all(|asked| asked.slot_moved.is_none()));
+        // Locked: it stays.
+        bench.locked = true;
+        let asked = bench.drag(web.center(), files.center() + egui::vec2(6.0, 0.0));
+        assert!(asked.iter().all(|asked| asked.slot_moved.is_none() && asked.unpin.is_none()));
+        let asked = bench.drag(mail.center(), mail.center() + egui::vec2(0.0, -60.0));
+        assert!(asked.iter().all(|asked| asked.unpin.is_none()));
+    }
+
+    /// A window's button put down among the pins pins its program there;
+    /// put down among the other windows, it takes its place there.
+    #[test]
+    fn a_windows_button_put_down_among_the_pins_is_pinned_there() {
+        let monitor = serde_json::json!({
+            "is_focused": true, "workspace": {"id": 1}, "workspaces": [
+                {"id": 1, "name": "1", "detailed_windows": [
+                    {"window_id": 1, "title": "Editor", "class": "editor"},
+                    {"window_id": 2, "title": "Terminal", "class": "term"},
+                ]},
+            ]
+        });
+        let pins = vec![pinned("org.web", "Web"), pinned("org.mail", "Mail")];
+        let mut bench = Bench::new(view_of(&monitor), pins);
+        let web = bench.find("Web.");
+        let mail = bench.find("Mail.");
+        let terminal = bench.find("Terminal");
+        let editor = bench.find("Editor");
+        let asked = bench.drag(terminal.center(), (web.center() + mail.center().to_vec2()) / 2.0);
+        let pinned: Vec<_> = asked.iter().filter_map(|asked| asked.window_pinned.clone()).collect();
+        assert_eq!(
+            pinned,
+            [(
+                2,
+                PinPlace {
+                    before: Some("org.mail".to_string())
+                }
+            )]
+        );
+        assert!(asked.iter().all(|asked| asked.slot_moved.is_none()));
+        // Among the windows: their order.
+        let asked = bench.drag(terminal.center(), editor.left_center() - egui::vec2(10.0, 0.0));
+        let moved: Vec<_> = asked.iter().filter_map(|asked| asked.slot_moved.clone()).collect();
+        assert_eq!(moved, [("window:2".to_string(), "window:1".to_string())]);
+        assert!(asked.iter().all(|asked| asked.window_pinned.is_none()));
+    }
+
+    /// Something another program drags over the panel opens a place among
+    /// the pins where it would be pinned, and the panel says where; not
+    /// where the pins are locked or the panel shows none.
+    #[test]
+    fn what_is_dragged_over_the_panel_opens_a_place_among_the_pins() {
+        let pins = vec![pinned("org.web", "Web"), pinned("org.mail", "Mail")];
+        let mut bench = Bench::new(View::default(), pins);
+        let web = bench.find("Web.");
+        let mail = bench.find("Mail.");
+        let over = |bench: &mut Bench, at: egui::Pos2| {
+            let mut asked = Asked::default();
+            for _ in 0..3 {
+                asked = bench.frame(Frame {
+                    events: Vec::new(),
+                    drop_over: Some(at),
+                });
+            }
+            asked.pin_drop
+        };
+        let before = |key: &str| {
+            Some(PinPlace {
+                before: Some(key.to_string()),
+            })
+        };
+        assert_eq!(over(&mut bench, web.left_center()), before("org.web"));
+        for _ in 0..3 {
+            bench.frame(at_rest());
+        }
+        assert_eq!(over(&mut bench, mail.left_center()), before("org.mail"));
+        // (Where it opened, what stood there moved aside: the pointer is
+        // now over the place that opened.)
+        assert_eq!(over(&mut bench, mail.left_center()), before("org.mail"));
+        for _ in 0..3 {
+            bench.frame(at_rest());
+        }
+        assert_eq!(
+            over(&mut bench, egui::pos2(780.0, 18.0)),
+            Some(PinPlace { before: None })
+        );
+        // The place that opened moves what stands after it.
+        assert_eq!(bench.frame(at_rest()).pin_drop, None);
+        bench.locked = true;
+        assert_eq!(over(&mut bench, web.left_center()), None);
+        bench.locked = false;
+        bench.bar.pins = String::new();
+        bench.pins.clear();
+        assert_eq!(over(&mut bench, egui::pos2(100.0, 18.0)), None);
+    }
+
+    #[test]
+    fn a_value_on_its_way_slows_down_and_arrives() {
+        let mut tween = Tween::at(0.0);
+        assert!(!tween.moving(0.0, TASK_SLIDE));
+        tween.toward(100.0, 1.0, TASK_SLIDE);
+        assert!(tween.moving(1.0, TASK_SLIDE));
+        let early = tween.value(1.0 + TASK_SLIDE as f64 * 0.25, TASK_SLIDE);
+        let late = tween.value(1.0 + TASK_SLIDE as f64 * 0.75, TASK_SLIDE);
+        // (More of the way in the first quarter than in the last.)
+        assert!(early > 25.0 && late > early && 100.0 - late < 25.0, "{early} {late}");
+        assert_eq!(tween.value(2.0, TASK_SLIDE), 100.0);
+        assert!(!tween.moving(2.0, TASK_SLIDE));
+        // Turned on its way: from where it is.
+        tween.toward(0.0, 2.0 + 0.05, TASK_SLIDE);
+        assert_eq!(tween.value(2.05, TASK_SLIDE), 100.0);
+        // Less motion: there at once.
+        assert_eq!(tween.value(2.05, 0.0), 0.0);
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
     }
 
     /// A pinned program that does not run is a button of its own on the
@@ -8917,6 +9837,8 @@ mod tests {
                         editing: false,
                         pins: &[],
                         order: &[],
+                        pins_locked: false,
+                        drop_over: None,
                     },
                     None,
                 );

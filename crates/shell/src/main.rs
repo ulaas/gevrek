@@ -1662,6 +1662,8 @@ mod linux {
             // Whether it is out of sight, and what is soft behind it.
             let mut hiding = crate::panel::Hiding::default();
             let mut soft: Vec<gevrek_shellkit::look::BlurRegion> = Vec::new();
+            // What other programs drag over it (to be pinned).
+            let mut drops = crate::pins::Drops::default();
             let id = control.open(place, move |ui, control| {
                 draw_panel(
                     &drawn,
@@ -1671,10 +1673,11 @@ mod linux {
                     &mut wheel,
                     &mut hints,
                     &mut reach,
-                    (&mut hiding, &mut soft),
+                    (&mut hiding, &mut soft, &mut drops),
                     control,
                 )
             });
+            control.accept_drops(id, Some(crate::pins::PANEL_DROPS));
             shared
                 .panel_made
                 .insert(key.clone(), crate::panel::geometry(&bar));
@@ -1691,9 +1694,10 @@ mod linux {
         wheel: &mut crate::panel::Wheel,
         hints: &mut crate::panel::Hints<SurfaceId>,
         reach: &mut Vec<egui::Rect>,
-        (hiding, soft): (
+        (hiding, soft, drops): (
             &mut crate::panel::Hiding,
             &mut Vec<gevrek_shellkit::look::BlurRegion>,
+            &mut crate::pins::Drops,
         ),
         control: &mut Control,
     ) -> Flow {
@@ -1786,6 +1790,11 @@ mod linux {
                 control.redraw(*id);
             }
         }
+        let pins_locked = state.pins.borrow().locked(&bar.pins);
+        // What another program drags over the panel, or let go on it.
+        let surface = state.panels.get(panel_key).copied();
+        let dropped = surface.and_then(|surface| drops.take(control.drag_events(surface)));
+        let drop_over = drops.over;
         let keyboard = state.wm.as_ref().and_then(crate::panel::keyboard_layout);
         let asked = crate::panel::draw(
             ui,
@@ -1812,6 +1821,8 @@ mod linux {
                 editing: state.arranging.as_deref() == Some(bar.id.as_str()),
                 pins: &pinned,
                 order: &order,
+                pins_locked,
+                drop_over,
             },
             Some(wheel),
         );
@@ -2059,7 +2070,9 @@ mod linux {
         let acted = asked
             .task_actions
             .as_ref()
-            .and_then(|(_, target)| crate::panel::task_lines(&view, target, &pinned, &bar.pins));
+            .and_then(|(_, target)| {
+                crate::panel::task_lines(&view, target, &pinned, &bar.pins, pins_locked)
+            });
         let pressed = asked.pressed;
         let tray = asked.tray;
         // The wheel and the middle button on an icon of the tray.
@@ -2106,6 +2119,45 @@ mod linux {
                     control.redraw(*id);
                 }
             }
+        }
+        // What another program dragged over the panel: whether it can be
+        // dropped here, or, let go, pinned where the place opened.
+        if let (Some(surface), Some(_)) = (surface, drop_over) {
+            control.answer_drag(surface, drops.answer(asked.pin_drop.is_some()));
+        }
+        if let Some((_, said)) = dropped {
+            drops.over = None;
+            if let Some(place) = &asked.pin_drop {
+                let pinned = shared.borrow().pins.borrow_mut().with_installed(|board, apps| {
+                    board.dropped(&bar.pins, place.before.as_deref(), &said, apps)
+                });
+                log::info!("pins: {said:?} dropped on the panel of {output}: pinned {pinned}");
+            }
+            for id in shared.borrow().panels.values() {
+                control.redraw(*id);
+            }
+        }
+        // A window's button was put down among the pins: its program is
+        // pinned there. A pin let go off the panel is taken off.
+        if let Some((window, place)) = &asked.window_pinned {
+            let at = shared
+                .borrow()
+                .pins
+                .borrow()
+                .place_before(&bar.pins, place.before.as_deref());
+            let action = gevrek_model::command::PinsAction::PinWindow {
+                window: *window,
+                list: Some(bar.pins.clone()),
+                at,
+            };
+            act_on_pins(shared, &action, control);
+        }
+        if let Some(pin) = &asked.unpin {
+            let action = gevrek_model::command::PinsAction::Unpin {
+                pin: pin.clone(),
+                list: Some(bar.pins.clone()),
+            };
+            act_on_pins(shared, &action, control);
         }
         // A pinned program was pressed: started, its window on this
         // panel's display.
@@ -3667,12 +3719,22 @@ mod linux {
         let Some(action) = crate::pins::asked_of(fields) else {
             return;
         };
+        act_on_pins(shared, &action, control);
+    }
+
+    /// Do what is asked of the pins: the panels drawn again where they
+    /// changed, why not where they did not, a program started.
+    fn act_on_pins(
+        shared: &Rc<RefCell<State>>,
+        action: &gevrek_model::command::PinsAction,
+        control: &mut Control,
+    ) {
         let acted = {
             let state = shared.borrow();
             let acted = state
                 .pins
                 .borrow_mut()
-                .with_installed(|board, apps| board.act(&action, state.wm.as_ref(), apps));
+                .with_installed(|board, apps| board.act(action, state.wm.as_ref(), apps));
             acted
         };
         let mut refused = None;

@@ -3215,8 +3215,9 @@ enum PinAction {
         #[arg(long)]
         json: bool,
     },
-    /// Pin an installed program, by the id the launcher knows it by: at
-    /// the end, or `--at` a place (from 0)
+    /// Pin an installed program (by the id the launcher knows it by), a
+    /// file or folder (by its path) or an address: at the end, or `--at`
+    /// a place (from 0)
     Add {
         app: String,
         #[arg(long)]
@@ -3249,20 +3250,46 @@ enum PinAction {
         #[arg(long)]
         list: Option<String>,
     },
+    /// Lock the pins (`on`), so that they are not dragged to other places,
+    /// off the panel or onto it, or unlock them (`off`); nothing: the
+    /// other of the two
+    Lock {
+        state: Option<String>,
+        #[arg(long)]
+        list: Option<String>,
+    },
 }
 
 /// The command a `gevrek pins` asks for; none for `list`, which reads.
-fn pins_command(action: &PinAction) -> Option<gevrek_model::command::DispatchCommand> {
+fn pins_command(action: &PinAction) -> Result<Option<gevrek_model::command::DispatchCommand>> {
     use gevrek_model::command::PinsAction;
     let action = match action.clone() {
-        PinAction::List { .. } => return None,
+        PinAction::List { .. } => return Ok(None),
+        PinAction::Lock { state, list } => {
+            let locked = match state.as_deref().map(str::to_lowercase).as_deref() {
+                None => None,
+                Some("on" | "true" | "yes") => Some(true),
+                Some("off" | "false" | "no") => Some(false),
+                Some(other) => {
+                    return Err(anyhow!("gevrek pins lock {other}: there are on and off"))
+                }
+            };
+            PinsAction::Lock { locked, list }
+        }
         PinAction::Add { app, list, at } => PinsAction::Pin { app, list, at },
         PinAction::Remove { pin, list } => PinsAction::Unpin { pin, list },
         PinAction::Move { pin, to, list } => PinsAction::Move { pin, to, list },
         PinAction::Open { pin, list } => PinsAction::Open { pin, list },
         PinAction::Focused { list } => PinsAction::ToggleFocused { list },
     };
-    Some(gevrek_model::command::DispatchCommand::Pins { action })
+    Ok(Some(gevrek_model::command::DispatchCommand::Pins { action }))
+}
+
+/// A path as a person writes it (Windows' made-whole paths begin with
+/// `\\?\`, which nothing else wants).
+fn plain_path(path: &std::path::Path) -> String {
+    let said = path.to_string_lossy();
+    said.strip_prefix(r"\\?\").unwrap_or(&said).to_string()
 }
 
 /// What a list of pins says, a line each: its place, its kind, what it
@@ -5150,7 +5177,23 @@ async fn run() -> Result<()> {
         }
 
         Commands::Pins { action } => {
-            if let Some(command) = pins_command(&action) {
+            // (A path is the shell's to read, from its own folder: made
+            // whole here.)
+            let action = match action {
+                PinAction::Add { app, list, at } => {
+                    let path = std::path::Path::new(&app);
+                    let app = if !app.contains("://") && path.exists() {
+                        std::fs::canonicalize(path)
+                            .map(|whole| plain_path(&whole))
+                            .unwrap_or(app)
+                    } else {
+                        app
+                    };
+                    PinAction::Add { app, list, at }
+                }
+                other => other,
+            };
+            if let Some(command) = pins_command(&action)? {
                 run_json_command(&cli.address, &command).await?;
             }
         }
@@ -6888,7 +6931,7 @@ mod tests {
             _ => panic!("not `gevrek pins`"),
         };
         assert_eq!(
-            pins_command(&action(&["gevrek", "pins", "add", "org.web", "--at", "0"])),
+            pins_command(&action(&["gevrek", "pins", "add", "org.web", "--at", "0"])).unwrap(),
             Some(DispatchCommand::Pins {
                 action: PinsAction::Pin {
                     app: "org.web".to_string(),
@@ -6898,7 +6941,7 @@ mod tests {
             })
         );
         assert_eq!(
-            pins_command(&action(&["gevrek", "pins", "move", "org.web", "2", "--list", "side"])),
+            pins_command(&action(&["gevrek", "pins", "move", "org.web", "2", "--list", "side"])).unwrap(),
             Some(DispatchCommand::Pins {
                 action: PinsAction::Move {
                     pin: "org.web".to_string(),
@@ -6908,14 +6951,30 @@ mod tests {
             })
         );
         assert!(matches!(
-            pins_command(&action(&["gevrek", "pins", "focused"])),
+            pins_command(&action(&["gevrek", "pins", "focused"])).unwrap(),
             Some(DispatchCommand::Pins {
                 action: PinsAction::ToggleFocused { list: None }
             })
         ));
         let list = action(&["gevrek", "pins", "list"]);
         assert!(matches!(list, PinAction::List { .. }));
-        assert_eq!(pins_command(&list), None);
+        assert_eq!(pins_command(&list).unwrap(), None);
+        assert_eq!(
+            pins_command(&action(&["gevrek", "pins", "lock", "on"])).unwrap(),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Lock {
+                    locked: Some(true),
+                    list: None
+                }
+            })
+        );
+        assert!(matches!(
+            pins_command(&action(&["gevrek", "pins", "lock"])).unwrap(),
+            Some(DispatchCommand::Pins {
+                action: PinsAction::Lock { locked: None, .. }
+            })
+        ));
+        assert!(pins_command(&action(&["gevrek", "pins", "lock", "maybe"])).is_err());
         let file = serde_json::json!({"lists": {"main": [
             {"kind": "app", "id": "org.web"},
             {"kind": "separator"},

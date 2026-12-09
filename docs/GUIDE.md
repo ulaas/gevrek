@@ -353,10 +353,23 @@ taskbar whether it runs or not: a press starts it, and while it runs its
 button stands for its windows, in the same place. To pin one, press a
 window's button with the other mouse button and choose "Pin to panel"
 (the same menu has "Unpin from panel" and "Open another window"; Shift
-and a press on a button opens another window too). Drag a pinned
-program's button onto another's place to put it there. A program that is
-no longer installed keeps its pin, faded with a "?", and works again when
-it is installed again.
+and a press on a button opens another window too). A program that is no
+longer installed keeps its pin, faded with a "?", and works again when it
+is installed again.
+
+The buttons are moved by dragging them: a place opens where a button
+would go and the others slide aside. A pinned program dragged off the
+panel and let go there is unpinned, in a puff; a window's button dragged
+among the pinned programs pins its program there. Files, folders,
+programs and addresses dragged from another program (a file manager,
+Explorer, a browser) and let go on the panel are pinned where a place
+opens for them: a program's own file (its desktop entry, its shortcut in
+the Start menu, its `.exe`) as the program, a shortcut as what it starts.
+"Lock pinned programs", in the menu of a pinned program (or `gevrek pins
+lock`), keeps the pins from being dragged anywhere, off the panel or onto
+it; the menus still pin and unpin. With less motion asked for (the
+desktop's `animations.reduce_motion`), buttons go to their places at
+once.
 
 Each panel shows one list of pins, `pins` (`main` unless another name is
 given; panels that name the same list share it; an empty name shows
@@ -386,6 +399,8 @@ are the `main` list's programs. From the command line:
   gevrek pins focused              # the program of the window in use: pinned, or no longer
   gevrek pins open org.mozilla.firefox
   gevrek pins remove org.mozilla.firefox
+  gevrek pins add ~/Projects       # a folder; a file, or https://… an address
+  gevrek pins lock on              # or: off; nothing: the other of the two
   ```
 
 (`gevrek pin` and `gevrek unpin` are something else: they keep the window

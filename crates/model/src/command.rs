@@ -1474,8 +1474,9 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PinsAction {
-    /// Pin an installed program: at this place of the list (from 0), or
-    /// at its end. One that is pinned already is moved there.
+    /// Pin an installed program (by its id), a file or folder (by its
+    /// path) or an address (`https://…`): at this place of the list
+    /// (from 0), or at its end. One that is pinned already is moved there.
     Pin {
         app: String,
         #[serde(default)]
@@ -1518,6 +1519,16 @@ pub enum PinsAction {
         #[serde(default)]
         list: Option<String>,
     },
+    /// Lock the list (`true`), so that its pins are not dragged to other
+    /// places, off the panel or onto it; or unlock it (`false`); or the
+    /// other of the two (nothing). The menus and commands still pin and
+    /// unpin.
+    Lock {
+        #[serde(default)]
+        locked: Option<bool>,
+        #[serde(default)]
+        list: Option<String>,
+    },
 }
 
 impl PinsAction {
@@ -1529,7 +1540,8 @@ impl PinsAction {
             | Self::Unpin { list, .. }
             | Self::Move { list, .. }
             | Self::ToggleFocused { list }
-            | Self::Open { list, .. } => list,
+            | Self::Open { list, .. }
+            | Self::Lock { list, .. } => list,
         };
         list.as_deref()
             .map(str::trim)

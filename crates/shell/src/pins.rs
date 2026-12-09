@@ -201,6 +201,46 @@ impl Board {
             .collect()
     }
 
+    /// Whether a list is locked (see [`PinsAction::Lock`]).
+    pub fn locked(&self, list: &str) -> bool {
+        !list.is_empty() && self.pins.is_locked(list)
+    }
+
+    /// The place in a list before a pin (by its key): where something
+    /// put down in front of it goes. None: at the end.
+    pub fn place_before(&self, list: &str, before: Option<&str>) -> Option<usize> {
+        self.pins.place_before(list, before)
+    }
+
+    /// What was dropped on a panel, pinned to its list in front of a pin
+    /// (by its key; none: at the end), in the order it came: files and
+    /// folders by their paths, addresses, and words that are one of the
+    /// two. Whether anything was pinned.
+    pub fn dropped(
+        &mut self,
+        list: &str,
+        before: Option<&str>,
+        said: &[String],
+        apps: &[App],
+    ) -> bool {
+        if list.is_empty() || self.locked(list) {
+            return false;
+        }
+        let mut changed = false;
+        for one in said {
+            let Some(pin) = gevrek_system::pins::pin_of_dropped(one, apps) else {
+                log::debug!("{one:?} was dropped on a panel and is nothing to pin");
+                continue;
+            };
+            let at = self.pins.place_before(list, before);
+            changed |= self.pins.pin(list, pin, at);
+        }
+        if changed {
+            self.write();
+        }
+        changed
+    }
+
     /// Carry out something asked of the pins. `wm` is the window
     /// manager's state (for a window it names), `apps` the installed
     /// programs. What changed is written down at once.
@@ -208,16 +248,21 @@ impl Board {
         let list = action.list().to_string();
         let changed = match action {
             PinsAction::Pin { app, at, .. } => {
-                let id = match apps.iter().find(|known| known.id.eq_ignore_ascii_case(app)) {
-                    Some(known) => known.id.clone(),
-                    None if apps.is_empty() => app.clone(),
-                    None => {
-                        return Acted::Refused(format!(
-                            "No installed program is called \u{201c}{app}\u{201d}."
-                        ))
-                    }
+                // An installed program by its id; else a file, a folder
+                // or an address.
+                let pin = match apps.iter().find(|known| known.id.eq_ignore_ascii_case(app)) {
+                    Some(known) => Pin::app(&known.id),
+                    None => match gevrek_system::pins::pin_of_dropped(app, apps) {
+                        Some(pin) => pin,
+                        None if apps.is_empty() => Pin::app(app),
+                        None => {
+                            return Acted::Refused(format!(
+                                "No installed program, file or address is \u{201c}{app}\u{201d}."
+                            ))
+                        }
+                    },
                 };
-                self.pins.pin(&list, Pin::app(&id), *at)
+                self.pins.pin(&list, pin, *at)
             }
             PinsAction::PinWindow { window, at, .. } => {
                 let Some(pin) = wm.and_then(|wm| self.pin_of_window(wm, *window, apps)) else {
@@ -273,6 +318,10 @@ impl Board {
                         self.pins.pin(&list, pin, None)
                     }
                 }
+            }
+            PinsAction::Lock { locked, .. } => {
+                let locked = locked.unwrap_or(!self.pins.is_locked(&list));
+                self.pins.lock(&list, locked)
             }
             PinsAction::Open { pin, .. } => {
                 return match self.start_of(&list, pin, apps) {
@@ -649,6 +698,78 @@ pub fn after(acted: Acted, tell: impl FnOnce(String), redraw: impl FnOnce()) -> 
     }
 }
 
+/// What a panel accepts of what other programs drag over it before it
+/// has looked: to be pinned, which takes nothing away (a link where the
+/// system has links, else a copy).
+pub const PANEL_DROPS: gevrek_shellkit::dnd::DropAnswer = gevrek_shellkit::dnd::DropAnswer {
+    accept: gevrek_shellkit::dnd::DragActions {
+        copy: true,
+        moving: false,
+        link: true,
+    },
+    prefer: Some(gevrek_shellkit::dnd::DragAction::Link),
+};
+
+/// What a panel's surface was told of drags over it, from frame to frame.
+#[derive(Debug, Default)]
+pub struct Drops {
+    /// Where what is dragged is over the panel.
+    pub over: Option<egui::Pos2>,
+}
+
+impl Drops {
+    /// Take in what the system said; what was dropped, as words (paths,
+    /// addresses, lines of text), and where. While it is there, `over`
+    /// says where it is (at the drop as well, for the frame that decides
+    /// where it goes).
+    pub fn take(
+        &mut self,
+        events: Vec<gevrek_shellkit::dnd::DragEvent>,
+    ) -> Option<(egui::Pos2, Vec<String>)> {
+        use gevrek_shellkit::dnd::DragEvent;
+        let mut dropped = None;
+        for event in events {
+            match event {
+                DragEvent::Entered { at, .. } | DragEvent::Moved { at } => self.over = Some(at),
+                DragEvent::Left | DragEvent::Ended { .. } => self.over = None,
+                DragEvent::Dropped { at, payload, .. } => {
+                    self.over = Some(at);
+                    dropped = Some((at, said_of(&payload)));
+                }
+            }
+        }
+        dropped
+    }
+
+    /// The answer to the system for the drag that is over the panel: what
+    /// the panel's drawing found (a place among its pins, or none).
+    pub fn answer(&self, place: bool) -> gevrek_shellkit::dnd::DropAnswer {
+        if place {
+            PANEL_DROPS
+        } else {
+            gevrek_shellkit::dnd::DropAnswer::REFUSE
+        }
+    }
+}
+
+/// What a drop carries, as words to pin: its files' paths, its addresses,
+/// and the lines of its text.
+pub fn said_of(payload: &gevrek_shellkit::dnd::DragPayload) -> Vec<String> {
+    let mut said: Vec<String> = payload.paths.clone();
+    said.extend(payload.uris.iter().cloned());
+    if said.is_empty() {
+        if let Some(text) = &payload.text {
+            said.extend(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(str::to_string),
+            );
+        }
+    }
+    said
+}
+
 /// What was asked of the pins, as `shell.command` carries it (its field
 /// `json`). None where it is not understood (said in the log).
 pub fn asked_of(fields: &[(String, String)]) -> Option<PinsAction> {
@@ -709,6 +830,83 @@ mod tests {
             .iter()
             .map(|entry| entry.key().unwrap_or_default())
             .collect()
+    }
+
+    /// What another program drops on a panel is pinned where the place
+    /// opened; nothing on a locked list. The lock is asked for and kept.
+    #[test]
+    fn what_is_dropped_is_pinned_where_the_place_opened() {
+        let root = folder("dropped");
+        let apps = [app("org.mail", "Mail", "mail"), app("org.web", "Web", "web")];
+        let mut board = Board::under(&root);
+        let pin = |app: &str| PinsAction::Pin {
+            app: app.to_string(),
+            list: None,
+            at: None,
+        };
+        board.act(&pin("org.mail"), None, &apps);
+        board.act(&pin("org.web"), None, &apps);
+        let said = ["https://example.org".to_string(), "no such thing".to_string()];
+        assert!(board.dropped("main", Some("org.web"), &said, &apps));
+        assert_eq!(keys(&board), ["org.mail", "https://example.org", "org.web"]);
+        // (An address given to the command is pinned as well.)
+        assert_eq!(
+            board.act(&pin("https://other.example"), None, &apps),
+            Acted::Changed
+        );
+        assert!(matches!(
+            board.act(&pin("nothing at all"), None, &apps),
+            Acted::Refused(_)
+        ));
+        let lock = |locked| PinsAction::Lock { locked, list: None };
+        assert_eq!(board.act(&lock(None), None, &apps), Acted::Changed);
+        assert!(board.locked("main"));
+        assert!(Board::under(&root).locked("main"));
+        assert!(!board.dropped("main", None, &["https://third.example".to_string()], &apps));
+        assert_eq!(board.act(&lock(Some(true)), None, &apps), Acted::Nothing);
+        assert_eq!(board.act(&lock(None), None, &apps), Acted::Changed);
+        assert!(!board.locked("main"));
+        assert!(!board.locked(""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_is_dragged_over_a_panel_is_followed_and_read_when_it_is_dropped() {
+        use gevrek_shellkit::dnd::{DragAction, DragEvent, DragPayload, Offered};
+        let mut drops = Drops::default();
+        let at = egui::pos2(40.0, 10.0);
+        assert_eq!(
+            drops.take(vec![DragEvent::Entered {
+                at,
+                offered: Offered::default()
+            }]),
+            None
+        );
+        assert_eq!(drops.over, Some(at));
+        assert_eq!(drops.answer(true), PANEL_DROPS);
+        assert_eq!(drops.answer(false), gevrek_shellkit::dnd::DropAnswer::REFUSE);
+        drops.take(vec![DragEvent::Left]);
+        assert_eq!(drops.over, None);
+        let payload = DragPayload {
+            paths: vec!["/home/a/notes".to_string()],
+            uris: vec!["https://example.org".to_string()],
+            ..Default::default()
+        };
+        let dropped = drops.take(vec![DragEvent::Dropped {
+            at,
+            payload,
+            action: DragAction::Link,
+        }]);
+        assert_eq!(
+            dropped,
+            Some((at, vec!["/home/a/notes".to_string(), "https://example.org".to_string()]))
+        );
+        // Text: its lines, but not the comments of a list of addresses.
+        let text = DragPayload {
+            text: Some("# a list\nhttps://a.example\n\n https://b.example ".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(said_of(&text), ["https://a.example", "https://b.example"]);
     }
 
     #[test]

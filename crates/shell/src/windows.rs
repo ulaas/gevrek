@@ -3260,6 +3260,8 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
         let mut hiding = crate::panel::Hiding::default();
         let mut put_away = false;
         let mut soft: Vec<gevrek_shellkit::look::BlurRegion> = Vec::new();
+        // What other programs drag over it (to be pinned).
+        let mut drops = crate::pins::Drops::default();
         let surface = control.open_at(place, area(at), move |ui, control| {
             draw_panel(
                 &drawn,
@@ -3269,9 +3271,11 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
                 &mut wheel,
                 &mut hints,
                 (&mut hiding, &mut put_away, &mut soft),
+                &mut drops,
                 control,
             )
         });
+        control.accept_drops(surface, Some(crate::pins::PANEL_DROPS));
         let view = shared
             .views
             .get(panel::key_display(&name))
@@ -3294,6 +3298,7 @@ fn draw_panel(
         &mut bool,
         &mut Vec<gevrek_shellkit::look::BlurRegion>,
     ),
+    drops: &mut crate::pins::Drops,
     control: &mut Control,
 ) -> Flow {
     let context = ui.ctx().clone();
@@ -3340,6 +3345,10 @@ fn draw_panel(
     };
     let pins_list = bar.pins.clone();
     let mixed = bar.running == gevrek_model::settings::RunningPlace::Mixed;
+    let pins_locked = state.pins.borrow().locked(&pins_list);
+    // What another program drags over the panel, or let go on it.
+    let dropped = drops.take(control.drag_events(surface));
+    let drop_over = drops.over;
     // A panel that is out of sight at times: in sight while the pointer
     // is on it or a menu of a panel is open, and for a while after; out
     // of sight, its window is a strip at the display's edge that the
@@ -3409,6 +3418,8 @@ fn draw_panel(
             editing: state.arranging.as_deref() == Some(panel_id.as_str()),
             pins: &pinned,
             order: &order,
+            pins_locked,
+            drop_over,
         },
         Some(wheel),
     );
@@ -3619,6 +3630,59 @@ fn draw_panel(
             redraw_panels(state, control);
         }
     }
+    // What another program dragged over the panel: whether it can be
+    // dropped here, or, let go, pinned where the place opened.
+    if drop_over.is_some() {
+        control.answer_drag(surface, drops.answer(asked.pin_drop.is_some()));
+    }
+    if let Some((_, said)) = dropped {
+        drops.over = None;
+        let state = shared.borrow();
+        if let Some(place) = &asked.pin_drop {
+            let pinned = state.pins.borrow_mut().dropped(
+                &pins_list,
+                place.before.as_deref(),
+                &said,
+                &state.apps,
+            );
+            log::info!("pins: {said:?} dropped on the panel of {display}: pinned {pinned}");
+        }
+        redraw_panels(&state, control);
+    }
+    // A window's button was put down among the pins: its program is
+    // pinned there. A pin let go off the panel is taken off.
+    let mut changed = Vec::new();
+    if let Some((window, place)) = &asked.window_pinned {
+        let at = shared.borrow().pins.borrow().place_before(&pins_list, place.before.as_deref());
+        changed.push(gevrek_model::command::PinsAction::PinWindow {
+            window: *window,
+            list: Some(pins_list.clone()),
+            at,
+        });
+    }
+    if let Some(pin) = &asked.unpin {
+        changed.push(gevrek_model::command::PinsAction::Unpin {
+            pin: pin.clone(),
+            list: Some(pins_list.clone()),
+        });
+    }
+    for action in changed {
+        let acted = {
+            let state = shared.borrow();
+            let acted = state
+                .pins
+                .borrow_mut()
+                .act(&action, state.wm.as_ref(), &state.apps);
+            acted
+        };
+        let mut refused = None;
+        crate::pins::after(acted, |why| refused = Some(why), || {
+            redraw_panels(&shared.borrow(), control)
+        });
+        if let Some(why) = refused {
+            show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
+        }
+    }
     // A pinned program was pressed: started.
     if let Some(key) = &asked.open_pin {
         let start = {
@@ -3752,7 +3816,7 @@ fn draw_panel(
                     // What it stands for as it is now, and what each line
                     // sends.
                     let lines = asked.task_actions.as_ref().and_then(|(_, target)| {
-                        panel::task_lines(&view, target, &pinned, &pins_list)
+                        panel::task_lines(&view, target, &pinned, &pins_list, pins_locked)
                     });
                     let Some(lines) = lines else {
                         return Flow::Continue;

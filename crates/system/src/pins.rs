@@ -73,6 +73,10 @@ pub struct Pins {
     /// so in a way that finds it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<Mapping>,
+    /// The lists that are locked: their pins are not dragged to other
+    /// places, off the panel or onto it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub locked: std::collections::BTreeSet<String>,
     /// Keys this version does not know: written back as they were.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -84,6 +88,7 @@ impl Default for Pins {
             version: VERSION,
             lists: BTreeMap::new(),
             mappings: Vec::new(),
+            locked: Default::default(),
             extra: serde_json::Map::new(),
         }
     }
@@ -356,7 +361,197 @@ pub fn is_pins(pin: &Pin, window: &Facts, app: Option<&str>) -> bool {
     pin.windows.fit(window)
 }
 
+/// What a thing dropped on a panel (or named to `gevrek pins add`) is
+/// pinned as: an address (`https://…`), or a file of this machine (by
+/// its path or its `file://` address; see [`pin_of_path`]). None for
+/// what is neither, or a file that is not there.
+pub fn pin_of_dropped(said: &str, apps: &[App]) -> Option<Pin> {
+    let said = said.trim();
+    if said.is_empty() || said.contains(['\n', '\r']) {
+        return None;
+    }
+    if let Some(path) = path_of_file_url(said) {
+        return std::path::Path::new(&path)
+            .exists()
+            .then(|| pin_of_path(&path, apps));
+    }
+    if let Some((scheme, rest)) = said.split_once("://") {
+        let plain = !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter));
+        if plain && !rest.is_empty() && !said.contains(char::is_whitespace) {
+            return Some(Pin::of(What::Url {
+                url: said.to_string(),
+            }));
+        }
+        return None;
+    }
+    std::path::Path::new(said)
+        .exists()
+        .then(|| pin_of_path(said, apps))
+}
+
+/// The path of a `file://` address of this machine (its letters that are
+/// written `%xx` read back).
+fn path_of_file_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("file://")?;
+    // (`file:///home/…`, `file://localhost/home/…`; on Windows
+    // `file:///C:/…`.)
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut letters = rest.bytes();
+    while let Some(byte) = letters.next() {
+        if byte == b'%' {
+            let high = letters.next()?;
+            let low = letters.next()?;
+            let hex = |digit: u8| (digit as char).to_digit(16);
+            bytes.push((hex(high)? * 16 + hex(low)?) as u8);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    let drive = path.as_bytes();
+    if drive.len() > 2 && drive[2] == b':' && drive[1].is_ascii_alphabetic() {
+        return Some(path[1..].replace('/', "\\"));
+    }
+    Some(path)
+}
+
+/// What a file of this machine is pinned as: a folder as a folder; an
+/// installed program's own file (its desktop entry, its shortcut in the
+/// Start menu, its program) as that program; another shortcut (Windows)
+/// as what it starts; a program as a command; anything else as a file,
+/// which opens with what opens it.
+pub fn pin_of_path(path: &str, apps: &[App]) -> Pin {
+    let file = std::path::Path::new(path);
+    if file.is_dir() {
+        return Pin::of(What::Folder {
+            path: path.to_string(),
+        });
+    }
+    let ending = file
+        .extension()
+        .map(|ending| ending.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let stem = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let installed = |id: &str| apps.iter().find(|app| app.id.eq_ignore_ascii_case(id));
+    match ending.as_str() {
+        "desktop" => {
+            if let Some(app) = installed(&stem) {
+                return Pin::app(&app.id);
+            }
+        }
+        "lnk" => {
+            // (Windows draws a Start menu shortcut's program from the
+            // shortcut: it is the program's picture.)
+            if let Some(app) = apps.iter().find(|app| same_file(&app.icon, path)) {
+                return Pin::app(&app.id);
+            }
+            if let Some(pin) = pin_of_shortcut(path, &stem) {
+                return pin;
+            }
+        }
+        _ => {}
+    }
+    if is_program(file, &ending) {
+        if let Some(app) = apps
+            .iter()
+            .find(|app| app.command.first().is_some_and(|program| same_file(program, path)))
+        {
+            return Pin::app(&app.id);
+        }
+        let mut pin = Pin::of(What::Command {
+            exec: vec![path.to_string()],
+            cwd: None,
+        });
+        pin.label = Some(stem);
+        pin.windows.exe = path.to_string();
+        return pin;
+    }
+    Pin::of(What::File {
+        path: path.to_string(),
+    })
+}
+
+/// Whether a file is a program to run: on Windows by its ending, on
+/// Linux by being allowed to run (and no script a person edits).
+fn is_program(file: &std::path::Path, ending: &str) -> bool {
+    if cfg!(windows) {
+        return matches!(ending, "exe" | "com");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = std::fs::metadata(file)
+            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+        runs && !matches!(ending, "sh" | "py" | "pl" | "rb" | "txt" | "md")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        false
+    }
+}
+
+/// A shortcut that is no installed program's: what it starts, by its
+/// file (whose windows are its program's), with its name and picture.
+#[cfg(windows)]
+fn pin_of_shortcut(path: &str, stem: &str) -> Option<Pin> {
+    let shortcut = crate::start_menu::read_one_shortcut(std::path::Path::new(path))?;
+    if shortcut.target.is_empty() {
+        return None;
+    }
+    let mut exec = vec![shortcut.target.clone()];
+    exec.extend(crate::start_menu::split_arguments(&shortcut.arguments));
+    let mut pin = Pin::of(What::Command {
+        exec,
+        cwd: (!shortcut.directory.is_empty()).then(|| shortcut.directory.clone()),
+    });
+    pin.label = Some(if shortcut.name.is_empty() {
+        stem.to_string()
+    } else {
+        shortcut.name.clone()
+    });
+    pin.icon = Some(path.to_string());
+    pin.windows.exe = shortcut.target;
+    Some(pin)
+}
+
+#[cfg(not(windows))]
+fn pin_of_shortcut(_path: &str, _stem: &str) -> Option<Pin> {
+    None
+}
+
 impl Pins {
+    /// Whether a list is locked.
+    pub fn is_locked(&self, list: &str) -> bool {
+        self.locked.contains(list)
+    }
+
+    /// Lock a list, or unlock it. Whether that changed it.
+    pub fn lock(&mut self, list: &str, locked: bool) -> bool {
+        if locked {
+            self.locked.insert(list.to_string())
+        } else {
+            self.locked.remove(list)
+        }
+    }
+
+    /// The place in a list before a pin (by its key); none: its end (and
+    /// where there is no such pin).
+    pub fn place_before(&self, list: &str, before: Option<&str>) -> Option<usize> {
+        before.and_then(|key| self.position(list, key))
+    }
+
     /// The lines of a list (none where there is no such list).
     pub fn list(&self, name: &str) -> &[Entry] {
         self.lists.get(name).map(Vec::as_slice).unwrap_or_default()
@@ -797,6 +992,114 @@ mod tests {
         // (`b` and its place are gone; `c` and `a` take the two places
         // programs keep, in the new order.)
         assert_eq!(keys(&pins, MAIN), ["c", "|", "u", "a", "d"]);
+    }
+
+    /// What is dropped on a panel is pinned as what it is: an address, a
+    /// folder, a file, a program's own file as the program, a program as
+    /// a command; nothing for what is none of them.
+    #[test]
+    fn what_is_dropped_is_pinned_as_what_it_is() {
+        let root = std::env::temp_dir().join(format!("gevrek-pins-dropped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("A folder")).unwrap();
+        let note = root.join("note one.txt");
+        std::fs::write(&note, "words").unwrap();
+        let entry = root.join("org.web.desktop");
+        std::fs::write(&entry, "[Desktop Entry]").unwrap();
+        let apps = [app("org.web", "web")];
+        let what = |said: &str| pin_of_dropped(said, &apps).map(|pin| pin.what);
+        assert_eq!(
+            what("https://example.org/a?b=c"),
+            Some(What::Url {
+                url: "https://example.org/a?b=c".to_string()
+            })
+        );
+        assert_eq!(what("not an address://x y"), None);
+        assert_eq!(what("words only"), None);
+        assert_eq!(what(""), None);
+        let folder = root.join("A folder").to_string_lossy().into_owned();
+        assert_eq!(
+            what(&folder),
+            Some(What::Folder {
+                path: folder.clone()
+            })
+        );
+        let note_path = note.to_string_lossy().into_owned();
+        assert_eq!(
+            what(&note_path),
+            Some(What::File {
+                path: note_path.clone()
+            })
+        );
+        // (By its address too, its blank written as `%20`.)
+        let address = if cfg!(windows) {
+            format!("file:///{}", note_path.replace('\\', "/"))
+        } else {
+            format!("file://{note_path}")
+        }
+        .replace(' ', "%20");
+        assert_eq!(
+            what(&address),
+            Some(What::File {
+                path: note_path.clone()
+            })
+        );
+        assert_eq!(what(&format!("{note_path}.gone")), None);
+        // An installed program's desktop entry is the program.
+        assert_eq!(
+            what(&entry.to_string_lossy()),
+            Some(What::App {
+                id: "org.web".to_string()
+            })
+        );
+        // A program: a command, whose windows are its file's.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = root.join("tool");
+            std::fs::write(&tool, "#!/bin/sh").unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tool = tool.to_string_lossy().into_owned();
+            let pin = pin_of_dropped(&tool, &apps).unwrap();
+            assert_eq!(
+                pin.what,
+                What::Command {
+                    exec: vec![tool.clone()],
+                    cwd: None
+                }
+            );
+            assert_eq!(pin.windows.exe, tool);
+            assert_eq!(pin.label.as_deref(), Some("tool"));
+        }
+        #[cfg(windows)]
+        {
+            let tool = root.join("tool.exe");
+            std::fs::write(&tool, "MZ").unwrap();
+            let tool = tool.to_string_lossy().into_owned();
+            let pin = pin_of_dropped(&tool, &apps).unwrap();
+            assert_eq!(pin.windows.exe, tool);
+            assert!(matches!(pin.what, What::Command { .. }));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_locked_list_is_kept_locked_and_a_place_is_before_a_pin() {
+        let mut pins = Pins::default();
+        pins.pin(MAIN, Pin::app("a"), None);
+        pins.pin(MAIN, Pin::app("b"), None);
+        assert!(!pins.is_locked(MAIN));
+        assert!(pins.lock(MAIN, true));
+        assert!(!pins.lock(MAIN, true));
+        let text = serde_json::to_string(&pins).unwrap();
+        assert!(text.contains("\"locked\":[\"main\"]"), "{text}");
+        let read: Pins = serde_json::from_str(&text).unwrap();
+        assert!(read.is_locked(MAIN));
+        assert!(pins.lock(MAIN, false));
+        assert!(!serde_json::to_string(&pins).unwrap().contains("locked"));
+        assert_eq!(pins.place_before(MAIN, Some("b")), Some(1));
+        assert_eq!(pins.place_before(MAIN, Some("x")), None);
+        assert_eq!(pins.place_before(MAIN, None), None);
     }
 
     #[test]

@@ -464,7 +464,8 @@ pub fn opened_by(app: &App) -> String {
 
 #[cfg(windows)]
 pub use shell::{
-    installed, open, programs_folders, read_packaged, read_shortcuts, start, start_as,
+    installed, open, programs_folders, read_one_shortcut, read_packaged, read_shortcuts, start,
+    start_as,
 };
 
 /// Arguments as one line for Windows to split again: an argument with a
@@ -657,6 +658,17 @@ mod shell {
                 icon_index,
             })
         }
+    }
+
+    /// One shortcut anywhere (one dropped on a panel, from the desktop),
+    /// as the shell reads it.
+    pub fn read_one_shortcut(file: &Path) -> Option<Shortcut> {
+        let _com = Com::new();
+        let name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        read_shortcut(&name, file)
     }
 
     /// Every shortcut of the Start menu, the user's first.

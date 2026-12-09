@@ -1240,11 +1240,25 @@ done without a desktop to measure on)
       started from its pin, its windows under the pin; dragged among the
       pins; `mixed` and `hidden` seen; a packaged application (Windows
       Terminal) and a Flatpak found under their pins.
-- [ ] **any** Pins, stage 2: motion (a gap opens where a dragged button
-      would go, the neighbours slide aside; a pin dragged off the panel
-      goes with a puff; buttons that come and go grow and shrink),
-      dropping a program, a file, a folder or an address onto the panel
-      to pin it, a lock on the pins, less motion where that is asked.
+- [ ] **any** Pins, stage 2: a button is carried under the pointer and
+      a place opens where it would go, the others sliding aside (each
+      button drawn on a layer of its own, moved from where it was drawn
+      towards where it stands, `panel::Motion`); a button that comes
+      grows; a pin let go off the panel is unpinned, in a puff; a
+      window's button put down among the pins pins its program there.
+      Files, folders, programs and addresses another program drags are
+      pinned where a place opens for them (`shellkit::dnd`, as the zones
+      take them; `gevrek_system::pins::pin_of_dropped`: a desktop entry,
+      a Start menu shortcut or a program's file as the program, another
+      shortcut as what it starts). "Lock pinned programs" and `gevrek
+      pins lock` (`PinsAction::Lock`, kept in the file). Less motion
+      where it is asked for. Headless tests carry pins and windows,
+      drag something over the panel, and take a pin off. To tick, on
+      both systems: a pin carried among the others and off the panel; a
+      window's button put among the pins; a file from the file manager
+      (Explorer), a folder and a browser's address dropped; the lock;
+      `animations.reduce_motion`. A button that goes away does not
+      shrink: the others close the gap.
 - [ ] **any** Pins, stage 3: what a press does, chosen (focus, cycle,
       minimize, the windows' pictures), the wheel through a program's
       windows, Super+1..9 with numbers shown while Super is held, the
