@@ -509,13 +509,13 @@ mod windows {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-        DrawIconEx, FindWindowExW, GetCursorPos, GetMessageW, GetWindowThreadProcessId, IsWindow,
-        PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
-        SendNotifyMessageW, SetForegroundWindow, SetTimer, SetWindowPos, DI_NORMAL, HICON,
-        EnumWindows, GetPropW, GetWindow, GetWindowLongPtrW, IsWindowVisible, SendMessageTimeoutW,
-        SetPropW, GWL_EXSTYLE, GW_OWNER, SMTO_ABORTIFHUNG,
-        HWND_BROADCAST, HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_CLOSE,
-        WM_COPYDATA, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        DrawIconEx, EnumWindows, FindWindowExW, GetCursorPos, GetMessageW, GetPropW, GetWindow,
+        GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
+        PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
+        SendNotifyMessageW, SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, DI_NORMAL,
+        GWL_EXSTYLE, GW_OWNER, HICON, HWND_BROADCAST, HWND_TOPMOST, MSG, SMTO_ABORTIFHUNG,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_TIMER,
+        WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     /// The side of an icon's picture, in pixels.
@@ -902,9 +902,9 @@ mod windows {
                         }
                         // (And the badges of windows that are gone.)
                         let before = listening.badges.len();
-                        listening
-                            .badges
-                            .retain(|window, _| IsWindow(HWND(*window as usize as *mut _)).as_bool());
+                        listening.badges.retain(|window, _| {
+                            IsWindow(HWND(*window as usize as *mut _)).as_bool()
+                        });
                         if listening.badges.len() != before {
                             tell_badges(listening);
                         }
@@ -1081,13 +1081,13 @@ mod windows {
             return;
         }
         // (Each window that has a button: shown, of nobody, not a tool's.)
-        unsafe extern "system" fn each(window: HWND, created: LPARAM) -> windows::Win32::Foundation::BOOL {
+        unsafe extern "system" fn each(
+            window: HWND,
+            created: LPARAM,
+        ) -> windows::Win32::Foundation::BOOL {
             let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
             let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
-            if IsWindowVisible(window).as_bool()
-                && !owned
-                && style & WS_EX_TOOLWINDOW.0 == 0
-            {
+            if IsWindowVisible(window).as_bool() && !owned && style & WS_EX_TOOLWINDOW.0 == 0 {
                 let _ = SendNotifyMessageW(window, created.0 as u32, WPARAM(0), LPARAM(0));
             }
             true.into()

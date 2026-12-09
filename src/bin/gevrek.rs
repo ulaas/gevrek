@@ -3315,7 +3315,9 @@ fn pins_command(action: &PinAction) -> Result<Option<gevrek_model::command::Disp
             PinsAction::Lock { locked, list }
         }
         PinAction::Activate { index: 0, .. } => {
-            return Err(anyhow!("gevrek pins activate: the buttons are counted from 1"))
+            return Err(anyhow!(
+                "gevrek pins activate: the buttons are counted from 1"
+            ))
         }
         PinAction::Activate {
             index,
@@ -3361,7 +3363,9 @@ fn pins_command(action: &PinAction) -> Result<Option<gevrek_model::command::Disp
             PinsAction::Reset { list: Some(list) }
         }
     };
-    Ok(Some(gevrek_model::command::DispatchCommand::Pins { action }))
+    Ok(Some(gevrek_model::command::DispatchCommand::Pins {
+        action,
+    }))
 }
 
 /// A path as a person writes it (Windows' made-whole paths begin with
@@ -7026,7 +7030,10 @@ mod tests {
             })
         );
         assert_eq!(
-            pins_command(&action(&["gevrek", "pins", "move", "org.web", "2", "--list", "side"])).unwrap(),
+            pins_command(&action(&[
+                "gevrek", "pins", "move", "org.web", "2", "--list", "side"
+            ]))
+            .unwrap(),
             Some(DispatchCommand::Pins {
                 action: PinsAction::Move {
                     pin: "org.web".to_string(),
@@ -7061,7 +7068,10 @@ mod tests {
         ));
         assert!(pins_command(&action(&["gevrek", "pins", "lock", "maybe"])).is_err());
         assert_eq!(
-            pins_command(&action(&["gevrek", "pins", "edit", "org.web", "--label", "Web"])).unwrap(),
+            pins_command(&action(&[
+                "gevrek", "pins", "edit", "org.web", "--label", "Web"
+            ]))
+            .unwrap(),
             Some(DispatchCommand::Pins {
                 action: PinsAction::Edit {
                     pin: "org.web".into(),

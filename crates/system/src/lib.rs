@@ -31,10 +31,10 @@ pub mod look;
 mod macos_cf;
 pub mod pictures;
 pub mod pins;
-pub mod recent;
 pub mod playing;
 pub mod power_profile;
 pub mod priority;
+pub mod recent;
 pub mod session;
 pub mod sound;
 #[cfg(target_os = "linux")]

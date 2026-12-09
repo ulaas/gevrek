@@ -75,7 +75,10 @@ pub fn lines(file: &Value, list: &str) -> Vec<Line> {
                 said,
                 label,
                 icon: text("icon"),
-                class: pin["windows"]["class"].as_str().unwrap_or_default().to_string(),
+                class: pin["windows"]["class"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             }
         })
         .collect()
@@ -139,7 +142,9 @@ pub struct PinsCard {
 impl Default for PinsCard {
     fn default() -> Self {
         Self {
-            file: gevrek_model::paths::state_dir().join("panel").join("pins.json"),
+            file: gevrek_model::paths::state_dir()
+                .join("panel")
+                .join("pins.json"),
             read: None,
             display: None,
             editing: None,
@@ -151,7 +156,9 @@ impl Default for PinsCard {
 impl PinsCard {
     /// The pins' file, read again where it was written since.
     fn file(&mut self) -> &Value {
-        let written = std::fs::metadata(&self.file).and_then(|data| data.modified()).ok();
+        let written = std::fs::metadata(&self.file)
+            .and_then(|data| data.modified())
+            .ok();
         let fresh = self
             .read
             .as_ref()
@@ -174,8 +181,10 @@ impl PinsCard {
         let base = panel["pins"].as_str().unwrap_or("main").trim().to_string();
         if base.is_empty() {
             ui.label(
-                RichText::new("This panel shows no pinned programs: its list (pins, below) is empty.")
-                    .color(palette.muted),
+                RichText::new(
+                    "This panel shows no pinned programs: its list (pins, below) is empty.",
+                )
+                .color(palette.muted),
             );
             return asked;
         }
@@ -196,7 +205,8 @@ impl PinsCard {
         let per_display = panel["pins_per_display"].as_bool() == Some(true);
         let file = self.file().clone();
         // (Changes come back through the file: it is looked at now and then.)
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(700));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(700));
         if !per_display {
             self.display = None;
         }
@@ -358,7 +368,8 @@ impl PinsCard {
                     .hint_text("a program's id, a file, a folder or https://…")
                     .desired_width(300.0),
             );
-            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let entered =
+                field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let pressed = widgets::secondary_button(ui, "Pin").clicked();
             let what = self.adding.trim().to_string();
             if (entered || pressed) && !what.is_empty() {
@@ -380,10 +391,15 @@ impl PinsCard {
                         .any(|name| name.as_str() == Some(base.as_str())));
             let mut lock = locked;
             if ui
-                .checkbox(&mut lock, "Locked: not dragged to other places, off the panel or onto it")
+                .checkbox(
+                    &mut lock,
+                    "Locked: not dragged to other places, off the panel or onto it",
+                )
                 .changed()
             {
-                asked.push(command(json!({"kind": "lock", "locked": lock, "list": named})));
+                asked.push(command(
+                    json!({"kind": "lock", "locked": lock, "list": named}),
+                ));
             }
         });
         if self.display.is_some()
@@ -443,7 +459,10 @@ mod tests {
         );
         assert_eq!(main[2].class, "nautilus");
         assert_eq!(lines(&file, "main@HDMI-1"), main);
-        assert_eq!(lines(&file, "main@DP-2")[0].key.as_deref(), Some("https://example.org"));
+        assert_eq!(
+            lines(&file, "main@DP-2")[0].key.as_deref(),
+            Some("https://example.org")
+        );
         assert!(lines(&Value::Null, "main").is_empty());
         assert_eq!(own_displays(&file, "main"), ["DP-2"]);
         assert!(own_displays(&file, "side").is_empty());
@@ -464,7 +483,9 @@ mod tests {
                 }
             }
         );
-        let edit = command(json!({"kind": "edit", "pin": "org.web", "label": "", "icon": "globe", "class": "", "list": null}));
+        let edit = command(
+            json!({"kind": "edit", "pin": "org.web", "label": "", "icon": "globe", "class": "", "list": null}),
+        );
         assert!(serde_json::from_str::<gevrek_model::command::DispatchCommand>(&edit).is_ok());
     }
 }

@@ -1734,10 +1734,7 @@ impl DispatchCommand {
             ]),
             Self::Pins { action } => Some(vec![
                 pair("action", SHELL_PINS),
-                pair(
-                    "json",
-                    &serde_json::to_string(action).unwrap_or_default(),
-                ),
+                pair("json", &serde_json::to_string(action).unwrap_or_default()),
             ]),
             _ => None,
         }

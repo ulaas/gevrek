@@ -1991,7 +1991,11 @@ impl State {
             log::debug!(
                 "{} {} attention",
                 self.window_named(id),
-                if urgent { "asks for" } else { "no longer asks for" }
+                if urgent {
+                    "asks for"
+                } else {
+                    "no longer asks for"
+                }
             );
             self.emit(
                 gevrek_engine::executor::RuntimeEventKind::WindowAttention,

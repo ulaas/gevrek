@@ -2741,17 +2741,18 @@ impl Host {
                         };
                         // (And of the shell's own panels, where it asked.)
                         if self.control.clear_of_panels.contains(&surface.id) {
-                            let panels = self.surfaces.iter().filter_map(|panel| match &panel.role {
-                                Role::Placed(at)
-                                    if at.level == Level::Above
-                                        && panel.id != surface.id
-                                        && panel.display == display.device
-                                        && !panel.window.reserved =>
-                                {
-                                    Some((at.edge, panel.area))
-                                }
-                                _ => None,
-                            });
+                            let panels =
+                                self.surfaces.iter().filter_map(|panel| match &panel.role {
+                                    Role::Placed(at)
+                                        if at.level == Level::Above
+                                            && panel.id != surface.id
+                                            && panel.display == display.device
+                                            && !panel.window.reserved =>
+                                    {
+                                        Some((at.edge, panel.area))
+                                    }
+                                    _ => None,
+                                });
                             let reach = place::panels_reach(room, panels);
                             let least = (
                                 place::pixels(place.width as i32 + 2 * place.margin, display.scale),
@@ -3020,7 +3021,9 @@ impl Host {
                     .find(|surface| !surface.is_hint() && surface.area.holds(x, y));
                 if let Some(under) = under {
                     let opened_from = self.surfaces.iter().filter_map(|menu| match &menu.role {
-                        Role::Popup(parent, anchor, ..) if menu.is_popup() && *parent == under.id => {
+                        Role::Popup(parent, anchor, ..)
+                            if menu.is_popup() && *parent == under.id =>
+                        {
                             let across = |points: f32| (points * under.scale).round() as i32;
                             Some(crate::place::Area::new(
                                 under.area.x + across(anchor.min.x),

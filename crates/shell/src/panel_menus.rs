@@ -169,9 +169,12 @@ pub fn open<S: PanelShell>(
         }
         Menu::Windows(tasks, true) => {
             let size = panel::window_pictures_size(tasks.len());
-            state
-                .borrow()
-                .take_window_pictures(tasks.iter().map(|task| (task.id, task.title.clone())).collect());
+            state.borrow().take_window_pictures(
+                tasks
+                    .iter()
+                    .map(|task| (task.id, task.title.clone()))
+                    .collect(),
+            );
             // (The pictures as they were made into ones to draw.)
             let mut drawn: std::collections::HashMap<u64, (u64, egui::TextureHandle)> =
                 std::collections::HashMap::new();

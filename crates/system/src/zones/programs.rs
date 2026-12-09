@@ -533,11 +533,16 @@ mod tests {
             }),
             Some(0),
         );
-        crate::pins::Store::under(&root).write(&all).expect("written");
+        crate::pins::Store::under(&root)
+            .write(&all)
+            .expect("written");
         kept.set_pins(&["mail".to_string()]).expect("written");
         assert_eq!(kept.pins(), ["mail"]);
         assert_eq!(
-            crate::pins::Store::under(&root).read().list(crate::pins::MAIN).len(),
+            crate::pins::Store::under(&root)
+                .read()
+                .list(crate::pins::MAIN)
+                .len(),
             2
         );
         // A file that is not understood is no pins, and is written over.

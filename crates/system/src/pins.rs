@@ -210,7 +210,10 @@ pub struct Facts {
 
 impl Facts {
     pub fn is_empty(&self) -> bool {
-        self.app_id.is_empty() && self.class.is_empty() && self.exe.is_empty() && self.aumid.is_empty()
+        self.app_id.is_empty()
+            && self.class.is_empty()
+            && self.exe.is_empty()
+            && self.aumid.is_empty()
     }
 
     /// What a window of the window manager's state (its JSON) says.
@@ -339,7 +342,9 @@ pub fn app_of_window<'a>(apps: &'a [App], window: &Facts, mappings: &[Mapping]) 
             return Some(app);
         }
         let stem = stem_of(&window.exe);
-        let runner = RUNNERS.iter().any(|runner| runner.eq_ignore_ascii_case(stem));
+        let runner = RUNNERS
+            .iter()
+            .any(|runner| runner.eq_ignore_ascii_case(stem));
         if !stem.is_empty() && !runner {
             if let Some(app) = apps.iter().find(|app| same(stem_of(starts(app)), stem)) {
                 return Some(app);
@@ -462,10 +467,11 @@ pub fn pin_of_path(path: &str, apps: &[App]) -> Pin {
         _ => {}
     }
     if is_program(file, &ending) {
-        if let Some(app) = apps
-            .iter()
-            .find(|app| app.command.first().is_some_and(|program| same_file(program, path)))
-        {
+        if let Some(app) = apps.iter().find(|app| {
+            app.command
+                .first()
+                .is_some_and(|program| same_file(program, path))
+        }) {
             return Pin::app(&app.id);
         }
         let mut pin = Pin::of(What::Command {
@@ -592,11 +598,11 @@ impl Pins {
             return false;
         }
         self.own(list);
-        let Some(Entry::Pin(pin)) = self
-            .lists
-            .get_mut(list)
-            .and_then(|lines| lines.iter_mut().find(|entry| entry.key().as_deref() == Some(key)))
-        else {
+        let Some(Entry::Pin(pin)) = self.lists.get_mut(list).and_then(|lines| {
+            lines
+                .iter_mut()
+                .find(|entry| entry.key().as_deref() == Some(key))
+        }) else {
             return false;
         };
         let before = pin.clone();
@@ -715,7 +721,8 @@ impl Pins {
     /// have in the list (the others stay where they are; a name that is
     /// not in the list is passed over). Whether the list is another now.
     pub fn arrange(&mut self, list: &str, order: &[String]) -> bool {
-        let made = gevrek_model::command::pins_base(list).is_some() && !self.lists.contains_key(list);
+        let made =
+            gevrek_model::command::pins_base(list).is_some() && !self.lists.contains_key(list);
         self.own(list);
         let changed = self.arrange_own(list, order);
         // (A display's list that is as its panel's is still its panel's.)
@@ -777,7 +784,8 @@ impl Pins {
     /// order, and those that are new come at the end.
     pub fn set_apps(&mut self, list: &str, apps: &[String]) {
         let lines = self.lists.entry(list.to_string()).or_default();
-        let is_app = |entry: &Entry| matches!(entry.pin().map(|pin| &pin.what), Some(What::App { .. }));
+        let is_app =
+            |entry: &Entry| matches!(entry.pin().map(|pin| &pin.what), Some(What::App { .. }));
         let mut kept: std::collections::HashMap<String, Entry> = std::collections::HashMap::new();
         let mut shape: Vec<Option<Entry>> = Vec::new();
         for entry in lines.drain(..) {
@@ -892,7 +900,9 @@ impl Store {
     /// When the file was last written (to read it again when another
     /// wrote it). None where it is not there.
     pub fn stamp(&self) -> Option<std::time::SystemTime> {
-        std::fs::metadata(&self.file).and_then(|meta| meta.modified()).ok()
+        std::fs::metadata(&self.file)
+            .and_then(|meta| meta.modified())
+            .ok()
     }
 }
 
@@ -905,7 +915,9 @@ pub fn aumid_of_window(window: u64) -> String {
     use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    use windows::Win32::UI::Shell::PropertiesSystem::{
+        IPropertyStore, SHGetPropertyStoreForWindow,
+    };
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let hwnd = HWND(window as usize as *mut core::ffi::c_void);
     // The window's own (a program may give each of its windows one).
@@ -933,7 +945,8 @@ pub fn aumid_of_window(window: u64) -> String {
         return String::new();
     }
     // SAFETY: the handle is closed below, once.
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+    else {
         return String::new();
     };
     let mut length = 0u32;
@@ -952,7 +965,10 @@ pub fn aumid_of_window(window: u64) -> String {
             )
             .is_ok()
             {
-                let end = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+                let end = buffer
+                    .iter()
+                    .position(|unit| *unit == 0)
+                    .unwrap_or(buffer.len());
                 said = String::from_utf16_lossy(&buffer[..end]);
             }
         }
@@ -1054,7 +1070,10 @@ mod tests {
         pins.pin(MAIN, named, None);
         pins.pin(MAIN, Pin::app("b"), Some(0));
         assert_eq!(keys(&pins, MAIN), ["b", "c", "a"]);
-        assert_eq!(pins.list(MAIN)[0].pin().unwrap().label.as_deref(), Some("Bee"));
+        assert_eq!(
+            pins.list(MAIN)[0].pin().unwrap().label.as_deref(),
+            Some("Bee")
+        );
         // Pinned where it already is: nothing changes.
         assert!(!pins.pin(MAIN, Pin::app("b"), Some(0)));
         assert!(pins.move_to(MAIN, "b", 99));
@@ -1212,10 +1231,20 @@ mod tests {
         assert_eq!(keys(&pins, "main@DP-2"), ["org.web", "org.mail"]);
         assert!(!pins.reset("main") && !pins.reset("main@DP-2"));
         // A pin's name, picture and windows said; empty: taken away.
-        assert!(pins.edit("main", "org.web", Some(" Web "), Some("globe"), Some("Navigator")));
+        assert!(pins.edit(
+            "main",
+            "org.web",
+            Some(" Web "),
+            Some("globe"),
+            Some("Navigator")
+        ));
         let pin = pins.list("main")[0].pin().unwrap().clone();
         assert_eq!(
-            (pin.label.as_deref(), pin.icon.as_deref(), pin.windows.class.as_str()),
+            (
+                pin.label.as_deref(),
+                pin.icon.as_deref(),
+                pin.windows.class.as_str()
+            ),
             (Some("Web"), Some("globe"), "Navigator")
         );
         assert!(!pins.edit("main", "org.web", Some("Web"), None, None));
@@ -1273,14 +1302,26 @@ mod tests {
         assert!(!facts("", "", chrome, "Chrome.App.A").fit(&facts("", "", chrome, "Chrome.App.B")));
         assert!(facts("", "", chrome, "Chrome.App.A").fit(&facts("", "", chrome, "chrome.app.a")));
         // By the file, as either system writes it.
-        assert!(facts("", "", chrome, "").fit(&facts("chrome", "X", "c:/program files/google/chrome/CHROME.EXE", "")));
+        assert!(facts("", "", chrome, "").fit(&facts(
+            "chrome",
+            "X",
+            "c:/program files/google/chrome/CHROME.EXE",
+            ""
+        )));
         // Nor are two programs Python runs.
-        assert!(!facts("tool-a", "", "/usr/bin/python3", "").fit(&facts("tool-b", "", "/usr/bin/python3", "")));
+        assert!(!facts("tool-a", "", "/usr/bin/python3", "").fit(&facts(
+            "tool-b",
+            "",
+            "/usr/bin/python3",
+            ""
+        )));
         assert!(facts("", "htop", "", "").fit(&facts("", "HTOP", "", "")));
         assert!(!Facts::default().fit(&facts("a", "b", "c", "d")));
         assert!(!facts("a", "", "", "").fit(&Facts::default()));
         assert_eq!(
-            Facts::of_window(&json!({"app_id": "org.x", "class": "X", "exe": "/usr/bin/x", "title": "t"})),
+            Facts::of_window(
+                &json!({"app_id": "org.x", "class": "X", "exe": "/usr/bin/x", "title": "t"})
+            ),
             facts("org.x", "X", "/usr/bin/x", "")
         );
     }
@@ -1295,7 +1336,10 @@ mod tests {
             app("firefox", "firefox"),
             nautilus,
             code,
-            app("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "explorer.exe"),
+            app(
+                "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+                "explorer.exe",
+            ),
             app("Programs/Word.lnk", "C:\\Office\\WINWORD.EXE"),
             app("md.obsidian.Obsidian", "obsidian"),
             app("tool", "python3"),
@@ -1304,31 +1348,73 @@ mod tests {
             app_of_window(&apps, &window, mappings).map(|app| app.id.clone())
         };
         let none: &[Mapping] = &[];
-        assert_eq!(found(facts("firefox", "", "/usr/lib/firefox/firefox", ""), none).as_deref(), Some("firefox"));
+        assert_eq!(
+            found(facts("firefox", "", "/usr/lib/firefox/firefox", ""), none).as_deref(),
+            Some("firefox")
+        );
         // By the end of an entry's name, and by `StartupWMClass`.
-        assert_eq!(found(facts("nautilus", "", "", ""), none).as_deref(), Some("org.gnome.Nautilus"));
-        assert_eq!(found(facts("", "code", "/usr/share/code/code-bin", ""), none).as_deref(), Some("code"));
+        assert_eq!(
+            found(facts("nautilus", "", "", ""), none).as_deref(),
+            Some("org.gnome.Nautilus")
+        );
+        assert_eq!(
+            found(facts("", "code", "/usr/share/code/code-bin", ""), none).as_deref(),
+            Some("code")
+        );
         // A packaged application by its id; a shortcut by its program.
         assert_eq!(
-            found(facts("WindowsTerminal", "CASCADIA", "C:\\X\\WindowsTerminal.exe", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"), none).as_deref(),
+            found(
+                facts(
+                    "WindowsTerminal",
+                    "CASCADIA",
+                    "C:\\X\\WindowsTerminal.exe",
+                    "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
+                ),
+                none
+            )
+            .as_deref(),
             Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App")
         );
-        assert_eq!(found(facts("WINWORD", "OpusApp", "c:\\office\\winword.exe", ""), none).as_deref(), Some("Programs/Word.lnk"));
+        assert_eq!(
+            found(
+                facts("WINWORD", "OpusApp", "c:\\office\\winword.exe", ""),
+                none
+            )
+            .as_deref(),
+            Some("Programs/Word.lnk")
+        );
         // What runs others is no program by its file.
-        assert_eq!(found(facts("something", "", "/usr/bin/python3", ""), none), None);
+        assert_eq!(
+            found(facts("something", "", "/usr/bin/python3", ""), none),
+            None
+        );
         // What the person said comes first.
         let said = [Mapping {
             window: facts("electron", "", "", ""),
             app: "md.obsidian.Obsidian".to_string(),
         }];
-        assert_eq!(found(facts("electron", "", "/opt/x/electron", ""), &said).as_deref(), Some("md.obsidian.Obsidian"));
+        assert_eq!(
+            found(facts("electron", "", "/opt/x/electron", ""), &said).as_deref(),
+            Some("md.obsidian.Obsidian")
+        );
         assert_eq!(found(Facts::default(), none), None);
 
         // A pin has the windows of its program, and those its facts fit.
-        let mut htop = Pin::of(What::Command { exec: vec!["htop".into()], cwd: None });
+        let mut htop = Pin::of(What::Command {
+            exec: vec!["htop".into()],
+            cwd: None,
+        });
         htop.windows.class = "htop".to_string();
-        assert!(is_pins(&Pin::app("Firefox"), &Facts::default(), Some("firefox")));
-        assert!(!is_pins(&Pin::app("firefox"), &Facts::default(), Some("other")));
+        assert!(is_pins(
+            &Pin::app("Firefox"),
+            &Facts::default(),
+            Some("firefox")
+        ));
+        assert!(!is_pins(
+            &Pin::app("firefox"),
+            &Facts::default(),
+            Some("other")
+        ));
         assert!(is_pins(&htop, &facts("", "htop", "", ""), None));
         assert!(!is_pins(&htop, &facts("", "top", "", ""), None));
     }

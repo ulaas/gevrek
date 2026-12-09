@@ -209,20 +209,35 @@ mod tests {
     #[test]
     fn what_a_program_tells_the_taskbar_of_its_progress_is_read() {
         let state = told_band(None, BAND_PROGRESS_STATE, 2).unwrap();
-        assert_eq!(state.map(|progress| progress.state), Some(ProgressState::Going));
-        let value = told_band(state, BAND_PROGRESS_VALUE, 0x4CCC).unwrap().unwrap();
+        assert_eq!(
+            state.map(|progress| progress.state),
+            Some(ProgressState::Going)
+        );
+        let value = told_band(state, BAND_PROGRESS_VALUE, 0x4CCC)
+            .unwrap()
+            .unwrap();
         assert!((value.part.unwrap() - 0.3).abs() < 0.001);
-        let third = told_band(Some(value), BAND_PROGRESS_VALUE, 0x5555).unwrap().unwrap();
+        let third = told_band(Some(value), BAND_PROGRESS_VALUE, 0x5555)
+            .unwrap()
+            .unwrap();
         assert!((third.part.unwrap() - 1.0 / 3.0).abs() < 0.001);
-        let paused = told_band(Some(third), BAND_PROGRESS_STATE, 8).unwrap().unwrap();
+        let paused = told_band(Some(third), BAND_PROGRESS_STATE, 8)
+            .unwrap()
+            .unwrap();
         assert_eq!(paused.state, ProgressState::Paused);
         assert_eq!(paused.part, third.part);
-        let failed = told_band(Some(paused), BAND_PROGRESS_STATE, 4).unwrap().unwrap();
+        let failed = told_band(Some(paused), BAND_PROGRESS_STATE, 4)
+            .unwrap()
+            .unwrap();
         assert_eq!(failed.state, ProgressState::Failed);
-        let busy = told_band(Some(failed), BAND_PROGRESS_STATE, 1).unwrap().unwrap();
+        let busy = told_band(Some(failed), BAND_PROGRESS_STATE, 1)
+            .unwrap()
+            .unwrap();
         assert_eq!(busy.part, None);
         // A value while busy: a part again.
-        let again = told_band(Some(busy), BAND_PROGRESS_VALUE, 0xFFFE).unwrap().unwrap();
+        let again = told_band(Some(busy), BAND_PROGRESS_VALUE, 0xFFFE)
+            .unwrap()
+            .unwrap();
         assert_eq!(again.part, Some(1.0));
         assert_eq!(told_band(Some(again), BAND_PROGRESS_STATE, 0), Some(None));
         assert_eq!(told_band(Some(again), BAND_OVERLAY, 0), None);
@@ -236,7 +251,10 @@ mod tests {
             entry_of_address("application://org.telegram.desktop.desktop").as_deref(),
             Some("org.telegram.desktop")
         );
-        assert_eq!(entry_of_address("application://firefox.desktop").as_deref(), Some("firefox"));
+        assert_eq!(
+            entry_of_address("application://firefox.desktop").as_deref(),
+            Some("firefox")
+        );
         assert_eq!(entry_of_address("file:///x"), None);
         let kept = of_launcher_entry(
             &EntryKept::default(),
@@ -268,7 +286,10 @@ mod tests {
             },
         );
         let badge = kept.badge();
-        assert_eq!((badge.count, badge.progress, badge.urgent), (None, None, true));
+        assert_eq!(
+            (badge.count, badge.progress, badge.urgent),
+            (None, None, true)
+        );
         assert!(!badge.is_empty());
         assert!(EntryKept::default().badge().is_empty());
     }
@@ -290,7 +311,10 @@ mod tests {
         };
         let joined = Badge::joined([&going(0.8), &going(0.2), &counted(2), &counted(5)]);
         assert_eq!(joined.count, Some(7));
-        assert_eq!(joined.progress.and_then(|progress| progress.part), Some(0.2));
+        assert_eq!(
+            joined.progress.and_then(|progress| progress.part),
+            Some(0.2)
+        );
         let failed = Badge {
             progress: Some(Progress {
                 part: Some(0.9),
@@ -299,7 +323,10 @@ mod tests {
             ..Badge::default()
         };
         let joined = Badge::joined([&going(0.1), &failed]);
-        assert_eq!(joined.progress.map(|progress| progress.state), Some(ProgressState::Failed));
+        assert_eq!(
+            joined.progress.map(|progress| progress.state),
+            Some(ProgressState::Failed)
+        );
         assert!(Badge::joined([]).is_empty());
     }
 }

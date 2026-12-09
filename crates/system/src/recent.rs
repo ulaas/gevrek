@@ -37,15 +37,26 @@ pub struct Program {
 
 /// The file name of a path, in small letters, without `.exe`.
 fn file_name(path: &str) -> String {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-    name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    name.strip_suffix(".exe")
+        .map(str::to_string)
+        .unwrap_or(name)
 }
 
 impl Program {
     /// Whether a bookmark's program (its `name`, its `exec`) is this one.
     fn is(&self, name: &str, exec: &str) -> bool {
         let name = name.trim();
-        if !name.is_empty() && self.names.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+        if !name.is_empty()
+            && self
+                .names
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+        {
             return true;
         }
         // (The command it was opened with, quoted as the record has it:
@@ -69,7 +80,11 @@ fn attributes(tag: &str) -> Vec<(&str, String)> {
     while let Some(equals) = rest.find('=') {
         let name = rest[..equals].split_whitespace().last().unwrap_or_default();
         let after = rest[equals + 1..].trim_start();
-        let Some(quote) = after.chars().next().filter(|quote| *quote == '"' || *quote == '\'') else {
+        let Some(quote) = after
+            .chars()
+            .next()
+            .filter(|quote| *quote == '"' || *quote == '\'')
+        else {
             break;
         };
         let Some(end) = after[1..].find(quote) else {
@@ -106,7 +121,9 @@ pub fn in_record(text: &str, program: &Program) -> Vec<String> {
         };
         let (Some(href), Some(when)) = (
             value("href"),
-            value("visited").or_else(|| value("modified")).or_else(|| value("added")),
+            value("visited")
+                .or_else(|| value("modified"))
+                .or_else(|| value("added")),
         ) else {
             rest = &rest[end..];
             continue;
@@ -134,7 +151,11 @@ pub fn in_record(text: &str, program: &Program) -> Vec<String> {
         }
         if by_it {
             // (When this program last had it, where the record says.)
-            let when = if last_by_it.is_empty() { when } else { last_by_it };
+            let when = if last_by_it.is_empty() {
+                when
+            } else {
+                last_by_it
+            };
             found.push((when, href));
         }
         rest = &rest[closed..];
@@ -193,9 +214,12 @@ fn found(program: &Program, most: usize) -> Vec<PathBuf> {
     use std::collections::HashMap;
     /// How many of the newest shortcuts are looked at.
     const LOOKED_AT: usize = 60;
-    let Some(folder) = std::env::var_os("APPDATA")
-        .map(|data| PathBuf::from(data).join("Microsoft").join("Windows").join("Recent"))
-    else {
+    let Some(folder) = std::env::var_os("APPDATA").map(|data| {
+        PathBuf::from(data)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Recent")
+    }) else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&folder) else {
@@ -223,7 +247,9 @@ fn found(program: &Program, most: usize) -> Vec<PathBuf> {
             continue;
         };
         let path = PathBuf::from(&target);
-        let Some(extension) = path.extension().map(|extension| extension.to_string_lossy().to_lowercase())
+        let Some(extension) = path
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_lowercase())
         else {
             continue;
         };
@@ -263,7 +289,10 @@ fn opener_of(extension: &str) -> String {
     if answered.is_err() {
         return String::new();
     }
-    let end = buffer.iter().position(|letter| *letter == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|letter| *letter == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }
 

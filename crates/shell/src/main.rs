@@ -1870,7 +1870,11 @@ mod linux {
             if board.anything_starting() {
                 context.request_repaint_after(std::time::Duration::from_secs(1));
             }
-            (board.shown(&pins_list, apps), board.order().to_vec(), fresh || settled)
+            (
+                board.shown(&pins_list, apps),
+                board.order().to_vec(),
+                fresh || settled,
+            )
         });
         if fresh {
             for id in state.panels.values() {
@@ -1918,10 +1922,12 @@ mod linux {
             },
             Some(wheel),
         );
-        state
-            .numbers
-            .borrow_mut()
-            .drew(panel_key, &pins_list, view.focused, asked.numbered.clone());
+        state.numbers.borrow_mut().drew(
+            panel_key,
+            &pins_list,
+            view.focused,
+            asked.numbered.clone(),
+        );
         // A module was taken and put down elsewhere on the panel: kept
         // in the configuration.
         if let (Some((from, to)), Some((config, revision))) =
@@ -2163,18 +2169,15 @@ mod linux {
             .unwrap_or_default();
         // (What the other button was pressed on, as it is now, and what
         // each line of its menu sends.)
-        let acted = asked
-            .task_actions
-            .as_ref()
-            .and_then(|(_, target)| {
-                let playing = crate::media::playing()
-                    .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
-                let mut jump = state.pins.borrow_mut().with_installed(|_, apps| {
-                    crate::panel::jump_of(&view, target, asked.task_extra.as_ref(), apps, playing)
-                });
-                jump.own_list = state.pins.borrow().pins().is_own(&pins_list);
-                crate::panel::task_lines(&view, target, &pinned, &pins_list, pins_locked, &jump)
+        let acted = asked.task_actions.as_ref().and_then(|(_, target)| {
+            let playing = crate::media::playing()
+                .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
+            let mut jump = state.pins.borrow_mut().with_installed(|_, apps| {
+                crate::panel::jump_of(&view, target, asked.task_extra.as_ref(), apps, playing)
             });
+            jump.own_list = state.pins.borrow().pins().is_own(&pins_list);
+            crate::panel::task_lines(&view, target, &pinned, &pins_list, pins_locked, &jump)
+        });
         let pressed = asked.pressed;
         let tray = asked.tray;
         // The wheel and the middle button on an icon of the tray.
@@ -2230,9 +2233,13 @@ mod linux {
         if let Some((_, said)) = dropped {
             drops.over = None;
             if let Some(place) = &asked.pin_drop {
-                let pinned = shared.borrow().pins.borrow_mut().with_installed(|board, apps| {
-                    board.dropped(&pins_list, place.before.as_deref(), &said, apps)
-                });
+                let pinned = shared
+                    .borrow()
+                    .pins
+                    .borrow_mut()
+                    .with_installed(|board, apps| {
+                        board.dropped(&pins_list, place.before.as_deref(), &said, apps)
+                    });
                 log::info!("pins: {said:?} dropped on the panel of {output}: pinned {pinned}");
             }
             for id in shared.borrow().panels.values() {
@@ -3862,11 +3869,7 @@ mod linux {
     /// Something asked of the pinned programs (the `pins` command, a
     /// line of a taskbar button's menu): done, what is to be started
     /// started, and what cannot be said.
-    fn pins_asked(
-        shared: &Rc<RefCell<State>>,
-        fields: &[(String, String)],
-        control: &mut Control,
-    ) {
+    fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control: &mut Control) {
         let Some(action) = crate::pins::asked_of(fields) else {
             return;
         };
@@ -3998,9 +4001,7 @@ mod linux {
     /// it.
     fn start_pinned(state: &State, start: crate::pins::Start, output: Option<&str>) {
         use crate::pins::Start;
-        let exec = |program: &str, args: &[String]| {
-            serde_json::json!({"command": "exec", "program": program, "args": args})
-        };
+        let exec = |program: &str, args: &[String]| serde_json::json!({"command": "exec", "program": program, "args": args});
         match start {
             Start::App(app) => {
                 if let Some(output) = output {
@@ -4037,9 +4038,9 @@ mod linux {
                     .link
                     .send(Request::Dispatch(exec(program, args).to_string()));
             }
-            Start::Open(place) => state.link.send(Request::Dispatch(
-                exec("xdg-open", &[place]).to_string(),
-            )),
+            Start::Open(place) => state
+                .link
+                .send(Request::Dispatch(exec("xdg-open", &[place]).to_string())),
         }
     }
 

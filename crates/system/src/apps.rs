@@ -252,7 +252,10 @@ pub fn parse_as(
         icon,
         command,
         terminal: yes("Terminal"),
-        wm_class: plain("StartupWMClass").unwrap_or_default().trim().to_string(),
+        wm_class: plain("StartupWMClass")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
         dbus_activatable,
         directory: plain("Path")
             .filter(|path| !path.is_empty())

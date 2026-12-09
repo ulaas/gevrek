@@ -1522,7 +1522,8 @@ impl crate::panel_menus::PanelShell for State {
             .name("gevrek-shell-pictures".to_string())
             .spawn(move || {
                 for (window, _) in windows {
-                    if let Some(picture) = gevrek_system::pictures::of_window(window as isize, 420) {
+                    if let Some(picture) = gevrek_system::pictures::of_window(window as isize, 420)
+                    {
                         sender.send(Message::Pictured(window, picture));
                     }
                 }
@@ -1599,12 +1600,18 @@ fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control:
             };
             match activation {
                 Some(panel::Activation::Go(window)) => {
-                    shared.borrow().link.send(Request::Dispatch(panel::go_to_window(window)));
+                    shared
+                        .borrow()
+                        .link
+                        .send(Request::Dispatch(panel::go_to_window(window)));
                 }
                 Some(panel::Activation::Start(program)) => {
                     let start = {
                         let state = shared.borrow();
-                        let start = state.pins.borrow_mut().start_of(&list, &program, &state.apps);
+                        let start = state
+                            .pins
+                            .borrow_mut()
+                            .start_of(&list, &program, &state.apps);
                         start
                     };
                     match start {
@@ -3841,7 +3848,11 @@ fn draw_panel(
     // pinned there. A pin let go off the panel is taken off.
     let mut changed = Vec::new();
     if let Some((window, place)) = &asked.window_pinned {
-        let at = shared.borrow().pins.borrow().place_before(&pins_list, place.before.as_deref());
+        let at = shared
+            .borrow()
+            .pins
+            .borrow()
+            .place_before(&pins_list, place.before.as_deref());
         changed.push(gevrek_model::command::PinsAction::PinWindow {
             window: *window,
             list: Some(pins_list.clone()),
@@ -3864,9 +3875,11 @@ fn draw_panel(
             acted
         };
         let mut refused = None;
-        crate::pins::after(acted, |why| refused = Some(why), || {
-            redraw_panels(&shared.borrow(), control)
-        });
+        crate::pins::after(
+            acted,
+            |why| refused = Some(why),
+            || redraw_panels(&shared.borrow(), control),
+        );
         if let Some(why) = refused {
             show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
         }
@@ -3879,7 +3892,10 @@ fn draw_panel(
     if let Some(key) = &asked.open_pin {
         let start = {
             let state = shared.borrow();
-            let start = state.pins.borrow_mut().start_of(&pins_list, key, &state.apps);
+            let start = state
+                .pins
+                .borrow_mut()
+                .start_of(&pins_list, key, &state.apps);
             start
         };
         match start {
@@ -4002,18 +4018,16 @@ fn draw_panel(
                     if tasks.is_empty() {
                         return Flow::Continue;
                     }
-                    crate::panel_menus::Menu::Windows(
-                        tasks,
-                        with_pictures,
-                    )
+                    crate::panel_menus::Menu::Windows(tasks, with_pictures)
                 }
                 Menu::TaskActions(_) => {
                     // What it stands for as it is now, and what each line
                     // sends.
                     let lines = asked.task_actions.as_ref().and_then(|(_, target)| {
                         let playing_now = shared.borrow().playing.clone();
-                        let playing = crate::media::playing(playing_now.as_ref())
-                            .map(|playing| (playing.player.clone(), playing.line(), playing.playing));
+                        let playing = crate::media::playing(playing_now.as_ref()).map(|playing| {
+                            (playing.player.clone(), playing.line(), playing.playing)
+                        });
                         let mut jump = panel::jump_of(
                             &view,
                             target,

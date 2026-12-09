@@ -1712,8 +1712,14 @@ impl Sound {
 /// A program's file as the buttons and the sounds are matched by: its
 /// name, in small letters, without `.exe`.
 pub fn program_file(path: &str) -> String {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-    name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    name.strip_suffix(".exe")
+        .map(str::to_string)
+        .unwrap_or(name)
 }
 
 /// A program's desktop entry as its launcher entry names it (no
@@ -1847,7 +1853,10 @@ pub fn activated(numbered: &[Numbered], index: usize, another: bool) -> Option<A
             let next = button.windows[(at + 1) % button.windows.len()];
             (next != in_use).then_some(Activation::Go(next))
         }
-        None => button.chosen.or(button.windows.first().copied()).map(Activation::Go),
+        None => button
+            .chosen
+            .or(button.windows.first().copied())
+            .map(Activation::Go),
     }
 }
 
@@ -2113,7 +2122,9 @@ fn said(response: egui::Response, text: String, in_use: Option<bool>) -> egui::R
     });
     if response.hovered() || response.contains_pointer() {
         let noted = Some((response.rect, text));
-        response.ctx.data_mut(|data| data.insert_temp(hint_id(), noted));
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(hint_id(), noted));
     }
     response
 }
@@ -2750,7 +2761,8 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
             // Away from the user: brighter. A notch is five percent.
             let notches = turned.abs().ceil().max(1.0) as i32;
             asked.brightness = Some(if turned > 0.0 { 5 } else { -5 } * notches);
-        } else if let (Some((windows, at)), Some(wheel)) = (asked.over_windows.clone(), wheel.as_mut())
+        } else if let (Some((windows, at)), Some(wheel)) =
+            (asked.over_windows.clone(), wheel.as_mut())
         {
             // Over a program's several windows: through them, a notch a
             // window (away from the user: the one before).
@@ -4375,7 +4387,10 @@ impl Slot<'_> {
         match (self.pin, self.windows.as_slice()) {
             (Some(pin), _) => format!("pin:{}", pin.key),
             (None, [one]) => format!("window:{}", one.id),
-            (None, windows) => windows.first().map(|task| task_key(task)).unwrap_or_default(),
+            (None, windows) => windows
+                .first()
+                .map(|task| task_key(task))
+                .unwrap_or_default(),
         }
     }
 
@@ -4719,7 +4734,10 @@ fn draw_extra(
         let done = match progress.part {
             Some(part) => egui::Rect::from_min_max(
                 trough.min,
-                egui::pos2(trough.left() + trough.width() * part.clamp(0.0, 1.0), trough.bottom()),
+                egui::pos2(
+                    trough.left() + trough.width() * part.clamp(0.0, 1.0),
+                    trough.bottom(),
+                ),
             ),
             // (Busy: a band a third as long that goes along, round.)
             None => {
@@ -4749,14 +4767,19 @@ fn draw_extra(
         } else {
             count.to_string()
         };
-        let words = painter.layout_no_wrap(said, egui::FontId::proportional(9.0), egui::Color32::WHITE);
+        let words =
+            painter.layout_no_wrap(said, egui::FontId::proportional(9.0), egui::Color32::WHITE);
         let size = egui::vec2((words.size().x + 7.0).max(13.0), 13.0);
         let bubble = egui::Rect::from_min_size(
             egui::pos2(place.right() - size.x - 1.0, place.top() + 1.0),
             size,
         );
         painter.rect_filled(bubble, 6.5, COUNT);
-        painter.galley(bubble.center() - words.size() / 2.0, words, egui::Color32::WHITE);
+        painter.galley(
+            bubble.center() - words.size() / 2.0,
+            words,
+            egui::Color32::WHITE,
+        );
     }
     if let Some(overlay) = &extra.badge.overlay {
         let texture = overlay_texture(painter.ctx(), overlay);
@@ -4768,7 +4791,10 @@ fn draw_extra(
         painter.image(texture.id(), corner, whole, egui::Color32::WHITE);
     }
     let speaker = (!extra.sounds.is_empty()).then(|| {
-        let sign = egui::Rect::from_min_size(place.left_top() + egui::vec2(2.0, 1.0), egui::Vec2::splat(12.0));
+        let sign = egui::Rect::from_min_size(
+            place.left_top() + egui::vec2(2.0, 1.0),
+            egui::Vec2::splat(12.0),
+        );
         painter.text(
             sign.center(),
             egui::Align2::CENTER_CENTER,
@@ -4778,7 +4804,11 @@ fn draw_extra(
                 icons::SPEAKER_HIGH
             },
             egui::FontId::proportional(10.0),
-            if extra.muted { text.gamma_multiply(0.6) } else { text },
+            if extra.muted {
+                text.gamma_multiply(0.6)
+            } else {
+                text
+            },
         );
         sign.expand(3.0)
     });
@@ -4794,14 +4824,21 @@ fn overlay_texture(
     type Kept = std::collections::HashMap<usize, egui::TextureHandle>;
     let key = std::sync::Arc::as_ptr(picture) as usize;
     let id = egui::Id::unique("gevrek-taskbar-overlays");
-    if let Some(texture) = context.data(|data| data.get_temp::<Kept>(id).and_then(|kept| kept.get(&key).cloned())) {
+    if let Some(texture) = context.data(|data| {
+        data.get_temp::<Kept>(id)
+            .and_then(|kept| kept.get(&key).cloned())
+    }) {
         return texture;
     }
     let image = egui::ColorImage::from_rgba_unmultiplied(
         [picture.width as usize, picture.height as usize],
         &picture.pixels,
     );
-    let texture = context.load_texture(format!("overlay-{key:x}"), image, egui::TextureOptions::LINEAR);
+    let texture = context.load_texture(
+        format!("overlay-{key:x}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
     context.data_mut(|data| {
         let kept = data.get_temp_mut_or_default::<Kept>(id);
         // (A few: the pictures programs show now.)
@@ -5105,7 +5142,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             if button.line {
                 return Extra::default();
             }
-            Extra::of(shown.lively, button.pin.map(|pin| pin.key.as_str()), button.windows)
+            Extra::of(
+                shown.lively,
+                button.pin.map(|pin| pin.key.as_str()),
+                button.windows,
+            )
         })
         .collect();
     // (Away from the panel's edge: where a button bounces to.)
@@ -5147,8 +5188,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             })
             .collect();
         let count = wide.iter().flatten().count();
-        let together =
-            wide.iter().flatten().sum::<f32>() + gap * (count as f32 - 1.0).max(0.0);
+        let together = wide.iter().flatten().sum::<f32>() + gap * (count as f32 - 1.0).max(0.0);
         for (button, wide) in drawn.iter_mut().zip(wide) {
             if let Some(wide) = wide {
                 button.long = if together <= windows_room {
@@ -5166,7 +5206,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     let now = ui.input(|input| input.time);
     // (Less motion, where that is asked: the style has no animation then.)
     let still = ui.style().animation_time <= 0.0;
-    let (slide_time, grow_time) = if still { (0.0, 0.0) } else { (TASK_SLIDE, TASK_GROW) };
+    let (slide_time, grow_time) = if still {
+        (0.0, 0.0)
+    } else {
+        (TASK_SLIDE, TASK_GROW)
+    };
     let motion_id = egui::Id::unique("gevrek-taskbar-motion");
     // (The panel lays its groups out once where nothing is seen, to know
     // how long they are: that reads what is kept and keeps nothing.)
@@ -5207,7 +5251,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     // (It reaches as far as a few of the taskbar's buttons, as long as
     // they are on the whole.)
     let magnify_reach = {
-        let buttons: Vec<f32> = drawn.iter().filter(|one| !one.line).map(|one| one.long).collect();
+        let buttons: Vec<f32> = drawn
+            .iter()
+            .filter(|one| !one.line)
+            .map(|one| one.long)
+            .collect();
         MAGNIFY_REACH * (buttons.iter().sum::<f32>() / buttons.len().max(1) as f32).max(across)
     };
     let magnified = if magnify > 0.0 && !still && !measuring {
@@ -5294,8 +5342,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         }
         reach
     };
-    let middle_of =
-        |motion: &Motion, block: &Block| reach_of(motion, block).map(|reach| along_of(reach.center()));
+    let middle_of = |motion: &Motion, block: &Block| {
+        reach_of(motion, block).map(|reach| along_of(reach.center()))
+    };
     // (The middle of the taskbar's row, across the panel.)
     let row = {
         let room = ui.max_rect();
@@ -5384,7 +5433,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     // Something another program drags over the panel: a place among the
     // pins opens where it would be pinned.
     if let (Some(at), true) = (shown.drop_over, pins_open) {
-        let candidates: Vec<usize> = (0..blocks.len()).filter(|one| blocks[*one].pinned).collect();
+        let candidates: Vec<usize> = (0..blocks.len())
+            .filter(|one| blocks[*one].pinned)
+            .collect();
         let place = place_among(&motion, &candidates, along_of(at));
         put_in(&mut order, Spot::Phantom, &candidates, place);
         asked.pin_drop = Some(PinPlace {
@@ -5410,10 +5461,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             .find(|task| task.focused && task.shown && view.focused)
             .map(|task| task.id);
         asked.numbered.push(Numbered {
-            program: button
-                .pin
-                .map(|pin| pin.key.clone())
-                .or_else(|| button.chosen.map(|task| task.app.clone()).filter(|app| !app.is_empty())),
+            program: button.pin.map(|pin| pin.key.clone()).or_else(|| {
+                button
+                    .chosen
+                    .map(|task| task.app.clone())
+                    .filter(|app| !app.is_empty())
+            }),
             pinned: button.pin.is_some(),
             windows: button.windows.iter().map(|task| task.id).collect(),
             chosen: button.chosen.map(|task| task.id),
@@ -5429,7 +5482,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         let mut on = motion
             .selected
             .filter(|on| *on < count)
-            .or_else(|| asked.numbered.iter().position(|button| button.has_keys.is_some()))
+            .or_else(|| {
+                asked
+                    .numbered
+                    .iter()
+                    .position(|button| button.has_keys.is_some())
+            })
             .unwrap_or(0);
         let (focused, pressed) = ui.input(|input| {
             let pressed: Vec<(egui::Key, egui::Modifiers)> = input
@@ -5662,8 +5720,12 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         // Under the pointer it grows, and those beside it move aside.
         let mut grown_by = grown;
         if let (Some((at, much)), None) = (magnified, carried_here) {
-            let (aside, scale) =
-                magnified_at(along_of(drawn_place.center()) - at, long, magnify_reach, much);
+            let (aside, scale) = magnified_at(
+                along_of(drawn_place.center()) - at,
+                long,
+                magnify_reach,
+                much,
+            );
             moved += if upright {
                 egui::vec2(0.0, aside)
             } else {
@@ -5755,7 +5817,8 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     phantom_moving = true;
                 }
                 let shown_place = place.shrink(3.0 + 6.0 * (1.0 - ease(part)));
-                ui.painter().rect_filled(shown_place, 8.0, accent.gamma_multiply(0.16));
+                ui.painter()
+                    .rect_filled(shown_place, 8.0, accent.gamma_multiply(0.16));
                 ui.painter().rect_stroke(
                     shown_place,
                     8.0,
@@ -5816,14 +5879,24 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                             0.35 + 0.65 * (1.0 - (phase * 2.0 - 1.0).abs())
                         };
                         let at = if upright {
-                            egui::pos2(place.right() - 3.0, place.center().y + (dot as f32 - 1.0) * 4.0)
+                            egui::pos2(
+                                place.right() - 3.0,
+                                place.center().y + (dot as f32 - 1.0) * 4.0,
+                            )
                         } else {
-                            egui::pos2(place.center().x + (dot as f32 - 1.0) * 4.0, place.bottom() - 3.0)
+                            egui::pos2(
+                                place.center().x + (dot as f32 - 1.0) * 4.0,
+                                place.bottom() - 3.0,
+                            )
                         };
                         painter.circle_filled(at, 1.4, accent.gamma_multiply(lit));
                     }
                 }
-                let side = if upright { 18.0 } else { 18.0_f32.min(place.height() - 6.0) };
+                let side = if upright {
+                    18.0
+                } else {
+                    18.0_f32.min(place.height() - 6.0)
+                };
                 match &button.picture {
                     Some(picture) => {
                         painter.image(
@@ -5854,7 +5927,15 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     }
                 }
                 let (speaker, extra_moving) = if motion.lifted.is_none() {
-                    draw_extra(&painter, place, &extras[index], accent, ink.text, now, still)
+                    draw_extra(
+                        &painter,
+                        place,
+                        &extras[index],
+                        accent,
+                        ink.text,
+                        now,
+                        still,
+                    )
                 } else {
                     (None, false)
                 };
@@ -6085,7 +6166,15 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     );
                 }
                 let (speaker, extra_moving) = if motion.lifted.is_none() {
-                    draw_extra(&painter, place, &extras[index], accent, ink.text, now, still)
+                    draw_extra(
+                        &painter,
+                        place,
+                        &extras[index],
+                        accent,
+                        ink.text,
+                        now,
+                        still,
+                    )
                 } else {
                     (None, false)
                 };
@@ -6342,7 +6431,14 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                 .pin
                 .map(|pin| format!("Let go to unpin {}", pin.name))
         });
-        let noted = words.and_then(|words| pointer.map(|at| (egui::Rect::from_center_size(at, egui::Vec2::splat(24.0)), words)));
+        let noted = words.and_then(|words| {
+            pointer.map(|at| {
+                (
+                    egui::Rect::from_center_size(at, egui::Vec2::splat(24.0)),
+                    words,
+                )
+            })
+        });
         context.data_mut(|data| data.insert_temp(hint_id(), noted));
     }
     moving |= phantom_moving || starting_moved || extras_moved;
@@ -6353,14 +6449,22 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         (None, Some(to)) => motion.pill = Some((to, to, now)),
         (Some((from, before, since)), Some(to)) if before != to => {
             let part = ((now - since) / PILL_TIME as f64).clamp(0.0, 1.0) as f32;
-            let at = if still { to } else { between(from, before, ease(part)) };
+            let at = if still {
+                to
+            } else {
+                between(from, before, ease(part))
+            };
             motion.pill = Some((at, to, now));
         }
         _ => {}
     }
     if let Some((from, to, since)) = motion.pill {
         let part = ((now - since) / PILL_TIME as f64).clamp(0.0, 1.0) as f32;
-        let at = if still { to } else { between(from, to, ease(part)) };
+        let at = if still {
+            to
+        } else {
+            between(from, to, ease(part))
+        };
         if part < 1.0 && !still {
             moving = true;
         }
@@ -6374,7 +6478,9 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     }
     // A pin that was taken off goes in a puff: a ring that grows and
     // fades, and bits that fly from it.
-    motion.puffs.retain(|(_, since)| now - since < PUFF_TIME as f64);
+    motion
+        .puffs
+        .retain(|(_, since)| now - since < PUFF_TIME as f64);
     if !motion.puffs.is_empty() {
         let painter = context.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -6386,7 +6492,10 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             painter.circle_stroke(
                 *centre,
                 5.0 + 13.0 * ease(part),
-                egui::Stroke::new(2.0 * (1.0 - part) + 0.5, ink.text.gamma_multiply(0.7 * fading)),
+                egui::Stroke::new(
+                    2.0 * (1.0 - part) + 0.5,
+                    ink.text.gamma_multiply(0.7 * fading),
+                ),
             );
             for bit in 0..8 {
                 let angle = bit as f32 * std::f32::consts::TAU / 8.0 + 0.3;
@@ -6690,19 +6799,29 @@ pub fn window_pictures(
                                 } else {
                                     egui::Color32::WHITE
                                 };
-                                let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                                let whole = egui::Rect::from_min_max(
+                                    egui::Pos2::ZERO,
+                                    egui::pos2(1.0, 1.0),
+                                );
                                 match picture(task.id) {
                                     Some((texture, size)) if size.x > 0.0 && size.y > 0.0 => {
                                         // (As large as fits, its shape kept.)
-                                        let scale = (room.width() / size.x).min(room.height() / size.y);
-                                        let shown = egui::Rect::from_center_size(room.center(), size * scale);
+                                        let scale =
+                                            (room.width() / size.x).min(room.height() / size.y);
+                                        let shown = egui::Rect::from_center_size(
+                                            room.center(),
+                                            size * scale,
+                                        );
                                         ui.painter().image(texture, shown, whole, faded);
                                     }
                                     _ => {
                                         if let Some(icon) = task_picture(ui.ctx(), &task.icon) {
                                             ui.painter().image(
                                                 icon.id(),
-                                                egui::Rect::from_center_size(room.center(), egui::Vec2::splat(40.0)),
+                                                egui::Rect::from_center_size(
+                                                    room.center(),
+                                                    egui::Vec2::splat(40.0),
+                                                ),
                                                 whole,
                                                 faded,
                                             );
@@ -6717,9 +6836,15 @@ pub fn window_pictures(
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     words.to_string(),
                                     egui::FontId::proportional(12.5),
-                                    if task.minimized { palette.muted } else { palette.text },
+                                    if task.minimized {
+                                        palette.muted
+                                    } else {
+                                        palette.text
+                                    },
                                 );
-                                job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 12.0);
+                                job.wrap = egui::text::TextWrapping::truncate_at_width(
+                                    rect.width() - 12.0,
+                                );
                                 let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                                 ui.painter().galley(
                                     egui::pos2(
@@ -6903,10 +7028,13 @@ pub fn jump_of(
         .unwrap_or_default();
     let name = app.map(|app| app.name.clone()).unwrap_or_default();
     let program = recent::Program {
-        names: [name.clone(), app.map(|app| app.id.clone()).unwrap_or_default()]
-            .into_iter()
-            .filter(|said| !said.is_empty())
-            .collect(),
+        names: [
+            name.clone(),
+            app.map(|app| app.id.clone()).unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|said| !said.is_empty())
+        .collect(),
         exe: exe.clone(),
     };
     Jump {
@@ -6923,7 +7051,9 @@ pub fn jump_of(
             .filter(|(player, ..)| plays_for(player, &name, &exe))
             .map(|(_, line, plays)| (line, plays)),
         extra: pressed.map(|(extra, _)| extra.clone()).unwrap_or_default(),
-        windows: pressed.map(|(_, windows)| windows.clone()).unwrap_or_default(),
+        windows: pressed
+            .map(|(_, windows)| windows.clone())
+            .unwrap_or_default(),
         own_list: false,
     }
 }
@@ -6934,15 +7064,16 @@ pub fn jump_of(
 fn jump_lines(jump: &Jump) -> Vec<TaskLine> {
     use crate::pins::Start;
     let mut lines = Vec::new();
-    let line = |action: TaskAction, words: String, sign: &'static str, doing: Option<Doing>| TaskLine {
-        action,
-        words,
-        sign,
-        live: action != TaskAction::Heading,
-        marked: false,
-        command: None,
-        doing,
-    };
+    let line =
+        |action: TaskAction, words: String, sign: &'static str, doing: Option<Doing>| TaskLine {
+            action,
+            words,
+            sign,
+            live: action != TaskAction::Heading,
+            marked: false,
+            command: None,
+            doing,
+        };
     for (name, command) in &jump.actions {
         if command.is_empty() {
             continue;
@@ -6964,12 +7095,19 @@ fn jump_lines(jump: &Jump) -> Vec<TaskLine> {
                 TaskAction::Recent,
                 recent.name.chars().take(48).collect(),
                 icons::FILE,
-                Some(Doing::Start(Start::Open(recent.path.to_string_lossy().into_owned()))),
+                Some(Doing::Start(Start::Open(
+                    recent.path.to_string_lossy().into_owned(),
+                ))),
             ));
         }
     }
     if let Some((said, playing)) = &jump.playing {
-        lines.push(line(TaskAction::Heading, said.chars().take(48).collect(), "", None));
+        lines.push(line(
+            TaskAction::Heading,
+            said.chars().take(48).collect(),
+            "",
+            None,
+        ));
         lines.push(line(
             TaskAction::Media,
             if *playing { "Pause" } else { "Play" }.to_string(),
@@ -7104,7 +7242,11 @@ pub fn task_lines(
             lines.push(TaskLine {
                 action: TaskAction::Lock,
                 words: "Lock pinned programs".to_string(),
-                sign: if locked { icons::LOCK } else { icons::LOCK_OPEN },
+                sign: if locked {
+                    icons::LOCK
+                } else {
+                    icons::LOCK_OPEN
+                },
                 live: true,
                 marked: locked,
                 command: pins_command(PinsAction::Lock {
@@ -10099,7 +10241,11 @@ mod tests {
         slots
             .iter()
             .map(|slot| {
-                let windows: Vec<String> = slot.windows.iter().map(|task| task.id.to_string()).collect();
+                let windows: Vec<String> = slot
+                    .windows
+                    .iter()
+                    .map(|task| task.id.to_string())
+                    .collect();
                 if slot.is_line() {
                     "|".to_string()
                 } else if let Some(pin) = slot.pin {
@@ -10145,23 +10291,52 @@ mod tests {
         // (No line at the start; one where two were.)
         assert_eq!(
             slots(Always, AfterSeparator, &[]),
-            ["org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]", "|", "(2,5)"]
+            [
+                "org.web[1,3]",
+                "|",
+                "/usr/bin/htop[4]",
+                "org.mail[]",
+                "|",
+                "(2,5)"
+            ]
         );
         assert_eq!(
             slots(Always, After, &[]),
-            ["org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]", "(2,5)"]
+            [
+                "org.web[1,3]",
+                "|",
+                "/usr/bin/htop[4]",
+                "org.mail[]",
+                "(2,5)"
+            ]
         );
         // A button for each window, in its pin's place.
         assert_eq!(
             slots(Never, Hidden, &[]),
-            ["org.web[1]", "org.web[3]", "|", "/usr/bin/htop[4]", "org.mail[]"]
+            [
+                "org.web[1]",
+                "org.web[3]",
+                "|",
+                "/usr/bin/htop[4]",
+                "org.mail[]"
+            ]
         );
         // Among them: where the order put them; a pin the order does not
         // name after the one before it; the rest at the end.
-        let order = ["exe:/x".to_string(), "class:editor".to_string(), "pin:org.web".to_string()];
+        let order = [
+            "exe:/x".to_string(),
+            "class:editor".to_string(),
+            "pin:org.web".to_string(),
+        ];
         assert_eq!(
             said(&task_slots(&pins, &tasks, Always, false, Mixed, &order)),
-            ["(2,5)", "org.web[1,3]", "|", "/usr/bin/htop[4]", "org.mail[]"]
+            [
+                "(2,5)",
+                "org.web[1,3]",
+                "|",
+                "/usr/bin/htop[4]",
+                "org.mail[]"
+            ]
         );
         // Nothing pinned: as the taskbar was, and no line.
         assert_eq!(
@@ -10170,15 +10345,30 @@ mod tests {
         );
         let none: [Task; 0] = [];
         assert_eq!(
-            said(&task_slots(&pins, &none, Always, false, AfterSeparator, &[])),
+            said(&task_slots(
+                &pins,
+                &none,
+                Always,
+                false,
+                AfterSeparator,
+                &[]
+            )),
             ["org.web[]", "|", "/usr/bin/htop[]", "org.mail[]"]
         );
         // What a place is known by when it is taken and put down.
         let all = task_slots(&pins, &tasks, Never, true, AfterSeparator, &[]);
-        let keys: Vec<(String, String)> =
-            all.iter().map(|slot| (slot.key(), slot.program())).collect();
-        assert_eq!(keys[0], ("pin:org.web".to_string(), "pin:org.web".to_string()));
-        assert_eq!(keys.last().unwrap(), &("window:5".to_string(), "class:editor".to_string()));
+        let keys: Vec<(String, String)> = all
+            .iter()
+            .map(|slot| (slot.key(), slot.program()))
+            .collect();
+        assert_eq!(
+            keys[0],
+            ("pin:org.web".to_string(), "pin:org.web".to_string())
+        );
+        assert_eq!(
+            keys.last().unwrap(),
+            &("window:5".to_string(), "class:editor".to_string())
+        );
     }
 
     #[test]
@@ -10226,7 +10416,10 @@ mod tests {
             pin: Some("org.mail".to_string()),
         };
         let lines = task_lines(&view, &mail, &pins, "main", false, &Jump::default()).unwrap();
-        assert_eq!(words(&lines), ["Open", "Unpin from panel", "Lock pinned programs"]);
+        assert_eq!(
+            words(&lines),
+            ["Open", "Unpin from panel", "Lock pinned programs"]
+        );
         assert!(!lines[2].marked);
         assert_eq!(
             asks(&lines[2]),
@@ -10269,7 +10462,11 @@ mod tests {
         let lines = task_lines(&view, &tool, &pins, "main", false, &Jump::default()).unwrap();
         assert_eq!(
             words(&lines),
-            ["Pin to panel", "Centre on this display, or put back", "Keep on top (floating windows only)"]
+            [
+                "Pin to panel",
+                "Centre on this display, or put back",
+                "Keep on top (floating windows only)"
+            ]
         );
         assert_eq!(
             asks(&lines[0]),
@@ -10288,7 +10485,10 @@ mod tests {
             window: Some(77),
             pin: None,
         };
-        assert_eq!(task_lines(&view, &gone, &pins, "main", false, &Jump::default()), None);
+        assert_eq!(
+            task_lines(&view, &gone, &pins, "main", false, &Jump::default()),
+            None
+        );
         assert_ne!(mail.menu_key(), web.menu_key());
     }
 
@@ -10516,9 +10716,15 @@ mod tests {
                 has_keys: Some(6),
             },
         ];
-        assert_eq!(activated(&numbered, 1, false), Some(Activation::Start("org.web".into())));
+        assert_eq!(
+            activated(&numbered, 1, false),
+            Some(Activation::Start("org.web".into()))
+        );
         assert_eq!(activated(&numbered, 2, false), Some(Activation::Go(8)));
-        assert_eq!(activated(&numbered, 2, true), Some(Activation::Start("org.mail".into())));
+        assert_eq!(
+            activated(&numbered, 2, true),
+            Some(Activation::Start("org.mail".into()))
+        );
         // (In use: the next of its windows, round to the first.)
         assert_eq!(activated(&numbered, 3, false), Some(Activation::Go(4)));
         // In use, and alone: nothing; nor where nothing is known to start.
@@ -10695,7 +10901,10 @@ mod tests {
             let (next_aside, next) = magnified_at(at + long, long, reach, much);
             let one_end = at + one_aside + long * one / 2.0;
             let next_start = at + long + next_aside - long * next / 2.0;
-            assert!((one_end - next_start).abs() < 0.01, "{one_end} {next_start} at {at}");
+            assert!(
+                (one_end - next_start).abs() < 0.01,
+                "{one_end} {next_start} at {at}"
+            );
             at += long / 3.0;
         }
         // (Mirrored on the other side.)
@@ -10758,7 +10967,9 @@ mod tests {
         assert_eq!(scale_of(&bench, 2), 1.0);
         // With less motion: not at all.
         bench.size = egui::vec2(800.0, 64.0);
-        bench.context.all_styles_mut(|style| style.animation_time = 0.0);
+        bench
+            .context
+            .all_styles_mut(|style| style.animation_time = 0.0);
         hover(&mut bench);
         assert_eq!(scale_of(&bench, 2), 1.0);
     }
@@ -10806,8 +11017,14 @@ mod tests {
         ];
         let extra = Extra::of(&lively, None, &[&editor, &other]);
         assert_eq!(extra.badge.count, Some(3));
-        assert_eq!(extra.badge.progress.and_then(|progress| progress.part), Some(0.4));
-        assert_eq!((extra.sounds.clone(), extra.muted, extra.urgent), (vec![70], true, false));
+        assert_eq!(
+            extra.badge.progress.and_then(|progress| progress.part),
+            Some(0.4)
+        );
+        assert_eq!(
+            (extra.sounds.clone(), extra.muted, extra.urgent),
+            (vec![70], true, false)
+        );
         assert_eq!(extra.words(), " (3 new, 40% done, muted)");
         other.urgent = true;
         let extra = Extra::of(&lively, None, &[&editor, &other]);
@@ -10817,7 +11034,10 @@ mod tests {
         let pinned = Extra::of(&lively, Some("org.gnome.TextEditor.desktop"), &[]);
         assert_eq!((pinned.badge.count, pinned.sounds.len()), (Some(3), 0));
         assert_eq!(Extra::of(&Lively::default(), None, &[&editor]).words(), "");
-        assert_eq!(program_file(r"C:\Program Files\Mozilla\FIREFOX.EXE"), "firefox");
+        assert_eq!(
+            program_file(r"C:\Program Files\Mozilla\FIREFOX.EXE"),
+            "firefox"
+        );
     }
 
     /// The hint of a button says what it shows; a press on its speaker
@@ -10886,7 +11106,10 @@ mod tests {
             pin: None,
         };
         let jump = Jump {
-            actions: vec![("Write a message".into(), vec!["mail".into(), "--compose".into()])],
+            actions: vec![(
+                "Write a message".into(),
+                vec!["mail".into(), "--compose".into()],
+            )],
             recent: vec![gevrek_system::recent::Recent {
                 path: "/home/ada/notes.txt".into(),
                 name: "notes.txt".into(),
@@ -10917,14 +11140,20 @@ mod tests {
                 (TaskAction::Mute, "Mute", true),
             ]
         );
-        assert_eq!(said.last(), Some(&(TaskAction::CloseAll, "Close all 2 windows", true)));
+        assert_eq!(
+            said.last(),
+            Some(&(TaskAction::CloseAll, "Close all 2 windows", true))
+        );
         // (A display's own pins can be the panel's again.)
         let on_display = task_lines(&view, &target, &[], "main@DP-2", false, &jump).unwrap();
         let share = on_display
             .iter()
             .find(|line| line.action == TaskAction::SharePins)
             .expect("the line to share the pins");
-        assert!(share.command.as_deref().is_some_and(|command| command.contains("\"reset\"")));
+        assert!(share
+            .command
+            .as_deref()
+            .is_some_and(|command| command.contains("\"reset\"")));
         assert_eq!(
             lines[0].doing,
             Some(Doing::Start(Start::Command {
@@ -10932,13 +11161,24 @@ mod tests {
                 cwd: None
             }))
         );
-        assert_eq!(lines[2].doing, Some(Doing::Start(Start::Open("/home/ada/notes.txt".into()))));
+        assert_eq!(
+            lines[2].doing,
+            Some(Doing::Start(Start::Open("/home/ada/notes.txt".into())))
+        );
         assert_eq!(lines[7].doing, Some(Doing::Mute(vec![4])));
         assert_eq!(lines.last().unwrap().doing, Some(Doing::Close(vec![1, 5])));
         // A player is a program's by its file or its name.
-        assert!(plays_for("firefox.instance_1_23", "Firefox", "/usr/lib/firefox/firefox"));
+        assert!(plays_for(
+            "firefox.instance_1_23",
+            "Firefox",
+            "/usr/lib/firefox/firefox"
+        ));
         assert!(plays_for("Spotify", "Spotify", r"C:\Users\a\Spotify.exe"));
-        assert!(plays_for("chrome", "Google Chrome", r"C:\Program Files\Google\chrome.exe"));
+        assert!(plays_for(
+            "chrome",
+            "Google Chrome",
+            r"C:\Program Files\Google\chrome.exe"
+        ));
         assert!(!plays_for("spotify", "Firefox", "/usr/lib/firefox/firefox"));
         assert!(!plays_for("", "Firefox", "firefox"));
     }
@@ -10956,7 +11196,10 @@ mod tests {
         let web = bench.find("Web.");
         let files = bench.find("Files.");
         let asked = bench.drag(web.center(), files.center() + egui::vec2(6.0, 0.0));
-        let moved: Vec<_> = asked.iter().filter_map(|asked| asked.slot_moved.clone()).collect();
+        let moved: Vec<_> = asked
+            .iter()
+            .filter_map(|asked| asked.slot_moved.clone())
+            .collect();
         assert_eq!(
             moved,
             [("pin:org.web".to_string(), "pin:org.files".to_string())]
@@ -10966,16 +11209,22 @@ mod tests {
         // Off the panel: let go, it is taken off, and says so before.
         let mail = bench.find("Mail.");
         let asked = bench.drag(mail.center(), mail.center() + egui::vec2(0.0, -60.0));
-        let unpinned: Vec<_> = asked.iter().filter_map(|asked| asked.unpin.clone()).collect();
-        assert_eq!(unpinned, ["org.mail"]);
-        assert!(asked
+        let unpinned: Vec<_> = asked
             .iter()
-            .any(|asked| asked.hint.as_ref().is_some_and(|(_, said)| said == "Let go to unpin Mail")));
+            .filter_map(|asked| asked.unpin.clone())
+            .collect();
+        assert_eq!(unpinned, ["org.mail"]);
+        assert!(asked.iter().any(|asked| asked
+            .hint
+            .as_ref()
+            .is_some_and(|(_, said)| said == "Let go to unpin Mail")));
         assert!(asked.iter().all(|asked| asked.slot_moved.is_none()));
         // Locked: it stays.
         bench.locked = true;
         let asked = bench.drag(web.center(), files.center() + egui::vec2(6.0, 0.0));
-        assert!(asked.iter().all(|asked| asked.slot_moved.is_none() && asked.unpin.is_none()));
+        assert!(asked
+            .iter()
+            .all(|asked| asked.slot_moved.is_none() && asked.unpin.is_none()));
         let asked = bench.drag(mail.center(), mail.center() + egui::vec2(0.0, -60.0));
         assert!(asked.iter().all(|asked| asked.unpin.is_none()));
     }
@@ -10998,8 +11247,14 @@ mod tests {
         let mail = bench.find("Mail.");
         let terminal = bench.find("Terminal");
         let editor = bench.find("Editor");
-        let asked = bench.drag(terminal.center(), (web.center() + mail.center().to_vec2()) / 2.0);
-        let pinned: Vec<_> = asked.iter().filter_map(|asked| asked.window_pinned.clone()).collect();
+        let asked = bench.drag(
+            terminal.center(),
+            (web.center() + mail.center().to_vec2()) / 2.0,
+        );
+        let pinned: Vec<_> = asked
+            .iter()
+            .filter_map(|asked| asked.window_pinned.clone())
+            .collect();
         assert_eq!(
             pinned,
             [(
@@ -11011,8 +11266,14 @@ mod tests {
         );
         assert!(asked.iter().all(|asked| asked.slot_moved.is_none()));
         // Among the windows: their order.
-        let asked = bench.drag(terminal.center(), editor.left_center() - egui::vec2(10.0, 0.0));
-        let moved: Vec<_> = asked.iter().filter_map(|asked| asked.slot_moved.clone()).collect();
+        let asked = bench.drag(
+            terminal.center(),
+            editor.left_center() - egui::vec2(10.0, 0.0),
+        );
+        let moved: Vec<_> = asked
+            .iter()
+            .filter_map(|asked| asked.slot_moved.clone())
+            .collect();
         assert_eq!(moved, [("window:2".to_string(), "window:1".to_string())]);
         assert!(asked.iter().all(|asked| asked.window_pinned.is_none()));
     }
@@ -11075,7 +11336,10 @@ mod tests {
         let early = tween.value(1.0 + TASK_SLIDE as f64 * 0.25, TASK_SLIDE);
         let late = tween.value(1.0 + TASK_SLIDE as f64 * 0.75, TASK_SLIDE);
         // (More of the way in the first quarter than in the last.)
-        assert!(early > 25.0 && late > early && 100.0 - late < 25.0, "{early} {late}");
+        assert!(
+            early > 25.0 && late > early && 100.0 - late < 25.0,
+            "{early} {late}"
+        );
         assert_eq!(tween.value(2.0, TASK_SLIDE), 100.0);
         assert!(!tween.moving(2.0, TASK_SLIDE));
         // Turned on its way: from where it is.
@@ -11127,7 +11391,8 @@ mod tests {
         gone.missing = true;
         for x in (reach.left() as i32..reach.right() as i32).step_by(4) {
             let at = egui::pos2(x as f32, size.y / 2.0);
-            let asked = panel_drawn_pinned(&bar, &view, std::slice::from_ref(&gone), size, 6, Some(at));
+            let asked =
+                panel_drawn_pinned(&bar, &view, std::slice::from_ref(&gone), size, 6, Some(at));
             assert_eq!(asked.open_pin, None);
         }
     }

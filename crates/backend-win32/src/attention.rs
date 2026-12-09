@@ -197,7 +197,10 @@ mod tests {
         assert!(asks(window));
         focused(window);
         assert!(!asks(window));
-        let told: Vec<_> = changed().into_iter().filter(|(one, _)| *one == window).collect();
+        let told: Vec<_> = changed()
+            .into_iter()
+            .filter(|(one, _)| *one == window)
+            .collect();
         assert_eq!(told, [(window, true), (window, false)]);
     }
 }

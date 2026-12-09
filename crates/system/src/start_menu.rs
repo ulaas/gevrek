@@ -863,7 +863,12 @@ mod tests {
     #[test]
     fn arguments_are_joined_for_windows_to_split_again() {
         let said = |parts: &[&str]| {
-            joined_arguments(&parts.iter().map(|part| part.to_string()).collect::<Vec<_>>())
+            joined_arguments(
+                &parts
+                    .iter()
+                    .map(|part| part.to_string())
+                    .collect::<Vec<_>>(),
+            )
         };
         assert_eq!(said(&["-d", "5"]), "-d 5");
         assert_eq!(said(&["C:\\My Files\\a.txt"]), "\"C:\\My Files\\a.txt\"");

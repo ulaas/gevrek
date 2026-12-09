@@ -346,8 +346,13 @@ impl Board {
                 if self.pins.position(&list, pin).is_none() {
                     return Acted::Refused(format!("\u{201c}{pin}\u{201d} is not pinned."));
                 }
-                self.pins
-                    .edit(&list, pin, label.as_deref(), icon.as_deref(), class.as_deref())
+                self.pins.edit(
+                    &list,
+                    pin,
+                    label.as_deref(),
+                    icon.as_deref(),
+                    class.as_deref(),
+                )
             }
             PinsAction::Reset { .. } => self.pins.reset(&list),
             PinsAction::Open { pin, .. } => {
@@ -396,7 +401,9 @@ impl Board {
             if since.elapsed() > STARTING_SHOWN {
                 return false;
             }
-            let pin = pins.iter().find(|pin| pin.key().as_deref() == Some(key.as_str()));
+            let pin = pins
+                .iter()
+                .find(|pin| pin.key().as_deref() == Some(key.as_str()));
             !tasks.iter().any(|task| match pin {
                 Some(pin) => gevrek_system::pins::is_pins(pin, &task.facts, Some(&task.app)),
                 None => task.app.eq_ignore_ascii_case(key),
@@ -595,11 +602,7 @@ fn shown_pin(pin: &Pin, apps: &[App]) -> Pinned {
                 .unwrap_or_default();
             // (On Linux its picture by its name, in the icon theme; on
             // Windows the shell draws its file's.)
-            let icon = if cfg!(windows) {
-                program
-            } else {
-                name.clone()
-            };
+            let icon = if cfg!(windows) { program } else { name.clone() };
             (name, icon, false)
         }
         What::File { path } | What::Folder { path } => {
@@ -630,8 +633,16 @@ fn shown_pin(pin: &Pin, apps: &[App]) -> Pinned {
     };
     Pinned {
         key,
-        name: pin.label.clone().filter(|label| !label.is_empty()).unwrap_or(name),
-        icon: pin.icon.clone().filter(|icon| !icon.is_empty()).unwrap_or(icon),
+        name: pin
+            .label
+            .clone()
+            .filter(|label| !label.is_empty())
+            .unwrap_or(name),
+        icon: pin
+            .icon
+            .clone()
+            .filter(|icon| !icon.is_empty())
+            .unwrap_or(icon),
         pin: pin.clone(),
         missing,
         starting: false,
@@ -818,7 +829,13 @@ type Drawn = (String, bool, Vec<crate::panel::Numbered>);
 
 impl Numbers {
     /// What a panel drew.
-    pub fn drew(&mut self, panel: &str, list: &str, focused: bool, numbered: Vec<crate::panel::Numbered>) {
+    pub fn drew(
+        &mut self,
+        panel: &str,
+        list: &str,
+        focused: bool,
+        numbered: Vec<crate::panel::Numbered>,
+    ) {
         self.drawn
             .insert(panel.to_string(), (list.to_string(), focused, numbered));
     }
@@ -958,10 +975,8 @@ mod tests {
     }
 
     fn folder(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "gevrek-shell-pins-{name}-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("gevrek-shell-pins-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         root
     }
@@ -989,7 +1004,10 @@ mod tests {
     #[test]
     fn what_is_dropped_is_pinned_where_the_place_opened() {
         let root = folder("dropped");
-        let apps = [app("org.mail", "Mail", "mail"), app("org.web", "Web", "web")];
+        let apps = [
+            app("org.mail", "Mail", "mail"),
+            app("org.web", "Web", "web"),
+        ];
         let mut board = Board::under(&root);
         let pin = |app: &str| PinsAction::Pin {
             app: app.to_string(),
@@ -998,7 +1016,10 @@ mod tests {
         };
         board.act(&pin("org.mail"), None, &apps);
         board.act(&pin("org.web"), None, &apps);
-        let said = ["https://example.org".to_string(), "no such thing".to_string()];
+        let said = [
+            "https://example.org".to_string(),
+            "no such thing".to_string(),
+        ];
         assert!(board.dropped("main", Some("org.web"), &said, &apps));
         assert_eq!(keys(&board), ["org.mail", "https://example.org", "org.web"]);
         // (An address given to the command is pinned as well.)
@@ -1036,7 +1057,10 @@ mod tests {
         );
         assert_eq!(drops.over, Some(at));
         assert_eq!(drops.answer(true), PANEL_DROPS);
-        assert_eq!(drops.answer(false), gevrek_shellkit::dnd::DropAnswer::REFUSE);
+        assert_eq!(
+            drops.answer(false),
+            gevrek_shellkit::dnd::DropAnswer::REFUSE
+        );
         drops.take(vec![DragEvent::Left]);
         assert_eq!(drops.over, None);
         let payload = DragPayload {
@@ -1051,7 +1075,13 @@ mod tests {
         }]);
         assert_eq!(
             dropped,
-            Some((at, vec!["/home/a/notes".to_string(), "https://example.org".to_string()]))
+            Some((
+                at,
+                vec![
+                    "/home/a/notes".to_string(),
+                    "https://example.org".to_string()
+                ]
+            ))
         );
         // Text: its lines, but not the comments of a list of addresses.
         let text = DragPayload {
@@ -1064,7 +1094,10 @@ mod tests {
     #[test]
     fn what_is_asked_of_the_pins_is_done_and_written_down() {
         let root = folder("act");
-        let apps = [app("org.mail", "Mail", "mail"), app("org.web", "Web", "web")];
+        let apps = [
+            app("org.mail", "Mail", "mail"),
+            app("org.web", "Web", "web"),
+        ];
         let mut board = Board::under(&root);
         let pin = |app: &str| PinsAction::Pin {
             app: app.to_string(),
@@ -1073,7 +1106,10 @@ mod tests {
         };
         assert_eq!(board.act(&pin("ORG.WEB"), None, &apps), Acted::Changed);
         assert_eq!(board.act(&pin("org.web"), None, &apps), Acted::Nothing);
-        assert!(matches!(board.act(&pin("nothing"), None, &apps), Acted::Refused(_)));
+        assert!(matches!(
+            board.act(&pin("nothing"), None, &apps),
+            Acted::Refused(_)
+        ));
         // A window of an installed program pins the program.
         let window = |window: u64| PinsAction::PinWindow {
             window,
@@ -1087,7 +1123,10 @@ mod tests {
         let htop = board.pins().list("main")[0].pin().unwrap().clone();
         assert_eq!(htop.label.as_deref(), Some("htop"));
         assert_eq!(htop.windows.class, "htop");
-        assert!(matches!(board.act(&window(99), Some(&state()), &apps), Acted::Refused(_)));
+        assert!(matches!(
+            board.act(&window(99), Some(&state()), &apps),
+            Acted::Refused(_)
+        ));
         // The focused window's program, pinned: taken off.
         let toggle = PinsAction::ToggleFocused { list: None };
         assert_eq!(board.act(&toggle, Some(&state()), &apps), Acted::Changed);
@@ -1128,7 +1167,10 @@ mod tests {
                 cwd: None
             })
         );
-        assert!(matches!(board.act(&open("x"), None, &apps), Acted::Refused(_)));
+        assert!(matches!(
+            board.act(&open("x"), None, &apps),
+            Acted::Refused(_)
+        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1153,7 +1195,14 @@ mod tests {
         let shown = board.shown("main", &apps);
         let said: Vec<(&str, &str, bool, bool)> = shown
             .iter()
-            .map(|pin| (pin.key.as_str(), pin.name.as_str(), pin.missing, pin.is_line()))
+            .map(|pin| {
+                (
+                    pin.key.as_str(),
+                    pin.name.as_str(),
+                    pin.missing,
+                    pin.is_line(),
+                )
+            })
             .collect();
         assert_eq!(
             said,
@@ -1204,12 +1253,22 @@ mod tests {
         // Not among the others, where they stand apart.
         assert!(!board.moved("main", false, &slots, "pin:b", "window:7", &mut windows));
         // The others among themselves: kept by their programs.
-        assert!(board.moved("main", false, &slots, "exe:/usr/bin/web", "window:7", &mut windows));
+        assert!(board.moved(
+            "main",
+            false,
+            &slots,
+            "exe:/usr/bin/web",
+            "window:7",
+            &mut windows
+        ));
         assert_eq!(board.order(), ["exe:/usr/bin/web", "app:mail"]);
         assert_eq!(windows, [7, 3]);
         // Where they stand among the pinned ones, anywhere.
         assert!(board.moved("main", true, &slots, "window:7", "pin:a", &mut windows));
-        assert_eq!(board.order(), ["app:mail", "pin:a", "pin:b", "exe:/usr/bin/web"]);
+        assert_eq!(
+            board.order(),
+            ["app:mail", "pin:a", "pin:b", "exe:/usr/bin/web"]
+        );
         // Kept: another board reads it.
         assert_eq!(Board::under(&root).order(), board.order());
         let _ = std::fs::remove_dir_all(&root);
@@ -1258,9 +1317,18 @@ mod tests {
             None,
             &apps,
         );
-        let starting = |board: &Board| board.shown("main", &apps).iter().map(|pin| pin.starting).collect::<Vec<_>>();
+        let starting = |board: &Board| {
+            board
+                .shown("main", &apps)
+                .iter()
+                .map(|pin| pin.starting)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(starting(&board), [false]);
-        assert!(matches!(board.start_of("main", "org.mail", &apps), Some(Start::App(_))));
+        assert!(matches!(
+            board.start_of("main", "org.mail", &apps),
+            Some(Start::App(_))
+        ));
         assert_eq!(starting(&board), [true]);
         assert!(board.anything_starting());
         // Another program's window: still starting.
@@ -1284,7 +1352,10 @@ mod tests {
         assert_eq!(starting(&board), [false]);
         assert!(!board.anything_starting());
         // What opens a file is not waited for.
-        assert!(matches!(board.start_of("main", "/tmp/a folder", &apps), None | Some(Start::Open(_))));
+        assert!(matches!(
+            board.start_of("main", "/tmp/a folder", &apps),
+            None | Some(Start::Open(_))
+        ));
         assert!(!board.anything_starting());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1318,7 +1389,10 @@ mod tests {
         ];
         assert_eq!(number_keys(&bindings), [(false, false, false, true)]);
         assert_eq!(
-            held_of(&[("super".into(), "true".into()), ("ctrl".into(), "false".into())]),
+            held_of(&[
+                ("super".into(), "true".into()),
+                ("ctrl".into(), "false".into())
+            ]),
             (false, false, false, true)
         );
         let button = |window: u64| crate::panel::Numbered {
@@ -1360,7 +1434,11 @@ mod tests {
             [2, 1, 3, 4]
         );
         assert_eq!(
-            ids(in_order(tasks, &["app:b".to_string(), "app:a".to_string()], &[3])),
+            ids(in_order(
+                tasks,
+                &["app:b".to_string(), "app:a".to_string()],
+                &[3]
+            )),
             [2, 3, 1, 4]
         );
     }

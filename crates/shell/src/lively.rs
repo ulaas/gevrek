@@ -126,7 +126,8 @@ fn listen(told: impl Fn(EntryNews) + Send + Sync + 'static) -> zbus::Result<()> 
         .name("gevrek-launcher-names".to_string())
         .spawn(move || {
             for message in leaving.flatten() {
-                let Ok((name, _old, new)) = message.body().deserialize::<(String, String, String)>()
+                let Ok((name, _old, new)) =
+                    message.body().deserialize::<(String, String, String)>()
                 else {
                     continue;
                 };
@@ -145,10 +146,10 @@ fn listen(told: impl Fn(EntryNews) + Send + Sync + 'static) -> zbus::Result<()> 
             .sender()
             .map(|sender| sender.to_string())
             .unwrap_or_default();
-        let Ok((address, properties)) = message
-            .body()
-            .deserialize::<(String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>)>()
-        else {
+        let Ok((address, properties)) = message.body().deserialize::<(
+            String,
+            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        )>() else {
             continue;
         };
         let Some(entry) = gevrek_system::badges::entry_of_address(&address) else {
@@ -181,9 +182,17 @@ impl Entries {
         news: EntryNews,
     ) -> Option<std::collections::HashMap<String, gevrek_system::badges::Badge>> {
         let changed = match news {
-            EntryNews::Said { entry, sender, said } => {
+            EntryNews::Said {
+                entry,
+                sender,
+                said,
+            } => {
                 let entry = entry.to_lowercase();
-                let before = self.kept.get(&entry).map(|(_, kept)| *kept).unwrap_or_default();
+                let before = self
+                    .kept
+                    .get(&entry)
+                    .map(|(_, kept)| *kept)
+                    .unwrap_or_default();
                 let now = gevrek_system::badges::of_launcher_entry(&before, &said);
                 let changed = now != before;
                 self.kept.insert(entry, (sender, now));
