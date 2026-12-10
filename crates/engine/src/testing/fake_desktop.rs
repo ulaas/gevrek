@@ -74,6 +74,9 @@ pub struct FakeDesktop {
     pub decorated: Vec<(WindowHandle, bool)>,
     /// Where the pointer is; none: the desktop does not say.
     pub pointer: Option<(i32, i32)>,
+    /// A new window that is to be tiled goes to the output with the
+    /// keyboard, as on Windows (`new_windows_go_where_the_keyboard_is`).
+    pub new_windows_go_where_the_keyboard_is: bool,
     next_window: isize,
 }
 
@@ -95,6 +98,7 @@ impl FakeDesktop {
             hiding: Vec::new(),
             decorated: Vec::new(),
             pointer: None,
+            new_windows_go_where_the_keyboard_is: false,
             next_window: 100,
         }
     }
@@ -380,6 +384,10 @@ impl WindowQueries for FakeDesktop {
 }
 
 impl Desktop for FakeDesktop {
+    fn new_windows_go_where_the_keyboard_is(&self) -> bool {
+        self.new_windows_go_where_the_keyboard_is
+    }
+
     fn apply(&mut self, effect: &Effect) -> anyhow::Result<()> {
         self.applied.push(effect.clone());
         match effect {

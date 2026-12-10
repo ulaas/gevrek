@@ -4437,3 +4437,156 @@ fn without_the_key_a_dragged_tiled_window_goes_back_to_its_tile() {
         });
     assert_eq!(places, Some((Some(0), Some(1))), "nobody traded places");
 }
+
+/// Open a window where its program puts it and have the core take it.
+fn open_placed(
+    core: &mut WmCore,
+    desktop: &mut FakeDesktop,
+    title: &str,
+    at: Rect,
+) -> WindowHandle {
+    let id = desktop.open_at(title, at);
+    core.handle_window_event(desktop, WindowEvent::Created(id))
+        .expect("created");
+    core.flush_pending_layouts(desktop).expect("layout");
+    id
+}
+
+/// Where a window is tiled: its output, or none.
+fn output_of_tile(core: &WmCore, window: WindowHandle) -> Option<MonitorHandle> {
+    core.monitor_manager
+        .find_window(window)
+        .map(|(output, _)| output)
+}
+
+/// The launcher was shown on a display with an empty workspace and said
+/// its program is to open there. When it closed, the system gave the
+/// keyboard to a window on the other display; the program's window opens
+/// where the program last was, on that other display too. It is tiled on
+/// the launcher's display all the same. A splash screen before it (it
+/// floats) leaves the display named for the window after it, and the
+/// window after that goes where the keyboard is.
+#[test]
+fn a_window_a_launcher_expects_opens_on_the_launchers_display() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let screen = second_display(&mut core, &mut desktop, &["side"]);
+    let on_second = Rect::new(screen.x + 200, 200, 800, 600);
+    let viewer = open_placed(&mut core, &mut desktop, "viewer", on_second);
+    assert_eq!(output_of_tile(&core, viewer), Some(BESIDE));
+    desktop.new_windows_go_where_the_keyboard_is = true;
+
+    // The launcher was on the first display, which shows nothing; closed,
+    // it left the keyboard to the viewer on the second.
+    core.executor
+        .expect_window(&core.monitor_manager, "primary")
+        .expect("the display is there");
+    focus(&mut core, &mut desktop, viewer);
+    assert_eq!(core.executor.focused_monitor(), Some(BESIDE));
+
+    let splash = desktop.open_at("", on_second);
+    desktop.windows.get_mut(&splash).expect("opened").floats = true;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(splash))
+        .expect("created");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    desktop.close(splash);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(splash))
+        .expect("destroyed");
+
+    let program = open_placed(&mut core, &mut desktop, "program", on_second);
+    assert_eq!(
+        output_of_tile(&core, program),
+        Some(OUTPUT),
+        "tiled on the display the launcher was shown on"
+    );
+    assert_eq!(tiled(&core), [program]);
+
+    // Taken by that one: the next goes where the keyboard is.
+    focus(&mut core, &mut desktop, viewer);
+    let another = open_placed(&mut core, &mut desktop, "another", on_second);
+    assert_eq!(output_of_tile(&core, another), Some(BESIDE));
+
+    // A display that is not there is not held for anything.
+    assert!(core
+        .executor
+        .expect_window(&core.monitor_manager, "nowhere")
+        .is_err());
+}
+
+/// Where the system does not open windows on a display of its own
+/// choosing (a Wayland compositor places them itself), a display named
+/// for the next window changes nothing here.
+#[test]
+fn an_expected_window_is_the_systems_to_place_where_it_places_them() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let screen = second_display(&mut core, &mut desktop, &["side"]);
+    core.executor
+        .expect_window(&core.monitor_manager, "Primary")
+        .expect("the display is there");
+    let program = open_placed(
+        &mut core,
+        &mut desktop,
+        "program",
+        Rect::new(screen.x + 200, 200, 800, 600),
+    );
+    assert_eq!(output_of_tile(&core, program), Some(BESIDE));
+}
+
+/// The last window of the workspace a display shows closes. The system
+/// gives the keyboard to a window on the other display; it is taken back,
+/// and the display that emptied keeps the keyboard, with nobody: what is
+/// started next opens there.
+#[test]
+fn the_last_window_closing_leaves_the_keyboard_on_its_display() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let screen = second_display(&mut core, &mut desktop, &["side"]);
+    let on_second = Rect::new(screen.x + 200, 200, 800, 600);
+    let viewer = open_placed(&mut core, &mut desktop, "viewer", on_second);
+    let editor = open(&mut core, &mut desktop, "editor");
+    assert_eq!(output_of_tile(&core, editor), Some(OUTPUT));
+    desktop.new_windows_go_where_the_keyboard_is = true;
+    focus(&mut core, &mut desktop, editor);
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+
+    desktop.close(editor);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(editor))
+        .expect("destroyed");
+    // (Windows' choice: the next window in its order, on the other display.)
+    focus(&mut core, &mut desktop, viewer);
+    assert_eq!(core.executor.focused_monitor(), Some(BESIDE));
+
+    core.executor
+        .keyboard_stays_where_emptied(&mut desktop, &core.monitor_manager, OUTPUT)
+        .expect("kept");
+    assert_eq!(desktop.focused, None, "nobody has the keyboard");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+
+    let program = open_placed(&mut core, &mut desktop, "program", on_second);
+    assert_eq!(
+        output_of_tile(&core, program),
+        Some(OUTPUT),
+        "opened on the display that emptied"
+    );
+}
+
+/// The window that has the keyboard when the last one closed keeps it
+/// where it is the display's own (a window of the workspace it shows) or
+/// is opening (a program's main window after its splash screen).
+#[test]
+fn a_window_that_is_opening_keeps_the_keyboard_when_the_last_one_closes() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    second_display(&mut core, &mut desktop, &["side"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    focus(&mut core, &mut desktop, editor);
+    desktop.close(editor);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(editor))
+        .expect("destroyed");
+
+    // Opening, and not told of yet.
+    let main_window = desktop.open("main window", "app.exe");
+    assert_eq!(desktop.focused, Some(main_window));
+    core.executor
+        .keyboard_stays_where_emptied(&mut desktop, &core.monitor_manager, OUTPUT)
+        .expect("kept");
+    assert_eq!(desktop.focused, Some(main_window));
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+}

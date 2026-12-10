@@ -823,7 +823,8 @@ impl Executor {
             just_opened && !floating && window_manager.new_windows_go_where_the_keyboard_is();
         let placement = Placement {
             output: if with_keyboard {
-                self.active_monitor(window_manager, monitor_manager)
+                self.take_expected_output(monitor_manager)
+                    .or_else(|| self.active_monitor(window_manager, monitor_manager))
                     .or(where_it_is)
             } else {
                 where_it_is.or_else(|| self.active_monitor(window_manager, monitor_manager))
@@ -1328,13 +1329,14 @@ impl Executor {
 impl Executor {
     /// The display a window that has just opened is tiled on, where the
     /// system opens windows on a display of its own choosing
-    /// (`Desktop::new_windows_go_where_the_keyboard_is`): the one with
-    /// the keyboard. None where the system's own choice stands: on other
+    /// (`Desktop::new_windows_go_where_the_keyboard_is`): the one a
+    /// launcher named for it (`expect_window`), else the one with the
+    /// keyboard. None where the system's own choice stands: on other
     /// systems, for a window gevrek has already (it is being moved, not
     /// opened), and for one that will float (a dialog stays by its
     /// program).
     pub(super) fn keyboard_output_for_new_tile(
-        &self,
+        &mut self,
         window_manager: &dyn Desktop,
         monitor_manager: &MonitorManager,
         window: WindowHandle,
@@ -1361,6 +1363,89 @@ impl Executor {
         if floats {
             return None;
         }
-        self.active_monitor(window_manager, monitor_manager)
+        self.take_expected_output(monitor_manager)
+            .or_else(|| self.active_monitor(window_manager, monitor_manager))
+    }
+}
+
+/// How long a display named for the next window (`expect_window`) is held
+/// for it: a program that is slow to start still opens there, and one
+/// that never opens a window (it was running already) does not send a
+/// window much later to that display.
+const EXPECTED_WINDOW_HOLDS: std::time::Duration = std::time::Duration::from_secs(15);
+
+impl Executor {
+    /// The next window that opens and is tiled is to open on the display
+    /// named (by its name or, on Windows, its device's path): a launcher
+    /// says so before it starts a program, so that the program opens on
+    /// the display the launcher was shown on, whichever display has the
+    /// keyboard by the time its window comes. (A display with no window
+    /// on it cannot keep the keyboard: when the launcher closes, the
+    /// system gives it to a window of its choosing, as likely as not on
+    /// another display.) Only where the system opens windows on a display
+    /// of its own choosing (`Desktop::new_windows_go_where_the_keyboard_is`);
+    /// a window that floats (a splash screen, a dialog) leaves it for the
+    /// window that comes after it.
+    pub fn expect_window(&mut self, monitor_manager: &MonitorManager, output: &str) -> Result<()> {
+        let handle = monitor_manager
+            .get_all_monitors()
+            .iter()
+            .find(|monitor| monitor.is_called(output))
+            .map(|monitor| monitor.handle)
+            .ok_or_else(|| anyhow::anyhow!("There is no display called '{}'", output.trim()))?;
+        log::debug!("The next window to be tiled opens on {handle:?} ('{output}')");
+        self.expected_window = Some((handle, std::time::Instant::now()));
+        Ok(())
+    }
+
+    /// The display named for the next new window (`expect_window`), if
+    /// it was named a moment ago and is there still. Taken: the window
+    /// after it goes where windows go.
+    fn take_expected_output(&mut self, monitor_manager: &MonitorManager) -> Option<MonitorHandle> {
+        let (output, since) = self.expected_window.take()?;
+        (since.elapsed() < EXPECTED_WINDOW_HOLDS && monitor_manager.get_monitor(output).is_some())
+            .then_some(output)
+    }
+
+    /// The window with the keyboard on a display's shown workspace closed
+    /// (or was minimized), and nothing is left there to give it to. The
+    /// keyboard stays on that display, with nobody: left to itself the
+    /// system gave it to a window of its own choosing, as likely as not on
+    /// another display, which then had the keyboard, and a program
+    /// started next opened there. A window of that workspace that has it
+    /// keeps it, and so do one that is opening (a program's main window
+    /// after its splash screen) and one gevrek leaves alone (a launcher,
+    /// a menu of the shell).
+    pub fn keyboard_stays_where_emptied(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &MonitorManager,
+        output: MonitorHandle,
+    ) -> Result<()> {
+        if monitor_manager.get_monitor(output).is_none() {
+            return Ok(());
+        }
+        self.focused_monitor = Some(output);
+        let Some(active) = queries(window_manager).active_window() else {
+            return effect(window_manager, Effect::Focus(None));
+        };
+        let shown = monitor_manager
+            .get_workspaces(output)
+            .map(|workspaces| workspaces.focused_idx());
+        let keeps = match monitor_manager.find_window(active) {
+            Some((at, index)) => at == output && Some(index) == shown,
+            None => {
+                queries(window_manager).ignored_by_rules(active)
+                    || (!self.window_state.get(active).known
+                        && queries(window_manager).exists(active))
+            }
+        };
+        if keeps {
+            return Ok(());
+        }
+        log::debug!(
+            "The last window there went: the keyboard stays on {output:?}, not with {active:?}"
+        );
+        effect(window_manager, Effect::Focus(None))
     }
 }

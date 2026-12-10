@@ -394,6 +394,10 @@ pub struct Executor {
     /// Logical monitor focus. Windows has no native focused-monitor primitive,
     /// so this remains sticky until an actual window focus event changes it.
     pub focused_monitor: Option<MonitorHandle>,
+    /// The display the next new window that is tiled is to open on, and
+    /// since when (`expect_window`: a launcher says so before it starts
+    /// a program).
+    expected_window: Option<(MonitorHandle, std::time::Instant)>,
     /// Whether we're in startup phase (affects monitor detection logic)
     is_startup_phase: bool,
     /// Shared reference to the RuleEngine for applying window rules
@@ -679,6 +683,7 @@ impl Executor {
             window_state: WindowStateMap::new(),
             last_focused_window: None,
             focused_monitor: None,
+            expected_window: None,
             is_startup_phase: false,
             rule_engine,
             rule_metadata: crate::rule_state::RuleMetadataMap::new(),

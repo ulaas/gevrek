@@ -2353,6 +2353,15 @@ impl Runtime {
             },
         );
         let Some(next) = next else {
+            // Nothing is left there: the keyboard stays on the display,
+            // with nobody (`keyboard_stays_where_emptied`).
+            if let Err(error) = self.core.executor.keyboard_stays_where_emptied(
+                &mut self.window_manager,
+                &self.core.monitor_manager,
+                output,
+            ) {
+                log::debug!("The keyboard was not kept on {output:?}: {error:#}");
+            }
             return;
         };
         log::info!("The focused window closed: focus goes to {next:?} on its workspace");
@@ -2606,9 +2615,13 @@ impl WmHost for Runtime {
         }
     }
 
-    // (Where a new window opens is Windows' own to say.)
-    fn expect_window(&mut self, _output: String) -> Result<()> {
-        Ok(())
+    // Windows opens a program's window where the program last had one;
+    // a window to be tiled is brought to the display named here, where
+    // the launcher was shown (`Executor::expect_window`).
+    fn expect_window(&mut self, output: String) -> Result<()> {
+        self.core
+            .executor
+            .expect_window(&self.core.monitor_manager, &output)
     }
 
     fn pick_window(&mut self) -> Result<()> {
