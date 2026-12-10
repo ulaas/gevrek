@@ -2405,6 +2405,149 @@ fn a_dialog_of_a_window_in_sight_opens_in_sight_with_the_keyboard() {
     }
 }
 
+/// A window a rule floats opens floating, whether the rule is looked at
+/// once or again later (dynamic, as the studio makes them), and the
+/// windows beside it are not laid out around it. A dynamic rule that
+/// tiles it wins over a static one that floats it, as it does once both
+/// are carried out. (The desktops' own answer, which the graph goes by,
+/// is `RuleEngine::floating_from_rules`, tested with the rules.)
+#[test]
+fn a_window_a_dynamic_rule_floats_is_never_tiled_first() {
+    use gevrek_model::settings::{RuleEffect, RulePredicate, WindowRuleProfile};
+    let rule = |name: &str, value: &str, effect: RuleEffect, dynamic: bool| WindowRuleProfile {
+        name: name.to_string(),
+        dynamic,
+        predicates: vec![RulePredicate {
+            kind: crate::rules::MatchKind::Class,
+            strategy: crate::rules::MatchStrategy::Equals,
+            value: value.to_string(),
+            ..Default::default()
+        }],
+        effects: vec![effect],
+        ..Default::default()
+    };
+    for dynamic in [false, true] {
+        let rules = Arc::new(Mutex::new(RuleEngine::new()));
+        rules.lock().unwrap().set_declarative_rules(vec![
+            rule("settings", "beacon.exeClass", RuleEffect::Float, dynamic),
+            // (Static floats, dynamic tiles: the dynamic one wins.)
+            rule("notes float", "notes.exeClass", RuleEffect::Float, false),
+            rule("notes tile", "notes.exeClass", RuleEffect::Tile, true),
+        ]);
+        let executor = Executor::new(NodeGraph::new(), Arc::new(Mutex::new(Vec::new())), rules);
+        let mut outputs = Outputs::with_workspace_count(0);
+        outputs.add_test_monitor(OUTPUT, "Primary");
+        outputs
+            .create_workspace(OUTPUT, "main".to_string(), LayoutType::BSP)
+            .expect("workspace created");
+        let mut core = WmCore::new(
+            executor,
+            outputs,
+            FocusManager::new(),
+            TileSwapper::new(Default::default()),
+        );
+        let mut desktop = FakeDesktop::new(OUTPUT);
+        let editor = open(&mut core, &mut desktop, "editor");
+        let editor_at = desktop.window(editor).rect;
+        desktop.applied.clear();
+
+        let settings = desktop.open("Beacon settings", "beacon.exe");
+        core.handle_window_event(&mut desktop, WindowEvent::Created(settings))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        assert!(
+            core.monitor_manager.is_window_floating(settings),
+            "it floats (a rule looked at again later: {dynamic})"
+        );
+        assert_eq!(tiled(&core), [editor]);
+        assert!(
+            !desktop.applied.iter().any(|effect| matches!(effect,
+                Effect::Configure { id, .. } if *id == editor)),
+            "the editor was not laid out around it ({dynamic}): {:?}",
+            desktop.applied
+        );
+        assert_eq!(desktop.window(editor).rect, editor_at);
+
+        let notes = desktop.open("notes", "notes.exe");
+        core.handle_window_event(&mut desktop, WindowEvent::Created(notes))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        assert!(!core.monitor_manager.is_window_floating(notes));
+        assert_eq!(tiled(&core), [editor, notes]);
+    }
+}
+
+/// A window a dynamic rule floated as it opened is tiled again when the
+/// rule goes: what it was without the rule is a tile, not the floating
+/// the rule gave it. Whether gevrek takes it or the graph does.
+#[test]
+fn a_window_floated_by_a_rule_as_it_opened_is_tiled_when_the_rule_goes() {
+    use gevrek_model::settings::{RuleEffect, RulePredicate, WindowRuleProfile};
+    for by_graph in [false, true] {
+        let rules = Arc::new(Mutex::new(RuleEngine::new()));
+        rules
+            .lock()
+            .unwrap()
+            .set_declarative_rules(vec![WindowRuleProfile {
+                name: "settings".to_string(),
+                dynamic: true,
+                predicates: vec![RulePredicate {
+                    kind: crate::rules::MatchKind::Class,
+                    strategy: crate::rules::MatchStrategy::Equals,
+                    value: "beacon.exeClass".to_string(),
+                    ..Default::default()
+                }],
+                effects: vec![RuleEffect::Float],
+                ..Default::default()
+            }]);
+        let executor = Executor::new(
+            NodeGraph::new(),
+            Arc::new(Mutex::new(Vec::new())),
+            rules.clone(),
+        );
+        let mut outputs = Outputs::with_workspace_count(0);
+        outputs.add_test_monitor(OUTPUT, "Primary");
+        outputs
+            .create_workspace(OUTPUT, "main".to_string(), LayoutType::BSP)
+            .expect("workspace created");
+        let mut core = WmCore::new(
+            executor,
+            outputs,
+            FocusManager::new(),
+            TileSwapper::new(Default::default()),
+        );
+        if by_graph {
+            core.executor.set_graph(arranging_graph());
+        }
+        let mut desktop = FakeDesktop::new(OUTPUT);
+        let editor = open(&mut core, &mut desktop, "editor");
+        let settings = desktop.open("Beacon settings", "beacon.exe");
+        // (The desktops' answer, which the graph goes by, holds the rules
+        // too: `RuleEngine::floating_from_rules`. The fake's does not.)
+        desktop.windows.get_mut(&settings).unwrap().floats = by_graph;
+        core.handle_window_event(&mut desktop, WindowEvent::Created(settings))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        desktop.windows.get_mut(&settings).unwrap().floats = false;
+        assert!(
+            core.monitor_manager.is_window_floating(settings),
+            "it floats (by the graph: {by_graph})"
+        );
+        assert_eq!(tiled(&core), [editor], "by the graph: {by_graph}");
+
+        rules.lock().unwrap().set_declarative_rules(Vec::new());
+        core.executor
+            .reevaluate_all_dynamic_rules(&mut desktop, &mut core.monitor_manager)
+            .expect("rules applied again");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        assert!(
+            !core.monitor_manager.is_window_floating(settings),
+            "tiled again (by the graph: {by_graph})"
+        );
+        assert_eq!(tiled(&core).len(), 2, "by the graph: {by_graph}");
+    }
+}
+
 /// A rule of the person's that sends the window to a workspace is the
 /// last word: the dialog goes where the rule says, not after its window.
 #[test]

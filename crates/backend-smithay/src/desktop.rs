@@ -1130,7 +1130,7 @@ impl WindowQueries for WlDesktop {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // A rule of the person's own that says float or tile is the last
         // word; without one a dialog floats, whatever program shows it.
-        if let Some(floating) = rules.resolve_static(&facts).floating {
+        if let Some(floating) = rules.floating_from_rules(&facts) {
             return floating;
         }
         self.get(id)

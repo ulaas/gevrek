@@ -596,9 +596,11 @@ impl Executor {
             RuleResolutionScope::Dynamic,
         );
         let previous = self.window_state.get(handle).dynamic_rules.clone();
+        let opening = self.window_state.get_mut(handle).opening_baseline.take();
         let baseline = previous
             .as_ref()
             .map(|state| state.baseline)
+            .or(opening)
             .unwrap_or_else(|| {
                 Self::capture_dynamic_rule_baseline(window_manager, monitor_manager, handle)
             });
@@ -656,6 +658,21 @@ impl Executor {
             }
         }
         Ok(())
+    }
+
+    /// What the person's rules say of a window's floating as it is taken:
+    /// the dynamic ones over the static ones, as both are carried out
+    /// (`RuleEngine::floating_from_rules`).
+    pub(super) fn floating_from_rules(
+        &self,
+        window_manager: &dyn Desktop,
+        window: WindowHandle,
+    ) -> Option<bool> {
+        let of = |scope| {
+            self.resolve_rules(window_manager, window, None, None, scope)
+                .floating
+        };
+        of(RuleResolutionScope::Dynamic).or(of(RuleResolutionScope::Static))
     }
 
     /// Whether any rule says how a window looks by itself

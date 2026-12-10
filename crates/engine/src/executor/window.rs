@@ -761,13 +761,7 @@ impl Executor {
         if sent_by_a_rule {
             return Ok(false);
         }
-        let resolution = self.resolve_rules(
-            window_manager,
-            window,
-            None,
-            None,
-            RuleResolutionScope::Static,
-        );
+        let floating = self.floating_from_rules(window_manager, window);
         let mut changes = Changes::default();
         let adoption = lifecycle::adopt(
             &mut World {
@@ -777,7 +771,7 @@ impl Executor {
             window,
             Placement {
                 output: Some(output),
-                floating: resolution.floating.unwrap_or(true),
+                floating: floating.unwrap_or(true),
                 workspace: Some(index),
             },
             &mut changes,
@@ -814,20 +808,14 @@ impl Executor {
         if just_opened && self.join_parent_out_of_sight(window_manager, monitor_manager, window)? {
             return Ok(true);
         }
-        let resolution = self.resolve_rules(
-            window_manager,
-            window,
-            None,
-            None,
-            RuleResolutionScope::Static,
-        );
-        // A rule of the person's own is the last word; where none speaks
-        // of floating, the desktop says what the window is (a dialog, a
-        // window of one size) and what the rules gevrek comes with say.
-        // The same answer the graph's "Auto" arrangement goes by, so a
-        // window floats or not whichever of the two takes it.
-        let floating = resolution
-            .floating
+        // A rule of the person's own is the last word (a dynamic one as
+        // much as a static one); where none speaks of floating, the
+        // desktop says what the window is (a dialog, a window of one size)
+        // and what the rules gevrek comes with say. The same answer the
+        // graph's "Auto" arrangement goes by, so a window floats or not
+        // whichever of the two takes it.
+        let floating = self
+            .floating_from_rules(window_manager, window)
             .unwrap_or_else(|| queries(window_manager).floats_by_rules(window));
         let where_it_is =
             monitor_of(window_manager, monitor_manager, window).map(|monitor| monitor.handle);

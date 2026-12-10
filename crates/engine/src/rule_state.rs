@@ -380,6 +380,12 @@ pub struct WindowState {
 
     // ---- rules ----
     pub dynamic_rules: Option<DynamicRuleState>,
+    /// What an opening window was before the graph took it: what its
+    /// dynamic rules give back when they no longer hold. (The graph floats
+    /// a window a dynamic rule floats as it takes it; what it was after
+    /// that was the rule's doing, and was given back as its own: the rule
+    /// gone, the window floated still.)
+    pub opening_baseline: Option<DynamicRuleBaseline>,
     /// Reclaim focus while visible.
     pub stay_focused: RuleSetting<bool>,
     /// Do not take focus when it opens.

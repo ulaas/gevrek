@@ -1543,7 +1543,7 @@ impl WindowManager {
             .as_ref()
             .and_then(|rule_engine| rule_engine.lock().ok());
         if let (Some(engine), Some(facts)) = (engine.as_ref(), facts.as_ref()) {
-            if let Some(floating) = engine.resolve_static(facts).floating {
+            if let Some(floating) = engine.floating_from_rules(facts) {
                 return floating;
             }
         }

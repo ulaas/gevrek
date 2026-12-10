@@ -624,6 +624,12 @@ impl Executor {
         event_nodes.sort_unstable();
         let _run = super::graph::GraphRun::start("OnWindowCreated", event_nodes.len(), false);
 
+        if !event_nodes.is_empty() {
+            self.window_state.get_mut(handle).opening_baseline = Some(
+                Self::capture_dynamic_rule_baseline(window_manager, monitor_manager, handle),
+            );
+        }
+
         // (While the graph runs, and the taking of the window after it,
         // this is the window that is opening: `join_parent_out_of_sight`.)
         self.opening = Some(handle);

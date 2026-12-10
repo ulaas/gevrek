@@ -646,7 +646,7 @@ impl WindowQueries for MacDesktop {
         // A rule of the person's own that says float or tile is the last
         // word; without one a dialog, a panel or a window of one size
         // floats, whatever program shows it.
-        if let Some(floating) = rules.resolve_static(&facts).floating {
+        if let Some(floating) = rules.floating_from_rules(&facts) {
             return floating;
         }
         window.floats_by_kind() || rules.should_float(&facts)

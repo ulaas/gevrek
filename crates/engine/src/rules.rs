@@ -618,9 +618,21 @@ impl RuleEngine {
             .collect()
     }
 
+    /// What the person's rules say of a window's floating as it opens:
+    /// the dynamic ones over the static ones, as both are carried out (the
+    /// static first, then the dynamic). A dynamic rule is carried out from
+    /// the start too: where only the static ones were asked, a window a
+    /// dynamic rule floats was put in a tile first, the others laid out
+    /// around it, and floated a moment later where its tile had been.
+    pub fn floating_from_rules(&self, window: &WindowInfo) -> Option<bool> {
+        self.resolve_dynamic(window)
+            .floating
+            .or(self.resolve_static(window).floating)
+    }
+
     /// Check if a window should float
     pub fn should_float(&self, window: &WindowInfo) -> bool {
-        if let Some(floating) = self.resolve_static(window).floating {
+        if let Some(floating) = self.floating_from_rules(window) {
             return floating;
         }
         self.float_rules
@@ -1877,7 +1889,10 @@ mod tests {
         assert_eq!(resolution.stay_focused, Some(true));
         assert_eq!(resolution.persistent_size, Some(true));
         assert_eq!(resolution.opacity, Some(230));
-        assert!(!engine.should_float(&window));
+        // (It opens floating: the dynamic rule is carried out after the
+        // static one, and so says the last word from the start.)
+        assert!(engine.should_float(&window));
+        assert_eq!(engine.resolve_static(&window).floating, Some(false));
         assert_eq!(engine.resolve_dynamic(&window).floating, Some(true));
     }
 
@@ -2047,6 +2062,52 @@ mod tests {
             resolution.matched_rules,
             vec!["Classify mail", "Pin communication"]
         );
+    }
+
+    #[test]
+    fn a_dynamic_rule_counts_as_a_window_opens_and_wins_over_a_static_one() {
+        let rule = |name: &str, title: &str, effect: RuleEffect, dynamic: bool| WindowRuleProfile {
+            name: name.to_string(),
+            enabled: true,
+            dynamic,
+            predicates: vec![RulePredicate {
+                kind: MatchKind::Title,
+                strategy: MatchStrategy::Equals,
+                value: title.to_string(),
+                ..Default::default()
+            }],
+            effects: vec![effect],
+            ..Default::default()
+        };
+        let mut engine = RuleEngine::new();
+        engine.set_declarative_rules(vec![
+            rule("settings", "settings", RuleEffect::Float, true),
+            rule("notes float", "notes", RuleEffect::Float, false),
+            rule("notes tile", "notes", RuleEffect::Tile, true),
+        ]);
+        let window = |title: &str| WindowInfo {
+            handle: WindowHandle(7),
+            title: title.to_string(),
+            class: "Beacon".to_string(),
+            exe: "beacon.exe".to_string(),
+            path: "C:\\beacon.exe".to_string(),
+            app_id: "beacon".to_string(),
+            has_parent: false,
+            is_visible: true,
+            is_tool_window: false,
+            is_noactivate: false,
+            has_owner: false,
+            is_cloaked: false,
+            is_layered: false,
+            tags: BTreeSet::new(),
+            workspace: None,
+            workspace_index: None,
+        };
+        assert_eq!(engine.floating_from_rules(&window("settings")), Some(true));
+        assert!(engine.should_float(&window("settings")));
+        assert_eq!(engine.floating_from_rules(&window("notes")), Some(false));
+        assert!(!engine.should_float(&window("notes")));
+        assert_eq!(engine.floating_from_rules(&window("other")), None);
     }
 
     #[test]
