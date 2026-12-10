@@ -42,7 +42,7 @@ pub mod rule_state;
 pub mod rules;
 pub mod scratchpads;
 pub mod shell_room;
-pub mod snap_zones;
+pub mod tile_swap;
 pub mod workspace;
 pub mod workspace_profile;
 pub mod workspaces;

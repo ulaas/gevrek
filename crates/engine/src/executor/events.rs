@@ -145,7 +145,6 @@ impl Executor {
         &mut self,
         window_manager: &dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
     ) {
         let gone: Vec<WindowHandle> = crate::reload::managed_windows(monitor_manager)
             .into_iter()
@@ -158,7 +157,6 @@ impl Executor {
                 );
                 self.mark_layout_dirty(output);
             }
-            snap_zone_manager.remove_window(window);
             self.rule_metadata.forget(window);
         }
         self.cleanup_stale_tracking_in(window_manager);
@@ -285,7 +283,7 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        tile_swapper: &mut TileSwapper,
     ) -> Result<()> {
         const DRAG_END_TIMEOUT: Duration = Duration::from_millis(500);
         let now = Instant::now();
@@ -314,7 +312,7 @@ impl Executor {
 
         // Process completed drags
         if !completed_drags.is_empty() {
-            Self::clear_zone_hints(window_manager, snap_zone_manager);
+            Self::clear_swap_hints(window_manager, tile_swapper);
         }
         for handle in completed_drags {
             if let Some(drag_state) = self.window_state.get_mut(handle).drag.take() {
@@ -357,67 +355,19 @@ impl Executor {
                     continue;
                 }
 
-                // --- Tiled window only: zone snapping and retiling ---
+                // --- Tiled window only: trading places, or back to its tile ---
                 let current_monitor = monitor_of(window_manager, monitor_manager, handle);
 
                 if let Some(current_monitor_info) = current_monitor {
                     let current_monitor_handle = current_monitor_info.handle;
-
-                    let mut snapped_to_zone = false;
-                    if snap_zone_manager.is_enabled() {
-                        if let Ok(window_rect) = queries(window_manager)
-                            .rect(handle)
-                            .map_err(anyhow::Error::msg)
-                        {
-                            if let Some(zone_hit) =
-                                snap_zone_manager.find_zone_for_rect(&window_rect, monitor_manager)
-                            {
-                                log::debug!("📍 Tiled window dropped on zone '{}' (via timeout) - snapping!", zone_hit.zone.name);
-                                effect(
-                                    window_manager,
-                                    Effect::Configure {
-                                        id: handle,
-                                        rect: gevrek_model::geometry::Rect {
-                                            x: zone_hit.rect.x,
-                                            y: zone_hit.rect.y,
-                                            width: zone_hit.rect.width,
-                                            height: zone_hit.rect.height,
-                                        },
-                                        states: WindowStates::default(),
-                                    },
-                                )?;
-                                snap_zone_manager.assign_window_to_zone(
-                                    handle,
-                                    zone_hit.monitor,
-                                    zone_hit.zone.id,
-                                );
-
-                                // Keep workspace membership: a zone-snapped
-                                // window becomes floating (same semantics as
-                                // SnapActiveToZone). Removing it from the
-                                // workspace outright would orphan it —
-                                // find_window() would return None and the
-                                // window would be treated as unmanaged.
-                                self.set_window_floating(
-                                    window_manager,
-                                    monitor_manager,
-                                    handle,
-                                    true,
-                                )?;
-                                // (A zone of another output: the window
-                                // is that output's from now on.)
-                                self.floating_window_is_on(
-                                    window_manager,
-                                    monitor_manager,
-                                    handle,
-                                    Some(zone_hit.monitor),
-                                );
-                                snapped_to_zone = true;
-                            }
-                        }
-                    }
-
-                    if !snapped_to_zone {
+                    let swapped = self.swap_on_drop(
+                        window_manager,
+                        monitor_manager,
+                        tile_swapper,
+                        handle,
+                        drag_state.is_resizing,
+                    )?;
+                    if !swapped {
                         self.retile_window_on_monitor(
                             window_manager,
                             monitor_manager,
@@ -556,7 +506,7 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        tile_swapper: &mut TileSwapper,
         focus_manager: &mut FocusManager,
         event: WindowEvent,
     ) -> Result<()> {
@@ -569,14 +519,9 @@ impl Executor {
                 // (One that goes while it is dragged takes what was shown
                 // of the zones for it along.)
                 if self.window_state.get_mut(handle).drag.is_some() {
-                    Self::clear_zone_hints(window_manager, snap_zone_manager);
+                    Self::clear_swap_hints(window_manager, tile_swapper);
                 }
-                let result = self.on_window_destroyed(
-                    window_manager,
-                    monitor_manager,
-                    snap_zone_manager,
-                    handle,
-                );
+                let result = self.on_window_destroyed(window_manager, monitor_manager, handle);
                 // What the graph was told of the window is not kept: a
                 // key pressed next would hand a window that has gone to
                 // the nodes behind it.
@@ -595,7 +540,7 @@ impl Executor {
             }
             WindowEvent::Moved(handle, x, y) => {
                 let result = self.on_window_moved(window_manager, monitor_manager, handle, x, y);
-                self.update_zone_hints(window_manager, monitor_manager, snap_zone_manager, handle);
+                self.update_swap_hints(window_manager, monitor_manager, tile_swapper, handle);
                 result
             }
             WindowEvent::Resized(handle, width, height) => {
@@ -605,9 +550,9 @@ impl Executor {
                 self.on_drag_started(window_manager, monitor_manager, handle)
             }
             WindowEvent::DragEnded(handle) => {
-                Self::clear_zone_hints(window_manager, snap_zone_manager);
+                Self::clear_swap_hints(window_manager, tile_swapper);
                 let result =
-                    self.on_drag_ended(window_manager, monitor_manager, snap_zone_manager, handle);
+                    self.on_drag_ended(window_manager, monitor_manager, tile_swapper, handle);
                 // The window with the keyboard was dropped on another
                 // output: the keyboard is on that output now, and what is
                 // asked for next (a layout, a workspace) is asked of it.
@@ -785,7 +730,6 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
         handle: WindowHandle,
     ) -> Result<()> {
         log::trace!("{handle:?} is gone");
@@ -795,7 +739,6 @@ impl Executor {
         }
         self.suppressed_windows.remove(&handle);
         self.scratchpads.forget_window(handle);
-        snap_zone_manager.remove_window(handle);
 
         // Remove border if this window has one
         try_effect(
@@ -1369,17 +1312,107 @@ impl Executor {
         Ok(())
     }
 
-    /// Show of the snap zones what the configuration asks for, for a
-    /// window that was moved: the zone it would be put into were it let
-    /// go now, and the zones there are. Only for a window a drop would
-    /// snap (a tiled one that is dragged, not made larger or smaller, and
-    /// not in the overview); for any other, nothing. The backend is asked
-    /// only when what is to be shown is another than before.
-    fn update_zone_hints(
+    /// The tiles of the workspace a dragged window is a tile of, each by
+    /// its place in the layout, its own place, and the place of the tile
+    /// it would trade places with were it let go now: the one under the
+    /// pointer (or, where the backend does not say where that is, under
+    /// the window's middle). None for a window that is no tile of a
+    /// workspace on screen.
+    fn swap_candidates(
+        window_manager: &dyn Desktop,
+        monitor_manager: &MonitorManager,
+        handle: WindowHandle,
+    ) -> Option<(
+        MonitorHandle,
+        usize,
+        Option<usize>,
+        Vec<crate::container::Rect>,
+    )> {
+        let (monitor, index) = monitor_manager.find_window(handle)?;
+        if monitor_manager.get_workspaces(monitor)?.focused_idx() != index {
+            return None;
+        }
+        let workspace = monitor_manager.get_focused_workspace(monitor)?;
+        let own = workspace.find_container(handle)?;
+        let tiles: Vec<(usize, crate::container::Rect)> = workspace
+            .containers
+            .iter()
+            .enumerate()
+            .filter(|(_, container)| !container.offscreen)
+            .map(|(place, container)| (place, container.rect))
+            .collect();
+        let point = window_manager.pointer().or_else(|| {
+            queries(window_manager)
+                .rect(handle)
+                .ok()
+                .map(|rect| (rect.x + rect.width / 2, rect.y + rect.height / 2))
+        })?;
+        let target = crate::tile_swap::tile_under(&tiles, point, own);
+        Some((
+            monitor,
+            own,
+            target,
+            tiles.into_iter().map(|(_, rect)| rect).collect(),
+        ))
+    }
+
+    /// A tiled window was let go: with tile swapping's key held over
+    /// another tile of its workspace, the two windows trade places (as
+    /// `SwapDirection` has them do) and both stay tiles. Whether they did.
+    fn swap_on_drop(
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        tile_swapper: &mut TileSwapper,
+        handle: WindowHandle,
+        resizing: bool,
+    ) -> Result<bool> {
+        if resizing || !tile_swapper.is_armed() || self.is_in_expose(monitor_manager, handle) {
+            return Ok(false);
+        }
+        let Some((monitor, own, Some(target), _)) =
+            Self::swap_candidates(window_manager, monitor_manager, handle)
+        else {
+            return Ok(false);
+        };
+        let Some(work_area) = monitor_manager
+            .get_adjusted_work_area(monitor, window_manager)
+            .or_else(|| {
+                monitor_manager
+                    .get_all_monitors()
+                    .iter()
+                    .find(|info| info.handle == monitor)
+                    .map(|info| info.work_area_rect())
+            })
+        else {
+            return Ok(false);
+        };
+        let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor) else {
+            return Ok(false);
+        };
+        workspace.containers.elements_mut().swap(own, target);
+        workspace.containers.focus_at(target);
+        self.suppressed_windows.insert(handle);
+        let laid_out =
+            self.apply_workspace_layout_and_position(workspace, work_area, window_manager);
+        self.suppressed_windows.remove(&handle);
+        laid_out?;
+        self.settle_visibility(window_manager, monitor_manager)?;
+        effect(window_manager, Effect::Focus(Some(handle)))?;
+        Ok(true)
+    }
+
+    /// Show what tile swapping asks for while a window is moved: the tile
+    /// it would trade places with were it let go now, and the tiles of its
+    /// workspace. Only for a window that is dragged (not made larger or
+    /// smaller) and is a tile, and not in the overview; for any other,
+    /// nothing. The backend is asked only when what is to be shown is
+    /// another than before.
+    fn update_swap_hints(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        tile_swapper: &mut TileSwapper,
         handle: WindowHandle,
     ) {
         let dragged = self
@@ -1392,25 +1425,24 @@ impl Executor {
             // (Not dragged: moved by the window manager, or by itself.)
             return;
         };
-        let snaps = moving
-            && !monitor_manager.is_window_floating(handle)
-            && monitor_manager.find_window(handle).is_some()
-            && !self.is_in_expose(monitor_manager, handle);
-        let hints = snaps
-            .then(|| queries(window_manager).rect(handle).ok())
-            .flatten()
-            .map(|rect| snap_zone_manager.hints_for(&rect, monitor_manager))
+        let candidates = (moving && !self.is_in_expose(monitor_manager, handle))
+            .then(|| Self::swap_candidates(window_manager, monitor_manager, handle))
+            .flatten();
+        let hints = candidates
+            .map(|(_, _, target, tiles)| {
+                tile_swapper.hints(&tiles, target.and_then(|place| tiles.get(place).copied()))
+            })
             .unwrap_or_default();
-        if snap_zone_manager.show_hints(&hints) {
-            try_effect(window_manager, Effect::ZoneHints(hints));
+        if tile_swapper.show_hints(&hints) {
+            try_effect(window_manager, Effect::SwapHints(hints));
         }
     }
 
-    /// Nothing is shown of the snap zones any more (the drag is over).
-    fn clear_zone_hints(window_manager: &mut dyn Desktop, snap_zone_manager: &mut SnapZoneManager) {
-        let none = crate::contract::ZoneHints::default();
-        if snap_zone_manager.show_hints(&none) {
-            try_effect(window_manager, Effect::ZoneHints(none));
+    /// Nothing is shown for tile swapping any more (the drag is over).
+    fn clear_swap_hints(window_manager: &mut dyn Desktop, tile_swapper: &mut TileSwapper) {
+        let none = crate::contract::SwapHints::default();
+        if tile_swapper.show_hints(&none) {
+            try_effect(window_manager, Effect::SwapHints(none));
         }
     }
 
@@ -1678,7 +1710,7 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        tile_swapper: &mut TileSwapper,
         handle: WindowHandle,
     ) -> Result<()> {
         log::debug!("🎯 DRAG ENDED - User released window");
@@ -1803,72 +1835,19 @@ impl Executor {
                         }
                     }
 
-                    // Zone snapping (only for tiled windows)
-                    let snapped_to_zone = if snap_zone_manager.is_enabled() && !was_resized {
-                        if let Some(window_rect) = current_rect.as_ref() {
-                            if let Some(zone_hit) =
-                                snap_zone_manager.find_zone_for_rect(window_rect, monitor_manager)
-                            {
-                                log::debug!(
-                                    "📍 Tiled window dropped on zone '{}' - snapping!",
-                                    zone_hit.zone.name
-                                );
-                                effect(
-                                    window_manager,
-                                    Effect::Configure {
-                                        id: handle,
-                                        rect: gevrek_model::geometry::Rect {
-                                            x: zone_hit.rect.x,
-                                            y: zone_hit.rect.y,
-                                            width: zone_hit.rect.width,
-                                            height: zone_hit.rect.height,
-                                        },
-                                        states: WindowStates::default(),
-                                    },
-                                )?;
-                                snap_zone_manager.assign_window_to_zone(
-                                    handle,
-                                    zone_hit.monitor,
-                                    zone_hit.zone.id,
-                                );
+                    // Let go over another tile of its workspace with the
+                    // key held: the two trade places. Else back to its tile.
+                    let swapped = !was_resized
+                        && !monitor_changed
+                        && self.swap_on_drop(
+                            window_manager,
+                            monitor_manager,
+                            tile_swapper,
+                            handle,
+                            drag_state.is_resizing,
+                        )?;
 
-                                // Keep workspace membership: a
-                                // zone-snapped window becomes floating
-                                // (same semantics as SnapActiveToZone).
-                                // Removing it from the workspace
-                                // outright would orphan it —
-                                // find_window() would return None and
-                                // the window would be treated as
-                                // unmanaged.
-                                self.set_window_floating(
-                                    window_manager,
-                                    monitor_manager,
-                                    handle,
-                                    true,
-                                )?;
-                                // A zone of another output: the window
-                                // lies there, and is that output's from
-                                // now on. (It stayed a window of the
-                                // workspace it was dragged from, and the
-                                // panel there went on listing it.)
-                                self.floating_window_is_on(
-                                    window_manager,
-                                    monitor_manager,
-                                    handle,
-                                    Some(zone_hit.monitor),
-                                );
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-
-                    if !snapped_to_zone {
+                    if !swapped {
                         self.retile_window_on_monitor(
                             window_manager,
                             monitor_manager,

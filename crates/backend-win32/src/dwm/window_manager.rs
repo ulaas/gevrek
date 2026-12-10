@@ -741,8 +741,9 @@ pub struct WindowManager {
     border_hwnd_set: HashSet<WindowHandle>,            // O(1) lookup for "is this a border window?"
     /// Shadow, glow, gradient border and tint of the bordered windows.
     auras: RefCell<super::aura::Auras>,
-    /// The snap zones as they are shown while a window is dragged.
-    zone_marks: super::zone_marks::ZoneMarks,
+    /// The tiles as they are shown while a tiled window is dragged to
+    /// trade places (`desktop.tile_swap`).
+    swap_marks: super::swap_marks::SwapMarks,
     /// The frames around the windows of the motion that is going on, as
     /// Windows gave them at its start (`frame_offsets_in_motion`), and
     /// whether a frame of a motion is being placed just now.
@@ -1015,7 +1016,7 @@ impl WindowManager {
             border_windows: HashMap::new(),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
-            zone_marks: Default::default(),
+            swap_marks: Default::default(),
             insets_kept: RefCell::new(HashMap::new()),
             insets_in_motion: std::cell::Cell::new(false),
             borders_in_motion: HashMap::new(),
@@ -1065,7 +1066,7 @@ impl WindowManager {
             plain_frame: RefCell::new(HashSet::new()),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
-            zone_marks: Default::default(),
+            swap_marks: Default::default(),
             insets_kept: RefCell::new(HashMap::new()),
             insets_in_motion: std::cell::Cell::new(false),
             borders_in_motion: HashMap::new(),
@@ -7013,13 +7014,13 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Toggle the window title bar, returning `true` when it is now visible.
-    /// Show of the snap zones what the engine asks for while a window is
+    /// Show of the tiles what the engine asks for while a tiled window is
     /// dragged (nothing: they go).
-    pub fn show_zone_hints(&mut self, hints: &gevrek_engine::contract::ZoneHints) {
-        self.zone_marks.show(hints);
+    pub fn show_swap_hints(&mut self, hints: &gevrek_engine::contract::SwapHints) {
+        self.swap_marks.show(hints);
     }
 
+    /// Toggle the window title bar, returning `true` when it is now visible.
     pub fn toggle_title_bar(&mut self, handle: WindowHandle) -> Result<bool> {
         let hidden = self.is_title_bar_hidden(handle);
         self.set_title_bar_visible(handle, hidden)?;

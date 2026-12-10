@@ -6,12 +6,10 @@
 use crate::core::WmCore;
 use crate::outputs::{MonitorHandle, MonitorInfo, Outputs};
 use crate::rules::{FloatRule, MatchKind, MatchStrategy, RuleEngine, WindowRule};
-use crate::snap_zones::SnapZoneManager;
+use crate::tile_swap::TileSwapper;
 use crate::workspace_profile::WorkspaceProfileApply;
-use gevrek_model::settings::{
-    AppearanceProfile, DesktopConfig, MonitorSelector, SnapZoneSettings, WorkspaceProfile,
-};
-use gevrek_model::snap_zones::SnapZoneModifier;
+use gevrek_model::settings::{AppearanceProfile, DesktopConfig, MonitorSelector, WorkspaceProfile};
+use gevrek_model::tile_swap::{DragKey, TileSwap};
 
 /// The rule engine for a configuration: the built-in float and system
 /// rules, the configured window rules, and Gevrek's own windows floating.
@@ -93,29 +91,14 @@ pub fn configure_monitor_profiles(outputs: &mut Outputs, config: &DesktopConfig)
     }
 }
 
-/// The zone manager for the zone settings and the attached monitors.
-/// `modifier_probe` is the backend's way to read the activation key.
-pub fn build_snap_zone_manager(
-    settings: &SnapZoneSettings,
-    outputs: &Outputs,
-    modifier_probe: fn(SnapZoneModifier) -> bool,
-) -> SnapZoneManager {
-    let mut manager = SnapZoneManager::new(settings.behavior.clone())
-        .with_default_layout(settings.default_layout.clone())
-        .with_modifier_probe(modifier_probe);
-    let monitors = outputs.get_all_monitors_ordered();
-    for profile in settings
-        .monitor_layouts
-        .iter()
-        .filter(|profile| profile.enabled)
-    {
-        for monitor in monitor_selector_targets(&profile.monitor, &monitors) {
-            manager.set_monitor_layout(monitor, profile.layout.clone());
-        }
-    }
-    manager
+/// The tile swapper for the configuration's settings. `key_probe` is the
+/// backend's way to read the key it waits for.
+pub fn build_tile_swapper(settings: &TileSwap, key_probe: fn(DragKey) -> bool) -> TileSwapper {
+    TileSwapper::new(settings.clone()).with_key_probe(key_probe)
 }
 
+/// The zone manager for the zone settings and the attached monitors.
+/// `modifier_probe` is the backend's way to read the activation key.
 /// A workspace that applying the profiles created.
 #[derive(Debug, Clone)]
 pub struct CreatedWorkspace {

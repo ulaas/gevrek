@@ -105,16 +105,13 @@ impl MacRuntime {
             config.desktop.layouts.clone(),
         );
         let outputs = Outputs::new();
-        let snap_zones = gevrek_engine::config_apply::build_snap_zone_manager(
-            &config.desktop.snap_zones,
-            &outputs,
-            |_| false,
-        );
+        let tile_swapper =
+            gevrek_engine::config_apply::build_tile_swapper(&config.desktop.tile_swap, |_| false);
         let core = WmCore::new(
             executor,
             outputs,
             FocusManager::with_config(config.desktop.focus.clone()),
-            snap_zones,
+            tile_swapper,
         );
         let (sender, events) = std::sync::mpsc::channel();
         // AppKit, for the windows gevrek draws its borders in: an

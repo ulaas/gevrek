@@ -96,7 +96,7 @@ pub struct ConfigDiff {
     pub focus: bool,
     /// Monitor profiles or the global work-area offset.
     pub monitors: bool,
-    pub snap_zones: bool,
+    pub tile_swap: bool,
     pub scratchpads: bool,
     /// The layout settings of every workspace (`desktop.layouts`).
     pub layouts: bool,
@@ -126,7 +126,7 @@ impl ConfigDiff {
             monitors: !same(&before.monitors, &after.monitors)
                 || !same(&before.work_area_offset, &after.work_area_offset)
                 || !same(&before.shell.panels, &after.shell.panels),
-            snap_zones: !same(&before.snap_zones, &after.snap_zones),
+            tile_swap: !same(&before.tile_swap, &after.tile_swap),
             scratchpads: !same(&before.scratchpads, &after.scratchpads),
             layouts: !same(&before.layouts, &after.layouts),
             profiles: changed_profile_names(&before.workspaces, &after.workspaces),
@@ -144,9 +144,9 @@ impl ConfigDiff {
         self.appearance || self.layouts || !self.profiles.is_empty()
     }
 
-    /// Snap zone layouts depend on the monitors as well.
-    pub fn rebuilds_snap_zones(&self) -> bool {
-        self.monitors || self.snap_zones
+    /// The settings of tile swapping changed.
+    pub fn rebuilds_tile_swapper(&self) -> bool {
+        self.tile_swap
     }
 }
 
@@ -165,8 +165,8 @@ pub enum ReloadStep {
     Focus,
     /// Monitor profiles or the global work-area offset changed.
     Monitors,
-    /// Snap zone layouts changed, or the monitors they depend on.
-    SnapZones,
+    /// The settings of tile swapping changed.
+    TileSwap,
     /// The window rules are rebuilt.
     Rules,
     /// Scratchpads changed: release the removed ones, store the new set.
@@ -217,7 +217,7 @@ impl ConfigDiff {
         when(self.animations, Animations);
         when(self.focus, Focus);
         when(self.monitors, Monitors);
-        when(self.rebuilds_snap_zones(), SnapZones);
+        when(self.rebuilds_tile_swapper(), TileSwap);
         when(true, Rules);
         when(self.scratchpads, Scratchpads);
         when(true, StoreProfiles);

@@ -45,8 +45,8 @@ its Wayland compositor.
   stack, and plain floating
 - Workspaces for each display, named or numbered, with keys to show one and
   to take a window along
-- Tabs (several windows in one place), scratchpads, snap zones, pinned and
-  floating windows, an overview of a workspace and of all of them
+- Tabs (several windows in one place), scratchpads, tiles that trade places
+  when one is dragged onto another, pinned and floating windows, an overview of a workspace and of all of them
 - Rules that say where a program's windows go and how they look
 - Touchpad gestures, and the pointer for everything the keys do
 

@@ -17,9 +17,9 @@ use crate::focus_manager::FocusManager;
 use crate::layouts::LayoutType;
 use crate::outputs::{MonitorHandle, Outputs};
 use crate::rules::RuleEngine;
-use crate::snap_zones::SnapZoneManager;
 use crate::spoil::Chance;
 use crate::testing::fake_desktop::FakeDesktop;
+use crate::tile_swap::TileSwapper;
 use crate::{Rect, WindowHandle};
 use gevrek_model::command::DispatchCommand;
 use gevrek_model::graph::NodeGraph;
@@ -227,7 +227,7 @@ fn desk(two: bool) -> (WmCore, FakeDesktop, Arc<Mutex<RuleEngine>>) {
         executor,
         outputs,
         FocusManager::new(),
-        SnapZoneManager::new(Default::default()),
+        TileSwapper::new(Default::default()),
     );
     let (mut core, mut desktop) = (core, FakeDesktop::new(OUTPUT));
     if two {

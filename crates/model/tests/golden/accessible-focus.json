@@ -1,7 +1,7 @@
 {
   "version": "0.7.13",
   "desktop": {
-    "schema_version": 28,
+    "schema_version": 29,
     "focus": {
       "history_size": 20,
       "focus_follows_mouse": true,
@@ -275,48 +275,17 @@
         "inactive_border_alpha": 180
       }
     ],
-    "snap_zones": {
-      "behavior": {
-        "enabled": true,
-        "show_preview": true,
-        "highlight_zones": true,
-        "snap_threshold": 0.3,
-        "activation_modifier": "Shift",
-        "preview_opacity": 0.3,
-        "preview_color": [
-          0,
-          120,
-          215
-        ]
-      },
-      "default_layout": {
-        "id": "columns_2",
-        "name": "Two Columns",
-        "description": "Two equal-width columns",
-        "zones": [
-          {
-            "id": 0,
-            "name": "Left",
-            "x_percent": 0.0,
-            "y_percent": 0.0,
-            "width_percent": 0.5,
-            "height_percent": 1.0,
-            "gap": 8,
-            "priority": 0
-          },
-          {
-            "id": 1,
-            "name": "Right",
-            "x_percent": 0.5,
-            "y_percent": 0.0,
-            "width_percent": 0.5,
-            "height_percent": 1.0,
-            "gap": 8,
-            "priority": 0
-          }
-        ]
-      },
-      "monitor_layouts": []
+    "tile_swap": {
+      "enabled": true,
+      "key": "Shift",
+      "show_preview": true,
+      "outline_tiles": true,
+      "preview_opacity": 0.3,
+      "preview_color": [
+        0,
+        120,
+        215
+      ]
     },
     "zones": {
       "enabled": true,

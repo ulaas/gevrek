@@ -765,13 +765,8 @@ fn chapters() -> Vec<Lesson> {
                 ),
                 read(
                     "With the pointer, a window is taken by its title bar; or anywhere on it, with the key your shortcuts are held with: the left button moves it, the right one makes it larger and smaller.",
-                    "A tiled window that is dragged changes places with the one it is let go over.",
+                    "With Shift held, a tiled window that is dragged trades places with the one it is let go over; without it, it goes back to its own place.",
                     Spot::Focused,
-                ),
-                read(
-                    "Snap zones are places a window snaps into: hold Shift while you drag one, and let it go over a zone.",
-                    "They are set, display by display, on the page Snap zones of gevrek studio.",
-                    Spot::None,
                 ),
                 step(
                     "Put the window back among the tiled ones.",
@@ -1090,7 +1085,7 @@ impl Lesson {
 /// own test `the_pages_the_tutorial_names_are_there`).
 pub const STUDIO_PAGES: [&str; 13] = [
     "Workspaces and layout",
-    "Snap zones",
+    "Swapping tiles",
     "Displays",
     "Scratchpads",
     "Key bindings",

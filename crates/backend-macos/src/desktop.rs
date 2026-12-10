@@ -781,9 +781,10 @@ impl Desktop for MacDesktop {
                 Ok(())
             }
             // (Every bar is given by `sync_stackbars`; the rest is
-            // Windows' own. The snap zones are not shown here while a
-            // window is dragged: nothing draws over the desktop yet.)
-            Effect::Stackbar { .. } | Effect::ZoneHints(_) | Effect::Platform(_) => Ok(()),
+            // Windows' own. The tiles are not shown here while a window
+            // is dragged to trade places: nothing draws over the desktop
+            // yet.)
+            Effect::Stackbar { .. } | Effect::SwapHints(_) | Effect::Platform(_) => Ok(()),
         }
     }
 

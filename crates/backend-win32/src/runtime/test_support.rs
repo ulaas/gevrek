@@ -119,8 +119,7 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
         config.desktop.appearance.clone(),
         config.desktop.layouts.clone(),
     );
-    let snap_zone_manager =
-        Runtime::build_snap_zone_manager(&config.desktop.snap_zones, &monitor_manager);
+    let tile_swapper = Runtime::build_tile_swapper(&config.desktop.tile_swap);
     let (_config_sender, config_receiver) = std::sync::mpsc::channel();
     let (_command_sender, manual_command_receiver) = std::sync::mpsc::channel();
     ManuallyDrop::new(Runtime {
@@ -131,7 +130,7 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
             executor,
             monitor_manager,
             FocusManager::with_config(config.desktop.focus.clone()),
-            snap_zone_manager,
+            tile_swapper,
         ),
         hotkey_manager: HotkeyManager::inert(),
         registered_hotkey_ids: Vec::new(),

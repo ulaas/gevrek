@@ -14,7 +14,6 @@ use crate::settings::{
     RuleColor, RuleEffect, RuleMeasure, RulePredicate, ScratchpadPosition, ScratchpadProfile,
     ShadowPolicy, StartupProfile, StartupRestartPolicy, WindowRuleProfile, WorkspaceProfile,
 };
-use crate::snap_zones::presets as snap_zone_presets;
 
 #[derive(Debug, Clone)]
 pub struct BuiltInExample {
@@ -73,7 +72,6 @@ pub fn built_in_examples() -> Vec<BuiltInExample> {
         example_media_lounge(),
         example_accessible_focus(),
         example_automation_showcase(),
-        example_snap_zone_workbench(),
         example_advanced_binding_lab(),
         example_minimal_monocle(),
     ]
@@ -2008,47 +2006,6 @@ fn example_automation_showcase() -> BuiltInExample {
     )
 }
 
-fn example_snap_zone_workbench() -> BuiltInExample {
-    let mut config = Config::new();
-    config.node_graph = startup_filter_graph();
-    config.desktop.workspaces = vec![workspace("zone-lab", LayoutType::BSP, true)];
-    config.desktop.snap_zones.default_layout = snap_zone_presets::priority_grid();
-    config.desktop.snap_zones.behavior.snap_threshold = 0.2;
-    config.desktop.bindings = vec![
-        binding(
-            "Snap to main zone",
-            "1",
-            DispatchCommand::SnapActiveToZone { index: 0 },
-        ),
-        binding(
-            "Snap to upper side zone",
-            "2",
-            DispatchCommand::SnapActiveToZone { index: 1 },
-        ),
-        binding(
-            "Snap to lower side zone",
-            "3",
-            DispatchCommand::SnapActiveToZone { index: 2 },
-        ),
-        binding(
-            "Cycle zone forward",
-            "N",
-            DispatchCommand::CycleActiveZoneNext,
-        ),
-        binding(
-            "Cycle zone backward",
-            "P",
-            DispatchCommand::CycleActiveZonePrevious,
-        ),
-    ];
-    example(
-        "snap-zone-workbench",
-        "Snap Zone Workbench",
-        "A priority-grid zone desktop with direct Win+1/2/3 placement, forward/backward cycling, and editable normalized geometry.",
-        config,
-    )
-}
-
 fn example_advanced_binding_lab() -> BuiltInExample {
     let mut config = Config::new();
     config.node_graph = startup_filter_graph();
@@ -2667,12 +2624,6 @@ mod tests {
                         effect,
                         RuleEffect::Move { .. } | RuleEffect::Resize { .. } | RuleEffect::Center
                     )
-                })
-        }));
-        assert!(examples.iter().any(|example| {
-            example.config.desktop.snap_zones.default_layout.zones.len() >= 3
-                && example.config.desktop.bindings.iter().any(|binding| {
-                    matches!(binding.command, DispatchCommand::SnapActiveToZone { .. })
                 })
         }));
         assert!(examples.iter().any(|example| {

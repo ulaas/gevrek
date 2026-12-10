@@ -40,7 +40,6 @@ pub mod sample;
 pub mod sandbox;
 pub mod session;
 pub mod shortcuts;
-pub mod snap_zones_edit;
 /// The system's own idle times, where the system keeps them.
 #[cfg(windows)]
 pub mod system_idle;
@@ -49,5 +48,5 @@ pub mod tryout;
 pub mod wallpaper_preview;
 pub mod welcome;
 pub mod workspaces;
-/// The zones that hold the desktop's icons (not the snap zones).
+/// The zones that hold the desktop's icons.
 pub mod zones_page;

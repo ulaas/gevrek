@@ -1,4 +1,4 @@
-//! Expose, scratchpads, zones, and the commands only the host can carry out.
+//! Expose, scratchpads, and the commands only the host can carry out.
 
 use super::*;
 
@@ -8,7 +8,6 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
         _focus_manager: &mut FocusManager,
         command: DispatchCommand,
     ) -> Result<()> {
@@ -18,15 +17,6 @@ impl Executor {
             }
             DispatchCommand::ToggleScratchpad { id } => {
                 self.toggle_scratchpad(window_manager, monitor_manager, &id)
-            }
-            DispatchCommand::SnapActiveToZone { index } => {
-                self.snap_active_to_zone(window_manager, monitor_manager, snap_zone_manager, index)
-            }
-            DispatchCommand::CycleActiveZoneNext => {
-                self.cycle_active_zone(window_manager, monitor_manager, snap_zone_manager, false)
-            }
-            DispatchCommand::CycleActiveZonePrevious => {
-                self.cycle_active_zone(window_manager, monitor_manager, snap_zone_manager, true)
             }
             DispatchCommand::ScrollView { pixels } => {
                 self.scroll_view(window_manager, monitor_manager, pixels);

@@ -946,11 +946,11 @@ impl State {
         }
     }
 
-    /// The pointer stands still and a key the snap zones wait for went
-    /// down or up: the window that is dragged is told of where it is once
-    /// more, so that what is shown of the zones is as it would be dropped
-    /// now. (Nothing told it of a key: the zones stayed, or stayed away,
-    /// until the pointer next moved.)
+    /// The pointer stands still and the key of tile swapping went down or
+    /// up: the window that is dragged is told of where it is once more, so
+    /// that what is shown of the tiles is as it would be dropped now.
+    /// (Nothing told it of a key: the tiles stayed, or stayed away, until
+    /// the pointer next moved.)
     fn drag_looked_at_again(&mut self) {
         let Some(drag) = self.drag.clone().filter(|drag| !drag.resize) else {
             return;
@@ -1725,23 +1725,21 @@ impl State {
 }
 
 /// The modifiers that are held (control, alt, shift, the logo key, a bit
-/// each), for who asks without the seat at hand: the snap zones' key is
-/// asked for through a plain function (`snap_zone_modifier_held`).
+/// each), for who asks without the seat at hand: the key of tile swapping
+/// is asked for through a plain function (`drag_key_held`).
 static KEYS_HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Whether the key the snap zones wait for is held now. (Nothing answered
-/// this here: with a key set, as it is until another is chosen, no window
-/// ever snapped to a zone on Linux.)
-pub(crate) fn snap_zone_modifier_held(
-    modifier: gevrek_model::snap_zones::SnapZoneModifier,
-) -> bool {
-    use gevrek_model::snap_zones::SnapZoneModifier;
+/// Whether the key tile swapping waits for is held now. (Nothing answered
+/// this here before: with a key set, as it is until another is chosen,
+/// no drag ever acted on it on Linux.)
+pub(crate) fn drag_key_held(modifier: gevrek_model::tile_swap::DragKey) -> bool {
+    use gevrek_model::tile_swap::DragKey;
     let held = KEYS_HELD.load(std::sync::atomic::Ordering::Relaxed);
     let bit = match modifier {
-        SnapZoneModifier::Control => 1,
-        SnapZoneModifier::Alt => 1 << 1,
-        SnapZoneModifier::Shift => 1 << 2,
-        SnapZoneModifier::Win => 1 << 3,
+        DragKey::Control => 1,
+        DragKey::Alt => 1 << 1,
+        DragKey::Shift => 1 << 2,
+        DragKey::Win => 1 << 3,
     };
     held & bit != 0
 }

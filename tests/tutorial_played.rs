@@ -18,8 +18,8 @@ use gevrek_engine::focus_manager::FocusManager;
 use gevrek_engine::input::Hotkey;
 use gevrek_engine::outputs::{MonitorHandle, Outputs};
 use gevrek_engine::rules::RuleEngine;
-use gevrek_engine::snap_zones::SnapZoneManager;
 use gevrek_engine::testing::FakeDesktop;
+use gevrek_engine::tile_swap::TileSwapper;
 use gevrek_engine::WindowHandle;
 use gevrek_host::wm::commands::Commands;
 use gevrek_host::wm::published::{Published, SystemState};
@@ -125,7 +125,7 @@ impl Wm {
             executor,
             outputs,
             FocusManager::with_config(config.desktop.focus.clone()),
-            SnapZoneManager::new(Default::default()),
+            TileSwapper::new(Default::default()),
         );
         let carried_out = Arc::new(Mutex::new(Vec::new()));
         let told = carried_out.clone();

@@ -99,31 +99,32 @@ pub enum Effect {
     },
     WarpPointer(Point),
     Launch(LaunchSpec),
-    /// What is shown of the snap zones while a window is dragged: sent
-    /// when it is another than before, and empty when the drag is over.
-    ZoneHints(ZoneHints),
+    /// What is shown while a tiled window is dragged to trade places (the
+    /// tile it would trade with, the tiles there are): sent when it is
+    /// another than before, and empty when the drag is over.
+    SwapHints(SwapHints),
     /// Escape hatch for features only one platform has; gated by
     /// `Capabilities`.
     Platform(PlatformEffect),
 }
 
-/// The snap zones as they are shown while a window is dragged
-/// (`desktop.snap_zones.behavior`): the zone the window would be put
-/// into were it let go now, filled, and the edges of every zone of that
-/// display. Empty (the default): nothing is shown.
+/// What is shown while a tiled window is dragged with the key of tile
+/// swapping held (`desktop.tile_swap`): the tile whose window it would
+/// trade places with were it let go now, filled, and the edges of every
+/// tile of its workspace. Empty (the default): nothing is shown.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ZoneHints {
-    /// The zone the window would snap into (`show_preview`).
+pub struct SwapHints {
+    /// The tile it would trade places with (`show_preview`).
     pub target: Option<Rect>,
-    /// Every zone of the display, to be outlined (`highlight_zones`).
+    /// Every tile of the workspace, to be outlined (`outline_tiles`).
     pub outlines: Vec<Rect>,
     /// The colour of both (`preview_color`).
     pub colour: (u8, u8, u8),
-    /// How solid the filled zone is, of 255 (`preview_opacity`).
+    /// How solid the filled tile is, of 255 (`preview_opacity`).
     pub alpha: u8,
 }
 
-impl ZoneHints {
+impl SwapHints {
     pub fn is_empty(&self) -> bool {
         self.target.is_none() && self.outlines.is_empty()
     }
@@ -436,6 +437,11 @@ pub trait Desktop: WindowQueries {
     }
     /// The output the pointer is on.
     fn output_at_cursor(&self) -> Option<OutputId>;
+    /// Where the pointer is, on the whole desktop. None where the backend
+    /// does not say (a dragged window's middle stands for it then).
+    fn pointer(&self) -> Option<(i32, i32)> {
+        None
+    }
     /// The primary pointer button is held down (a drag may be going on).
     fn primary_button_down(&self) -> bool;
 

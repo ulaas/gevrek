@@ -288,8 +288,8 @@ pub trait WmHost {
     /// says now (`config_apply::configure_monitor_profiles`, and what the
     /// system keeps room for).
     fn configure_monitors(&mut self);
-    /// Whether a snap zone's modifier is held now. None by default.
-    fn snap_zone_modifier_probe(&self) -> fn(gevrek_model::snap_zones::SnapZoneModifier) -> bool {
+    /// Whether the key of tile swapping is held now. None by default.
+    fn drag_key_probe(&self) -> fn(gevrek_model::tile_swap::DragKey) -> bool {
         |_| false
     }
     /// The window rules, shared with the desktop and the executor.

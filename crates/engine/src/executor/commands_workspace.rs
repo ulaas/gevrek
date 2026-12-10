@@ -8,7 +8,7 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        _tile_swapper: &mut TileSwapper,
         _focus_manager: &mut FocusManager,
         command: DispatchCommand,
     ) -> Result<()> {
@@ -78,18 +78,12 @@ impl Executor {
             DispatchCommand::FocusMonitorWorkspace { target, workspace } => {
                 self.focus_monitor_workspace(window_manager, monitor_manager, target, workspace)
             }
-            DispatchCommand::MoveWorkspaceToMonitor { target } => self.move_workspace_to_monitor(
-                window_manager,
-                monitor_manager,
-                snap_zone_manager,
-                target,
-            ),
-            DispatchCommand::SwapActiveWorkspaces { target } => self.swap_active_workspaces(
-                window_manager,
-                monitor_manager,
-                snap_zone_manager,
-                target,
-            ),
+            DispatchCommand::MoveWorkspaceToMonitor { target } => {
+                self.move_workspace_to_monitor(window_manager, monitor_manager, target)
+            }
+            DispatchCommand::SwapActiveWorkspaces { target } => {
+                self.swap_active_workspaces(window_manager, monitor_manager, target)
+            }
             DispatchCommand::ToggleWindowCentered { window, target } => {
                 let window =
                     self.resolve_window_selector(window_manager, monitor_manager, &window)?;

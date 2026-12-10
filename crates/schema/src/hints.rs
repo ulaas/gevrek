@@ -101,14 +101,7 @@ const PLACES: &[(&str, Hint)] = &[
         of(1.0, 96.0, 1.0, "px"),
     ),
     // (Parts of one, not of 255, and no pixels.)
-    (
-        "/desktop/snap_zones/behavior/snap_threshold",
-        of(0.0, 1.0, 0.01, ""),
-    ),
-    (
-        "/desktop/snap_zones/behavior/preview_opacity",
-        of(0.0, 1.0, 0.01, ""),
-    ),
+    ("/desktop/tile_swap/preview_opacity", of(0.0, 1.0, 0.01, "")),
     // The zones of the desktop, in logical units; opacity in hundredths.
     ("/desktop/zones/loose_icon_size", of(16.0, 256.0, 4.0, "px")),
     (
@@ -196,7 +189,6 @@ const NAMES: &[(&str, Hint)] = &[
     ("bottom", of(0.0, 400.0, 1.0, "px")),
     ("gap", of(0.0, 64.0, 1.0, "px")),
     ("padding", of(0.0, 64.0, 1.0, "px")),
-    ("snap_threshold", of(0.0, 1.0, 0.01, "")),
     ("axis_lock_ratio", of(1.0, 3.0, 0.05, "")),
     ("distance_percent", of(2.0, 100.0, 1.0, "%")),
     ("speed", of(-1.0, 1.0, 0.05, "")),
@@ -462,9 +454,7 @@ mod tests {
             ("/desktop/animations/fps", 30.0, 240.0),
             ("/desktop/animations/workspace/duration_ms", 16.0, 5000.0),
             ("/desktop/animations/session/duration_ms", 0.0, 5000.0),
-            ("/desktop/snap_zones/behavior/snap_threshold", 0.0, 1.0),
-            ("/desktop/snap_zones/behavior/preview_opacity", 0.0, 1.0),
-            ("/desktop/snap_zones/default_layout/zones/0/gap", 0.0, 500.0),
+            ("/desktop/tile_swap/preview_opacity", 0.0, 1.0),
             ("/desktop/zones/loose_icon_size", 16.0, 256.0),
             ("/desktop/zones/zones/0/icon_size", 16.0, 256.0),
             ("/desktop/zones/look/opacity", 0.0, 100.0),

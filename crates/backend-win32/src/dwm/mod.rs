@@ -12,10 +12,10 @@ pub mod reach;
 mod stand_in;
 pub mod veil;
 use gevrek_engine::overlay_data;
+mod swap_marks;
 pub(crate) mod window_manager;
 mod window_monitor;
-mod zone_marks;
-pub use gevrek_engine::snap_zones;
+pub use gevrek_engine::tile_swap;
 
 pub use animation_scheduler::{
     AnimationFrame as RuntimeAnimationFrame, BorderFrame as RuntimeBorderFrame,
@@ -36,10 +36,7 @@ pub use rules::{
     FloatRule, IgnoreRule, ManageRule, MatchKind, MatchStrategy, RuleEngine, RulePosition,
     RuleResolution, WindowRule,
 };
-pub use snap_zones::{
-    presets as snap_zone_presets, SnapZone, SnapZoneConfig, SnapZoneHit, SnapZoneLayout,
-    SnapZoneManager, SnapZoneModifier,
-};
+pub use tile_swap::{DragKey, TileSwap, TileSwapper};
 pub use window_manager::{
     invisible_border_content_rect, stackbar_content_rect, HwndExt, IgnoreReason,
     RuleResolutionScope, StackbarContainerState, SystemBackdrop, WindowCorner, WindowHandle,

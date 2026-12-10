@@ -18,9 +18,9 @@ use crate::focus_manager::FocusManager;
 use crate::layouts::LayoutType;
 use crate::outputs::{MonitorHandle, Outputs};
 use crate::rules::RuleEngine;
-use crate::snap_zones::SnapZoneManager;
 use crate::spoil::{harder, lived, places, spoil, Chance};
 use crate::testing::fake_desktop::FakeDesktop;
+use crate::tile_swap::TileSwapper;
 use gevrek_model::config::Config;
 use gevrek_model::graph::NodeGraph;
 use std::sync::{Arc, Mutex};
@@ -39,7 +39,7 @@ fn desk() -> (WmCore, FakeDesktop) {
         executor,
         outputs,
         FocusManager::new(),
-        SnapZoneManager::new(Default::default()),
+        TileSwapper::new(Default::default()),
     );
     (core, FakeDesktop::new(OUTPUT))
 }
@@ -76,11 +76,7 @@ fn taken_in(text: &str) {
     let rules = crate::config_apply::build_rule_engine(&config.desktop);
     let _ = rules.rule_states();
     crate::config_apply::configure_monitor_profiles(&mut core.monitor_manager, &config.desktop);
-    let _ = crate::config_apply::build_snap_zone_manager(
-        &config.desktop.snap_zones,
-        &core.monitor_manager,
-        |_| false,
-    );
+    let _ = crate::config_apply::build_tile_swapper(&config.desktop.tile_swap, |_| false);
     let _ = core.apply_workspace_profile_set(
         &config.desktop.workspaces,
         &config.desktop.appearance,

@@ -120,7 +120,79 @@ const STEPS: &[(u32, Step)] = &[
             to_28(desktop);
         }
     }),
+    // 29: there are no snap zones. A tiled window dragged onto another
+    // tile trades places with the window there (`desktop.tile_swap`); what
+    // that uses of the snap zones' settings is kept.
+    (29, |config| {
+        if let Some(desktop) = config.get_mut("desktop").and_then(Value::as_object_mut) {
+            to_29(desktop);
+        }
+    }),
 ];
+
+/// The commands there were for the snap zones.
+const SNAP_ZONE_COMMANDS: [&str; 3] = [
+    "snap_active_to_zone",
+    "cycle_active_zone_next",
+    "cycle_active_zone_previous",
+];
+
+/// 28 -> 29: the snap zones are gone: their own rectangles, the same
+/// whatever the layout, into which a dropped tiled window was taken out of
+/// the layout and floated. What remains is a tiled window trading places
+/// with the one whose tile it is dropped on: it is shown as the snap zones'
+/// were (`show_preview`, the outlines that were `highlight_zones`, the
+/// colour and how solid), on the key they waited for (`activation_modifier`,
+/// now `key`), and on or off as they were. Their layouts and the overlap a
+/// drop needed are not kept, nor anything that ran their commands (a key,
+/// a gesture, a corner: it did nothing any more).
+fn to_29(desktop: &mut serde_json::Map<String, Value>) {
+    if let Some(snap_zones) = desktop.remove("snap_zones") {
+        let behavior = snap_zones
+            .get("behavior")
+            .and_then(Value::as_object)
+            .cloned();
+        // (Written by hand already: left as it is.)
+        if let (Some(mut behavior), false) = (behavior, desktop.contains_key("tile_swap")) {
+            behavior.remove("snap_threshold");
+            for (old, new) in [
+                ("highlight_zones", "outline_tiles"),
+                ("activation_modifier", "key"),
+            ] {
+                if let Some(value) = behavior.remove(old) {
+                    behavior.insert(new.to_string(), value);
+                }
+            }
+            if !behavior.is_empty() {
+                desktop.insert("tile_swap".to_string(), Value::Object(behavior));
+            }
+        }
+    }
+    for value in desktop.values_mut() {
+        drop_snap_zone_commands(value);
+    }
+}
+
+/// Take every entry of a list that runs a command of the snap zones out
+/// of it, anywhere under `value`.
+fn drop_snap_zone_commands(value: &mut Value) {
+    let runs_one = |entry: &Value| {
+        let command = entry.get("command");
+        let name = command
+            .and_then(|command| command.get("command"))
+            .or(command)
+            .and_then(Value::as_str);
+        name.is_some_and(|name| SNAP_ZONE_COMMANDS.contains(&name))
+    };
+    match value {
+        Value::Array(entries) => {
+            entries.retain(|entry| !runs_one(entry));
+            entries.iter_mut().for_each(drop_snap_zone_commands);
+        }
+        Value::Object(fields) => fields.values_mut().for_each(drop_snap_zone_commands),
+        _ => {}
+    }
+}
 
 /// 27 -> 28: every workspace wrote its layout, its gaps and every layout
 /// setting, most of them as they were by default. Now what a workspace
@@ -571,10 +643,12 @@ mod chain_tests {
         assert!(written["desktop"].get("snap_zones").is_none());
         // From before, with no version: what only snap zones have says
         // whose it is, and it moves.
-        let mut old = serde_json::json!({ "desktop": { "zones": { "behavior": {} } } });
+        let mut old =
+            serde_json::json!({ "desktop": { "zones": { "behavior": { "enabled": false } } } });
         migrate(&mut old);
         assert!(old["desktop"].get("zones").is_none());
-        assert!(old["desktop"]["snap_zones"].get("behavior").is_some());
+        // (Snap zones are tile swapping from schema 29.)
+        assert_eq!(old["desktop"]["tile_swap"]["enabled"], false);
     }
 
     #[test]
@@ -631,6 +705,67 @@ mod chain_tests {
             written["desktop"]["layouts"],
             serde_json::json!({ "gaps_in": 3 })
         );
+    }
+
+    #[test]
+    fn the_snap_zones_become_tile_swapping_and_their_commands_go() {
+        let mut document = serde_json::json!({ "desktop": { "schema_version": 28,
+            "snap_zones": {
+                "behavior": { "enabled": false, "show_preview": true, "highlight_zones": false,
+                    "snap_threshold": 0.2, "activation_modifier": "Alt",
+                    "preview_opacity": 0.5, "preview_color": [1, 2, 3], "from_later": 1 },
+                "default_layout": { "id": "mine", "zones": [] },
+                "monitor_layouts": [] },
+            "bindings": [
+                { "key": "1", "command": { "command": "snap_active_to_zone", "index": 0 } },
+                { "key": "F", "command": { "command": "toggle_floating" } },
+                { "key": "N", "command": { "command": "cycle_active_zone_next" } } ],
+            "gestures": [ { "fingers": 3, "command": { "command": "cycle_active_zone_previous" } } ]
+        } });
+        migrate(&mut document);
+        let desktop = &document["desktop"];
+        assert!(desktop.get("snap_zones").is_none());
+        assert_eq!(
+            desktop["tile_swap"],
+            serde_json::json!({ "enabled": false, "show_preview": true, "outline_tiles": false,
+                "key": "Alt", "preview_opacity": 0.5, "preview_color": [1, 2, 3], "from_later": 1 })
+        );
+        assert_eq!(
+            desktop["bindings"],
+            serde_json::json!([{ "key": "F", "command": { "command": "toggle_floating" } }])
+        );
+        assert_eq!(desktop["gestures"], serde_json::json!([]));
+        // (The list of gestures was made up for this: it is not read.)
+        document["desktop"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gestures");
+        let config = crate::Config::from_json(&document.to_string()).expect("loads");
+        let swap = &config.desktop.tile_swap;
+        assert!(!swap.enabled && swap.show_preview && !swap.outline_tiles);
+        assert_eq!(swap.key, Some(crate::tile_swap::DragKey::Alt));
+        assert_eq!((swap.preview_opacity, swap.preview_color), (0.5, (1, 2, 3)));
+
+        // No key: every drag swaps, as every drop snapped.
+        let mut none = serde_json::json!({ "desktop": { "schema_version": 28,
+            "snap_zones": { "behavior": { "activation_modifier": null } } } });
+        migrate(&mut none);
+        let config = crate::Config::from_json(&none.to_string()).expect("loads");
+        assert_eq!(config.desktop.tile_swap.key, None);
+
+        // Without snap zones, or with tile swapping written already.
+        let mut bare = serde_json::json!({ "desktop": { "schema_version": 28 } });
+        migrate(&mut bare);
+        assert!(bare["desktop"].get("tile_swap").is_none());
+        let mut both = serde_json::json!({ "desktop": { "schema_version": 28,
+            "snap_zones": { "behavior": { "enabled": false } },
+            "tile_swap": { "enabled": true } } });
+        migrate(&mut both);
+        assert_eq!(
+            both["desktop"]["tile_swap"],
+            serde_json::json!({ "enabled": true })
+        );
+        assert!(both["desktop"].get("snap_zones").is_none());
     }
 
     #[test]
@@ -774,37 +909,30 @@ mod tests {
                 { "id": 0, "name": "All", "x_percent": 0.0, "y_percent": 0.0,
                   "width_percent": 1.0, "height_percent": 1.0, "gap": 4, "priority": 0 } ] },
             "from_later": 1 } } });
-        let before = document["desktop"]["zones"].clone();
         migrate(&mut document);
         let desktop = &document["desktop"];
         assert!(desktop.get("zones").is_none(), "the old place is empty");
-        assert_eq!(desktop["snap_zones"], before, "nothing of it is changed");
+        // Snap zones from 26, tile swapping from 29: what that uses of
+        // them is kept.
+        assert!(desktop.get("snap_zones").is_none());
+        assert_eq!(
+            desktop["tile_swap"],
+            serde_json::json!({ "enabled": false, "key": "Alt" })
+        );
         let config = Config::from_json(&document.to_string()).expect("loads");
-        let snap_zones = &config.desktop.snap_zones;
-        assert!(!snap_zones.behavior.enabled);
-        assert_eq!(snap_zones.behavior.snap_threshold, 0.2);
+        assert!(!config.desktop.tile_swap.enabled);
         assert_eq!(
-            snap_zones.behavior.activation_modifier,
-            Some(crate::snap_zones::SnapZoneModifier::Alt)
+            config.desktop.tile_swap.key,
+            Some(crate::tile_swap::DragKey::Alt)
         );
-        assert_eq!(snap_zones.default_layout.id, "mine");
-        assert_eq!(snap_zones.default_layout.zones[0].gap, 4);
-        assert_eq!(
-            snap_zones.extra.0["from_later"], 1,
-            "a key that is not known is kept"
-        );
-        // And is written under its new name only: what is under `zones`
-        // now is the zones of the desktop, as they are by default.
+        // What is under `zones` now is the zones of the desktop, as they
+        // are by default.
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(
             saved["desktop"]["zones"],
             serde_json::to_value(crate::zones::ZonesConfig::default()).unwrap()
         );
         assert!(!has_snap_zones_under_zones(&saved));
-        assert_eq!(
-            saved["desktop"]["snap_zones"]["default_layout"]["id"],
-            "mine"
-        );
 
         // Snap zones already written in the new place win, and the old
         // place is empty all the same.
@@ -813,12 +941,12 @@ mod tests {
             "snap_zones": { "behavior": { "enabled": true } } } });
         migrate(&mut both);
         assert!(both["desktop"].get("zones").is_none());
-        assert_eq!(both["desktop"]["snap_zones"]["behavior"]["enabled"], true);
+        assert_eq!(both["desktop"]["tile_swap"]["enabled"], true);
 
-        // A file without zones reads with the snap zones as they are by default.
+        // A file without zones reads with tile swapping as it is by default.
         let mut bare = serde_json::json!({ "desktop": { "schema_version": 25 } });
         migrate(&mut bare);
-        assert!(bare["desktop"].get("snap_zones").is_none());
+        assert!(bare["desktop"].get("tile_swap").is_none());
     }
 
     #[test]
@@ -852,8 +980,8 @@ mod tests {
                 serde_json::json!({ "desktop": { "schema_version": 26, "zones": zones } });
             let config = Config::from_json(&document.to_string()).expect("loads");
             assert_eq!(
-                serde_json::to_value(&config.desktop.snap_zones).unwrap(),
-                serde_json::to_value(Config::new().desktop.snap_zones).unwrap()
+                serde_json::to_value(&config.desktop.tile_swap).unwrap(),
+                serde_json::to_value(Config::new().desktop.tile_swap).unwrap()
             );
         }
     }
@@ -965,11 +1093,12 @@ mod tests {
         let error = Config::from_json(&mixed.to_string()).expect_err("refused");
         assert!(error.to_string().contains("desktop.snap_zones"), "{error}");
         // And a file from before 26 that has both: its `zones` were snap
-        // zones and become that; the new section starts as it is by default.
+        // zones and become tile swapping; the new section starts as it is
+        // by default.
         let old = serde_json::json!({ "desktop": { "schema_version": 25, "zones": {
             "behavior": { "enabled": false } } } });
         let config = Config::from_json(&old.to_string()).expect("migrated");
-        assert!(!config.desktop.snap_zones.behavior.enabled);
+        assert!(!config.desktop.tile_swap.enabled);
         assert_eq!(config.desktop.zones, ZonesConfig::default());
     }
 

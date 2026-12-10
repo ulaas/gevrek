@@ -714,7 +714,6 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
         target: MonitorTarget,
     ) -> Result<()> {
         let (source, target_monitor) =
@@ -728,7 +727,7 @@ impl Executor {
         let target_area = monitor_manager
             .get_configured_work_area(target_monitor)
             .ok_or_else(|| anyhow::anyhow!("Could not determine the target monitor work area"))?;
-        let (workspace_id, workspace_windows, floating) = monitor_manager
+        let (workspace_id, _, floating) = monitor_manager
             .get_focused_workspace(source)
             .map(|workspace| {
                 (
@@ -756,9 +755,6 @@ impl Executor {
             source,
             target_monitor,
         );
-        for window in workspace_windows {
-            snap_zone_manager.remove_window(window);
-        }
         Self::translate_floating_windows(
             window_manager,
             &floating,
@@ -783,7 +779,6 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
         target: MonitorTarget,
     ) -> Result<()> {
         let (source, target_monitor) =
@@ -797,7 +792,7 @@ impl Executor {
         let target_area = monitor_manager
             .get_configured_work_area(target_monitor)
             .ok_or_else(|| anyhow::anyhow!("Could not determine the target monitor work area"))?;
-        let (source_workspace_id, source_windows, source_floating) = monitor_manager
+        let (source_workspace_id, _, source_floating) = monitor_manager
             .get_focused_workspace(source)
             .map(|workspace| {
                 (
@@ -811,7 +806,7 @@ impl Executor {
                 )
             })
             .ok_or_else(|| anyhow::anyhow!("The source monitor has no active workspace"))?;
-        let (target_workspace_id, target_windows, target_floating) = monitor_manager
+        let (target_workspace_id, _, target_floating) = monitor_manager
             .get_focused_workspace(target_monitor)
             .map(|workspace| {
                 (
@@ -838,9 +833,6 @@ impl Executor {
             target_monitor,
             source,
         );
-        for window in source_windows.into_iter().chain(target_windows) {
-            snap_zone_manager.remove_window(window);
-        }
         Self::translate_floating_windows(
             window_manager,
             &source_floating,

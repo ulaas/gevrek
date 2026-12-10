@@ -149,6 +149,9 @@ message TriggerRequest {
 }
 
 enum DispatchType {
+  // 49 to 51 put the focused window into a snap zone; there are none
+  // since schema 29 (tiled windows trade places by dragging instead).
+  reserved 49 to 51;
   DISPATCH_TYPE_UNSPECIFIED = 0;
   DISPATCH_TYPE_FOCUS_NEXT = 1;
   DISPATCH_TYPE_FOCUS_PREVIOUS = 2;
@@ -196,9 +199,6 @@ enum DispatchType {
   DISPATCH_TYPE_ENABLE_RULE = 46;
   DISPATCH_TYPE_DISABLE_RULE = 47;
   DISPATCH_TYPE_TOGGLE_RULE = 48;
-  DISPATCH_TYPE_SNAP_ACTIVE_TO_ZONE = 49;
-  DISPATCH_TYPE_CYCLE_ACTIVE_ZONE_NEXT = 50;
-  DISPATCH_TYPE_CYCLE_ACTIVE_ZONE_PREVIOUS = 51;
   DISPATCH_TYPE_SET_BINDING_SUBMAP = 52;
   DISPATCH_TYPE_RESET_BINDING_SUBMAP = 53;
   DISPATCH_TYPE_LAUNCH_STARTUP = 54;

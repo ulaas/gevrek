@@ -305,7 +305,7 @@ impl Executor {
         &mut self,
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
+        tile_swapper: &mut TileSwapper,
         focus_manager: &mut FocusManager,
         command: DispatchCommand,
     ) -> Result<()> {
@@ -455,9 +455,6 @@ impl Executor {
             | DispatchCommand::UnstackAll => Family::Group,
             DispatchCommand::ToggleExpose
             | DispatchCommand::ToggleScratchpad { .. }
-            | DispatchCommand::SnapActiveToZone { .. }
-            | DispatchCommand::CycleActiveZoneNext
-            | DispatchCommand::CycleActiveZonePrevious
             | DispatchCommand::ScrollView { .. }
             | DispatchCommand::SetBindingSubmap { .. }
             | DispatchCommand::ResetBindingSubmap
@@ -505,52 +502,48 @@ impl Executor {
             Family::Focus => self.dispatch_focus(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
             Family::Window => self.dispatch_window(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
             Family::Rules => self.dispatch_rules(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
             Family::Workspace => self.dispatch_workspace(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
             Family::Layout => self.dispatch_layout(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
             Family::Group => self.dispatch_group(
                 window_manager,
                 monitor_manager,
-                snap_zone_manager,
+                tile_swapper,
                 focus_manager,
                 command,
             ),
-            Family::Other => self.dispatch_other(
-                window_manager,
-                monitor_manager,
-                snap_zone_manager,
-                focus_manager,
-                command,
-            ),
+            Family::Other => {
+                self.dispatch_other(window_manager, monitor_manager, focus_manager, command)
+            }
         };
         // A command that left a window of a workspace with the keyboard
         // (one gevrek does not know as a focus command: a graph's, a

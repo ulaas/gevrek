@@ -1130,18 +1130,6 @@ enum Commands {
     /// Restart a configured startup application
     StartupRestart { id: String },
 
-    /// Snap the active window to a zero-based snap zone index
-    #[command(alias = "zone")]
-    SnapZone { index: usize },
-
-    /// Snap the active window to the next snap zone
-    #[command(alias = "zone-next")]
-    SnapZoneNext,
-
-    /// Snap the active window to the previous snap zone
-    #[command(alias = "zone-previous")]
-    SnapZonePrevious,
-
     /// Enter a named advanced-binding submap
     Submap { name: String },
 
@@ -1155,8 +1143,7 @@ enum Commands {
     /// `gevrek zones <word> --help` says what each word takes. Every word
     /// prints JSON with --json. Ends with 0 when done, 1 when the zones
     /// refused or what was named is not there, 3 when no shell runs the
-    /// zones, 4 when the shell did not answer. (Snap zones for windows
-    /// are `snap-zone`.)
+    /// zones, 4 when the shell did not answer.
     Zones {
         #[command(subcommand)]
         action: gevrek::zones_cli::ask::ZonesAction,
@@ -6928,32 +6915,6 @@ async fn run() -> Result<()> {
             request.argument = id;
             dispatch_command(&cli.address, request, "Restarted startup application").await?;
         }
-        Commands::SnapZone { index } => {
-            let mut request = dispatch_request(proto::DispatchType::SnapActiveToZone);
-            request.x = index as i32;
-            dispatch_command(
-                &cli.address,
-                request,
-                &format!("Snapped active window to zone {}", index),
-            )
-            .await?;
-        }
-        Commands::SnapZoneNext => {
-            dispatch_command(
-                &cli.address,
-                dispatch_request(proto::DispatchType::CycleActiveZoneNext),
-                "Snapped active window to the next zone",
-            )
-            .await?;
-        }
-        Commands::SnapZonePrevious => {
-            dispatch_command(
-                &cli.address,
-                dispatch_request(proto::DispatchType::CycleActiveZonePrevious),
-                "Snapped active window to the previous zone",
-            )
-            .await?;
-        }
         Commands::Submap { name } => {
             let mut request = dispatch_request(proto::DispatchType::SetBindingSubmap);
             request.argument = name.clone();
@@ -7734,32 +7695,7 @@ mod tests {
     }
 
     #[test]
-    fn snap_zone_commands_parse_and_their_old_names_still_do() {
-        for name in ["snap-zone", "zone"] {
-            assert!(matches!(
-                read(["gevrek", name, "2"]).unwrap().command,
-                Commands::SnapZone { index: 2 }
-            ));
-        }
-        for name in ["snap-zone-next", "zone-next"] {
-            assert!(matches!(
-                read(["gevrek", name]).unwrap().command,
-                Commands::SnapZoneNext
-            ));
-        }
-        for name in ["snap-zone-previous", "zone-previous"] {
-            assert!(matches!(
-                read(["gevrek", name]).unwrap().command,
-                Commands::SnapZonePrevious
-            ));
-        }
-        // The plural is not one of them: it is the zones on the desktop,
-        // which are asked for something (`gevrek zones list`).
-        assert!(read(["gevrek", "zones"]).is_err());
-    }
-
-    #[test]
-    fn the_zones_commands_parse_and_are_not_the_snap_zones() {
+    fn the_zones_commands_parse() {
         use gevrek::zones_cli::ask::{RuleScope, RulesAction, SnapshotAction, Switch, ZonesAction};
         // What was asked, whether as JSON, and how long to wait.
         let zones = |arguments: &[&str]| -> (ZonesAction, bool, Option<u32>) {
@@ -7877,11 +7813,9 @@ mod tests {
         assert!(read(["gevrek", "zones", "send"]).is_err());
         assert!(read(["gevrek", "zones", "2"]).is_err());
         assert!(read(["gevrek", "zones", "delete"]).is_err());
-        // `zone 2` is still the snap zone of a window.
-        assert!(matches!(
-            read(["gevrek", "zone", "2"]).unwrap().command,
-            Commands::SnapZone { index: 2 }
-        ));
+        // (`zone 2` put a window into a snap zone until schema 29: there
+        // are none since, and it is no command.)
+        assert!(read(["gevrek", "zone", "2"]).is_err());
     }
 
     #[test]

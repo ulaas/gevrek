@@ -24,7 +24,7 @@ use crate::rule_state::{
 };
 use crate::rules::{RuleResolution, RuleResolutionScope};
 use crate::scratchpads::{self, Scratchpads, Toggle};
-use crate::snap_zones::SnapZoneManager;
+use crate::tile_swap::TileSwapper;
 use crate::workspace_profile::WorkspaceProfileApply;
 use crate::workspaces;
 use crate::WindowHandle;

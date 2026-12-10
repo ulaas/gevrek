@@ -246,7 +246,6 @@ pub struct Studio {
     layout_preview: crate::preview::LayoutPreview,
     /// The workspaces of each display.
     workspaces: crate::workspaces::Page,
-    snap_zones_edit: crate::snap_zones_edit::SnapZonesEdit,
     panels_page: crate::panels_page::PanelsPage,
     /// The zones that hold the desktop's icons: their page.
     zones_page: crate::zones_page::ZonesPage,
@@ -395,7 +394,6 @@ impl Studio {
             fonts_card: Default::default(),
             layout_preview: Default::default(),
             workspaces: Default::default(),
-            snap_zones_edit: Default::default(),
             panels_page: Default::default(),
             zones_page: Default::default(),
             picking: false,
@@ -1767,12 +1765,6 @@ impl Studio {
                     for command in asked {
                         self.link.send(Request::Dispatch(command));
                     }
-                }
-                // The zones, moved and sized by dragging.
-                if page == Page::SnapZones {
-                    widgets::card(ui, "Where they are", |ui| {
-                        self.snap_zones_edit.show(ui, &mut self.document);
-                    });
                 }
                 // The keyboard's layouts, chosen by what they are called.
                 if page == Page::Input {

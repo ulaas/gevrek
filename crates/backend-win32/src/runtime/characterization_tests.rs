@@ -39,7 +39,7 @@ fn drive(runtime: &mut Runtime, events: Vec<WindowEvent>) {
             .execute_window_event(
                 &mut runtime.window_manager,
                 &mut runtime.core.monitor_manager,
-                &mut runtime.core.snap_zone_manager,
+                &mut runtime.core.tile_swapper,
                 &mut runtime.core.focus_manager,
                 event,
             )

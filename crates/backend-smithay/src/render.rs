@@ -600,10 +600,10 @@ impl State {
         }
         // Above everything: lock screens, on-screen displays.
         self.layer_elements(renderer, output, &[Layer::Overlay], &mut elements);
-        // The snap zones, while a window is dragged towards one: over the
-        // windows (the one that is dragged too: it is seen through them).
+        // The tiles, while a tiled window is dragged to trade places: over
+        // the windows (the one that is dragged too: it is seen through them).
         {
-            let hints = &self.desktop.zone_hints;
+            let hints = &self.desktop.swap_hints;
             let (red, green, blue) = (
                 f32::from(hints.colour.0) / 255.0,
                 f32::from(hints.colour.1) / 255.0,
@@ -613,26 +613,26 @@ impl State {
             let coloured =
                 |solid: f32| Color32F::new(red * solid, green * solid, blue * solid, solid);
             let mut pieces: Vec<((i32, i32, i32, i32), Color32F)> = Vec::new();
-            // The edges of every zone first: they lie over the filled one.
-            for zone in &hints.outlines {
+            // The edges of every tile first: they lie over the filled one.
+            for tile in &hints.outlines {
                 pieces.extend(
-                    crate::border::zone_edges((zone.x, zone.y, zone.width, zone.height))
+                    crate::border::tile_edges((tile.x, tile.y, tile.width, tile.height))
                         .into_iter()
                         .map(|piece| (piece, coloured(0.85))),
                 );
             }
-            if let Some(zone) = &hints.target {
+            if let Some(tile) = &hints.target {
                 pieces.push((
-                    (zone.x, zone.y, zone.width, zone.height),
+                    (tile.x, tile.y, tile.width, tile.height),
                     coloured(f32::from(hints.alpha) / 255.0),
                 ));
             }
-            let mut ids = self.desktop.zone_hint_ids.borrow_mut();
+            let mut ids = self.desktop.swap_hint_ids.borrow_mut();
             while ids.len() < pieces.len() {
                 ids.push(smithay::backend::renderer::element::Id::new());
             }
             for (((x, y, width, height), colour), id) in pieces.into_iter().zip(ids.iter()) {
-                // (Of this display: a zone of the one beside is drawn there.)
+                // (Of this display: a tile of the one beside is drawn there.)
                 let (x, y) = (x - screen.x, y - screen.y);
                 if width <= 0
                     || height <= 0
@@ -646,7 +646,7 @@ impl State {
                 elements.push(OutputElement::Solid(SolidColorRenderElement::new(
                     id.clone(),
                     Rectangle::new((x, y).into(), (width, height).into()),
-                    self.desktop.zone_hints_commit,
+                    self.desktop.swap_hints_commit,
                     colour,
                     Kind::Unspecified,
                 )));

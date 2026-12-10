@@ -625,16 +625,15 @@ impl State {
             config.desktop.layouts.clone(),
         );
         let outputs = Outputs::new();
-        let snap_zone_manager = gevrek_engine::config_apply::build_snap_zone_manager(
-            &config.desktop.snap_zones,
-            &outputs,
-            crate::input::snap_zone_modifier_held,
+        let tile_swapper = gevrek_engine::config_apply::build_tile_swapper(
+            &config.desktop.tile_swap,
+            crate::input::drag_key_held,
         );
         let core = WmCore::new(
             executor,
             outputs,
             FocusManager::with_config(config.desktop.focus.clone()),
-            snap_zone_manager,
+            tile_swapper,
         );
 
         let mut seat_state = SeatState::new();
@@ -1446,10 +1445,9 @@ impl State {
     /// the workspace profiles, and a default workspace where there is none.
     pub fn start(&mut self) -> anyhow::Result<()> {
         self.configure_monitors();
-        self.core.snap_zone_manager = gevrek_engine::config_apply::build_snap_zone_manager(
-            &self.config.desktop.snap_zones,
-            &self.core.monitor_manager,
-            crate::input::snap_zone_modifier_held,
+        self.core.tile_swapper = gevrek_engine::config_apply::build_tile_swapper(
+            &self.config.desktop.tile_swap,
+            crate::input::drag_key_held,
         );
         self.started = true;
         self.core.executor.clear_state();

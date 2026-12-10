@@ -209,8 +209,9 @@ async fn health_and_capabilities_are_available() {
     // `capabilities_name_the_backend_and_only_its_features`.)
     // (Every typed dispatcher up to the newest, `show_desktop`: the two
     // before it, putting the floating windows aside and a window to the
-    // middle, are listed too.)
-    assert_eq!(capabilities.dispatchers.len(), 143);
+    // middle, are listed too. The three of the snap zones are gone since
+    // schema 29.)
+    assert_eq!(capabilities.dispatchers.len(), 140);
     assert!(capabilities
         .dispatchers
         .iter()

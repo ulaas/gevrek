@@ -7,12 +7,10 @@ with whatever was changed today. They are drawn by the shell
 can be done to them with the pointer can also be done with a key, in the
 configuration, and from the command line.
 
-Zones are not **snap zones**. Snap zones are the places on a display
-that a *window* snaps into (`desktop.snap_zones`, `gevrek snap-zone 2`;
-see [GUIDE.md](../GUIDE.md)). Zones hold *icons*
-(`desktop.zones`, `gevrek zones ...`). A configuration written before
-schema version 26 had the snap zones under `desktop.zones`; they are
-moved when it is read.
+Zones hold *icons* (`desktop.zones`, `gevrek zones ...`). (They are not
+the snap zones a configuration before schema version 26 had under
+`desktop.zones`: those were moved when it was read, and since schema 29
+there are none; see [GUIDE.md](../GUIDE.md).)
 
 Read [Before you rely on it](#before-you-rely-on-it) first: as of
 2026-11-20 most of what is written here was checked by tests and

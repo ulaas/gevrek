@@ -402,8 +402,8 @@ impl gevrek_host::wm::WmHost for State {
         self.desktop.animations.set_profile(animations.clone());
     }
 
-    fn snap_zone_modifier_probe(&self) -> fn(gevrek_model::snap_zones::SnapZoneModifier) -> bool {
-        crate::input::snap_zone_modifier_held
+    fn drag_key_probe(&self) -> fn(gevrek_model::tile_swap::DragKey) -> bool {
+        crate::input::drag_key_held
     }
 
     fn configure_monitors(&mut self) {

@@ -851,11 +851,6 @@ pub enum DispatchCommand {
     RestartStartup {
         id: String,
     },
-    SnapActiveToZone {
-        index: usize,
-    },
-    CycleActiveZoneNext,
-    CycleActiveZonePrevious,
     SetBindingSubmap {
         name: String,
     },
@@ -1045,9 +1040,6 @@ impl DispatchCommand {
             Self::LaunchStartup { .. } => "Launch startup application",
             Self::StopStartup { .. } => "Stop startup application",
             Self::RestartStartup { .. } => "Restart startup application",
-            Self::SnapActiveToZone { .. } => "Snap active window to zone",
-            Self::CycleActiveZoneNext => "Snap active window to next zone",
-            Self::CycleActiveZonePrevious => "Snap active window to previous zone",
             Self::SetBindingSubmap { .. } => "Enter binding submap",
             Self::ResetBindingSubmap => "Return to default binding submap",
         }
@@ -1345,8 +1337,6 @@ mod tests {
             DispatchCommand::RestartStartup {
                 id: "status-bar".to_string(),
             },
-            DispatchCommand::SnapActiveToZone { index: 2 },
-            DispatchCommand::CycleActiveZonePrevious,
             DispatchCommand::SetBindingSubmap {
                 name: "resize".to_string(),
             },

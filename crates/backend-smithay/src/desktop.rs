@@ -357,14 +357,14 @@ pub struct WlDesktop {
     pub decorations_visible: bool,
     /// The tab strips to draw.
     pub stackbars: Vec<Stackbar>,
-    /// What is shown of the snap zones while a window is dragged (the
-    /// zone it would be put into, filled; the edges of every zone), as
-    /// the engine last asked: nothing, most of the time.
-    pub zone_hints: gevrek_engine::contract::ZoneHints,
+    /// What is shown while a tiled window is dragged to trade places (the
+    /// tile it would trade with, filled; the edges of every tile of its
+    /// workspace), as the engine last asked: nothing, most of the time.
+    pub swap_hints: gevrek_engine::contract::SwapHints,
     /// Which picture of them this is, for what is drawn anew.
-    pub zone_hints_commit: smithay::backend::renderer::utils::CommitCounter,
+    pub swap_hints_commit: smithay::backend::renderer::utils::CommitCounter,
     /// What each of their rectangles is known by, from frame to frame.
-    pub zone_hint_ids: std::cell::RefCell<Vec<smithay::backend::renderer::element::Id>>,
+    pub swap_hint_ids: std::cell::RefCell<Vec<smithay::backend::renderer::element::Id>>,
     /// Something changed that needs a new frame.
     pub needs_redraw: bool,
     /// The transitions in flight. They only change where and how windows
@@ -416,9 +416,9 @@ impl WlDesktop {
             primary_button_down: false,
             decorations_visible: true,
             stackbars: Vec::new(),
-            zone_hints: Default::default(),
-            zone_hints_commit: Default::default(),
-            zone_hint_ids: Default::default(),
+            swap_hints: Default::default(),
+            swap_hints_commit: Default::default(),
+            swap_hint_ids: Default::default(),
             needs_redraw: true,
             animations: Default::default(),
             rules,
@@ -1302,9 +1302,9 @@ impl Desktop for WlDesktop {
                 self.stackbars.retain(|bar| bar.key != *key);
                 self.needs_redraw = true;
             }
-            Effect::ZoneHints(hints) => {
-                self.zone_hints = hints.clone();
-                self.zone_hints_commit.increment();
+            Effect::SwapHints(hints) => {
+                self.swap_hints = hints.clone();
+                self.swap_hints_commit.increment();
                 self.needs_redraw = true;
             }
             // The DWM effects have no meaning here; the others are not sent
@@ -1325,6 +1325,10 @@ impl Desktop for WlDesktop {
 
     fn output_at_cursor(&self) -> Option<MonitorHandle> {
         self.output_at(self.pointer.0, self.pointer.1)
+    }
+
+    fn pointer(&self) -> Option<(i32, i32)> {
+        Some(self.pointer)
     }
 
     fn primary_button_down(&self) -> bool {

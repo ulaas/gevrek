@@ -76,14 +76,10 @@ pub trait Reload: WmHost {
                     .focus_manager
                     .set_config(desktop.focus.clone()),
                 ReloadStep::Monitors => self.configure_monitors(),
-                ReloadStep::SnapZones => {
-                    let probe = self.snap_zone_modifier_probe();
-                    let core = self.parts().core;
-                    core.snap_zone_manager = gevrek_engine::config_apply::build_snap_zone_manager(
-                        &desktop.snap_zones,
-                        &core.monitor_manager,
-                        probe,
-                    );
+                ReloadStep::TileSwap => {
+                    let probe = self.drag_key_probe();
+                    self.parts().core.tile_swapper =
+                        gevrek_engine::config_apply::build_tile_swapper(&desktop.tile_swap, probe);
                 }
                 ReloadStep::Rules => {
                     *self

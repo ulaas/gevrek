@@ -756,7 +756,8 @@ impl Config {
         if crate::migrate::has_snap_zones_under_zones(&value) {
             return Err(serde::de::Error::custom(
                 "desktop.zones holds snap zones (behavior, default_layout, monitor_layouts); \
-                 since schema 26 their place is desktop.snap_zones",
+                 since schema 26 their place was desktop.snap_zones, and since schema 29 \
+                 there are none (tiled windows trade places instead: desktop.tile_swap)",
             ));
         }
         serde_json::from_value(value)

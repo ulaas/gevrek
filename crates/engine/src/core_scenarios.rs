@@ -9,8 +9,8 @@ use crate::focus_manager::FocusManager;
 use crate::layouts::LayoutType;
 use crate::outputs::{MonitorHandle, Outputs};
 use crate::rules::RuleEngine;
-use crate::snap_zones::SnapZoneManager;
 use crate::testing::fake_desktop::FakeDesktop;
+use crate::tile_swap::TileSwapper;
 use crate::{Rect, WindowHandle};
 use gevrek_model::command::{DispatchCommand, WorkspaceSelector};
 use gevrek_model::graph::NodeGraph;
@@ -34,7 +34,7 @@ fn setup(names: &[&str]) -> (WmCore, FakeDesktop) {
         executor,
         outputs,
         FocusManager::new(),
-        SnapZoneManager::new(Default::default()),
+        TileSwapper::new(Default::default()),
     );
     (core, FakeDesktop::new(OUTPUT))
 }
@@ -2178,7 +2178,7 @@ fn a_floating_window_let_go_of_on_the_other_output_is_listed_there_and_told() {
         .process_pending_drags(
             &mut desktop,
             &mut core.monitor_manager,
-            &mut core.snap_zone_manager,
+            &mut core.tile_swapper,
         )
         .expect("the drag is taken as ended");
     let back = published(&core, &desktop);
@@ -2442,7 +2442,7 @@ fn a_rule_that_names_a_workspace_wins_over_the_dialogs_window() {
             executor,
             outputs,
             FocusManager::new(),
-            SnapZoneManager::new(Default::default()),
+            TileSwapper::new(Default::default()),
         );
         let mut desktop = FakeDesktop::new(OUTPUT);
 
@@ -2985,7 +2985,7 @@ impl Desk {
             executor,
             outputs,
             FocusManager::new(),
-            SnapZoneManager::new(Default::default()),
+            TileSwapper::new(Default::default()),
         );
         let mut desktop = FakeDesktop::new(OUTPUT);
         second_display(&mut core, &mut desktop, &["side", "more"]);
@@ -3875,160 +3875,190 @@ fn a_window_as_far_out_as_numbers_go_is_lived_with() {
     assert!(tiled(&core).contains(&editor));
 }
 
-/// A window can have the keyboard while it is out of sight, on a
-/// workspace that is not shown (its program asked for it). Put into a
-/// zone then, it has its zone and stays out of sight with its workspace.
-/// (It was shown, and stood over the workspace that is.)
-#[test]
-fn a_window_of_a_hidden_workspace_put_into_a_zone_stays_out_of_sight() {
-    let (mut core, mut desktop) = setup(&["main", "two"]);
-    let editor = open(&mut core, &mut desktop, "editor");
-    switch_to(&mut core, &mut desktop, "two");
-    let browser = open(&mut core, &mut desktop, "browser");
-    assert!(desktop.window(editor).hidden_by_wm);
-    // Its program takes the keyboard for it.
-    desktop.focused = Some(editor);
-    core.handle_window_event(&mut desktop, WindowEvent::Focused(editor))
-        .expect("focused");
-    // (Whether there are zones to go through or not.)
-    let _ = core.dispatch(&mut desktop, DispatchCommand::CycleActiveZoneNext);
-    core.flush_pending_layouts(&mut desktop).expect("layout");
-    assert!(
-        desktop.window(editor).hidden_by_wm,
-        "it is out of sight with its workspace"
-    );
-    assert!(!desktop.window(browser).hidden_by_wm);
-    assert_eq!(
-        core.monitor_manager.find_window(editor).map(|(_, at)| at),
-        Some(0),
-        "and on its own workspace still"
-    );
-}
-
-/// What the desktop was asked to show of the snap zones, in the order it
+/// What the desktop was asked to show for tile swapping, in the order it
 /// was asked.
-fn zone_hints(desktop: &FakeDesktop) -> Vec<crate::contract::ZoneHints> {
+fn swap_hints(desktop: &FakeDesktop) -> Vec<crate::contract::SwapHints> {
     desktop
         .applied
         .iter()
         .filter_map(|effect| match effect {
-            Effect::ZoneHints(hints) => Some(hints.clone()),
+            Effect::SwapHints(hints) => Some(hints.clone()),
             _ => None,
         })
         .collect()
 }
 
-/// While a tiled window is dragged, the zone it would be put into and the
-/// zones there are are shown as the configuration asks, anew only when
-/// that changes, and no longer once it is let go.
-#[test]
-fn the_snap_zones_are_shown_while_a_tiled_window_is_dragged() {
-    let (mut core, mut desktop) = setup(&["main"]);
-    let editor = open(&mut core, &mut desktop, "editor");
-    let _terminal = open(&mut core, &mut desktop, "terminal");
-    let drag_to = |core: &mut WmCore, desktop: &mut FakeDesktop, x: i32| {
-        desktop.windows.get_mut(&editor).unwrap().rect = Rect::new(x, 200, 600, 500);
-        core.handle_window_event(desktop, WindowEvent::Moved(editor, x, 200))
-            .expect("moved");
-    };
-
-    // Their key is not held (the fake desktop holds none): nothing.
-    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
-        .expect("taken");
-    drag_to(&mut core, &mut desktop, 100);
-    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
-        .expect("let go");
-    core.flush_pending_layouts(&mut desktop).expect("layout");
-    assert!(zone_hints(&desktop).is_empty());
-
-    // Zones that need no key, in a colour of their own.
-    let mut config = core.snap_zone_manager.config().clone();
-    config.activation_modifier = None;
-    config.preview_color = (10, 20, 30);
-    config.preview_opacity = 0.5;
-    core.snap_zone_manager.set_config(config.clone());
-
-    // Moved without being dragged (a layout, the program itself): nothing.
-    drag_to(&mut core, &mut desktop, 100);
-    assert!(zone_hints(&desktop).is_empty());
-
-    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
-        .expect("taken");
-    drag_to(&mut core, &mut desktop, 100);
-    let shown = zone_hints(&desktop);
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    let left = shown[0].clone();
-    // The two columns of the layout there is until another is set, the
-    // one the window lies in filled.
-    assert_eq!(left.outlines.len(), 2);
-    let target = left.target.expect("the zone it would be put into");
-    assert!(left.outlines.contains(&target));
-    assert!(target.x < 960, "{target:?}");
-    assert_eq!((left.colour, left.alpha), ((10, 20, 30), 128));
-
-    // Further within the same zone: not asked for again.
-    drag_to(&mut core, &mut desktop, 140);
-    assert_eq!(zone_hints(&desktop).len(), 1);
-    // Into the other: asked for anew.
-    drag_to(&mut core, &mut desktop, 1200);
-    let shown = zone_hints(&desktop);
-    assert_eq!(shown.len(), 2);
-    let right = shown[1].target.expect("the other zone");
-    assert!(right.x >= 900 && right != target, "{right:?}");
-
-    // Let go: nothing is shown any more, and that is the last word.
-    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
-        .expect("let go");
-    core.flush_pending_layouts(&mut desktop).expect("layout");
-    let shown = zone_hints(&desktop);
-    assert_eq!(shown.len(), 3);
-    assert!(shown[2].is_empty());
-
-    // It snapped, and floats now: dragged again, it shows nothing (a
-    // floating window stays where it is dropped).
-    assert!(core.monitor_manager.is_window_floating(editor));
-    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
-        .expect("taken");
-    drag_to(&mut core, &mut desktop, 300);
-    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
-        .expect("let go");
-    assert_eq!(zone_hints(&desktop).len(), 3);
+/// The tile a window has in the layout of the workspace shown.
+fn tile_of(core: &WmCore, window: WindowHandle) -> Rect {
+    let workspace = core
+        .monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .expect("a workspace");
+    let place = workspace.find_container(window).expect("a tile");
+    workspace.containers.get(place).expect("its tile").rect
 }
 
-/// Each of the two settings shows its own part and not the other's, and
-/// with both off nothing is asked of the desktop at all.
+/// Drag `window` until the pointer is at `pointer`, the window keeping
+/// its size (a move, not a resize).
+fn drag_over(
+    core: &mut WmCore,
+    desktop: &mut FakeDesktop,
+    window: WindowHandle,
+    pointer: (i32, i32),
+) {
+    desktop.pointer = Some(pointer);
+    let size = desktop.window(window).rect;
+    let (x, y) = (pointer.0 - 50, pointer.1 - 10);
+    desktop.windows.get_mut(&window).unwrap().rect = Rect::new(x, y, size.width, size.height);
+    core.handle_window_event(desktop, WindowEvent::Moved(window, x, y))
+        .expect("moved");
+}
+
+fn middle(rect: Rect) -> (i32, i32) {
+    (rect.x + rect.width / 2, rect.y + rect.height / 2)
+}
+
+/// Let go of a tiled window over another's tile with the key of tile
+/// swapping held: the two trade places, and both stay tiles. While it is
+/// dragged the tile it would trade with is filled and every tile outlined
+/// (the layout's own tiles, not rectangles of their own), anew only when
+/// that changes, and nothing once it is let go.
 #[test]
-fn only_what_is_asked_for_is_shown_of_the_snap_zones() {
-    for (preview, highlight) in [(true, false), (false, true), (false, false)] {
-        let (mut core, mut desktop) = setup(&["main"]);
-        let editor = open(&mut core, &mut desktop, "editor");
-        let _terminal = open(&mut core, &mut desktop, "terminal");
-        let mut config = core.snap_zone_manager.config().clone();
-        config.activation_modifier = None;
-        config.show_preview = preview;
-        config.highlight_zones = highlight;
-        core.snap_zone_manager.set_config(config);
-        core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
-            .expect("taken");
-        desktop.windows.get_mut(&editor).unwrap().rect = Rect::new(100, 200, 600, 500);
-        core.handle_window_event(&mut desktop, WindowEvent::Moved(editor, 100, 200))
-            .expect("moved");
-        let shown = zone_hints(&desktop);
-        if !preview && !highlight {
-            assert!(shown.is_empty(), "{shown:?}");
-            continue;
-        }
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].target.is_some(), preview);
-        assert_eq!(!shown[0].outlines.is_empty(), highlight);
-        // The window goes while it is held: what was shown goes with it.
-        desktop.windows.remove(&editor);
-        core.handle_window_event(&mut desktop, WindowEvent::Destroyed(editor))
-            .expect("gone");
-        let shown = zone_hints(&desktop);
-        assert!(
-            shown.last().is_some_and(|last| last.is_empty()),
-            "{shown:?}"
-        );
-    }
+fn a_tiled_window_let_go_over_another_tile_trades_places_with_it() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let terminal = open(&mut core, &mut desktop, "terminal");
+    let browser = open(&mut core, &mut desktop, "browser");
+    let mut config = core.tile_swapper.config().clone();
+    config.key = None;
+    config.preview_color = (10, 20, 30);
+    config.preview_opacity = 0.5;
+    core.tile_swapper.set_config(config);
+    let (editor_tile, browser_tile) = (tile_of(&core, editor), tile_of(&core, browser));
+    let tiles: Vec<Rect> = [editor, terminal, browser]
+        .map(|window| tile_of(&core, window))
+        .into();
+
+    // Moved without being dragged (a layout, the program itself): nothing.
+    drag_over(&mut core, &mut desktop, editor, middle(browser_tile));
+    assert!(swap_hints(&desktop).is_empty());
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_over(&mut core, &mut desktop, editor, middle(browser_tile));
+    let shown = swap_hints(&desktop);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let told = |rect: Rect| gevrek_model::geometry::Rect {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    };
+    assert_eq!(shown[0].target, Some(told(browser_tile)));
+    assert_eq!(
+        shown[0].outlines,
+        tiles.iter().copied().map(told).collect::<Vec<_>>()
+    );
+    assert_eq!((shown[0].colour, shown[0].alpha), ((10, 20, 30), 128));
+
+    // Further within the same tile: not asked for again.
+    let (x, y) = middle(browser_tile);
+    drag_over(&mut core, &mut desktop, editor, (x + 5, y + 5));
+    assert_eq!(swap_hints(&desktop).len(), 1);
+    // Over its own tile: nothing to trade with.
+    drag_over(&mut core, &mut desktop, editor, middle(editor_tile));
+    let shown = swap_hints(&desktop);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1].target, None);
+    assert_eq!(shown[1].outlines.len(), 3);
+
+    // Over the browser again, and let go.
+    drag_over(&mut core, &mut desktop, editor, middle(browser_tile));
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    let shown = swap_hints(&desktop);
+    assert!(
+        shown.last().is_some_and(|last| last.is_empty()),
+        "{shown:?}"
+    );
+    assert!(!core.monitor_manager.is_window_floating(editor));
+    assert!(!core.monitor_manager.is_window_floating(browser));
+    assert_eq!(tile_of(&core, editor), browser_tile);
+    assert_eq!(tile_of(&core, browser), editor_tile);
+    assert_eq!(desktop.window(editor).rect, browser_tile);
+    assert_eq!(desktop.window(browser).rect, editor_tile);
+    assert_eq!(
+        tile_of(&core, terminal),
+        tiles[1],
+        "the third is where it was"
+    );
+    assert_eq!(desktop.focused, Some(editor));
+}
+
+/// Without its key held (nothing holds it here), or let go over its own
+/// tile, a dragged tiled window goes back to its tile and nothing is
+/// shown; a window made larger or smaller trades places with nobody.
+#[test]
+fn without_the_key_a_dragged_tiled_window_goes_back_to_its_tile() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let browser = open(&mut core, &mut desktop, "browser");
+    let (editor_tile, browser_tile) = (tile_of(&core, editor), tile_of(&core, browser));
+    assert!(core.tile_swapper.config().key.is_some());
+
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_over(&mut core, &mut desktop, editor, middle(browser_tile));
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(swap_hints(&desktop).is_empty());
+    assert_eq!(tile_of(&core, editor), editor_tile);
+    assert_eq!(desktop.window(editor).rect, editor_tile);
+
+    // With no key asked for: over its own tile, back to it.
+    let mut config = core.tile_swapper.config().clone();
+    config.key = None;
+    core.tile_swapper.set_config(config);
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_over(&mut core, &mut desktop, editor, middle(editor_tile));
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert_eq!(tile_of(&core, editor), editor_tile);
+
+    // Made larger: no tile is filled, and the two keep their places.
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    desktop.pointer = Some(middle(browser_tile));
+    let mut wider = editor_tile;
+    wider.width += 200;
+    desktop.windows.get_mut(&editor).unwrap().rect = wider;
+    core.handle_window_event(
+        &mut desktop,
+        WindowEvent::Resized(editor, wider.width, wider.height),
+    )
+    .expect("resized");
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    let shown = swap_hints(&desktop);
+    assert!(
+        shown.iter().all(|hints| hints.target.is_none()),
+        "{shown:?}"
+    );
+    // (Its tile may be wider now: the layout took the new size.)
+    let places = core
+        .monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .map(|workspace| {
+            (
+                workspace.find_container(editor),
+                workspace.find_container(browser),
+            )
+        });
+    assert_eq!(places, Some((Some(0), Some(1))), "nobody traded places");
 }

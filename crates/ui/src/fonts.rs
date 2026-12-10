@@ -61,7 +61,7 @@ pub enum Area {
     Osd,
     /// The window switcher and the overview.
     Switcher,
-    /// The snap zones over the windows.
+    /// The zones on the desktop, which hold its icons.
     Zones,
     /// Questions gevrek asks: sharing the screen, control of the desktop,
     /// a program's shortcuts, a password; the first-run coach.
@@ -108,7 +108,7 @@ impl Area {
             Area::ControlCentre => "Control centre",
             Area::Osd => "On-screen display",
             Area::Switcher => "Switcher and overview",
-            Area::Zones => "Snap zones",
+            Area::Zones => "Zones on the desktop",
             Area::Dialogs => "Questions and the coach",
             Area::LockScreen => "Lock screen",
             Area::Studio => "gevrek Studio",

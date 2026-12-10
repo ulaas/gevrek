@@ -72,6 +72,8 @@ pub struct FakeDesktop {
     /// The windows a border was drawn around, and whether it was the one
     /// floating windows have, for each time one was drawn.
     pub decorated: Vec<(WindowHandle, bool)>,
+    /// Where the pointer is; none: the desktop does not say.
+    pub pointer: Option<(i32, i32)>,
     next_window: isize,
 }
 
@@ -92,6 +94,7 @@ impl FakeDesktop {
             hides_later: false,
             hiding: Vec::new(),
             decorated: Vec::new(),
+            pointer: None,
             next_window: 100,
         }
     }
@@ -453,6 +456,10 @@ impl Desktop for FakeDesktop {
 
     fn output_at_cursor(&self) -> Option<MonitorHandle> {
         Some(self.output)
+    }
+
+    fn pointer(&self) -> Option<(i32, i32)> {
+        self.pointer
     }
 
     fn primary_button_down(&self) -> bool {

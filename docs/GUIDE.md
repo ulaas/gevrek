@@ -215,13 +215,18 @@ animation curves with a live preview and live scheduler status, monitor/workspac
 profiles (including per-edge reserved areas, persistent master position and
 new-window placement, and Dwindle split policy), typed global key
 and mouse bindings, named special-workspace/scratchpad profiles, and ordered
-multi-condition window rules. Snap zones include nine presets,
-custom normalized geometry with a visual preview, per-monitor overrides,
-overlap thresholds, activation modifiers, drag snapping, and direct/cycling
-commands. A window is dropped into a snap zone only while the activation key
-is held (Shift by default); a plain drag of a tiled window puts it back into the
-tiling. They are set under `desktop.snap_zones`; a file written before schema
-version 26 has them under `desktop.zones`, and they are moved when it is read.
+multi-condition window rules. A tiled window dragged with Shift held onto
+another tile trades places with the window there, and both stay tiles: while
+it is dragged, the tile it would trade with is filled and every tile of the
+layout is outlined (the layout's own tiles, in the room the panels leave). A
+plain drag of a tiled window puts it back into its tile. This is set under
+`desktop.tile_swap` (on or off, the key, whether the tiles are shown, their
+colour), on the studio's page Swapping tiles. Until schema 29 there were snap
+zones instead, rectangles of their own whatever the layout, into which a
+dropped window was taken out of the tiling and floated; a file from before
+keeps what applies of their settings (`desktop.snap_zones.behavior`: on or
+off, the key, the preview) as `desktop.tile_swap`, and loses the rest and the
+keys that ran their commands.
 `Win+F1` (the `shortcuts` command) opens a list of the current key
 assignments; `gevrek start` writes each component's log next to its pid file
 (`%LOCALAPPDATA%\gevrek\wm.log`). Scratchpads support safe structured launches,
@@ -273,8 +278,7 @@ master-stack, multi-monitor routing and workspace movement,
 dynamic geometry and
 decorations, tag workflows, a terminal scratchpad, presentation and gaming
 modes, media, accessibility, automation graphs, and a minimal monocle setup.
-The Snap Zone Workbench demonstrates direct and cycling placement with an
-editable priority-grid layout. Advanced Binding Lab demonstrates every input
+Advanced Binding Lab demonstrates every input
 trigger, mouse bindings, pass-through behavior, a modal resize submap, and
 three- and four-finger workspace/overview gestures.
 Loading a starter creates an editable working copy; it does not modify the
@@ -800,14 +804,8 @@ left to right the way things happen; "Fit" shows the whole graph. A node
 shows what it is set to in its header (the keys of a key node, the text of a
 text node).
 
-## Zones on the desktop (not snap zones)
+## Zones on the desktop
 
-Two things have "zones" in their name, and they are not the same:
-
-- **Snap zones** are places on a display that a *window* snaps into:
-  `desktop.snap_zones`, `gevrek snap-zone 0`, `snap-zone-next`, the
-  Snap Zone Workbench example. They are described under
-  [Configuration workflow](#configuration-workflow) above.
 - **Zones** are boxes on the desktop that hold its *icons*: zones filled
   by hand, portals that show a folder, smart zones that fill themselves,
   rules that sort, saved layouts, one arrangement for each set of
@@ -953,8 +951,6 @@ target\release\gevrek.exe layout-promote
 target\release\gevrek.exe dwindle-direction horizontal
 target\release\gevrek.exe dwindle-cycle-split
 target\release\gevrek.exe scratchpad terminal
-target\release\gevrek.exe snap-zone 0
-target\release\gevrek.exe snap-zone-next
 target\release\gevrek.exe shortcuts
 target\release\gevrek.exe submap resize
 target\release\gevrek.exe submap-reset

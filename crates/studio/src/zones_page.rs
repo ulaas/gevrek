@@ -1,6 +1,5 @@
 //! The page of the zones on the desktop: the containers that hold its
-//! icons (`desktop.zones`). Not the places windows snap to, which have a
-//! page of their own (`snap_zones_edit`).
+//! icons (`desktop.zones`).
 //!
 //! What the page holds is what the configuration holds: whether zones are
 //! shown, the zones there are (what each is called, where its items come
@@ -2155,11 +2154,7 @@ fn switch_card(
     }
     ui.add_space(4.0);
     ui.label(
-        RichText::new(
-            "These are the zones that hold the desktop's icons, not the places windows snap \
-             to (those are on the page Snap zones).",
-        )
-        .color(palette.muted),
+        RichText::new("These are the zones that hold the desktop's icons.").color(palette.muted),
     );
     ui.add_space(6.0);
     let hides = document

@@ -22,12 +22,12 @@ mod wait;
 use crate::config::Config;
 use crate::dwm::HwndExt;
 use crate::dwm::{
-    FocusManager, MonitorManager, RuleEngine, SnapZoneManager, WindowManager, WindowMonitor,
+    FocusManager, MonitorManager, RuleEngine, TileSwapper, WindowManager, WindowMonitor,
 };
 use crate::hotkey::{GestureEvent, Hotkey, HotkeyManager};
 use crate::node_editor::LogEntry;
 use crate::persistence::PersistenceManager;
-use crate::settings::{DesktopConfig, SnapZoneSettings};
+use crate::settings::DesktopConfig;
 use anyhow::Result;
 use gevrek_host::wm::bindings::{shortcut_name, Bindings as _};
 use gevrek_host::wm::commands::Commands as _;
@@ -262,18 +262,18 @@ fn carried_by_hand(window: crate::dwm::WindowHandle) -> bool {
     }
 }
 
-fn snap_zone_modifier_held(modifier: crate::dwm::SnapZoneModifier) -> bool {
-    use crate::dwm::SnapZoneModifier;
+fn drag_key_held(modifier: crate::dwm::DragKey) -> bool {
+    use crate::dwm::DragKey;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     // SAFETY: GetAsyncKeyState has no preconditions.
     let pressed = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0 as i32) < 0 };
     match modifier {
-        SnapZoneModifier::Shift => pressed(VK_SHIFT),
-        SnapZoneModifier::Control => pressed(VK_CONTROL),
-        SnapZoneModifier::Alt => pressed(VK_MENU),
-        SnapZoneModifier::Win => pressed(VK_LWIN) || pressed(VK_RWIN),
+        DragKey::Shift => pressed(VK_SHIFT),
+        DragKey::Control => pressed(VK_CONTROL),
+        DragKey::Alt => pressed(VK_MENU),
+        DragKey::Win => pressed(VK_LWIN) || pressed(VK_RWIN),
     }
 }
 
@@ -399,9 +399,8 @@ impl Runtime {
         let focus_manager = FocusManager::with_config(config.desktop.focus.clone());
         log::debug!("FocusManager created");
 
-        let snap_zone_manager =
-            Self::build_snap_zone_manager(&config.desktop.snap_zones, &monitor_manager);
-        log::debug!("SnapZoneManager created");
+        let tile_swapper = Self::build_tile_swapper(&config.desktop.tile_swap);
+        log::debug!("TileSwapper created");
 
         let persistence = PersistenceManager::new();
         log::debug!(
@@ -424,7 +423,7 @@ impl Runtime {
             config,
             window_manager,
             window_monitor,
-            core: core::WmCore::new(executor, monitor_manager, focus_manager, snap_zone_manager),
+            core: core::WmCore::new(executor, monitor_manager, focus_manager, tile_swapper),
             hotkey_manager,
             registered_hotkey_ids: Vec::new(),
             rule_engine: rule_engine_shared,
@@ -1280,7 +1279,7 @@ impl Runtime {
                 if let Err(e) = self.core.executor.process_pending_drags(
                     &mut self.window_manager,
                     &mut self.core.monitor_manager,
-                    &mut self.core.snap_zone_manager,
+                    &mut self.core.tile_swapper,
                 ) {
                     log::error!("Error processing pending drags: {}", e);
                 }
@@ -1309,11 +1308,9 @@ impl Runtime {
                 if pruned > 0 {
                     log::debug!("Pruned {} dead window(s) from the registry", pruned);
                 }
-                self.core.executor.cleanup_stale_members(
-                    &self.window_manager,
-                    &mut self.core.monitor_manager,
-                    &mut self.core.snap_zone_manager,
-                );
+                self.core
+                    .executor
+                    .cleanup_stale_members(&self.window_manager, &mut self.core.monitor_manager);
                 match self.window_manager.cleanup_stale_borders() {
                     Ok(count) if count > 0 => {
                         log::debug!("Cleaned up {} stale border overlay(s)", count)
@@ -2188,10 +2185,7 @@ impl Runtime {
                 log::warn!("Could not create workspaces for a new monitor: {}", error);
             }
         }
-        self.core.snap_zone_manager = Self::build_snap_zone_manager(
-            &self.config.desktop.snap_zones,
-            &self.core.monitor_manager,
-        );
+        self.core.tile_swapper = Self::build_tile_swapper(&self.config.desktop.tile_swap);
         self.core.executor.apply_monitor_changes(
             &mut self.window_manager,
             &self.core.monitor_manager,
@@ -2200,15 +2194,8 @@ impl Runtime {
         self.publish_state(Some("Display configuration changed".to_string()));
     }
 
-    fn build_snap_zone_manager(
-        settings: &SnapZoneSettings,
-        monitor_manager: &MonitorManager,
-    ) -> SnapZoneManager {
-        gevrek_engine::config_apply::build_snap_zone_manager(
-            settings,
-            monitor_manager,
-            snap_zone_modifier_held,
-        )
+    fn build_tile_swapper(settings: &gevrek_model::tile_swap::TileSwap) -> TileSwapper {
+        gevrek_engine::config_apply::build_tile_swapper(settings, drag_key_held)
     }
 
     fn configure_monitor_profiles(monitor_manager: &mut MonitorManager, config: &DesktopConfig) {
@@ -2575,8 +2562,8 @@ impl WmHost for Runtime {
         Self::configure_monitor_profiles(&mut self.core.monitor_manager, &self.config.desktop);
     }
 
-    fn snap_zone_modifier_probe(&self) -> fn(gevrek_model::snap_zones::SnapZoneModifier) -> bool {
-        snap_zone_modifier_held
+    fn drag_key_probe(&self) -> fn(gevrek_model::tile_swap::DragKey) -> bool {
+        drag_key_held
     }
 
     fn rules(&self) -> &Arc<Mutex<RuleEngine>> {

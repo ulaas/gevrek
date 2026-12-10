@@ -1,25 +1,26 @@
-//! The snap zones as they are shown while a window is dragged: the zone
-//! the window would be put into, filled, and the edges of every zone of
-//! that display (`desktop.snap_zones.behavior`: `show_preview`,
-//! `highlight_zones`, `preview_color`, `preview_opacity`).
+//! The tiles as they are shown while a tiled window is dragged with the
+//! key of tile swapping held: the tile whose window it would trade places
+//! with, filled, and the edges of every tile of its workspace
+//! (`desktop.tile_swap`: `show_preview`, `outline_tiles`, `preview_color`,
+//! `preview_opacity`).
 //!
 //! Two windows of gevrek's own, made when they are first needed and
-//! hidden, not destroyed, in between: one as large as the zone that is
-//! filled, and one over all the zones whose shape is their edges alone.
+//! hidden, not destroyed, in between: one as large as the tile that is
+//! filled, and one over all the tiles whose shape is their edges alone.
 //! Each is one colour, seen through as much as it is told to be; clicks go
 //! through both, and neither ever has the keyboard. They lie over every
 //! window, the dragged one too (it is seen through them). Their class
 //! begins with `Gevrek_Border`, as all of gevrek's own windows that are
 //! not to be managed.
 
-use gevrek_engine::contract::ZoneHints;
+use gevrek_engine::contract::SwapHints;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: windows::core::PCWSTR = windows::core::w!("Gevrek_BorderZones");
+const CLASS: windows::core::PCWSTR = windows::core::w!("Gevrek_BorderTiles");
 
-/// How thick a zone's edges are drawn, and how solid, of 255.
+/// How thick a tile's edges are drawn, and how solid, of 255.
 const EDGE: i32 = 3;
 const EDGE_ALPHA: u8 = 217;
 
@@ -27,7 +28,7 @@ const EDGE_ALPHA: u8 = 217;
 type Piece = (i32, i32, i32, i32);
 
 #[derive(Default)]
-pub struct ZoneMarks {
+pub struct SwapMarks {
     fill: Option<HWND>,
     edges: Option<HWND>,
     class_registered: bool,
@@ -35,28 +36,28 @@ pub struct ZoneMarks {
 
 /// A copy of the window manager's state does not own the windows made
 /// here.
-impl Clone for ZoneMarks {
+impl Clone for SwapMarks {
     fn clone(&self) -> Self {
         Self::default()
     }
 }
 
-/// The room all the zones take together: the edges' window is that large.
-/// `None` where there is no zone with a size.
-pub fn room_of(zones: &[Piece]) -> Option<Piece> {
-    let sized = || zones.iter().filter(|zone| zone.2 > 0 && zone.3 > 0);
-    let left = sized().map(|zone| zone.0).min()?;
-    let top = sized().map(|zone| zone.1).min()?;
-    let right = sized().map(|zone| zone.0 + zone.2).max()?;
-    let bottom = sized().map(|zone| zone.1 + zone.3).max()?;
+/// The room all the tiles take together: the edges' window is that large.
+/// `None` where there is no tile with a size.
+pub fn room_of(tiles: &[Piece]) -> Option<Piece> {
+    let sized = || tiles.iter().filter(|tile| tile.2 > 0 && tile.3 > 0);
+    let left = sized().map(|tile| tile.0).min()?;
+    let top = sized().map(|tile| tile.1).min()?;
+    let right = sized().map(|tile| tile.0 + tile.2).max()?;
+    let bottom = sized().map(|tile| tile.1 + tile.3).max()?;
     Some((left, top, right - left, bottom - top))
 }
 
-/// The four edges of a zone, each a rectangle, inside the zone (two zones
+/// The four edges of a tile, each a rectangle, inside the tile (two tiles
 /// side by side show two lines, each its own), in the points of the room
 /// whose corner is `corner`.
-pub fn edges_of(zone: Piece, corner: (i32, i32)) -> [Piece; 4] {
-    let (x, y, w, h) = (zone.0 - corner.0, zone.1 - corner.1, zone.2, zone.3);
+pub fn edges_of(tile: Piece, corner: (i32, i32)) -> [Piece; 4] {
+    let (x, y, w, h) = (tile.0 - corner.0, tile.1 - corner.1, tile.2, tile.3);
     let line = EDGE.min(w / 2).min(h / 2).max(0);
     [
         (x, y, w, line),
@@ -101,25 +102,25 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-impl ZoneMarks {
+impl SwapMarks {
     /// Show what `hints` says, and nothing where it says nothing.
-    pub fn show(&mut self, hints: &ZoneHints) {
+    pub fn show(&mut self, hints: &SwapHints) {
         let colour =
             (hints.colour.2 as u32) << 16 | (hints.colour.1 as u32) << 8 | hints.colour.0 as u32;
         let target = hints
             .target
-            .map(|zone| (zone.x, zone.y, zone.width, zone.height))
-            .filter(|zone| zone.2 > 0 && zone.3 > 0 && hints.alpha > 0);
-        let zones: Vec<Piece> = hints
+            .map(|tile| (tile.x, tile.y, tile.width, tile.height))
+            .filter(|tile| tile.2 > 0 && tile.3 > 0 && hints.alpha > 0);
+        let tiles: Vec<Piece> = hints
             .outlines
             .iter()
-            .map(|zone| (zone.x, zone.y, zone.width, zone.height))
+            .map(|tile| (tile.x, tile.y, tile.width, tile.height))
             .collect();
-        let room = room_of(&zones);
+        let room = room_of(&tiles);
         if target.is_some() || room.is_some() {
             self.register_class();
         }
-        // The edges first: the filled zone lies under them.
+        // The edges first: the filled tile lies under them.
         match room {
             Some(room) => {
                 let Some(hwnd) = Self::window(&mut self.edges) else {
@@ -131,8 +132,8 @@ impl ZoneMarks {
                 // which is the window's then or let go of (`give_region`).
                 unsafe {
                     let shape = CreateRectRgn(0, 0, 0, 0);
-                    for zone in zones.iter().filter(|zone| zone.2 > 0 && zone.3 > 0) {
-                        for (x, y, w, h) in edges_of(*zone, (room.0, room.1)) {
+                    for tile in tiles.iter().filter(|tile| tile.2 > 0 && tile.3 > 0) {
+                        for (x, y, w, h) in edges_of(*tile, (room.0, room.1)) {
                             if w <= 0 || h <= 0 {
                                 continue;
                             }
@@ -148,12 +149,12 @@ impl ZoneMarks {
             None => Self::hide(self.edges),
         }
         match target {
-            Some(zone) => {
+            Some(tile) => {
                 let Some(hwnd) = Self::window(&mut self.fill) else {
                     return;
                 };
                 // SAFETY: a window of this thread's own (`fill`).
-                unsafe { Self::place(hwnd, zone, colour, hints.alpha) };
+                unsafe { Self::place(hwnd, tile, colour, hints.alpha) };
             }
             None => Self::hide(self.fill),
         }
@@ -209,7 +210,7 @@ impl ZoneMarks {
             match made {
                 Ok(hwnd) if !hwnd.is_invalid() => *slot = Some(hwnd),
                 Ok(_) => {}
-                Err(error) => log::debug!("no window to show the snap zones on: {error}"),
+                Err(error) => log::debug!("no window to show the snap tiles on: {error}"),
             }
         }
         *slot
@@ -254,8 +255,8 @@ mod tests {
 
     #[test]
     fn the_edges_window_is_as_large_as_all_the_zones_together() {
-        let zones = [(1920, 0, 1280, 1440), (3200, 0, 1280, 720), (0, 0, 0, 50)];
-        assert_eq!(room_of(&zones), Some((1920, 0, 2560, 1440)));
+        let tiles = [(1920, 0, 1280, 1440), (3200, 0, 1280, 720), (0, 0, 0, 50)];
+        assert_eq!(room_of(&tiles), Some((1920, 0, 2560, 1440)));
         assert_eq!(room_of(&[]), None);
         assert_eq!(room_of(&[(5, 5, 0, 0)]), None);
     }

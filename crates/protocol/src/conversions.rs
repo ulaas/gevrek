@@ -570,16 +570,6 @@ pub fn dispatch_command_to_proto(
             request.command = proto::DispatchType::RestartStartup as i32;
             request.argument = id;
         }
-        DispatchCommand::SnapActiveToZone { index } => {
-            request.command = proto::DispatchType::SnapActiveToZone as i32;
-            request.x = index as i32;
-        }
-        DispatchCommand::CycleActiveZoneNext => {
-            request.command = proto::DispatchType::CycleActiveZoneNext as i32
-        }
-        DispatchCommand::CycleActiveZonePrevious => {
-            request.command = proto::DispatchType::CycleActiveZonePrevious as i32
-        }
         DispatchCommand::SetBindingSubmap { name } => {
             request.command = proto::DispatchType::SetBindingSubmap as i32;
             request.argument = name;
@@ -823,13 +813,6 @@ mod tests {
         });
         assert_eq!(request.command, proto::DispatchType::ToggleWindowTag as i32);
         assert_eq!(request.argument, "communication");
-
-        let request = dispatch_command_to_proto(DispatchCommand::SnapActiveToZone { index: 3 });
-        assert_eq!(
-            request.command,
-            proto::DispatchType::SnapActiveToZone as i32
-        );
-        assert_eq!(request.x, 3);
 
         let request = dispatch_command_to_proto(DispatchCommand::SetBindingSubmap {
             name: "resize".to_string(),

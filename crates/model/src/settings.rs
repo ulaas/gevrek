@@ -5,11 +5,11 @@ use crate::graph::BorderStyle;
 use crate::layout::{LayoutDefaults, LayoutOverrides, LayoutType, WindowSizes};
 use crate::platform::windows::{SystemBackdrop, WindowCorner};
 use crate::rules::{MatchKind, MatchStrategy};
-use crate::snap_zones::{presets as snap_zone_presets, SnapZoneConfig, SnapZoneLayout};
+use crate::tile_swap::TileSwap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 28;
+pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 29;
 
 /// What is wrong with the pattern in a command's window selector, where
 /// it has one that cannot be read (`re:` and what follows is a regular
@@ -106,7 +106,9 @@ pub struct DesktopConfig {
     /// another (`workspaces`).
     pub layouts: LayoutDefaults,
     pub workspaces: Vec<WorkspaceProfile>,
-    pub snap_zones: SnapZoneSettings,
+    /// A tiled window dragged onto another tile trades places with the
+    /// window there.
+    pub tile_swap: TileSwap,
     /// Zones: containers on the desktop that hold its icons. Off until
     /// there is something to show them with.
     pub zones: crate::zones::ZonesConfig,
@@ -160,7 +162,7 @@ impl Default for DesktopConfig {
             monitors: Vec::new(),
             layouts: LayoutDefaults::default(),
             workspaces: Vec::new(),
-            snap_zones: SnapZoneSettings::default(),
+            tile_swap: TileSwap::default(),
             zones: Default::default(),
             startup: Vec::new(),
             scratchpads: Vec::new(),
@@ -2692,37 +2694,11 @@ impl DesktopConfig {
             }
         }
 
-        if !(0.0..=1.0).contains(&self.snap_zones.behavior.snap_threshold) {
+        if !(0.0..=1.0).contains(&self.tile_swap.preview_opacity) {
             issues.push(ConfigIssue::error(
-                "desktop.snap_zones.behavior.snap_threshold",
-                "Zone snap threshold must be between 0 and 1",
+                "desktop.tile_swap.preview_opacity",
+                "The opacity of the tile swap preview must be between 0 and 1",
             ));
-        }
-        if !(0.0..=1.0).contains(&self.snap_zones.behavior.preview_opacity) {
-            issues.push(ConfigIssue::error(
-                "desktop.snap_zones.behavior.preview_opacity",
-                "Zone preview opacity must be between 0 and 1",
-            ));
-        }
-        Self::snap_validate_zone_layout(
-            &self.snap_zones.default_layout,
-            "desktop.snap_zones.default_layout",
-            &mut issues,
-        );
-        for (index, monitor_layout) in self.snap_zones.monitor_layouts.iter().enumerate() {
-            let path = format!("desktop.snap_zones.monitor_layouts[{index}]");
-            if matches!(&monitor_layout.monitor, MonitorSelector::Name(name) if name.trim().is_empty())
-            {
-                issues.push(ConfigIssue::error(
-                    format!("{path}.monitor"),
-                    "Named zone monitor selectors require a name",
-                ));
-            }
-            Self::snap_validate_zone_layout(
-                &monitor_layout.layout,
-                &format!("{path}.layout"),
-                &mut issues,
-            );
         }
 
         let mut binding_chords = HashSet::new();
@@ -3319,59 +3295,6 @@ impl DesktopConfig {
             }
         }
         issues
-    }
-
-    fn snap_validate_zone_layout(
-        layout: &SnapZoneLayout,
-        path: &str,
-        issues: &mut Vec<ConfigIssue>,
-    ) {
-        if layout.id.trim().is_empty() {
-            issues.push(ConfigIssue::error(
-                format!("{path}.id"),
-                "Zone layout ID cannot be empty",
-            ));
-        }
-        if layout.zones.is_empty() {
-            issues.push(ConfigIssue::error(
-                format!("{path}.zones"),
-                "A zone layout requires at least one zone",
-            ));
-        }
-        let mut ids = HashSet::new();
-        for (index, zone) in layout.zones.iter().enumerate() {
-            let zone_path = format!("{path}.zones[{index}]");
-            if !ids.insert(zone.id) {
-                issues.push(ConfigIssue::error(
-                    format!("{zone_path}.id"),
-                    format!("Duplicate zone ID {}", zone.id),
-                ));
-            }
-            if zone.name.trim().is_empty() {
-                issues.push(ConfigIssue::error(
-                    format!("{zone_path}.name"),
-                    "Zone name cannot be empty",
-                ));
-            }
-            let valid_geometry = zone.x_percent >= 0.0
-                && zone.y_percent >= 0.0
-                && zone.width_percent > 0.0
-                && zone.height_percent > 0.0
-                && zone.x_percent + zone.width_percent <= 1.0001
-                && zone.y_percent + zone.height_percent <= 1.0001;
-            if !valid_geometry {
-                issues.push(ConfigIssue::error(
-                    format!("{zone_path}.geometry"),
-                    "Zone geometry must be positive and remain inside normalized monitor bounds",
-                ));
-            }
-            if !(0..=500).contains(&zone.gap) {
-                issues.push(ConfigIssue::error(
-                    format!("{zone_path}.gap"),
-                    "Zone gap must be between 0 and 500 pixels",
-                ));
-            }
-        }
     }
 
     pub fn has_errors(&self) -> bool {
@@ -4369,52 +4292,6 @@ impl Default for MonitorProfile {
             monitor: MonitorSelector::Primary,
             reserved: ReservedArea::default(),
             index_preference: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SnapZoneSettings {
-    pub behavior: SnapZoneConfig,
-    pub default_layout: SnapZoneLayout,
-    pub monitor_layouts: Vec<MonitorSnapZoneLayout>,
-    /// Keys this version does not know: kept, and written back as they
-    /// were, so a file from a newer gevrek survives being edited here.
-    #[serde(flatten)]
-    pub extra: crate::Extra,
-}
-
-impl Default for SnapZoneSettings {
-    fn default() -> Self {
-        Self {
-            extra: Default::default(),
-            behavior: SnapZoneConfig::default(),
-            default_layout: snap_zone_presets::columns_2(),
-            monitor_layouts: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MonitorSnapZoneLayout {
-    pub enabled: bool,
-    pub monitor: MonitorSelector,
-    pub layout: SnapZoneLayout,
-    /// Keys this version does not know: kept, and written back as they
-    /// were, so a file from a newer gevrek survives being edited here.
-    #[serde(flatten)]
-    pub extra: crate::Extra,
-}
-
-impl Default for MonitorSnapZoneLayout {
-    fn default() -> Self {
-        Self {
-            extra: Default::default(),
-            enabled: true,
-            monitor: MonitorSelector::Primary,
-            layout: snap_zone_presets::columns_2(),
         }
     }
 }
@@ -6382,34 +6259,6 @@ mod tests {
             ..config
         };
         assert!(valid.validate().is_empty());
-    }
-
-    #[test]
-    fn zone_settings_validate_geometry_and_round_trip_monitor_overrides() {
-        let settings = SnapZoneSettings {
-            default_layout: snap_zone_presets::priority_grid(),
-            monitor_layouts: vec![MonitorSnapZoneLayout {
-                monitor: MonitorSelector::Name("Studio Display".to_string()),
-                layout: snap_zone_presets::ultrawide(),
-                ..MonitorSnapZoneLayout::default()
-            }],
-            ..SnapZoneSettings::default()
-        };
-        let json = serde_json::to_string(&settings).unwrap();
-        let decoded: SnapZoneSettings = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.default_layout.id, "priority_grid");
-        assert_eq!(decoded.monitor_layouts[0].layout.id, "ultrawide");
-
-        let mut config = DesktopConfig {
-            snap_zones: decoded,
-            ..DesktopConfig::default()
-        };
-        assert!(config.validate().is_empty());
-        config.snap_zones.default_layout.zones[0].width_percent = 1.5;
-        assert!(config
-            .validate()
-            .iter()
-            .any(|issue| issue.path.ends_with(".geometry")));
     }
 
     #[test]

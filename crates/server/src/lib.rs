@@ -1355,18 +1355,6 @@ fn dispatch_request_to_core(request: DispatchRequest) -> Result<DispatchCommand,
         DispatchType::RestartStartup => DispatchCommand::RestartStartup {
             id: required_argument(&request.argument, "RestartStartup")?,
         },
-        DispatchType::SnapActiveToZone => {
-            if request.x < 0 {
-                return Err(Status::invalid_argument(
-                    "Zone index must be zero or greater",
-                ));
-            }
-            DispatchCommand::SnapActiveToZone {
-                index: request.x as usize,
-            }
-        }
-        DispatchType::CycleActiveZoneNext => DispatchCommand::CycleActiveZoneNext,
-        DispatchType::CycleActiveZonePrevious => DispatchCommand::CycleActiveZonePrevious,
         DispatchType::SetBindingSubmap => DispatchCommand::SetBindingSubmap {
             name: required_argument(&request.argument, "SetBindingSubmap")?,
         },
@@ -1498,7 +1486,6 @@ fn dispatcher_argument_kind(command: DispatchType) -> &'static str {
             "rule_name"
         }
         DispatchType::ToggleScratchpad => "scratchpad_id",
-        DispatchType::SnapActiveToZone => "zone_index",
         DispatchType::SetBindingSubmap => "submap_name",
         DispatchType::Exec => "program",
         DispatchType::ShowDesktop => "optional_on_off",

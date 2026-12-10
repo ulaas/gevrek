@@ -43,8 +43,8 @@ pub fn apply_one(window_manager: &mut WindowManager, effect: &Effect) -> Result<
             StackOp::AlwaysOnTop(enabled) => window_manager.set_always_on_top(*id, *enabled),
         },
         Effect::Close(id) => window_manager.close_window(*id),
-        Effect::ZoneHints(hints) => {
-            window_manager.show_zone_hints(hints);
+        Effect::SwapHints(hints) => {
+            window_manager.show_swap_hints(hints);
             Ok(())
         }
         Effect::WarpPointer(point) => {
@@ -348,6 +348,15 @@ impl gevrek_engine::contract::Desktop for WindowManager {
             let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
             (!monitor.is_invalid()).then(|| crate::dwm::MonitorHandle::from_hmonitor(monitor))
         }
+    }
+
+    fn pointer(&self) -> Option<(i32, i32)> {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: a plain question with a valid out pointer.
+        unsafe { GetCursorPos(&mut point).ok()? };
+        Some((point.x, point.y))
     }
 
     fn primary_button_down(&self) -> bool {

@@ -21,7 +21,7 @@ pub enum Page {
     Gestures,
     Rules,
     Scratchpads,
-    SnapZones,
+    TileSwap,
     Focus,
     Input,
     Startup,
@@ -89,7 +89,7 @@ impl Page {
         Page::Gestures,
         Page::Rules,
         Page::Scratchpads,
-        Page::SnapZones,
+        Page::TileSwap,
         Page::Focus,
         Page::Input,
         Page::Startup,
@@ -121,7 +121,7 @@ impl Page {
             Page::Gestures => "gestures",
             Page::Rules => "rules",
             Page::Scratchpads => "scratchpads",
-            Page::SnapZones => "snap-zones",
+            Page::TileSwap => "swapping-tiles",
             Page::Focus => "focus",
             Page::Input => "input",
             Page::Startup => "startup",
@@ -157,7 +157,7 @@ impl Page {
             Page::Gestures => "Mouse and gestures",
             Page::Rules => "Window rules",
             Page::Scratchpads => "Scratchpads",
-            Page::SnapZones => "Snap zones",
+            Page::TileSwap => "Swapping tiles",
             Page::Focus => "Focus",
             Page::Input => "Input",
             Page::Startup => "Startup",
@@ -189,7 +189,7 @@ impl Page {
             Page::Gestures => "What the corners of a display do, and touchpad gestures.",
             Page::Rules => "What happens to a window when it opens, by what it is.",
             Page::Scratchpads => "Programs that come and go on a key.",
-            Page::SnapZones => "Places on a display that windows snap to. (Not the zones that hold the desktop's icons: those are Zones on the desktop.)",
+            Page::TileSwap => "A tiled window dragged onto another tile with the key held trades places with the window there; both stay tiles.",
             Page::Focus => "Which window has the keyboard, and when that changes.",
             Page::Input => "Keyboard layouts, mouse and touchpad.",
             Page::Startup => "Programs started with the session.",
@@ -221,7 +221,7 @@ impl Page {
             Page::Gestures => icons::HAND_SWIPE_RIGHT,
             Page::Rules => icons::FUNNEL,
             Page::Scratchpads => icons::NOTE_PENCIL,
-            Page::SnapZones => icons::GRID_FOUR,
+            Page::TileSwap => icons::SWAP,
             Page::Focus => icons::CROSSHAIR,
             Page::Input => icons::MOUSE,
             Page::Startup => icons::ROCKET_LAUNCH,
@@ -254,7 +254,7 @@ impl Page {
             | Page::Gestures
             | Page::Rules
             | Page::Scratchpads
-            | Page::SnapZones
+            | Page::TileSwap
             | Page::Focus
             | Page::Input => "Behaviour",
             Page::Startup | Page::Session | Page::System => "Session",
@@ -423,12 +423,7 @@ impl Page {
             ),
         ];
         const SCRATCHPADS: &[Card] = &[card("Scratchpads", "/desktop/scratchpads", Show::Place)];
-        // (The zones themselves are drawn and dragged in the card above.)
-        const SNAP_ZONES: &[Card] = &[card(
-            "How they behave",
-            "/desktop/snap_zones",
-            Show::Rest(&["default_layout", "monitor_layouts"]),
-        )];
+        const TILE_SWAP: &[Card] = &[card("Swapping tiles", "/desktop/tile_swap", Show::Place)];
         // (The zones of the desktop, which hold its icons. The switch
         // first, then what there is to make: the zones and the rules, each
         // drawn by the page of its own, `crate::zones_page`. Then how all
@@ -522,7 +517,7 @@ impl Page {
             Page::Gestures => GESTURES,
             Page::Rules => RULES,
             Page::Scratchpads => SCRATCHPADS,
-            Page::SnapZones => SNAP_ZONES,
+            Page::TileSwap => TILE_SWAP,
             Page::Zones => ZONES,
             Page::Focus => FOCUS,
             Page::Input => INPUT,

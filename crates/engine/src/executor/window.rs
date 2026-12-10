@@ -1139,81 +1139,6 @@ impl Executor {
         Ok(())
     }
 
-    /// Execute a typed runtime command. This is the common dispatcher used by
-    /// the gRPC API, CLI, and editor command center.
-    pub(super) fn snap_active_to_zone(
-        &mut self,
-        window_manager: &mut dyn Desktop,
-        monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
-        index: usize,
-    ) -> Result<()> {
-        let active = queries(window_manager)
-            .active_window()
-            .ok_or_else(|| anyhow::anyhow!("There is no active window"))?;
-        let monitor = monitor_manager
-            .find_window(active)
-            .map(|(monitor, _)| monitor)
-            .or_else(|| {
-                monitor_of(window_manager, monitor_manager, active).map(|monitor| monitor.handle)
-            })
-            .or_else(|| self.active_monitor(window_manager, monitor_manager))
-            .ok_or_else(|| anyhow::anyhow!("Could not determine the active monitor"))?;
-        let zone_id = snap_zone_manager
-            .get_monitor_layout(monitor)
-            .zones
-            .get(index)
-            .map(|zone| zone.id)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Zone index {} does not exist; active layout has {} zones",
-                    index,
-                    snap_zone_manager.zone_count(monitor)
-                )
-            })?;
-        let rect = snap_zone_manager
-            .snap_to_zone_index(monitor, index, monitor_manager)
-            .ok_or_else(|| anyhow::anyhow!("Could not resolve zone geometry"))?;
-        self.set_window_floating(window_manager, monitor_manager, active, true)?;
-        effect(
-            window_manager,
-            Effect::Configure {
-                id: active,
-                rect: gevrek_model::geometry::Rect {
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                },
-                states: WindowStates::default(),
-            },
-        )?;
-        snap_zone_manager.assign_window_to_zone(active, monitor, zone_id);
-        // (Only where its workspace is the one its display shows. A
-        // window can have the keyboard while it is out of sight, on a
-        // workspace that is not shown: its program asked for it. It has
-        // its zone, and is seen in it when its workspace is; shown here,
-        // it stood over the workspace that is.)
-        let shown = monitor_manager
-            .find_window(active)
-            .is_none_or(|(output, index)| {
-                monitor_manager
-                    .get_workspaces(output)
-                    .is_some_and(|workspaces| workspaces.focused_idx() == index)
-            });
-        if shown {
-            effect(
-                window_manager,
-                Effect::SetVisible {
-                    id: active,
-                    visible: true,
-                },
-            )?;
-            effect(window_manager, Effect::Focus(Some(active)))?;
-        }
-        Ok(())
-    }
-
     /// The display whose strip a wheel or fingers would move: the one the
     /// pointer is on, else the one with the keyboard.
     fn strip_output(
@@ -1273,41 +1198,6 @@ impl Executor {
             }
         }
         true
-    }
-
-    pub(super) fn cycle_active_zone(
-        &mut self,
-        window_manager: &mut dyn Desktop,
-        monitor_manager: &mut MonitorManager,
-        snap_zone_manager: &mut SnapZoneManager,
-        backwards: bool,
-    ) -> Result<()> {
-        let active = queries(window_manager)
-            .active_window()
-            .ok_or_else(|| anyhow::anyhow!("There is no active window"))?;
-        let monitor = monitor_manager
-            .find_window(active)
-            .map(|(monitor, _)| monitor)
-            .or_else(|| {
-                monitor_of(window_manager, monitor_manager, active).map(|monitor| monitor.handle)
-            })
-            .or_else(|| self.active_monitor(window_manager, monitor_manager))
-            .ok_or_else(|| anyhow::anyhow!("Could not determine the active monitor"))?;
-        let layout = snap_zone_manager.get_monitor_layout(monitor);
-        if layout.zones.is_empty() {
-            anyhow::bail!("The active monitor's zone layout is empty");
-        }
-        let current_index = snap_zone_manager
-            .get_window_zone(active)
-            .filter(|(assigned_monitor, _)| *assigned_monitor == monitor)
-            .and_then(|(_, zone_id)| layout.zones.iter().position(|zone| zone.id == zone_id));
-        let index = match (current_index, backwards) {
-            (Some(0), true) | (None, true) => layout.zones.len() - 1,
-            (Some(index), true) => index - 1,
-            (Some(index), false) => (index + 1) % layout.zones.len(),
-            (None, false) => 0,
-        };
-        self.snap_active_to_zone(window_manager, monitor_manager, snap_zone_manager, index)
     }
 
     pub fn focus_managed_window(

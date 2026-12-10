@@ -7,7 +7,7 @@
 //! What changes with every drag (which item is in which zone, where a zone
 //! is on which displays) is not configuration: `gevrek-zones` keeps it in a
 //! state file of its own, and holds the logic. The places windows snap to
-//! are another thing (`snap_zones`).
+//! were another thing (snap zones, gone since schema 29).
 
 use crate::Extra;
 use serde::{Deserialize, Serialize};
