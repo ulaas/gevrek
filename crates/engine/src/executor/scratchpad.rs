@@ -205,6 +205,8 @@ impl Executor {
             }
             Toggle::Hide(handle) => {
                 log::debug!("the scratchpad '{id}' is put away ({handle:?})");
+                let keyboard_from =
+                    self.scratchpad_keyboard_display(window_manager, monitor_manager, handle);
                 effect(
                     window_manager,
                     Effect::SetVisible {
@@ -213,6 +215,9 @@ impl Executor {
                     },
                 )?;
                 self.scratchpads.set_visible(id, false);
+                if let Some(monitor) = keyboard_from {
+                    self.keyboard_stays_on(window_manager, monitor_manager, monitor, handle)?;
+                }
                 return Ok(());
             }
             Toggle::Show {
@@ -285,11 +290,15 @@ impl Executor {
     pub(super) fn hide_scratchpad(
         &mut self,
         window_manager: &mut dyn Desktop,
+        monitor_manager: &MonitorManager,
         id: &str,
     ) -> Result<()> {
         if let Some((handle, visible)) = self.scratchpads.window(id) {
+            let mut keyboard_from = None;
             if visible && queries(window_manager).exists(handle) {
                 log::debug!("the scratchpad '{id}' is put away ({handle:?})");
+                keyboard_from =
+                    self.scratchpad_keyboard_display(window_manager, monitor_manager, handle);
                 effect(
                     window_manager,
                     Effect::SetVisible {
@@ -299,8 +308,30 @@ impl Executor {
                 )?;
             }
             self.scratchpads.set_visible(id, false);
+            if let Some(monitor) = keyboard_from {
+                self.keyboard_stays_on(window_manager, monitor_manager, monitor, handle)?;
+            }
         }
         Ok(())
+    }
+
+    /// The display a scratchpad with the keyboard is put away on: the
+    /// keyboard stays there, with the window that has its turn (it was
+    /// left to the system, which gave it to a window of its choosing, as
+    /// likely as not on another display). `None` where the scratchpad
+    /// does not have the keyboard.
+    fn scratchpad_keyboard_display(
+        &self,
+        window_manager: &dyn Desktop,
+        monitor_manager: &MonitorManager,
+        handle: WindowHandle,
+    ) -> Option<MonitorHandle> {
+        if queries(window_manager).active_window() != Some(handle) {
+            return None;
+        }
+        monitor_of(window_manager, monitor_manager, handle)
+            .map(|monitor| monitor.handle)
+            .or_else(|| self.active_monitor(window_manager, monitor_manager))
     }
 
     pub(super) fn hide_all_scratchpads(&mut self, window_manager: &mut dyn Desktop) {

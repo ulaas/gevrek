@@ -74,7 +74,7 @@ impl Executor {
             }
 
             NodeType::HideScratchpad { scratchpad_id } => {
-                self.hide_scratchpad(window_manager, scratchpad_id)?;
+                self.hide_scratchpad(window_manager, monitor_manager, scratchpad_id)?;
                 self.trigger_output_execution(
                     window_manager,
                     monitor_manager,

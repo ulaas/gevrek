@@ -501,6 +501,10 @@ impl Executor {
                 target_monitor
             );
         }
+        let keyboard_from = monitor_manager
+            .find_window(handle)
+            .map(|(monitor, _)| monitor)
+            .filter(|_| self.had_keyboard_in_sight(window_manager, monitor_manager, handle));
         let mut changes = Changes::default();
         let Some(moved) = workspaces::move_window(
             &mut World {
@@ -523,6 +527,12 @@ impl Executor {
         self.apply_changes(window_manager, changes);
         if moved.visible {
             self.mark_layout_dirty(target_monitor);
+        }
+        // Sent out of sight (by a rule, by the graph, put back where it
+        // was), the window with the keyboard leaves it on the display it
+        // left, as a window sent away by a key does.
+        if let Some(monitor) = keyboard_from.filter(|_| !moved.visible) {
+            self.keyboard_stays_on(window_manager, monitor_manager, monitor, handle)?;
         }
         Ok(())
     }
@@ -765,8 +775,11 @@ impl Executor {
         let focus =
             self.reveal_focused_workspace(window_manager, monitor_manager, target_monitor)?;
         self.focused_monitor = Some(target_monitor);
-        if let Some(window) = focus {
-            effect(window_manager, Effect::Focus(Some(window)))?;
+        match focus {
+            Some(window) => effect(window_manager, Effect::Focus(Some(window)))?,
+            // (A workspace with no window: the keyboard is with nobody
+            // on the display it went to, not with a window it left.)
+            None => self.focus_on_output(window_manager, monitor_manager, target_monitor)?,
         }
         log::debug!(
             "Moved active workspace to monitor using selector '{}'",
@@ -849,8 +862,12 @@ impl Executor {
             self.reveal_focused_workspace(window_manager, monitor_manager, source)?;
         let _ = self.reveal_focused_workspace(window_manager, monitor_manager, target_monitor)?;
         self.focused_monitor = Some(source);
-        if let Some(window) = source_focus {
-            effect(window_manager, Effect::Focus(Some(window)))?;
+        match source_focus {
+            Some(window) => effect(window_manager, Effect::Focus(Some(window)))?,
+            // (The display got a workspace with no window: the window
+            // that had the keyboard is on the other display now, and
+            // keeps it no longer.)
+            None => self.focus_on_output(window_manager, monitor_manager, source)?,
         }
         log::debug!(
             "Swapped active workspaces using monitor selector '{}'",
@@ -1730,6 +1747,8 @@ impl Executor {
         if source_index == target_index {
             return Ok(());
         }
+        let keyboard_stays =
+            !follow && self.had_keyboard_in_sight(window_manager, monitor_manager, window);
 
         let mut changes = Changes::default();
         workspaces::move_window(
@@ -1762,6 +1781,9 @@ impl Executor {
             selector.expression(),
             if follow { "follow" } else { "silent" }
         );
+        if keyboard_stays {
+            self.keyboard_stays_on(window_manager, monitor_manager, monitor, window)?;
+        }
         if follow {
             // Switch to the exact workspace resolved before the move. Resolving
             // selectors such as `empty` again after inserting the window could
@@ -1796,6 +1818,51 @@ impl Executor {
         Ok(())
     }
 
+    /// Whether a window has the keyboard on a workspace that is shown:
+    /// sent elsewhere without being followed, it leaves the keyboard where
+    /// it was (`keyboard_stays_on`).
+    pub(super) fn had_keyboard_in_sight(
+        &self,
+        window_manager: &dyn Desktop,
+        monitor_manager: &MonitorManager,
+        window: WindowHandle,
+    ) -> bool {
+        queries(window_manager).active_window() == Some(window)
+            && monitor_manager
+                .find_window(window)
+                .is_some_and(|(monitor, index)| {
+                    monitor_manager
+                        .get_workspaces(monitor)
+                        .is_some_and(|workspaces| workspaces.focused_idx() == index)
+                })
+    }
+
+    /// A window with the keyboard was sent away, and not followed: the
+    /// keyboard stays on the display and workspace it left, with the
+    /// window that has its turn there, or with nobody where none is left.
+    /// (Left to itself the system gave it, as the window was hidden or
+    /// went to the other display, to a window of its choosing, as likely
+    /// as not on another display, which then had the keyboard.)
+    ///
+    /// `from` is the window that went: where it is on no workspace (a
+    /// scratchpad put away), nobody is to have the keyboard when the
+    /// display has no window to give it to, as where it is on one.
+    pub(super) fn keyboard_stays_on(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &MonitorManager,
+        monitor: MonitorHandle,
+        from: WindowHandle,
+    ) -> Result<()> {
+        self.focused_monitor = Some(monitor);
+        if focus::output_focus_target(monitor_manager, monitor).is_none()
+            && queries(window_manager).active_window() == Some(from)
+        {
+            return effect(window_manager, Effect::Focus(None));
+        }
+        self.focus_on_output(window_manager, monitor_manager, monitor)
+    }
+
     /// Move a window to the focused workspace on another monitor. `next`/`previous` monitor
     /// selectors resolve relative to the window's own monitor. With `follow`,
     /// focus moves to the destination monitor; otherwise the current view is
@@ -1819,6 +1886,8 @@ impl Executor {
             .get_workspaces(target_monitor)
             .map(|workspaces| workspaces.focused_idx())
             .ok_or_else(|| anyhow::anyhow!("The target monitor has no workspaces"))?;
+        let keyboard_stays =
+            !follow && self.had_keyboard_in_sight(window_manager, monitor_manager, window);
 
         let mut changes = Changes::default();
         let moved = workspaces::move_window(
@@ -1866,6 +1935,8 @@ impl Executor {
         if follow {
             self.focused_monitor = Some(target_monitor);
             effect(window_manager, Effect::Focus(Some(window)))?;
+        } else if keyboard_stays {
+            self.keyboard_stays_on(window_manager, monitor_manager, source, window)?;
         }
         log::debug!(
             "Moved window {:?} to monitor using selector '{}' ({})",

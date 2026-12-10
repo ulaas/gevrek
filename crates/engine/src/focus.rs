@@ -240,6 +240,9 @@ pub fn successor(
         outputs.find_window(candidate) == Some((output, visible))
             && usable(candidate)
             && !windows.get(candidate).rejects_focus()
+            // (A minimized window is on its workspace still where it
+            // floats, and out of sight.)
+            && !windows.get(candidate).minimized
     };
     history
         .history()
@@ -407,6 +410,31 @@ mod tests {
         assert_eq!(
             successor(&f.outputs, &f.windows, &f.history, B, |_| true),
             Some(W4)
+        );
+    }
+
+    #[test]
+    fn a_minimized_window_does_not_follow_one_that_was_minimized() {
+        let mut f = Fixture::new();
+        f.add(A, 0, W1);
+        f.add(A, 0, W2);
+        let floating = WindowId(11);
+        f.outputs
+            .get_workspaces_mut(A)
+            .unwrap()
+            .get_mut(0)
+            .unwrap()
+            .add_floating_window(floating);
+        for id in [W1, W2, floating] {
+            f.history.record_focus(id);
+        }
+        // The floating window (on its workspace still) and then the one
+        // used before it were minimized: the keyboard goes to W1.
+        f.windows.get_mut(floating).minimized = true;
+        f.windows.get_mut(W2).minimized = true;
+        assert_eq!(
+            successor(&f.outputs, &f.windows, &f.history, A, |_| true),
+            Some(W1)
         );
     }
 

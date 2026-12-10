@@ -1133,7 +1133,10 @@ impl Runtime {
                     // counts as well (a window that hides itself for good,
                     // to the tray, leaves its workspace just the same).
                     crate::dwm::WindowEvent::Destroyed(closed)
-                    | crate::dwm::WindowEvent::Unmapped(closed) => self
+                    | crate::dwm::WindowEvent::Unmapped(closed)
+                    // (And one minimized, by its button or a key: it is
+                    // out of sight as one that closed is.)
+                    | crate::dwm::WindowEvent::Minimized(closed) => self
                         .output_that_lost_its_focus(*closed, focus_left)
                         .map(|output| (output, *closed)),
                     _ => None,
@@ -1210,7 +1213,9 @@ impl Runtime {
                 // gevrek hid itself (another tab chosen, a scratchpad put
                 // away) is still there, and gevrek has seen to the focus.
                 if let Some((output, closed)) = lost_focus {
-                    if self.core.monitor_manager.find_window(closed).is_none() {
+                    if self.core.monitor_manager.find_window(closed).is_none()
+                        || self.core.executor.window_state.get(closed).minimized
+                    {
                         self.focus_successor_on(output);
                     }
                 }

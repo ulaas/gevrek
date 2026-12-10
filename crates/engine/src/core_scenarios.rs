@@ -530,6 +530,43 @@ fn a_window_sent_to_another_workspace_is_hidden_until_that_workspace_is_shown() 
     assert!(desktop.window(editor).visible && !desktop.window(terminal).visible);
 }
 
+/// A window sent to another workspace without following it leaves the
+/// keyboard where it was: with the window that has its turn on the
+/// workspace it left, or with nobody where none is left. (It was left to
+/// the system, which gave it to a window of its choosing, as likely as
+/// not on another display.)
+#[test]
+fn a_window_sent_away_leaves_the_keyboard_on_its_workspace() {
+    let (mut core, mut desktop) = setup(&["one", "two"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let terminal = open(&mut core, &mut desktop, "terminal");
+    focus(&mut core, &mut desktop, terminal);
+    let send = |core: &mut WmCore, desktop: &mut FakeDesktop| {
+        command(
+            core,
+            desktop,
+            DispatchCommand::MoveToWorkspaceSelector {
+                selector: WorkspaceSelector::Name("two".to_string()),
+            },
+        )
+    };
+
+    send(&mut core, &mut desktop);
+    assert_eq!(desktop.focused, Some(editor), "the one left there has it");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+
+    send(&mut core, &mut desktop);
+    assert_eq!(desktop.focused, None, "nobody is left to have it");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+    assert_eq!(
+        core.monitor_manager
+            .get_workspaces(OUTPUT)
+            .map(|workspaces| workspaces.focused_idx()),
+        Some(0),
+        "the workspace shown stays"
+    );
+}
+
 #[test]
 fn switching_to_the_current_workspace_moves_nothing() {
     let (mut core, mut desktop) = setup(&["one", "two"]);
@@ -782,6 +819,201 @@ fn going_to_an_output_with_nothing_on_it_takes_the_keyboard_along() {
     switch_to(&mut core, &mut desktop, "side");
     assert_eq!(core.executor.focused_monitor(), Some(SECOND));
     assert_eq!(desktop.focused, None);
+}
+
+/// Swapping workspaces with a display that shows an empty one: the display
+/// the command was given on has the keyboard, and with nobody, not with
+/// the window that went to the other display.
+#[test]
+fn a_display_that_gets_an_empty_workspace_in_a_swap_keeps_the_keyboard() {
+    use crate::outputs::MonitorInfo;
+    use gevrek_model::command::MonitorTarget;
+    const SECOND: MonitorHandle = MonitorHandle(2);
+    let (mut core, mut desktop) = setup(&["main"]);
+    let screen = Rect::new(1920, 0, 2560, 1440);
+    let mut monitors = core.monitor_manager.get_all_monitors();
+    monitors.push(MonitorInfo {
+        handle: SECOND,
+        name: "Second".to_string(),
+        device_path: String::new(),
+        stable_id: String::new(),
+        is_primary: false,
+        x: screen.x,
+        y: screen.y,
+        width: screen.width,
+        height: screen.height,
+        work_x: screen.x,
+        work_y: screen.y,
+        work_width: screen.width,
+        work_height: screen.height,
+        dpi_scale: 1.0,
+    });
+    core.monitor_manager.replace_monitors(monitors);
+    core.monitor_manager
+        .create_workspace(SECOND, "side".to_string(), LayoutType::BSP)
+        .expect("workspace on the second output");
+    desktop.more_outputs.push((SECOND, screen));
+    let editor = open(&mut core, &mut desktop, "editor");
+    focus(&mut core, &mut desktop, editor);
+
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::SwapActiveWorkspaces {
+            target: MonitorTarget::Name("Second".to_string()),
+        },
+    );
+    assert_eq!(
+        core.monitor_manager
+            .find_window(editor)
+            .map(|(output, _)| output),
+        Some(SECOND)
+    );
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+    assert_eq!(desktop.focused, None, "nobody has the keyboard");
+}
+
+/// A scratchpad with the keyboard that is put away leaves it on its
+/// display, with the window that has its turn there. (It was left to the
+/// system, which gave it to a window of its choosing.)
+#[test]
+fn a_scratchpad_put_away_leaves_the_keyboard_on_its_display() {
+    use crate::rules::{MatchKind, MatchStrategy};
+    use gevrek_model::settings::ScratchpadProfile;
+    let (mut core, mut desktop) = setup(&["main"]);
+    core.executor
+        .set_scratchpad_profiles(vec![ScratchpadProfile {
+            id: "notes".to_string(),
+            match_kind: MatchKind::Exe,
+            match_strategy: MatchStrategy::Contains,
+            pattern: "notes.exe".to_string(),
+            launch: None,
+            ..ScratchpadProfile::default()
+        }]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    focus(&mut core, &mut desktop, editor);
+    let notes = desktop.open("notes", "notes.exe");
+    let toggle = DispatchCommand::ToggleScratchpad {
+        id: "notes".to_string(),
+    };
+
+    command(&mut core, &mut desktop, toggle.clone());
+    assert_eq!(desktop.focused, Some(notes), "shown with the keyboard");
+    command(&mut core, &mut desktop, toggle);
+    assert!(!desktop.window(notes).visible);
+    assert_eq!(desktop.focused, Some(editor), "back with the editor");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+}
+
+/// A window a rule sends to another workspace (its title changed) while it
+/// has the keyboard leaves the keyboard on its workspace, as a window sent
+/// away by a key does.
+#[test]
+fn a_window_a_rule_sends_away_leaves_the_keyboard_on_its_workspace() {
+    use gevrek_model::settings::{RuleEffect, RulePredicate, WindowRuleProfile};
+    let rules = Arc::new(Mutex::new(RuleEngine::new()));
+    rules
+        .lock()
+        .unwrap()
+        .set_declarative_rules(vec![WindowRuleProfile {
+            name: "away".to_string(),
+            dynamic: true,
+            predicates: vec![RulePredicate {
+                kind: crate::rules::MatchKind::Title,
+                strategy: crate::rules::MatchStrategy::Contains,
+                value: "away".to_string(),
+                ..Default::default()
+            }],
+            effects: vec![RuleEffect::MoveToWorkspace {
+                monitor_index: None,
+                workspace_index: 1,
+            }],
+            ..Default::default()
+        }]);
+    let executor = Executor::new(NodeGraph::new(), Arc::new(Mutex::new(Vec::new())), rules);
+    let mut outputs = Outputs::with_workspace_count(0);
+    outputs.add_test_monitor(OUTPUT, "Primary");
+    for name in ["one", "two"] {
+        outputs
+            .create_workspace(OUTPUT, name.to_string(), LayoutType::BSP)
+            .expect("workspace created");
+    }
+    let mut core = WmCore::new(
+        executor,
+        outputs,
+        FocusManager::new(),
+        TileSwapper::new(Default::default()),
+    );
+    let mut desktop = FakeDesktop::new(OUTPUT);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let terminal = open(&mut core, &mut desktop, "terminal");
+    focus(&mut core, &mut desktop, terminal);
+
+    desktop.windows.get_mut(&terminal).unwrap().title = "far away".to_string();
+    core.handle_window_event(&mut desktop, WindowEvent::MetadataChanged(terminal))
+        .expect("changed");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert_eq!(
+        core.monitor_manager.find_window(terminal),
+        Some((OUTPUT, 1)),
+        "where the rule says"
+    );
+    assert!(!desktop.window(terminal).visible);
+    assert_eq!(desktop.focused, Some(editor), "the keyboard stays");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
+}
+
+/// A window sent to the other display without following it leaves the
+/// keyboard on the display it left: it did not go along with the window.
+#[test]
+fn a_window_sent_to_another_display_leaves_the_keyboard_behind() {
+    use crate::outputs::MonitorInfo;
+    use gevrek_model::command::{MonitorTarget, WindowSelector};
+    const SECOND: MonitorHandle = MonitorHandle(2);
+    let (mut core, mut desktop) = setup(&["main"]);
+    let screen = Rect::new(1920, 0, 2560, 1440);
+    let mut monitors = core.monitor_manager.get_all_monitors();
+    monitors.push(MonitorInfo {
+        handle: SECOND,
+        name: "Second".to_string(),
+        device_path: String::new(),
+        stable_id: String::new(),
+        is_primary: false,
+        x: screen.x,
+        y: screen.y,
+        width: screen.width,
+        height: screen.height,
+        work_x: screen.x,
+        work_y: screen.y,
+        work_width: screen.width,
+        work_height: screen.height,
+        dpi_scale: 1.0,
+    });
+    core.monitor_manager.replace_monitors(monitors);
+    core.monitor_manager
+        .create_workspace(SECOND, "side".to_string(), LayoutType::BSP)
+        .expect("workspace on the second output");
+    desktop.more_outputs.push((SECOND, screen));
+    let editor = open(&mut core, &mut desktop, "editor");
+    let terminal = open(&mut core, &mut desktop, "terminal");
+    focus(&mut core, &mut desktop, terminal);
+
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::MoveWindowToMonitor {
+            window: WindowSelector::Active,
+            target: MonitorTarget::Name("Second".to_string()),
+        },
+    );
+    assert_eq!(
+        core.monitor_manager
+            .find_window(terminal)
+            .map(|(output, _)| output),
+        Some(SECOND)
+    );
+    assert_eq!(desktop.focused, Some(editor), "the keyboard stays behind");
+    assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
 }
 
 /// A display that changes to a workspace with no window keeps the
