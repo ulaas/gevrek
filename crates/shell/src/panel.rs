@@ -931,7 +931,15 @@ pub fn concerns(kind: &str, window: Option<u64>, known: &std::collections::HashS
 /// keeps its own in its own centre); one it does not know is left out.
 pub fn works_here(module: &PanelModule) -> bool {
     // (A copy works where what it is a copy of does.)
-    !matches!(module.kind(), PanelModule::Other(_))
+    let kind = module.kind();
+    // The keyboard's layout is the window manager's to tell and to change
+    // on Linux alone: on Windows the system has its own sign for it. (It
+    // counted as working there, drew nothing, and was not among what the
+    // shell says it leaves out.)
+    if cfg!(windows) && matches!(kind, PanelModule::Keyboard) {
+        return false;
+    }
+    !matches!(kind, PanelModule::Other(_))
 }
 
 /// The modules of a panel that are left out on this system, each once,

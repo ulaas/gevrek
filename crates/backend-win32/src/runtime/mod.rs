@@ -182,6 +182,9 @@ impl Drop for Runtime {
                 wm.restore_all_window_alpha_styles();
             });
             given_back("the windows' frames", || wm.restore_all_window_frames());
+            given_back("the windows kept on top", || {
+                wm.give_back_topmost();
+            });
             given_back("the windows cut at a display's edge", || {
                 wm.cut_at_displays(&[])
             });
@@ -1546,6 +1549,11 @@ impl Runtime {
         // asked of it: at the very end of this.)
         // The title bars and their buttons gevrek took away are back.
         self.window_manager.restore_all_window_frames();
+        // Windows gevrek kept on top are among the others again.
+        let let_down = self.window_manager.give_back_topmost();
+        if let_down > 0 {
+            log::info!("{let_down} window(s) gevrek kept on top are among the others again");
+        }
         // Windows that were cut at a display's edge are whole again.
         self.window_manager.cut_at_displays(&[]);
         self.gave_back = true;

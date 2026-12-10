@@ -98,6 +98,8 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_Packaging_Appx",
+    # The sound of a notification (`sound::play_event`).
+    "Win32_Media_Audio",
 ] }
 # The zones: what changes in the folders they show. Windows tells
 # (`ReadDirectoryChangesW`); nothing is looked at again and again.

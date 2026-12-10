@@ -45,6 +45,18 @@ pub struct Notification {
     pub picture: Option<std::sync::Arc<Pixels>>,
 }
 
+impl Notification {
+    /// What it says, as it is put on the clipboard: its title, and under
+    /// it all of its text (a card shows only the beginning of a long one).
+    pub fn words(&self) -> String {
+        match (self.summary.trim(), self.body.trim()) {
+            (title, "") => title.to_string(),
+            ("", text) => text.to_string(),
+            (title, text) => format!("{title}\n{text}"),
+        }
+    }
+}
+
 /// Whether a notification that arrives is heard: the setting is on, its
 /// sender does not ask for silence, and the user is not to be left
 /// undisturbed (unless it cannot wait).
@@ -410,6 +422,16 @@ impl Stack {
         &self.history
     }
 
+    /// What the notification with this number says, to be copied: one
+    /// that is shown or waits, or one of those that arrived.
+    pub fn words(&self, id: u32) -> Option<String> {
+        self.items
+            .iter()
+            .chain(self.history.iter())
+            .find(|note| note.id == id)
+            .map(Notification::words)
+    }
+
     /// What arrived, as it is written down to be there again after the
     /// shell was started anew: who said it, what, and how long ago (by the
     /// clock on the wall, which outlives the program).
@@ -766,16 +788,74 @@ fn texture_of(ui: &egui::Ui, note: &Notification) -> Option<egui::TextureHandle>
 /// How large a notification's picture is drawn (its longer side).
 const PICTURE_DRAWN: f32 = 40.0;
 
-/// Draw the cards of what is shown, one under the other. The one that
-/// was pressed, if one was: its number, and the key of what was chosen
-/// on it (`default` for a press on a card that offers that, nothing for
-/// a press that only puts it away).
+/// What a press on a card asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pressed {
+    /// The card goes: its number, and the key of what was chosen on it
+    /// (`default` for a press on a card that offers that, nothing for a
+    /// press that only puts it away).
+    Gone(u32, Option<String>),
+    /// What it says is wanted on the clipboard ([`Stack::words`]); the
+    /// card stays.
+    Copy(u32),
+}
+
+/// How long the button that copies shows that it did, in seconds.
+const COPIED_SHOWN: f64 = 1.5;
+
+/// The button that copies what a notification says: a sign as high as a
+/// line of text, which is a tick for a moment after it was pressed.
+/// Whether it was pressed.
+fn copy_button(ui: &mut egui::Ui, palette: &gevrek_ui::theme::Palette, id: u32) -> bool {
+    use gevrek_ui::theme::icons;
+    let key = egui::Id::unique("the notification that was copied");
+    let now = ui.input(|input| input.time);
+    let left = ui
+        .ctx()
+        .data(|data| data.get_temp::<(u32, f64)>(key))
+        .filter(|(which, _)| *which == id)
+        .map(|(_, at)| COPIED_SHOWN - (now - at))
+        .filter(|left| *left > 0.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 4, palette.control);
+    }
+    let (sign, colour) = match left {
+        Some(_) => (icons::CHECK, palette.ok),
+        None if response.hovered() => (icons::COPY, palette.text),
+        None => (icons::COPY, palette.faint),
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        sign,
+        egui::FontId::proportional(13.0),
+        colour,
+    );
+    // (The tick goes by itself.)
+    if let Some(left) = left {
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(left + 0.03));
+    }
+    let pressed = response.clicked();
+    if pressed {
+        ui.ctx().data_mut(|data| data.insert_temp(key, (id, now)));
+        ui.ctx().request_repaint();
+    }
+    pressed
+}
+
+/// Draw the cards of what is shown, one under the other, and say what was
+/// pressed, if anything was. `copies`: whether there is a clipboard to
+/// copy to (a card has its button for it only then).
 pub fn draw_cards(
     ui: &mut egui::Ui,
     palette: &gevrek_ui::theme::Palette,
     stack: &Stack,
-) -> Option<(u32, Option<String>)> {
+    copies: bool,
+) -> Option<Pressed> {
     let mut gone: Option<(u32, Option<String>)> = None;
+    let mut copy: Option<u32> = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
@@ -786,7 +866,21 @@ pub fn draw_cards(
                 } else {
                     palette.border_strong()
                 };
-                let card = egui::Frame::new()
+                // A press anywhere on the card: asked for before what is
+                // on it, so that the buttons on it lie above it and have
+                // their own presses. (Asked for after them, it lay over
+                // them: a press on a button was a press on the card, and
+                // what the sender offered was never chosen.) The card is
+                // as large as its place in the sum above.
+                let click = ui.interact(
+                    egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(NOTE_WIDTH as f32, NOTE_HEIGHT as f32),
+                    ),
+                    ui.scope_id().with(("note", note.id)),
+                    egui::Sense::click(),
+                );
+                egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(egui::Stroke::new(1.0, edge))
                     .corner_radius(12)
@@ -821,10 +915,19 @@ pub fn draw_cards(
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            ui.label(
-                                                egui::RichText::new(&note.app)
-                                                    .size(11.5)
-                                                    .color(palette.faint),
+                                            if copies && copy_button(ui, palette, note.id) {
+                                                copy = Some(note.id);
+                                            }
+                                            // (None of a card's words
+                                            // can be selected: a press on
+                                            // them is a press on the card.)
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&note.app)
+                                                        .size(11.5)
+                                                        .color(palette.faint),
+                                                )
+                                                .selectable(false),
                                             );
                                             ui.with_layout(
                                                 egui::Layout::left_to_right(egui::Align::Center),
@@ -836,6 +939,7 @@ pub fn draw_cards(
                                                                 .size(14.5)
                                                                 .color(palette.text),
                                                         )
+                                                        .selectable(false)
                                                         .truncate(),
                                                     );
                                                 },
@@ -851,6 +955,7 @@ pub fn draw_cards(
                                                 .size(13.0)
                                                 .color(palette.muted),
                                         )
+                                        .selectable(false)
                                         .wrap(),
                                     );
                                 }
@@ -869,12 +974,7 @@ pub fn draw_cards(
                             });
                         });
                     });
-                let click = ui.interact(
-                    card.response.rect,
-                    ui.scope_id().with(("note", note.id)),
-                    egui::Sense::click(),
-                );
-                if click.clicked() && gone.is_none() {
+                if click.clicked() && gone.is_none() && copy.is_none() {
                     let default = note
                         .actions
                         .iter()
@@ -891,7 +991,11 @@ pub fn draw_cards(
                 );
             }
         });
-    gone
+    match (copy, gone) {
+        (Some(id), _) => Some(Pressed::Copy(id)),
+        (None, Some((id, action))) => Some(Pressed::Gone(id, action)),
+        (None, None) => None,
+    }
 }
 
 /// What a frame of the notification centre asks for.
@@ -905,6 +1009,9 @@ pub struct CentreAsked {
     pub quiet: bool,
     /// Where the button that forgets everything is, on the surface.
     pub clear: Option<egui::Rect>,
+    /// The notification whose words are wanted on the clipboard
+    /// ([`Stack::words`]).
+    pub copy: Option<u32>,
 }
 
 /// How long ago something arrived, as it is said in a list: `now`, `5
@@ -934,7 +1041,8 @@ pub fn by_sender(history: &[Notification]) -> Vec<(&str, Vec<&Notification>)> {
 /// Draw the notification centre: what arrived, put together by who sent
 /// it, the newest first; do not disturb as the tile it is in the control
 /// centre; and at the foot, always in sight, the button that forgets all
-/// of it.
+/// of it. `copies`: whether there is a clipboard to copy to (each has its
+/// button for it only then).
 pub fn draw_centre(
     ui: &mut egui::Ui,
     palette: &gevrek_ui::theme::Palette,
@@ -942,6 +1050,7 @@ pub fn draw_centre(
     now: Instant,
     quiet: bool,
     look: &crate::frost::Look,
+    copies: bool,
 ) -> CentreAsked {
     use gevrek_ui::controls::{self, Tile};
     use gevrek_ui::theme::icons;
@@ -1093,8 +1202,18 @@ pub fn draw_centre(
                                                     egui::FontId::proportional(11.5),
                                                     palette.faint,
                                                 );
+                                                // (Room is left at the end
+                                                // for the button that copies.)
+                                                let button = if copies {
+                                                    18.0 + ui.spacing().item_spacing.x
+                                                } else {
+                                                    0.0
+                                                };
                                                 let (rect, _) = ui.allocate_exact_size(
-                                                    egui::vec2(ui.available_width(), 20.0),
+                                                    egui::vec2(
+                                                        (ui.available_width() - button).max(0.0),
+                                                        20.0,
+                                                    ),
                                                     egui::Sense::hover(),
                                                 );
                                                 let title = controls::one_line(
@@ -1120,6 +1239,9 @@ pub fn draw_centre(
                                                     when,
                                                     palette.faint,
                                                 );
+                                                if copies && copy_button(ui, palette, note.id) {
+                                                    asked.copy = Some(note.id);
+                                                }
                                             });
                                             if !note.body.is_empty() {
                                                 ui.add(
@@ -1268,6 +1390,7 @@ mod tests {
                     later,
                     false,
                     &crate::frost::Look::plain(),
+                    true,
                 );
             });
         }
@@ -1549,7 +1672,7 @@ mod tests {
         };
         let mut gone = None;
         let mut output = context.run_ui(input(), |ui| {
-            gone = draw_cards(ui, &palette, &stack);
+            gone = draw_cards(ui, &palette, &stack, true);
         });
         output.textures_delta.clear();
         assert_eq!(gone, None);
@@ -1562,11 +1685,12 @@ mod tests {
                 now,
                 false,
                 &crate::frost::Look::plain(),
+                true,
             ));
         });
         output.textures_delta.clear();
         let asked = asked.expect("drawn");
-        assert!(!asked.close && !asked.forget && !asked.quiet);
+        assert!(!asked.close && !asked.forget && !asked.quiet && asked.copy.is_none());
         // The button that forgets is on the surface, for who looks for it:
         // its foot, as wide as what is above it.
         let clear = asked.clear.expect("the button");
@@ -1576,6 +1700,132 @@ mod tests {
                 && clear.min.y > 600.0
                 && clear.max.y <= 700.0,
             "{clear:?}"
+        );
+    }
+
+    /// The cards drawn through a press of the pointer at a place on
+    /// their surface (it comes there, goes down, comes up): what they say
+    /// was pressed.
+    fn pressed_at(
+        context: &egui::Context,
+        stack: &Stack,
+        at: egui::Pos2,
+        copies: bool,
+    ) -> Option<Pressed> {
+        let palette = gevrek_ui::Settings::default()
+            .resolve(egui::Theme::Dark, egui::Color32::from_rgb(64, 224, 208));
+        let button = |pressed: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut said = None;
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(NOTE_WIDTH as f32, 400.0),
+                )),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                if let Some(pressed) = draw_cards(ui, &palette, stack, copies) {
+                    said = Some(pressed);
+                }
+            });
+            output.textures_delta.clear();
+        }
+        said
+    }
+
+    /// Everything a press says, over places a few points apart in a part
+    /// of the surface.
+    fn pressed_within(
+        context: &egui::Context,
+        stack: &Stack,
+        part: egui::Rect,
+        copies: bool,
+    ) -> Vec<Pressed> {
+        let mut all = Vec::new();
+        let mut y = part.top();
+        while y <= part.bottom() {
+            let mut x = part.left();
+            while x <= part.right() {
+                all.extend(pressed_at(context, stack, egui::pos2(x, y), copies));
+                x += 5.0;
+            }
+            y += 5.0;
+        }
+        all
+    }
+
+    #[test]
+    fn a_cards_button_copies_what_it_says_and_the_card_stays() {
+        let mut stack = Stack::default();
+        let long = "word ".repeat(60);
+        let id = stack.tell("gevrek", "Not applied", &long, 0, Instant::now());
+        // All of what it says, not only what the card has room for.
+        assert_eq!(
+            stack.words(id),
+            Some(format!("Not applied\n{}", long.trim()))
+        );
+        assert_eq!(stack.words(id + 1), None);
+        // A title alone, or a text alone, is that.
+        let title = stack.tell("gevrek", "Kept.", "", 0, Instant::now());
+        assert_eq!(stack.words(title).as_deref(), Some("Kept."));
+        let text = stack.tell("gevrek", " ", "only this", 0, Instant::now());
+        assert_eq!(stack.words(text).as_deref(), Some("only this"));
+
+        // The button is at the right end of the first card's first line.
+        let context = egui::Context::default();
+        let corner = egui::Rect::from_min_max(egui::pos2(340.0, 8.0), egui::pos2(370.0, 32.0));
+        let said = pressed_within(&context, &stack, corner, true);
+        assert!(said.contains(&Pressed::Copy(id)), "{said:?}");
+        // A press on its words is still a press on the card.
+        assert_eq!(
+            pressed_at(&context, &stack, egui::pos2(120.0, 50.0), true),
+            Some(Pressed::Gone(id, None))
+        );
+        // Where there is no clipboard there is no button: the corner is
+        // the card's.
+        let context = egui::Context::default();
+        let said = pressed_within(&context, &stack, corner, false);
+        assert!(
+            !said.is_empty() && said.iter().all(|one| *one == Pressed::Gone(id, None)),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn what_a_sender_offers_on_a_card_is_chosen_by_a_press_on_it() {
+        let mut stack = Stack::default();
+        let actions: Vec<String> = ["default", "Open", "snooze", "Later"]
+            .map(str::to_string)
+            .to_vec();
+        let id = stack.push(
+            "Mail",
+            0,
+            "A letter",
+            "",
+            &actions,
+            Urgency::Normal,
+            0,
+            Instant::now(),
+        );
+        // Its button is under the title, at the left.
+        let context = egui::Context::default();
+        let part = egui::Rect::from_min_max(egui::pos2(16.0, 30.0), egui::pos2(70.0, 70.0));
+        let said = pressed_within(&context, &stack, part, true);
+        assert!(
+            said.contains(&Pressed::Gone(id, Some("snooze".to_string()))),
+            "{said:?}"
+        );
+        // Beside it, the card: what a press on a card is to its sender.
+        assert_eq!(
+            pressed_at(&context, &stack, egui::pos2(300.0, 80.0), true),
+            Some(Pressed::Gone(id, Some("default".to_string())))
         );
     }
 

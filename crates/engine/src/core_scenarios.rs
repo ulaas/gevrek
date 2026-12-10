@@ -3904,3 +3904,131 @@ fn a_window_of_a_hidden_workspace_put_into_a_zone_stays_out_of_sight() {
         "and on its own workspace still"
     );
 }
+
+/// What the desktop was asked to show of the snap zones, in the order it
+/// was asked.
+fn zone_hints(desktop: &FakeDesktop) -> Vec<crate::contract::ZoneHints> {
+    desktop
+        .applied
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::ZoneHints(hints) => Some(hints.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// While a tiled window is dragged, the zone it would be put into and the
+/// zones there are are shown as the configuration asks, anew only when
+/// that changes, and no longer once it is let go.
+#[test]
+fn the_snap_zones_are_shown_while_a_tiled_window_is_dragged() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let _terminal = open(&mut core, &mut desktop, "terminal");
+    let drag_to = |core: &mut WmCore, desktop: &mut FakeDesktop, x: i32| {
+        desktop.windows.get_mut(&editor).unwrap().rect = Rect::new(x, 200, 600, 500);
+        core.handle_window_event(desktop, WindowEvent::Moved(editor, x, 200))
+            .expect("moved");
+    };
+
+    // Their key is not held (the fake desktop holds none): nothing.
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_to(&mut core, &mut desktop, 100);
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(zone_hints(&desktop).is_empty());
+
+    // Zones that need no key, in a colour of their own.
+    let mut config = core.snap_zone_manager.config().clone();
+    config.activation_modifier = None;
+    config.preview_color = (10, 20, 30);
+    config.preview_opacity = 0.5;
+    core.snap_zone_manager.set_config(config.clone());
+
+    // Moved without being dragged (a layout, the program itself): nothing.
+    drag_to(&mut core, &mut desktop, 100);
+    assert!(zone_hints(&desktop).is_empty());
+
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_to(&mut core, &mut desktop, 100);
+    let shown = zone_hints(&desktop);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let left = shown[0].clone();
+    // The two columns of the layout there is until another is set, the
+    // one the window lies in filled.
+    assert_eq!(left.outlines.len(), 2);
+    let target = left.target.expect("the zone it would be put into");
+    assert!(left.outlines.contains(&target));
+    assert!(target.x < 960, "{target:?}");
+    assert_eq!((left.colour, left.alpha), ((10, 20, 30), 128));
+
+    // Further within the same zone: not asked for again.
+    drag_to(&mut core, &mut desktop, 140);
+    assert_eq!(zone_hints(&desktop).len(), 1);
+    // Into the other: asked for anew.
+    drag_to(&mut core, &mut desktop, 1200);
+    let shown = zone_hints(&desktop);
+    assert_eq!(shown.len(), 2);
+    let right = shown[1].target.expect("the other zone");
+    assert!(right.x >= 900 && right != target, "{right:?}");
+
+    // Let go: nothing is shown any more, and that is the last word.
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    let shown = zone_hints(&desktop);
+    assert_eq!(shown.len(), 3);
+    assert!(shown[2].is_empty());
+
+    // It snapped, and floats now: dragged again, it shows nothing (a
+    // floating window stays where it is dropped).
+    assert!(core.monitor_manager.is_window_floating(editor));
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+        .expect("taken");
+    drag_to(&mut core, &mut desktop, 300);
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(editor))
+        .expect("let go");
+    assert_eq!(zone_hints(&desktop).len(), 3);
+}
+
+/// Each of the two settings shows its own part and not the other's, and
+/// with both off nothing is asked of the desktop at all.
+#[test]
+fn only_what_is_asked_for_is_shown_of_the_snap_zones() {
+    for (preview, highlight) in [(true, false), (false, true), (false, false)] {
+        let (mut core, mut desktop) = setup(&["main"]);
+        let editor = open(&mut core, &mut desktop, "editor");
+        let _terminal = open(&mut core, &mut desktop, "terminal");
+        let mut config = core.snap_zone_manager.config().clone();
+        config.activation_modifier = None;
+        config.show_preview = preview;
+        config.highlight_zones = highlight;
+        core.snap_zone_manager.set_config(config);
+        core.handle_window_event(&mut desktop, WindowEvent::DragStarted(editor))
+            .expect("taken");
+        desktop.windows.get_mut(&editor).unwrap().rect = Rect::new(100, 200, 600, 500);
+        core.handle_window_event(&mut desktop, WindowEvent::Moved(editor, 100, 200))
+            .expect("moved");
+        let shown = zone_hints(&desktop);
+        if !preview && !highlight {
+            assert!(shown.is_empty(), "{shown:?}");
+            continue;
+        }
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].target.is_some(), preview);
+        assert_eq!(!shown[0].outlines.is_empty(), highlight);
+        // The window goes while it is held: what was shown goes with it.
+        desktop.windows.remove(&editor);
+        core.handle_window_event(&mut desktop, WindowEvent::Destroyed(editor))
+            .expect("gone");
+        let shown = zone_hints(&desktop);
+        assert!(
+            shown.last().is_some_and(|last| last.is_empty()),
+            "{shown:?}"
+        );
+    }
+}

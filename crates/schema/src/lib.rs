@@ -22,7 +22,7 @@ use serde_json::Value;
 use std::sync::OnceLock;
 
 mod hints;
-pub use hints::{hint, waits, Hint};
+pub use hints::{hint, only_on, waits, Hint, System};
 
 /// The JSON Schema of a configuration file.
 pub struct Schema {

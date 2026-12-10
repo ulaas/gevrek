@@ -501,15 +501,15 @@ impl GraphPage {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if connected {
                     if self.paused {
-                        if widgets::secondary_button(ui, format!("{}  Let it run", icons::PLAY)).on_hover_text("The graph runs again").clicked() {
+                        if widgets::secondary_button(ui, format!("{}  Let it run", icons::PLAY)).on_hover_text("The window manager goes on: its keys, its layouts and the graph").clicked() {
                             requests.push(Request::Pause(false));
                         }
                         widgets::pill(ui, icons::PAUSE, "paused", palette.warn)
-                            .on_hover_text("The window manager does not run the graph");
+                            .on_hover_text("The window manager rests: no keys of its own, no layouts, no commands, and the graph does not run");
                     } else {
                         if ui
                             .button(format!("{}  Pause", icons::PAUSE))
-                            .on_hover_text("Keep the window manager from running the graph, until you let it run again")
+                            .on_hover_text("Let the whole window manager rest until you let it run again: its keys, its layouts and its commands stop with the graph")
                             .clicked()
                         {
                             requests.push(Request::Pause(true));

@@ -781,8 +781,9 @@ impl Desktop for MacDesktop {
                 Ok(())
             }
             // (Every bar is given by `sync_stackbars`; the rest is
-            // Windows' own.)
-            Effect::Stackbar { .. } | Effect::Platform(_) => Ok(()),
+            // Windows' own. The snap zones are not shown here while a
+            // window is dragged: nothing draws over the desktop yet.)
+            Effect::Stackbar { .. } | Effect::ZoneHints(_) | Effect::Platform(_) => Ok(()),
         }
     }
 
@@ -908,7 +909,10 @@ impl Desktop for MacDesktop {
     }
 
     fn toggle_title_bar(&mut self, _id: WindowHandle) -> anyhow::Result<bool> {
-        Ok(false)
+        // (Said, so that whoever asked is not told it was done.)
+        anyhow::bail!(
+            "a window's title bar is its program's on macOS: gevrek cannot show or hide it"
+        )
     }
 
     fn sync_stackbars(

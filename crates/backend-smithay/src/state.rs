@@ -628,7 +628,7 @@ impl State {
         let snap_zone_manager = gevrek_engine::config_apply::build_snap_zone_manager(
             &config.desktop.snap_zones,
             &outputs,
-            |_| false,
+            crate::input::snap_zone_modifier_held,
         );
         let core = WmCore::new(
             executor,
@@ -1449,7 +1449,7 @@ impl State {
         self.core.snap_zone_manager = gevrek_engine::config_apply::build_snap_zone_manager(
             &self.config.desktop.snap_zones,
             &self.core.monitor_manager,
-            |_| false,
+            crate::input::snap_zone_modifier_held,
         );
         self.started = true;
         self.core.executor.clear_state();

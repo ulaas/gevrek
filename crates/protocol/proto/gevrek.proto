@@ -47,9 +47,6 @@ service WindowManager {
   // Discover protocol, configuration, dispatcher, node, and feature support.
   rpc GetCapabilities(Empty) returns (CapabilitiesResponse);
 
-  // Get available node definitions (for dynamic editor)
-  rpc GetNodeDefinitions(Empty) returns (GetNodeDefinitionsResponse);
-
   // Get the current active node graph from WM
   rpc GetCurrentGraph(Empty) returns (NodeGraph);
 
@@ -60,12 +57,6 @@ service WindowManager {
   // A document whose `base_revision` is not the running revision is refused
   // (`conflict` in the response): someone else changed the configuration.
   rpc UpdateConfiguration(ConfigurationDocument) returns (UpdateConfigurationResponse);
-
-  // Update the working (collaborative) graph
-  rpc UpdateWorkingGraph(NodeGraph) returns (StatusResponse);
-
-  // Get the current working graph (collaborative draft)
-  rpc GetWorkingGraph(Empty) returns (NodeGraph);
 
   // Get overlay/debug data for display
   rpc GetOverlayData(Empty) returns (OverlayDataResponse);
@@ -588,13 +579,14 @@ message ExecutionEvent {
     NodeExecutionCompleted node_completed = 2;
     NodeExecutionFailed node_failed = 3;
     GraphExecutionStarted graph_started = 4;
-    GraphExecutionCompleted graph_completed = 5;
     LogEvent log_event = 6;
-    WorkingGraphUpdated working_graph_updated = 7;
     RuntimeEvent runtime_event = 8;
     EventsDropped events_dropped = 9;
     ConfigurationChanged configuration_changed = 10;
   }
+  // 5 was GraphExecutionCompleted (never sent), 7 WorkingGraphUpdated (the
+  // shared draft no editor used): the numbers are not given out again.
+  reserved 5, 7;
 }
 
 // The subscriber fell behind and `count` events were skipped. The stream
@@ -629,22 +621,10 @@ message GraphExecutionStarted {
   int64 timestamp_ms = 2;
 }
 
-message GraphExecutionCompleted {
-  string trigger_type = 1;
-  int64 timestamp_ms = 2;
-  int64 duration_ms = 3;
-  uint32 nodes_executed = 4;
-}
-
 message LogEvent {
   string message = 1;
   LogLevel level = 2;
   int64 timestamp_ms = 3;
-}
-
-message WorkingGraphUpdated {
-  int64 timestamp_ms = 1;
-  string editor_id = 2; // ID of the editor that made the change
 }
 
 enum LogLevel {
@@ -834,53 +814,6 @@ message Sides {
 message Size {
   int32 width = 1;
   int32 height = 2;
-}
-
-// ============================================================================
-// Node Definitions (Server-Defined Nodes)
-// ============================================================================
-
-message GetNodeDefinitionsResponse {
-  repeated NodeDefinition definitions = 1;
-  string version = 2; // WM version providing these definitions
-}
-
-message NodeDefinition {
-  string type_id = 1;           // Unique identifier (e.g., "OnWindowCreated")
-  string display_name = 2;      // UI display name (e.g., "On Window Created")
-  string category = 3;          // Category for grouping (e.g., "Events", "Actions")
-  string description = 4;       // Help text
-  repeated PinDefinition inputs = 5;
-  repeated PinDefinition outputs = 6;
-  repeated PropertyDefinition properties = 7;
-  NodeType legacy_type = 8;    // For backward compatibility with old enum
-}
-
-message PinDefinition {
-  string name = 1;              // Pin display name (e.g., "Window")
-  PinType type = 2;             // Data type
-  bool required = 3;            // Whether this pin must be connected
-  optional string default_value = 4; // Default value (JSON serialized)
-  string description = 5;       // Help text for this pin
-}
-
-message PropertyDefinition {
-  string key = 1;               // Property key (e.g., "workspace_name")
-  PropertyType type = 2;        // Property data type
-  string display_name = 3;      // UI label
-  optional string default_value = 4;
-  string description = 5;
-  repeated string enum_values = 6; // For enum/select properties
-}
-
-enum PropertyType {
-  PROPERTY_TYPE_UNSPECIFIED = 0;
-  STRING_PROPERTY = 1;
-  NUMBER_PROPERTY = 2;
-  BOOL_PROPERTY = 3;
-  ENUM_PROPERTY = 4;           // Select from enum_values
-  COLOR_PROPERTY = 5;
-  LAYOUT_PROPERTY = 6;
 }
 
 // ============================================================================

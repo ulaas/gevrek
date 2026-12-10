@@ -183,22 +183,13 @@ async fn start_test_server_on(listener: tokio::net::TcpListener) -> TestServer {
 }
 
 #[tokio::test]
-async fn health_and_node_definitions_are_available() {
+async fn health_and_capabilities_are_available() {
     let server = start_test_server().await;
     let mut client = WMClient::connect(server.address.clone()).await.unwrap();
 
     let health = client.health_check().await.unwrap();
     assert!(health.healthy);
     assert!(!health.version.is_empty());
-
-    let definitions = client.get_node_definitions().await.unwrap();
-    assert!(!definitions.definitions.is_empty());
-    assert!(definitions
-        .definitions
-        .iter()
-        .all(|definition| !definition.type_id.is_empty()
-            && !definition.display_name.is_empty()
-            && !definition.category.is_empty()));
 
     let capabilities = client.get_capabilities().await.unwrap();
     assert_eq!(capabilities.protocol_version, "2");
@@ -593,9 +584,6 @@ async fn a_graph_push_from_a_stale_revision_is_refused() {
     let running: Config =
         serde_json::from_str(&bob.get_configuration().await.unwrap().json).unwrap();
     assert_eq!(running.node_graph.nodes.len(), 1);
-    // Nor is the graph that was turned away the working graph: that is
-    // still Alice's.
-    assert_eq!(bob.get_working_graph().await.unwrap().node_count, 1);
 
     // From the current revision, or unconditionally, it goes through.
     let retry = bob
@@ -605,67 +593,6 @@ async fn a_graph_push_from_a_stale_revision_is_refused() {
     assert!(retry.success);
     let forced = alice.push_graph(graph_with(3, 0, "script")).await.unwrap();
     assert!(forced.success && forced.revision > retry.revision);
-}
-
-#[tokio::test]
-async fn a_working_graph_from_a_stale_revision_is_not_shared() {
-    let server = start_test_server().await;
-    let mut alice = WMClient::connect(server.address.clone()).await.unwrap();
-    let mut bob = WMClient::connect(server.address.clone()).await.unwrap();
-    let base = alice.get_configuration().await.unwrap().revision;
-
-    let graph_with = |nodes: usize, base_revision: u64, editor: &str| {
-        let mut graph = gevrek_model::graph::NodeGraph::new();
-        for index in 0..nodes {
-            graph.add_node(
-                gevrek_model::graph::NodeType::OnStartup,
-                [index as f32, 0.0],
-            );
-        }
-        let mut proto = gevrek::conversions::node_graph_to_proto(&graph);
-        proto.editor_id = editor.to_string();
-        proto.base_revision = base_revision;
-        proto
-    };
-
-    // A draft from the running revision is shared.
-    assert!(
-        bob.update_working_graph(graph_with(2, base, "bob"))
-            .await
-            .unwrap()
-            .success
-    );
-    assert_eq!(alice.get_working_graph().await.unwrap().node_count, 2);
-
-    // Alice applies a graph; Bob's next draft is still made from `base`.
-    let pushed = alice
-        .push_graph(graph_with(1, base, "alice"))
-        .await
-        .unwrap();
-    assert!(pushed.success);
-    let stale = bob
-        .update_working_graph(graph_with(3, base, "bob"))
-        .await
-        .unwrap();
-    assert!(!stale.success);
-    assert!(stale
-        .error
-        .unwrap_or_default()
-        .contains("changed since revision"));
-    assert_eq!(alice.get_working_graph().await.unwrap().node_count, 1);
-
-    // From the current revision, or unconditionally, it is shared again.
-    let current = bob
-        .update_working_graph(graph_with(3, pushed.revision, "bob"))
-        .await
-        .unwrap();
-    assert!(current.success);
-    let forced = bob
-        .update_working_graph(graph_with(4, 0, "script"))
-        .await
-        .unwrap();
-    assert!(forced.success);
-    assert_eq!(alice.get_working_graph().await.unwrap().node_count, 4);
 }
 
 #[tokio::test]
@@ -946,29 +873,6 @@ async fn capabilities_name_the_backend_and_only_its_features() {
     ] {
         assert!(!has(foreign), "{foreign}");
     }
-}
-
-#[tokio::test]
-async fn working_graph_updates_notify_other_clients() {
-    let server = start_test_server().await;
-    let mut subscriber = WMClient::connect(server.address.clone()).await.unwrap();
-    let mut editor = WMClient::connect(server.address.clone()).await.unwrap();
-    let mut events = subscriber.subscribe_to_events().await.unwrap();
-
-    let mut graph =
-        gevrek::conversions::node_graph_to_proto(&Config::with_default_graph().node_graph);
-    graph.editor_id = "test-editor".to_string();
-    assert!(editor.update_working_graph(graph).await.unwrap().success);
-
-    let event = tokio::time::timeout(Duration::from_secs(1), events.message())
-        .await
-        .expect("working-graph event should arrive")
-        .unwrap()
-        .expect("event stream should remain open");
-    assert!(matches!(
-        event.event,
-        Some(Event::WorkingGraphUpdated(update)) if update.editor_id == "test-editor"
-    ));
 }
 
 #[tokio::test]

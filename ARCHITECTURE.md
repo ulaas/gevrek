@@ -103,9 +103,7 @@ a thin system-specific part where one is needed.
 11. **GetCapabilities** - Versioned discovery: protocol and config-schema
     versions, feature flags, and every dispatcher with argument metadata
 
-12. **GetNodeDefinitions / GetCurrentGraph / GetWorkingGraph /
-    UpdateWorkingGraph** - Automation node registry and working-graph
-    collaboration between editor and WM
+12. **GetCurrentGraph** - The automation graph that runs
 
 13. **GetOverlayData** - Consolidated snapshot for the overlay status bar
 
@@ -128,7 +126,6 @@ The editor receives real-time updates about node execution:
 - `NodeExecutionCompleted` - When a node finishes (includes outputs and duration)
 - `NodeExecutionFailed` - When a node encounters an error
 - `GraphExecutionStarted` - When an event chain begins
-- `GraphExecutionCompleted` - When an event chain finishes
 - `LogEvent` - Log messages from the WM
 - `RuntimeEvent` - What happens in the WM, by kind (`window.created`,
   `shell.command`, ...); what happens to the zones is among them as

@@ -35,6 +35,23 @@ struct Toast {
     tone: Tone,
     text: String,
     since: Instant,
+    /// When what it says was last copied (its button shows it a moment).
+    copied: Option<Instant>,
+}
+
+/// How long a toast's button shows that it copied.
+const COPIED_SHOWN: Duration = Duration::from_millis(1500);
+
+/// Why nothing is applied to a window manager whose configuration format
+/// is `theirs`, by a studio whose own is `ours`: it is of an earlier
+/// version. `None` where it can be applied to (one that does not say its
+/// format, as before it was told, is taken as it was until now).
+fn older_peer(theirs: u32, ours: u32) -> Option<String> {
+    (theirs != 0 && theirs < ours).then(|| {
+        format!(
+            "the window manager that runs is of an earlier version (configuration format {theirs}; this studio writes {ours}). Start the new gevrek, or use the studio that came with the one that runs."
+        )
+    })
 }
 
 struct EventRow {
@@ -462,6 +479,7 @@ impl Studio {
             tone,
             text: text.into(),
             since: Instant::now(),
+            copied: None,
         });
     }
 
@@ -689,7 +707,16 @@ impl Studio {
                     }
                     Some(error) => {
                         log::debug!("the window manager did not carry out {command}: {error}");
-                        self.toast(Tone::Bad, format!("{command}: {error}"))
+                        // (In its own words this says nothing of where
+                        // to end it.)
+                        if error == "Execution is paused" {
+                            self.toast(
+                                Tone::Warn,
+                                format!("{command}: the window manager is paused. Let it run again on the graph's page first."),
+                            )
+                        } else {
+                            self.toast(Tone::Bad, format!("{command}: {error}"))
+                        }
                     }
                 },
                 Event::State(state) => self.state = Some(state),
@@ -819,6 +846,15 @@ impl Studio {
             && !self.applying
             && self.reaches()
             && self.changed_at.elapsed() >= LIVE_PAUSE
+            // (Said once, when Apply is pressed; not with every change.)
+            && !self.peer.as_ref().is_some_and(|peer| {
+                self.file.is_none()
+                    && older_peer(
+                        peer.config_schema_version,
+                        gevrek_model::settings::DESKTOP_CONFIG_SCHEMA_VERSION,
+                    )
+                    .is_some()
+            })
         {
             self.apply();
         }
@@ -886,6 +922,18 @@ impl Studio {
                     self.toast(Tone::Bad, format!("Not saved: {error}"))
                 }
             }
+            return;
+        }
+        // Not to a window manager of an earlier version: it would read
+        // what this version writes by its own, older layout.
+        if let Some(why) = self.peer.as_ref().and_then(|peer| {
+            older_peer(
+                peer.config_schema_version,
+                gevrek_model::settings::DESKTOP_CONFIG_SCHEMA_VERSION,
+            )
+        }) {
+            log::debug!("not applied: {why}");
+            self.toast(Tone::Bad, format!("Not applied: {why}"));
             return;
         }
         // Not while it is not known what runs (see `revision_unknown`),
@@ -2881,14 +2929,15 @@ impl Studio {
             .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
             .order(egui::Order::Foreground)
             .show(context, |ui| {
-                for toast in &self.toasts {
+                for toast in &mut self.toasts {
                     let (icon, colour) = match toast.tone {
                         Tone::Good => (icons::CHECK_CIRCLE, palette.ok),
                         Tone::Note => (icons::INFO, palette.blue),
                         Tone::Warn => (icons::WARNING, palette.warn),
                         Tone::Bad => (icons::X_CIRCLE, palette.error),
                     };
-                    egui::Frame::new()
+                    let copied = toast.copied.is_some_and(|at| at.elapsed() < COPIED_SHOWN);
+                    let shown = egui::Frame::new()
                         .fill(palette.surface)
                         .stroke(egui::Stroke::new(1.0, colour))
                         .corner_radius(8)
@@ -2898,8 +2947,24 @@ impl Studio {
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(colour, icon);
                                 ui.label(&toast.text);
+                                // Its button to copy what it says, after
+                                // the words.
+                                let (sign, tip) = if copied {
+                                    (icons::CHECK, "Copied")
+                                } else {
+                                    (icons::COPY, "Copy what it says")
+                                };
+                                if widgets::small_icon_button(ui, sign, tip).clicked() {
+                                    ui.ctx().copy_text(toast.text.clone());
+                                    toast.copied = Some(Instant::now());
+                                }
                             });
                         });
+                    // One the pointer is on stays: it is being read, or
+                    // its button is on the way to being pressed.
+                    if ui.rect_contains_pointer(shown.response.rect) {
+                        toast.since = Instant::now();
+                    }
                     ui.add_space(6.0);
                 }
             });
@@ -4022,6 +4087,17 @@ mod tests {
         let one = drawn(&context, &mut studio);
         assert!(shows(&one, "the hook is gone") && !shows(&one, "slow poll"));
         assert!(shows(&one, "1 of 3 lines"));
+    }
+
+    #[test]
+    fn nothing_is_applied_to_a_window_manager_of_an_earlier_version() {
+        let why = older_peer(27, 28).expect("refused");
+        assert!(why.contains("27") && why.contains("28"), "{why}");
+        // The same version, a later one (it refuses by itself what it
+        // cannot read), and one that does not say.
+        assert_eq!(older_peer(28, 28), None);
+        assert_eq!(older_peer(29, 28), None);
+        assert_eq!(older_peer(0, 28), None);
     }
 
     #[test]

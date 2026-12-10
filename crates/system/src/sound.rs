@@ -1557,8 +1557,28 @@ pub fn play_event(asked: Option<&str>) {
     }
 }
 
+/// Play the system's sound for a notification, without waiting for it:
+/// the one set in the system's sound settings (silent where the user set
+/// none). Which sound a sender names is a name of Linux' sound themes,
+/// and is not looked at here.
+#[cfg(windows)]
+pub fn play_event(_asked: Option<&str>) {
+    use windows::core::w;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+    // SAFETY: the names are constants that end with a nought; nothing is
+    // kept of them after the call (the system plays its own file).
+    unsafe {
+        let flags = SND_ALIAS | SND_ASYNC | SND_NODEFAULT;
+        // (The sound of the system's own notifications; where that has
+        // no entry, the one of its messages.)
+        if !PlaySoundW(w!("Notification.Default"), None, flags).as_bool() {
+            let _ = PlaySoundW(w!("SystemNotification"), None, flags);
+        }
+    }
+}
+
 /// The system plays its own sounds here.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn play_event(_asked: Option<&str>) {}
 
 #[cfg(test)]

@@ -357,6 +357,14 @@ pub struct WlDesktop {
     pub decorations_visible: bool,
     /// The tab strips to draw.
     pub stackbars: Vec<Stackbar>,
+    /// What is shown of the snap zones while a window is dragged (the
+    /// zone it would be put into, filled; the edges of every zone), as
+    /// the engine last asked: nothing, most of the time.
+    pub zone_hints: gevrek_engine::contract::ZoneHints,
+    /// Which picture of them this is, for what is drawn anew.
+    pub zone_hints_commit: smithay::backend::renderer::utils::CommitCounter,
+    /// What each of their rectangles is known by, from frame to frame.
+    pub zone_hint_ids: std::cell::RefCell<Vec<smithay::backend::renderer::element::Id>>,
     /// Something changed that needs a new frame.
     pub needs_redraw: bool,
     /// The transitions in flight. They only change where and how windows
@@ -408,6 +416,9 @@ impl WlDesktop {
             primary_button_down: false,
             decorations_visible: true,
             stackbars: Vec::new(),
+            zone_hints: Default::default(),
+            zone_hints_commit: Default::default(),
+            zone_hint_ids: Default::default(),
             needs_redraw: true,
             animations: Default::default(),
             rules,
@@ -1291,6 +1302,11 @@ impl Desktop for WlDesktop {
                 self.stackbars.retain(|bar| bar.key != *key);
                 self.needs_redraw = true;
             }
+            Effect::ZoneHints(hints) => {
+                self.zone_hints = hints.clone();
+                self.zone_hints_commit.increment();
+                self.needs_redraw = true;
+            }
             // The DWM effects have no meaning here; the others are not sent
             // by the engine today.
             Effect::Stackbar { .. }
@@ -1643,8 +1659,9 @@ impl Desktop for WlDesktop {
 
     fn toggle_title_bar(&mut self, _id: WindowHandle) -> anyhow::Result<bool> {
         // Clients are asked for server-side decorations and gevrek draws no
-        // title bar, so there is nothing to toggle.
-        Ok(false)
+        // title bar, so there is nothing to toggle: said, so that whoever
+        // asked is not told it was done.
+        anyhow::bail!("gevrek draws no title bars on Linux: there is none to show or hide")
     }
 
     /// The tab strips that should exist now. A strip is painted again only

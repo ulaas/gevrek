@@ -43,6 +43,10 @@ pub fn apply_one(window_manager: &mut WindowManager, effect: &Effect) -> Result<
             StackOp::AlwaysOnTop(enabled) => window_manager.set_always_on_top(*id, *enabled),
         },
         Effect::Close(id) => window_manager.close_window(*id),
+        Effect::ZoneHints(hints) => {
+            window_manager.show_zone_hints(hints);
+            Ok(())
+        }
         Effect::WarpPointer(point) => {
             // SAFETY: SetCursorPos has no preconditions.
             unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(point.x, point.y)? };

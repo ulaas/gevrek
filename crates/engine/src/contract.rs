@@ -99,9 +99,34 @@ pub enum Effect {
     },
     WarpPointer(Point),
     Launch(LaunchSpec),
+    /// What is shown of the snap zones while a window is dragged: sent
+    /// when it is another than before, and empty when the drag is over.
+    ZoneHints(ZoneHints),
     /// Escape hatch for features only one platform has; gated by
     /// `Capabilities`.
     Platform(PlatformEffect),
+}
+
+/// The snap zones as they are shown while a window is dragged
+/// (`desktop.snap_zones.behavior`): the zone the window would be put
+/// into were it let go now, filled, and the edges of every zone of that
+/// display. Empty (the default): nothing is shown.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ZoneHints {
+    /// The zone the window would snap into (`show_preview`).
+    pub target: Option<Rect>,
+    /// Every zone of the display, to be outlined (`highlight_zones`).
+    pub outlines: Vec<Rect>,
+    /// The colour of both (`preview_color`).
+    pub colour: (u8, u8, u8),
+    /// How solid the filled zone is, of 255 (`preview_opacity`).
+    pub alpha: u8,
+}
+
+impl ZoneHints {
+    pub fn is_empty(&self) -> bool {
+        self.target.is_none() && self.outlines.is_empty()
+    }
 }
 
 /// One change to a window's border.

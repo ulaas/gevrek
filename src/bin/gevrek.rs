@@ -3677,16 +3677,6 @@ fn execution_event_to_json(event: proto::ExecutionEvent) -> Option<(serde_json::
             }),
             false,
         )),
-        Event::GraphCompleted(event) => Some((
-            serde_json::json!({
-                "event": "graph.completed",
-                "timestamp_ms": event.timestamp_ms,
-                "trigger": event.trigger_type,
-                "duration_ms": event.duration_ms,
-                "nodes_executed": event.nodes_executed,
-            }),
-            false,
-        )),
         Event::LogEvent(event) => {
             let level = gevrek_protocol::proto::LogLevel::try_from(event.level)
                 .unwrap_or(gevrek_protocol::proto::LogLevel::Info);
@@ -3704,14 +3694,6 @@ fn execution_event_to_json(event: proto::ExecutionEvent) -> Option<(serde_json::
                 is_error,
             ))
         }
-        Event::WorkingGraphUpdated(event) => Some((
-            serde_json::json!({
-                "event": "graph.working_updated",
-                "timestamp_ms": event.timestamp_ms,
-                "editor_id": event.editor_id,
-            }),
-            false,
-        )),
         Event::RuntimeEvent(event) => {
             let is_error = event.kind.ends_with(".failed");
             Some((
@@ -3793,14 +3775,6 @@ async fn subscribe_to_events(address: &str, errors_only: bool, json: bool) -> Re
                     println!("[GRAPH START] {}", e.trigger_type);
                 }
             }
-            Some(Event::GraphCompleted(e)) => {
-                if !errors_only {
-                    println!(
-                        "[GRAPH DONE] {} - {}ms ({} nodes)",
-                        e.trigger_type, e.duration_ms, e.nodes_executed
-                    );
-                }
-            }
             Some(Event::LogEvent(e)) => {
                 let level = gevrek_protocol::proto::LogLevel::try_from(e.level)
                     .unwrap_or(gevrek_protocol::proto::LogLevel::Info);
@@ -3811,11 +3785,6 @@ async fn subscribe_to_events(address: &str, errors_only: bool, json: bool) -> Re
                 );
                 if !errors_only || is_error {
                     println!("[{:?}] {}", level, e.message);
-                }
-            }
-            Some(Event::WorkingGraphUpdated(e)) => {
-                if !errors_only {
-                    println!("[GRAPH UPDATED] by editor {}", e.editor_id);
                 }
             }
             Some(Event::RuntimeEvent(e)) => {

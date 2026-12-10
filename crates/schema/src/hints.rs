@@ -48,26 +48,32 @@ const PLACES: &[(&str, Hint)] = &[
         "/desktop/animations/session/duration_ms",
         of(100.0, 3000.0, 20.0, "ms"),
     ),
-    ("/desktop/shell/panel/height", of(20.0, 64.0, 1.0, "px")),
+    // The panels, by the first of them (the place of a list's entries).
+    // (These named `/desktop/shell/panel/...`, where the one panel was
+    // before there were several: no panel's number was offered by them,
+    // and the height had the range of any height, from nothing.)
+    ("/desktop/shell/panels/0/height", of(20.0, 64.0, 1.0, "px")),
     ("/desktop/shell/shadow/strength", of(0.0, 255.0, 5.0, "")),
     ("/desktop/shell/screen_corners", of(0.0, 64.0, 1.0, "px")),
-    ("/desktop/shell/panel/margin", of(0.0, 32.0, 1.0, "px")),
-    ("/desktop/shell/panel/width", of(0.0, 3840.0, 10.0, "px")),
-    ("/desktop/shell/panel/padding", of(0.0, 40.0, 1.0, "px")),
+    ("/desktop/shell/panels/0/margin", of(0.0, 32.0, 1.0, "px")),
+    ("/desktop/shell/panels/0/width", of(0.0, 3840.0, 10.0, "px")),
+    ("/desktop/shell/panels/0/padding", of(0.0, 40.0, 1.0, "px")),
     ("/desktop/shell/glass/tint", of(0.0, 255.0, 5.0, "")),
     (
-        "/desktop/shell/panel/title_width",
+        "/desktop/shell/panels/0/title_width",
         of(0.0, 800.0, 10.0, "px"),
     ),
     (
-        "/desktop/shell/panel/task_width",
+        "/desktop/shell/panels/0/task_width",
         of(0.0, 400.0, 10.0, "px"),
     ),
-    ("/desktop/shell/panel/spacing", of(0.0, 32.0, 1.0, "px")),
+    ("/desktop/shell/panels/0/spacing", of(0.0, 32.0, 1.0, "px")),
     (
-        "/desktop/shell/panel/corner_radius",
+        "/desktop/shell/panels/0/corner_radius",
         of(0.0, 32.0, 1.0, "px"),
     ),
+    // (Percent, not the parts of one a pointer's speed is given in.)
+    ("/desktop/animations/speed", of(25.0, 400.0, 5.0, "%")),
     (
         "/desktop/platform/wayland/cursor_size",
         of(0.0, 96.0, 1.0, "px"),
@@ -231,6 +237,110 @@ const WAITS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// A system gevrek runs on, where a setting holds on that one alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    Windows,
+}
+
+impl System {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+/// The settings that hold on one system alone: which, and why (or what
+/// the other has in its place). A form says so beside the setting's name:
+/// a setting that does nothing where it is set, and does not say so, looks
+/// like one that is broken. A whole part of the configuration is named by
+/// its own place, not by each setting in it.
+const ONLY: &[(&str, System, &str)] = &[
+    (
+        "/desktop/shell/glass",
+        System::Linux,
+        "On Linux alone: the compositor gives the shell what is behind its surfaces to blur.          On Windows they are plain.",
+    ),
+    (
+        "/desktop/shell/screenshots",
+        System::Linux,
+        "On Linux alone, where gevrek takes the pictures itself. On Windows the system's own          tool takes them, and keeps them where it is set to.",
+    ),
+    (
+        "/desktop/session/environment",
+        System::Linux,
+        "On Linux alone, where gevrek is the session and starts its programs. On Windows          programs get the variables of the user's account.",
+    ),
+    (
+        "/desktop/session/dim_before_lock_seconds",
+        System::Linux,
+        "On Linux alone, where gevrek locks the session itself. On Windows the system locks          it, by its own settings.",
+    ),
+    (
+        "/desktop/session/awake_while_fullscreen",
+        System::Linux,
+        "On Linux alone, where gevrek keeps the time until the session locks. On Windows a          program asks the system itself to stay awake.",
+    ),
+    (
+        "/desktop/session/lock_shows_wallpaper",
+        System::Linux,
+        "On Linux alone, where the lock screen is gevrek's own.",
+    ),
+    (
+        "/desktop/gestures/scroll_fingers",
+        System::Linux,
+        "On Linux alone, where gevrek reads the touchpad before any program does. On Windows          the touchpad's driver decides what scrolls.",
+    ),
+    (
+        "/desktop/focus/prevent_focus_steal",
+        System::Linux,
+        "On Linux alone, where a program asks gevrek for the keyboard and gevrek can say no. \
+         On Windows the system gives the keyboard out itself, and keeps programs from taking \
+         it by its own rule.",
+    ),
+    (
+        "/desktop/focus/focus_steal_whitelist",
+        System::Linux,
+        "On Linux alone, with the setting it belongs to.",
+    ),
+    (
+        "/desktop/focus/focus_delay_ms",
+        System::Windows,
+        "On Windows alone. On Linux the window under the pointer has the keyboard at once.",
+    ),
+    (
+        "/desktop/focus/focus_next_on_close",
+        System::Windows,
+        "On Windows alone. On Linux the window that had the keyboard before always gets it          back.",
+    ),
+    (
+        "/desktop/animations/fps",
+        System::Windows,
+        "On Windows alone, where gevrek moves the windows step by step. On Linux every frame          of the display is drawn, at the display's own rate.",
+    ),
+    (
+        "/desktop/manage_existing_on_startup",
+        System::Windows,
+        "On Windows alone: on Linux gevrek is the session, and no window is there before it.",
+    ),
+    (
+        "/desktop/restore_session_on_startup",
+        System::Windows,
+        "On Windows alone: on Linux the windows of a session end with it.",
+    ),
+];
+
+/// Whether the setting at `pointer` holds on one system alone: which, and
+/// why. (An entry of a list is known by the first one's place.)
+pub fn only_on(pointer: &str) -> Option<(System, &'static str)> {
+    ONLY.iter()
+        .find(|(place, _, _)| *place == pointer)
+        .map(|(_, system, why)| (*system, *why))
+}
+
 /// When a change of the setting at `pointer` holds, if not at once: a
 /// word or two, and the reason. `None`: it takes effect while the
 /// session runs, as every setting does that can.
@@ -247,6 +357,11 @@ pub fn hint(pointer: &str) -> Option<Hint> {
         return Some(*hint);
     }
     let name = pointer.rsplit('/').next().unwrap_or(pointer);
+    // How large a module of a panel is drawn, whatever the module: percent
+    // (50 to 200), not the pixels any other size is in.
+    if name == "size" && pointer.starts_with("/desktop/shell/panels/0/looks/") {
+        return Some(of(50.0, 200.0, 5.0, "%"));
+    }
     if let Some((_, hint)) = NAMES.iter().find(|(known, _)| *known == name) {
         return Some(*hint);
     }
@@ -274,6 +389,49 @@ mod tests {
             assert_eq!(waits(place), Some((*when, *why)));
         }
         assert_eq!(waits("/desktop/animations/enabled"), None);
+    }
+
+    #[test]
+    fn the_settings_of_one_system_are_settings_and_say_why() {
+        for (place, system, why) in ONLY {
+            assert!(
+                crate::schema().at(place).is_some(),
+                "{place} is no setting of the schema"
+            );
+            assert!(why.len() > 20, "{place}");
+            assert_eq!(only_on(place), Some((*system, *why)));
+        }
+        assert_eq!(only_on("/desktop/animations/enabled"), None);
+        assert_eq!(
+            only_on("/desktop/shell/glass/tint"),
+            None,
+            "the part says it"
+        );
+    }
+
+    /// What no border is drawn as is refused in a file with its name, and
+    /// is not among what a form offers.
+    #[test]
+    fn a_border_is_offered_only_in_the_styles_that_are_drawn() {
+        let node = crate::schema()
+            .at("/desktop/appearance/border_style")
+            .expect("the setting");
+        let crate::Kind::Choice(words) = node.kind() else {
+            panic!("a choice of words");
+        };
+        let mut offered: Vec<String> = words.iter().map(|word| word.value.to_string()).collect();
+        offered.sort();
+        assert_eq!(offered, ["Dashed", "Double", "Rounded", "Square"]);
+    }
+
+    #[test]
+    fn a_range_by_its_whole_place_is_the_place_of_a_setting() {
+        for (place, _) in PLACES {
+            assert!(
+                crate::schema().at(place).is_some(),
+                "{place} is no setting of the schema: its range is offered nowhere"
+            );
+        }
     }
 
     #[test]
@@ -335,6 +493,10 @@ mod tests {
             ("/desktop/focus/history_size", 1.0, 256.0),
             ("/desktop/shell/notifications/shown", 1.0, 10.0),
             ("/desktop/shell/notifications/stay_seconds", 1.0, 60.0),
+            ("/desktop/animations/speed", 25.0, 400.0),
+            ("/desktop/shell/panels/0/looks/clock/size", 50.0, 200.0),
+            ("/desktop/shell/panels/0/height", 16.0, 200.0),
+            ("/desktop/shell/panels/0/margin", 0.0, 100.0),
         ];
         for (place, least, most) in limits {
             let offered = hint(place).unwrap_or_else(|| panic!("{place} has no range"));

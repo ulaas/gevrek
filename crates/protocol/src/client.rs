@@ -351,41 +351,11 @@ impl WMClient {
         Ok(response.into_inner())
     }
 
-    /// Get node definitions from WM server
-    pub async fn get_node_definitions(&mut self) -> Result<proto::GetNodeDefinitionsResponse> {
-        let response = self
-            .client
-            .get_node_definitions(with_deadline(proto::Empty {}, QUERY_DEADLINE))
-            .await?;
-        Ok(response.into_inner())
-    }
-
     /// Get the current active node graph from WM server
     pub async fn get_current_graph(&mut self) -> Result<proto::NodeGraph> {
         let response = self
             .client
             .get_current_graph(with_deadline(proto::Empty {}, QUERY_DEADLINE))
-            .await?;
-        Ok(response.into_inner())
-    }
-
-    /// Update the working (collaborative) graph
-    pub async fn update_working_graph(
-        &mut self,
-        graph: proto::NodeGraph,
-    ) -> Result<proto::StatusResponse> {
-        let response = self
-            .client
-            .update_working_graph(with_deadline(graph, COMMAND_DEADLINE))
-            .await?;
-        Ok(response.into_inner())
-    }
-
-    /// Get the current working graph (collaborative draft)
-    pub async fn get_working_graph(&mut self) -> Result<proto::NodeGraph> {
-        let response = self
-            .client
-            .get_working_graph(with_deadline(proto::Empty {}, QUERY_DEADLINE))
             .await?;
         Ok(response.into_inner())
     }

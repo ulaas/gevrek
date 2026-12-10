@@ -946,6 +946,20 @@ impl State {
         }
     }
 
+    /// The pointer stands still and a key the snap zones wait for went
+    /// down or up: the window that is dragged is told of where it is once
+    /// more, so that what is shown of the zones is as it would be dropped
+    /// now. (Nothing told it of a key: the zones stayed, or stayed away,
+    /// until the pointer next moved.)
+    fn drag_looked_at_again(&mut self) {
+        let Some(drag) = self.drag.clone().filter(|drag| !drag.resize) else {
+            return;
+        };
+        if let Some(rect) = self.desktop.windows.get(&drag.id).map(|window| window.rect) {
+            self.window_event(WindowEvent::Moved(drag.id, rect.x, rect.y));
+        }
+    }
+
     /// The modifiers held, told to the event stream where they are others
     /// than were last told (`keys.held`).
     fn keys_held_changed(&mut self) {
@@ -955,6 +969,11 @@ impl State {
         }
         self.keys_held = now;
         let (ctrl, alt, shift, logo) = now;
+        KEYS_HELD.store(
+            u8::from(ctrl) | u8::from(alt) << 1 | u8::from(shift) << 2 | u8::from(logo) << 3,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.drag_looked_at_again();
         self.emit(
             gevrek_engine::executor::RuntimeEventKind::KeysHeld,
             None,
@@ -1703,4 +1722,26 @@ impl State {
         });
         (Some(id), under)
     }
+}
+
+/// The modifiers that are held (control, alt, shift, the logo key, a bit
+/// each), for who asks without the seat at hand: the snap zones' key is
+/// asked for through a plain function (`snap_zone_modifier_held`).
+static KEYS_HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the key the snap zones wait for is held now. (Nothing answered
+/// this here: with a key set, as it is until another is chosen, no window
+/// ever snapped to a zone on Linux.)
+pub(crate) fn snap_zone_modifier_held(
+    modifier: gevrek_model::snap_zones::SnapZoneModifier,
+) -> bool {
+    use gevrek_model::snap_zones::SnapZoneModifier;
+    let held = KEYS_HELD.load(std::sync::atomic::Ordering::Relaxed);
+    let bit = match modifier {
+        SnapZoneModifier::Control => 1,
+        SnapZoneModifier::Alt => 1 << 1,
+        SnapZoneModifier::Shift => 1 << 2,
+        SnapZoneModifier::Win => 1 << 3,
+    };
+    held & bit != 0
 }

@@ -14,6 +14,7 @@ pub mod veil;
 use gevrek_engine::overlay_data;
 pub(crate) mod window_manager;
 mod window_monitor;
+mod zone_marks;
 pub use gevrek_engine::snap_zones;
 
 pub use animation_scheduler::{

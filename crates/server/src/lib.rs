@@ -10,7 +10,6 @@
 use anyhow::Result;
 /// What the server is asked and how it answers, written to the log.
 mod answered;
-pub mod node_registry;
 /// What the window manager keeps and passes on of the shell's zones.
 pub mod zones;
 use gevrek_host::command::{ManualCommand, RuntimeCommand};
@@ -21,7 +20,6 @@ use gevrek_model::command::{
 use gevrek_model::{config::Config, settings::DESKTOP_CONFIG_SCHEMA_VERSION};
 use gevrek_protocol::window_manager_server::{WindowManager as WMService, WindowManagerServer};
 use gevrek_protocol::*;
-use node_registry::NodeRegistry;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -449,8 +447,6 @@ pub struct WMServer {
     runtime_healthy: Arc<AtomicBool>,
     runtime_error: Arc<Mutex<Option<String>>>,
     start_time: SystemTime,
-    node_registry: NodeRegistry,
-    working_graph: Arc<Mutex<gevrek_model::graph::NodeGraph>>,
     overlay_data: gevrek_host::wm::StateSlot,
     /// What the backend this server runs in says it is and can do.
     backend: gevrek_host::backend_info::BackendInfo,
@@ -593,9 +589,6 @@ impl WMServer {
             runtime_healthy,
             runtime_error,
         } = links;
-        // Initialize working graph with the current config graph
-        let working_graph = config.borrow().config.node_graph.clone();
-
         let config_write = Arc::new(tokio::sync::Mutex::new(()));
         let announced_revision = Arc::new(AtomicU64::new(config.borrow().revision));
         // Changes this server does not make itself (the file watcher, runtime
@@ -636,8 +629,6 @@ impl WMServer {
             backend: gevrek_host::backend_info::BackendInfo::none(),
             input_injection: false,
             start_time: SystemTime::now(),
-            node_registry: NodeRegistry::new(),
-            working_graph: Arc::new(Mutex::new(working_graph)),
             overlay_data,
         }
     }
@@ -1547,14 +1538,13 @@ impl WMService for WMServer {
         }
         let proto_graph = request.into_inner();
 
-        // If a graph is provided, update the working graph first
-        // Otherwise, use the current working graph
+        // (A push without a graph applied the draft editors shared here,
+        // while there was one: now it is a push of nothing.)
         let core_graph = if proto_graph.json.is_empty() {
-            log::debug!("no graph was pushed: the working graph is applied");
-            self.working_graph
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone()
+            log::debug!("a push without a graph is refused");
+            return Err(Status::invalid_argument(
+                "No graph was pushed: the graph is sent as JSON",
+            ));
         } else {
             log::debug!(
                 "a graph was pushed: {} nodes, {} connections",
@@ -1622,11 +1612,6 @@ impl WMService for WMServer {
             revision
         };
         log::info!("the pushed graph was saved and applied as revision {revision}");
-        // The working graph is the one that runs now. (It was replaced
-        // before the push could be refused: a graph made from an older
-        // revision, turned away, was the working graph all the same.)
-        *self.working_graph.lock().unwrap_or_else(|p| p.into_inner()) = core_graph.clone();
-
         // Broadcast graph update event
         let event = ExecutionEvent {
             event: Some(execution_event::Event::GraphStarted(
@@ -1692,7 +1677,6 @@ impl WMService for WMServer {
                 cleanup.removed_nodes, cleanup.removed_connections
             )));
         }
-        let graph = config.node_graph.clone();
         let revision = {
             let _writer = self.config_write.lock().await;
             // Optimistic concurrency: a document edited from an older
@@ -1741,11 +1725,6 @@ impl WMService for WMServer {
             );
             revision
         };
-        {
-            let mut working = self.working_graph.lock().unwrap_or_else(|p| p.into_inner());
-            *working = graph;
-        }
-
         let _ = self.event_broadcaster.send(ExecutionEvent {
             event: Some(execution_event::Event::GraphStarted(
                 GraphExecutionStarted {
@@ -2267,11 +2246,16 @@ impl WMService for WMServer {
                 }
             })
             .collect();
-        let node_types = self
-            .node_registry
-            .get_definitions()
-            .iter()
-            .map(|definition| definition.type_id.clone())
+        // The nodes of the graph this version runs, by the names they
+        // are written with in a file.
+        let node_types = gevrek_model::graph::node_catalog()
+            .into_iter()
+            .flat_map(|(_, nodes)| nodes)
+            .filter_map(|node| match serde_json::to_value(&node) {
+                Ok(serde_json::Value::String(name)) => Some(name),
+                Ok(serde_json::Value::Object(map)) => map.keys().next().cloned(),
+                _ => None,
+            })
             .collect();
         // What every backend can do, then what this one says it can.
         let mut features: Vec<String> = [
@@ -2281,7 +2265,6 @@ impl WMService for WMServer {
             "state_query",
             "event_stream",
             "configuration_read_write",
-            "collaborative_node_graph",
             "advanced_bindings_v8",
             "appearance_effects_v9",
             "supervised_startup_v10",
@@ -2311,20 +2294,6 @@ impl WMService for WMServer {
         }))
     }
 
-    async fn get_node_definitions(
-        &self,
-        _request: Request<Empty>,
-    ) -> Result<Response<GetNodeDefinitionsResponse>, Status> {
-        log::debug!("the node definitions are sent to an editor");
-
-        let definitions = self.node_registry.get_definitions().to_vec();
-
-        Ok(Response::new(GetNodeDefinitionsResponse {
-            definitions,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-        }))
-    }
-
     async fn get_current_graph(
         &self,
         _request: Request<Empty>,
@@ -2334,110 +2303,6 @@ impl WMService for WMServer {
 
         log::debug!(
             "the running graph is sent: {} nodes, {} connections",
-            proto_graph.node_count,
-            proto_graph.connection_count
-        );
-
-        Ok(Response::new(proto_graph))
-    }
-
-    async fn update_working_graph(
-        &self,
-        request: Request<NodeGraph>,
-    ) -> Result<Response<StatusResponse>, Status> {
-        if gevrek_host::lock::is_locked() {
-            return Err(locked_status());
-        }
-        let proto_graph = request.into_inner();
-
-        let node_count = proto_graph.node_count;
-        let connection_count = proto_graph.connection_count;
-        let editor_id = proto_graph.editor_id.clone();
-
-        log::debug!(
-            "editor {} shares its working graph: {} nodes, {} connections",
-            editor_id,
-            node_count,
-            connection_count
-        );
-
-        // Convert protobuf NodeGraph to core NodeGraph
-        let core_graph = gevrek_protocol::conversions::proto_to_node_graph(&proto_graph)
-            .map_err(|e| Status::invalid_argument(format!("Failed to convert graph: {}", e)))?;
-
-        // A draft made from an older revision would put the graph of that
-        // revision back into the shared draft, over what runs now. Like
-        // PushGraph, 0 is the unconditional form.
-        let running = self.config.borrow().revision;
-        if proto_graph.base_revision != 0 && proto_graph.base_revision != running {
-            log::debug!(
-                "the working graph of editor {} was refused: made from revision {}, the WM is at {}",
-                editor_id,
-                proto_graph.base_revision,
-                running
-            );
-            return Ok(Response::new(StatusResponse {
-                success: false,
-                error: Some(format!(
-                    "The configuration changed since revision {} (it is now at {}); the draft was not shared",
-                    proto_graph.base_revision, running
-                )),
-            }));
-        }
-
-        // Update the working graph
-        {
-            let mut working = self.working_graph.lock().unwrap_or_else(|p| p.into_inner());
-            *working = core_graph;
-        }
-
-        // Broadcast working graph update event with editor_id
-        // The receiving editors will filter out their own updates
-        let event = ExecutionEvent {
-            event: Some(execution_event::Event::WorkingGraphUpdated(
-                WorkingGraphUpdated {
-                    timestamp_ms: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as i64,
-                    editor_id: editor_id.clone(),
-                },
-            )),
-        };
-
-        let subscriber_count = self.event_broadcaster.receiver_count();
-        match self.event_broadcaster.send(event) {
-            Ok(_) => {
-                log::debug!(
-                    "the working graph of editor {} was told to {} subscribers",
-                    editor_id,
-                    subscriber_count
-                );
-            }
-            Err(e) => {
-                log::debug!(
-                    "the working graph was told to nobody: {} (subscribers: {})",
-                    e,
-                    subscriber_count
-                );
-            }
-        }
-
-        Ok(Response::new(StatusResponse {
-            success: true,
-            error: None,
-        }))
-    }
-
-    async fn get_working_graph(
-        &self,
-        _request: Request<Empty>,
-    ) -> Result<Response<NodeGraph>, Status> {
-        let working = self.working_graph.lock().unwrap_or_else(|p| p.into_inner());
-        let proto_graph = gevrek_protocol::conversions::node_graph_to_proto(&working);
-
-        log::debug!(
-            "the working graph is sent: {} nodes, {} connections",
             proto_graph.node_count,
             proto_graph.connection_count
         );
@@ -2713,10 +2578,15 @@ pub fn load_config(config_path: &Path) -> (Config, bool, Option<String>) {
                     config.node_graph.connections.len()
                 );
 
-                // If the loaded config has no nodes, use defaults (but don't overwrite the file)
+                // If the loaded config has no nodes, use the default graph (but
+                // don't overwrite the file). Only the graph: the rest of the
+                // file is the user's settings and stays. (All of it was
+                // replaced: a graph emptied in the editor started the next
+                // session on the defaults for everything, and the editor's
+                // next save wrote those over the file.)
                 if config.node_graph.nodes.is_empty() {
                     log::warn!("Config file has no nodes, using default graph instead");
-                    config = Config::with_default_graph();
+                    config.node_graph = Config::with_default_graph().node_graph;
                     log::info!(
                         "Using default graph: {} nodes, {} connections",
                         config.node_graph.nodes.len(),
@@ -3837,5 +3707,34 @@ mod overlay_conversion_tests {
             dispatch_request_to_core(adjust_container).unwrap(),
             DispatchCommand::AdjustContainerPadding { delta: 3 }
         );
+    }
+}
+
+#[cfg(test)]
+mod load_config_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_without_nodes_keeps_its_settings_and_gets_the_default_graph() {
+        let folder = std::env::temp_dir().join(format!(
+            "gevrek-load-config-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let file = folder.join("config.json");
+        // A setting that is not the default's, and a graph that was emptied.
+        let mut written = Config::with_default_graph();
+        written.desktop.animations.speed = 150;
+        let mut json = serde_json::to_value(&written).expect("as json");
+        json["node_graph"]["nodes"] = serde_json::json!({});
+        json["node_graph"]["connections"] = serde_json::json!([]);
+        std::fs::write(&file, json.to_string()).expect("written");
+
+        let (read, from_file, error) = load_config(&file);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(from_file && error.is_none(), "{error:?}");
+        assert!(!read.node_graph.nodes.is_empty(), "the default graph runs");
+        assert_eq!(read.desktop.animations.speed, 150, "the settings stay");
     }
 }

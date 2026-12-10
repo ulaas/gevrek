@@ -600,6 +600,58 @@ impl State {
         }
         // Above everything: lock screens, on-screen displays.
         self.layer_elements(renderer, output, &[Layer::Overlay], &mut elements);
+        // The snap zones, while a window is dragged towards one: over the
+        // windows (the one that is dragged too: it is seen through them).
+        {
+            let hints = &self.desktop.zone_hints;
+            let (red, green, blue) = (
+                f32::from(hints.colour.0) / 255.0,
+                f32::from(hints.colour.1) / 255.0,
+                f32::from(hints.colour.2) / 255.0,
+            );
+            // (A colour is told with its parts already as solid as it is.)
+            let coloured =
+                |solid: f32| Color32F::new(red * solid, green * solid, blue * solid, solid);
+            let mut pieces: Vec<((i32, i32, i32, i32), Color32F)> = Vec::new();
+            // The edges of every zone first: they lie over the filled one.
+            for zone in &hints.outlines {
+                pieces.extend(
+                    crate::border::zone_edges((zone.x, zone.y, zone.width, zone.height))
+                        .into_iter()
+                        .map(|piece| (piece, coloured(0.85))),
+                );
+            }
+            if let Some(zone) = &hints.target {
+                pieces.push((
+                    (zone.x, zone.y, zone.width, zone.height),
+                    coloured(f32::from(hints.alpha) / 255.0),
+                ));
+            }
+            let mut ids = self.desktop.zone_hint_ids.borrow_mut();
+            while ids.len() < pieces.len() {
+                ids.push(smithay::backend::renderer::element::Id::new());
+            }
+            for (((x, y, width, height), colour), id) in pieces.into_iter().zip(ids.iter()) {
+                // (Of this display: a zone of the one beside is drawn there.)
+                let (x, y) = (x - screen.x, y - screen.y);
+                if width <= 0
+                    || height <= 0
+                    || x >= screen.width
+                    || y >= screen.height
+                    || x + width <= 0
+                    || y + height <= 0
+                {
+                    continue;
+                }
+                elements.push(OutputElement::Solid(SolidColorRenderElement::new(
+                    id.clone(),
+                    Rectangle::new((x, y).into(), (width, height).into()),
+                    self.desktop.zone_hints_commit,
+                    colour,
+                    Kind::Unspecified,
+                )));
+            }
+        }
         // A fullscreen window covers bars and launchers (the Top layer) and
         // every other window; it is collected apart and put between.
         let mut fullscreen: Vec<OutputElement<R>> = Vec::new();

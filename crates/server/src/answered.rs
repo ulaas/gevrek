@@ -116,7 +116,6 @@ impl Refusal for HealthStatus {
 impl Refusal for ConfigurationDocument {}
 impl Refusal for WmState {}
 impl Refusal for CapabilitiesResponse {}
-impl Refusal for GetNodeDefinitionsResponse {}
 impl Refusal for NodeGraph {}
 impl Refusal for OverlayDataResponse {}
 impl Refusal for ZonesStateResponse {}
@@ -354,16 +353,6 @@ impl WMService for Logged {
         result
     }
 
-    async fn get_node_definitions(
-        &self,
-        request: Request<Empty>,
-    ) -> Result<Response<GetNodeDefinitionsResponse>, Status> {
-        log::debug!("GetNodeDefinitions was asked");
-        let result = self.server.get_node_definitions(request).await;
-        answered("GetNodeDefinitions", Level::Debug, &result);
-        result
-    }
-
     async fn get_current_graph(
         &self,
         request: Request<Empty>,
@@ -371,26 +360,6 @@ impl WMService for Logged {
         log::debug!("GetCurrentGraph was asked");
         let result = self.server.get_current_graph(request).await;
         answered("GetCurrentGraph", Level::Debug, &result);
-        result
-    }
-
-    async fn update_working_graph(
-        &self,
-        request: Request<NodeGraph>,
-    ) -> Result<Response<StatusResponse>, Status> {
-        // Said by the server itself, with the editor and the counts.
-        let result = self.server.update_working_graph(request).await;
-        answered("UpdateWorkingGraph", Level::Debug, &result);
-        result
-    }
-
-    async fn get_working_graph(
-        &self,
-        request: Request<Empty>,
-    ) -> Result<Response<NodeGraph>, Status> {
-        log::debug!("GetWorkingGraph was asked");
-        let result = self.server.get_working_graph(request).await;
-        answered("GetWorkingGraph", Level::Debug, &result);
         result
     }
 

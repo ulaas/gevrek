@@ -253,6 +253,9 @@ struct State {
     notes: notifications::Stack,
     /// The corner they are shown in (`desktop.shell.notifications`).
     notes_corner: gevrek_model::settings::NotificationCorner,
+    /// A sound when a notification arrives
+    /// (`desktop.shell.notifications.sound`).
+    notes_sound: bool,
     notes_surface: Option<SurfaceId>,
     /// The window manager's notices that were told as notifications (by
     /// what it knows them by): each is told once for as long as it holds.
@@ -454,6 +457,7 @@ pub fn run() -> anyhow::Result<()> {
             notes
         },
         notes_corner: Default::default(),
+        notes_sound: false,
         notes_surface: None,
         told: HashSet::new(),
         task_order: Vec::new(),
@@ -853,6 +857,16 @@ fn lost_keyboard(context: &egui::Context, had: &mut bool) -> bool {
 fn tell(state: &Rc<RefCell<State>>, title: &str, text: &str, stay_ms: i32, control: &mut Control) {
     {
         let mut state = state.borrow_mut();
+        // Heard, where that is set and the user is not to be left
+        // undisturbed. (The setting was read on Linux alone.)
+        if notifications::is_heard(
+            state.notes_sound,
+            false,
+            state.notes.quiet,
+            notifications::Urgency::Normal,
+        ) {
+            gevrek_system::sound::play_event(None);
+        }
         state
             .notes
             .tell("gevrek", title, text, stay_ms, Instant::now());
@@ -978,6 +992,16 @@ fn show_notes(state: &Rc<RefCell<State>>, control: &mut Control) {
     }
 }
 
+/// Put what a notification says on the clipboard (its button on a card,
+/// or in the list of what arrived).
+fn copy_note(state: &State, id: u32) {
+    if let (Some(words), Some(clipboard)) = (state.notes.words(id), &state.clipboard) {
+        // (Which one, never what it says.)
+        log::debug!("what notification {id} says is copied");
+        clipboard.put(&words);
+    }
+}
+
 fn draw_notes(
     shared: &Rc<RefCell<State>>,
     ui: &mut egui::Ui,
@@ -992,11 +1016,19 @@ fn draw_notes(
     let before = state.notes.shown().len();
     // Those whose time is over go by themselves.
     state.notes.expire(now);
-    let gone = notifications::draw_cards(ui, &palette, &state.notes);
-    let dismissed = gone.is_some();
-    if let Some((id, _)) = gone {
-        state.notes.remove(id);
-    }
+    let pressed = notifications::draw_cards(ui, &palette, &state.notes, state.clipboard.is_some());
+    let dismissed = match pressed {
+        // What one says, onto the clipboard: the card stays.
+        Some(notifications::Pressed::Copy(id)) => {
+            copy_note(state, id);
+            false
+        }
+        Some(notifications::Pressed::Gone(id, _)) => {
+            state.notes.remove(id);
+            true
+        }
+        None => false,
+    };
     say_notes(state);
     if state.notes.is_empty() {
         state.notes_surface = None;
@@ -1093,7 +1125,11 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
             Instant::now(),
             state.notes.quiet,
             &crate::frost::Look::plain(),
+            state.clipboard.is_some(),
         );
+        if let Some(id) = asked.copy {
+            copy_note(state, id);
+        }
         if asked.quiet != state.notes.quiet {
             state.notes.quiet = asked.quiet;
             // The bell shows it.
@@ -3171,6 +3207,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     let notes = &config.desktop.shell.notifications;
                     state.notes.configure(notes.shown_at_once(), notes.stay());
                     state.notes_corner = notes.corner;
+                    state.notes_sound = notes.sound;
                     // (The displays' corners as rounded as it says now.)
                     sync_screen_corners(&mut state, control);
                     state.link.send(Request::State);

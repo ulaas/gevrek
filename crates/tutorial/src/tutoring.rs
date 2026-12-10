@@ -115,7 +115,7 @@ const ONLY_SHOWN: &str = "This machine lacks what the lesson needs: here it is o
 /// How thick the ring around what a step is about is, and how far
 /// outside it the ring stands.
 pub const RING: i32 = 4;
-const RING_GAP: i32 = 3;
+pub const RING_GAP: i32 = 3;
 
 /// A rectangle of the desktop: its left, its top, how wide, how high.
 pub type Around = (i32, i32, i32, i32);

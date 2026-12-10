@@ -114,9 +114,43 @@ pub fn double(outer: Piece, thickness: i32) -> Vec<Piece> {
     pieces
 }
 
+/// How thick the edges of a snap zone are drawn while a window is dragged.
+pub const ZONE_EDGE: i32 = 2;
+
+/// The four edges of a snap zone, each a rectangle, inside the zone: so
+/// that two zones side by side show two lines, each its own.
+pub fn zone_edges(zone: Piece) -> [Piece; 4] {
+    let (x, y, w, h) = zone;
+    let line = ZONE_EDGE.min(w / 2).min(h / 2).max(0);
+    [
+        (x, y, w, line),                              // top
+        (x, y + h - line, w, line),                   // bottom
+        (x, y + line, line, h - 2 * line),            // left
+        (x + w - line, y + line, line, h - 2 * line), // right
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_edges_of_a_zone_lie_inside_it_and_do_not_overlap() {
+        let edges = zone_edges((100, 50, 400, 300));
+        assert_eq!(
+            edges,
+            [
+                (100, 50, 400, 2),
+                (100, 348, 400, 2),
+                (100, 52, 2, 296),
+                (498, 52, 2, 296)
+            ]
+        );
+        // One too small for its edges has none that reach outside it.
+        for (_, _, w, h) in zone_edges((0, 0, 3, 1)) {
+            assert!(w >= 0 && h >= 0 && w <= 3 && h <= 1);
+        }
+    }
 
     #[test]
     fn a_dashed_border_is_dashes_with_gaps_along_each_side() {

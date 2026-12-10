@@ -1931,7 +1931,10 @@ impl NodeType {
             | NodeType::SetNativeBorderColor { .. }
             | NodeType::SetCaptionColor { .. }
             | NodeType::SetSystemBackdrop { .. }
-            | NodeType::SetWindowCorner { .. } => Some(FEATURE_WINDOWS_WINDOW_EFFECTS),
+            | NodeType::SetWindowCorner { .. }
+            // (A window's title is its program's elsewhere: the node did
+            // nothing there and said it was done.)
+            | NodeType::SetWindowTitle { .. } => Some(FEATURE_WINDOWS_WINDOW_EFFECTS),
             _ => None,
         }
     }
@@ -2195,17 +2198,24 @@ pub enum BorderStyle {
     /// Rounded corners (Windows 11 style)
     #[default]
     Rounded,
+    // (The four that no border is drawn as are read from a file, and
+    // refused there with their name, but not offered: the schema, which
+    // is what a form lists, leaves them out.)
     /// Soft outer glow effect
+    #[schemars(skip)]
     Glow,
     /// Drop shadow behind window
+    #[schemars(skip)]
     Shadow,
     /// Dashed line border
     Dashed,
     /// Double-line border
     Double,
     /// Gradient-filled border (use with GradientBorderConfig)
+    #[schemars(skip)]
     Gradient,
     /// Native Windows 11 border (uses DWMWA_BORDER_COLOR)
+    #[schemars(skip)]
     Native,
 }
 
@@ -2664,6 +2674,7 @@ mod graph_index_tests {
         assert_eq!(
             gated,
             [
+                "SetWindowTitle",
                 "CloakWindow",
                 "SetNativeBorderColor",
                 "SetCaptionColor",

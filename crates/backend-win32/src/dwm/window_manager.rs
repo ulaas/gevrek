@@ -690,6 +690,11 @@ pub struct WindowManager {
     /// The boxes (to minimise, to maximise) gevrek took from a window's
     /// title bar, by window: exactly those are given back.
     caption_buttons_removed: RefCell<HashMap<WindowHandle, i32>>,
+    /// The windows gevrek put above all others (kept on top) that were
+    /// not so before: exactly those are let down again when gevrek stops.
+    /// (They stayed above everything after it, and a window clicked never
+    /// came in front of them.)
+    made_topmost: RefCell<std::collections::HashSet<WindowHandle>>,
     /// Whether the windows of programs that run as an administrator have
     /// a border of their own colours (`marks`).
     mark_elevated: bool,
@@ -736,6 +741,8 @@ pub struct WindowManager {
     border_hwnd_set: HashSet<WindowHandle>,            // O(1) lookup for "is this a border window?"
     /// Shadow, glow, gradient border and tint of the bordered windows.
     auras: RefCell<super::aura::Auras>,
+    /// The snap zones as they are shown while a window is dragged.
+    zone_marks: super::zone_marks::ZoneMarks,
     /// The frames around the windows of the motion that is going on, as
     /// Windows gave them at its start (`frame_offsets_in_motion`), and
     /// whether a frame of a motion is being placed just now.
@@ -992,6 +999,7 @@ impl WindowManager {
             preferred_window_sizes: HashMap::new(),
             smallest_window_sizes: RefCell::new(HashMap::new()),
             caption_buttons_removed: RefCell::new(HashMap::new()),
+            made_topmost: RefCell::new(Default::default()),
             mark_elevated: true,
             going_out: GoingOut::default(),
             pictures_going: HashMap::new(),
@@ -1007,6 +1015,7 @@ impl WindowManager {
             border_windows: HashMap::new(),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
+            zone_marks: Default::default(),
             insets_kept: RefCell::new(HashMap::new()),
             insets_in_motion: std::cell::Cell::new(false),
             borders_in_motion: HashMap::new(),
@@ -1041,6 +1050,7 @@ impl WindowManager {
             preferred_window_sizes: HashMap::new(),
             smallest_window_sizes: RefCell::new(HashMap::new()),
             caption_buttons_removed: RefCell::new(HashMap::new()),
+            made_topmost: RefCell::new(Default::default()),
             mark_elevated: true,
             going_out: GoingOut::default(),
             pictures_going: HashMap::new(),
@@ -1055,6 +1065,7 @@ impl WindowManager {
             plain_frame: RefCell::new(HashSet::new()),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
+            zone_marks: Default::default(),
             insets_kept: RefCell::new(HashMap::new()),
             insets_in_motion: std::cell::Cell::new(false),
             borders_in_motion: HashMap::new(),
@@ -3289,6 +3300,39 @@ impl WindowManager {
     /// of its title bar, and the title bar itself. (When gevrek ends:
     /// they would else stay away until the window's program is started
     /// again.)
+    /// Let down every window gevrek put above all others (one that was
+    /// so before it is left so). Returns how many.
+    pub fn give_back_topmost(&mut self) -> usize {
+        let windows: Vec<WindowHandle> = self.made_topmost.borrow_mut().drain().collect();
+        let mut given = 0;
+        for handle in windows {
+            let hwnd = handle.to_hwnd();
+            // SAFETY: plain questions and one change of the order of a
+            // window that may be gone (Windows refuses it then).
+            unsafe {
+                if !IsWindow(hwnd).as_bool()
+                    || GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 == 0
+                {
+                    continue;
+                }
+                if super::reach::set_window_pos(
+                    hwnd,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    nonblocking_swp(hwnd, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE),
+                )
+                .is_ok()
+                {
+                    given += 1;
+                }
+            }
+        }
+        given
+    }
+
     pub fn restore_all_window_frames(&mut self) {
         let without_buttons: Vec<WindowHandle> = self
             .caption_buttons_removed
@@ -3309,6 +3353,33 @@ impl WindowManager {
         let fullscreen: Vec<WindowHandle> = self.fullscreen_windows.keys().copied().collect();
         for handle in fullscreen {
             let _ = self.toggle_fullscreen(handle);
+        }
+        // One whose program does not answer keeps its fullscreen shape
+        // (its style is changed by a message it would have to answer),
+        // but it is not left above every other window: that change is
+        // sent to it by post and asks nothing of it.
+        for (handle, restore) in std::mem::take(&mut self.fullscreen_windows) {
+            if restore.ex_style & WS_EX_TOPMOST.0 as i32 != 0 {
+                continue;
+            }
+            let hwnd = handle.to_hwnd();
+            // SAFETY: a plain question and one change of the order of a
+            // window that may be gone (Windows refuses it then).
+            unsafe {
+                if IsWindow(hwnd).as_bool()
+                    && GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0
+                {
+                    let _ = super::reach::set_window_pos(
+                        hwnd,
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    );
+                }
+            }
         }
     }
 
@@ -3488,24 +3559,22 @@ impl WindowManager {
             if !IsWindow(hwnd).as_bool() {
                 return Ok(());
             }
-            // The lowest of them, going down from the top.
-            let mut lowest = None;
+            // The windows from the top down, as far as the desktop.
+            let topmost =
+                |window: HWND| GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0;
+            let mut order = Vec::new();
             let mut next = GetTopWindow(None).unwrap_or_default();
-            let mut looked_at = 0;
-            while !next.is_invalid() && looked_at < 4096 {
+            while !next.is_invalid() && order.len() < 4096 {
                 if is_desktop_band(next) {
                     break;
                 }
-                if above.iter().any(|window| window.to_hwnd() == next)
+                let counted = above.iter().any(|window| window.to_hwnd() == next)
                     && IsWindowVisible(next).as_bool()
-                    && !IsIconic(next).as_bool()
-                {
-                    lowest = Some(next);
-                }
+                    && !IsIconic(next).as_bool();
+                order.push((next, counted, topmost(next)));
                 next = GetWindow(next, GW_HWNDNEXT).unwrap_or_default();
-                looked_at += 1;
             }
-            let Some(lowest) = lowest else {
+            let Some(lowest) = lowest_of_its_band(&order, topmost(hwnd)) else {
                 return Ok(());
             };
             super::reach::set_window_pos(
@@ -3613,6 +3682,12 @@ impl WindowManager {
                 } else {
                     HWND_NOTOPMOST
                 };
+                let was = GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0;
+                if !enabled {
+                    self.made_topmost.borrow_mut().remove(&handle);
+                } else if !was {
+                    self.made_topmost.borrow_mut().insert(handle);
+                }
                 super::reach::set_window_pos(
                     hwnd,
                     Some(z_order),
@@ -6939,6 +7014,12 @@ impl WindowManager {
     }
 
     /// Toggle the window title bar, returning `true` when it is now visible.
+    /// Show of the snap zones what the engine asks for while a window is
+    /// dragged (nothing: they go).
+    pub fn show_zone_hints(&mut self, hints: &gevrek_engine::contract::ZoneHints) {
+        self.zone_marks.show(hints);
+    }
+
     pub fn toggle_title_bar(&mut self, handle: WindowHandle) -> Result<bool> {
         let hidden = self.is_title_bar_hidden(handle);
         self.set_title_bar_visible(handle, hidden)?;
@@ -7971,6 +8052,45 @@ impl LateArrival {
             return None;
         }
         program.hidden
+    }
+}
+
+/// The window to put another right below, going down `order` (each
+/// window, whether it is one of those to lie under, whether it is kept
+/// above all others): the lowest of those to lie under that is kept as the
+/// moved one is. A window put right below one kept above all others is
+/// kept so itself, and stayed so after gevrek was gone; one that is not
+/// lies under all those anyway.
+fn lowest_of_its_band<T: Copy>(order: &[(T, bool, bool)], moved_topmost: bool) -> Option<T> {
+    order
+        .iter()
+        .rev()
+        .find(|(_, counted, topmost)| *counted && *topmost == moved_topmost)
+        .map(|(window, _, _)| *window)
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::lowest_of_its_band;
+
+    #[test]
+    fn a_window_is_never_put_right_below_one_kept_above_all_others() {
+        // From the top: a picture-in-picture kept on top, a dialog, the
+        // focused tiled window's neighbours.
+        let order = [
+            (1, true, true),
+            (2, true, false),
+            (3, false, false),
+            (4, true, false),
+        ];
+        assert_eq!(lowest_of_its_band(&order, false), Some(4));
+        // Only windows kept on top float there: nothing to do, the tiled
+        // window lies under them already.
+        let order = [(1, true, true), (2, false, false), (5, true, true)];
+        assert_eq!(lowest_of_its_band(&order, false), None);
+        // One kept on top itself goes among those.
+        assert_eq!(lowest_of_its_band(&order, true), Some(5));
+        assert_eq!(lowest_of_its_band::<i32>(&[], false), None);
     }
 }
 

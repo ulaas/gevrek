@@ -141,7 +141,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(target_os = "linux")]
 mod linux {
     use crate::launcher::Launcher;
-    use crate::notifications::{FromBus, Gone, Stack, ToBus};
+    use crate::notifications::{FromBus, Gone, Pressed, Stack, ToBus};
     use crate::osd::Osd;
     use clap::Parser;
     use gevrek_link::{Event, Link, Request};
@@ -481,6 +481,11 @@ mod linux {
             crate::tutoring::Tutoring,
             Vec<std::process::Child>,
         )>,
+        /// The ring around what a step of the tutorial is about, while
+        /// there is one: its surface (the whole of a display, which the
+        /// pointer goes through), the display it is on, and where the
+        /// ring is on it.
+        ring: Option<Ring>,
         /// What the tutorial knows of the desktop.
         facts: gevrek_tutorial::Facts,
         /// The request for a password that is shown, and those waiting.
@@ -658,6 +663,7 @@ mod linux {
             welcome_asked: false,
             tidy_asked: false,
             tutorial: None,
+            ring: None,
             facts: gevrek_tutorial::Facts::default(),
             awake: None,
             recording: None,
@@ -4162,10 +4168,12 @@ mod linux {
     }
 
     fn tell(state: &Rc<RefCell<State>>, summary: &str, body: &str, control: &mut Control) {
+        // (For the usual time, `desktop.shell.notifications.stay_seconds`,
+        // as on Windows: it stayed five seconds whatever was set.)
         state
             .borrow_mut()
             .notes
-            .tell("gevrek", summary, body, 5000, Instant::now());
+            .tell("gevrek", summary, body, -1, Instant::now());
         show_notes(state, control);
     }
 
@@ -4763,7 +4771,11 @@ mod linux {
                 now,
                 state.notes.quiet,
                 &look,
+                state.clipboard.is_some(),
             );
+            if let Some(id) = asked.copy {
+                copy_note(&state, id);
+            }
             let close = escape || asked.close;
             state.notes.quiet = asked.quiet;
             if asked.forget {
@@ -5702,6 +5714,16 @@ mod linux {
         }
     }
 
+    /// Put what a notification says on the clipboard (its button on a
+    /// card, or in the list of what arrived).
+    fn copy_note(state: &State, id: u32) {
+        if let (Some(words), Some(clipboard)) = (state.notes.words(id), &state.clipboard) {
+            // (Which one, never what it says.)
+            log::debug!("what notification {id} says is copied");
+            clipboard.put(&words);
+        }
+    }
+
     fn draw_notes(
         shared: &Rc<RefCell<State>>,
         ui: &mut egui::Ui,
@@ -5728,9 +5750,14 @@ mod linux {
                 let _ = to_bus.send(ToBus::Closed(id, Gone::Expired));
             }
         }
-        let gone = crate::notifications::draw_cards(ui, &palette, &state.notes);
-        let dismissed = gone.is_some();
-        if let Some((id, action)) = gone {
+        let pressed =
+            crate::notifications::draw_cards(ui, &palette, &state.notes, state.clipboard.is_some());
+        // What one says, onto the clipboard: the card stays.
+        if let Some(Pressed::Copy(id)) = &pressed {
+            copy_note(&state, *id);
+        }
+        let dismissed = matches!(pressed, Some(Pressed::Gone(..)));
+        if let Some(Pressed::Gone(id, action)) = pressed {
             state.notes.remove(id);
             // One that came through the portal: its application is told
             // there, in its own words.
@@ -5881,6 +5908,128 @@ mod linux {
     /// Begin the tutorial (the lesson to take next), or nothing when it is
     /// taken already: its card comes up at the bottom of the display, over
     /// everything, and never has the keyboard.
+    /// The ring of the tutorial as the shell holds it.
+    struct Ring {
+        surface: SurfaceId,
+        /// The display's name, as its surface was opened on it.
+        output: Option<String>,
+        /// Where the ring is, in the display's own points.
+        at: Rc<std::cell::Cell<crate::tutoring::Around>>,
+    }
+
+    /// The display the tutorial is on, as the window manager's state
+    /// tells of it: the name a surface is opened on it by, and where its
+    /// corner is on the desktop (windows are told of by their places on
+    /// the desktop; a surface draws in its display's own points).
+    fn ring_display(wm: Option<&serde_json::Value>, display: &str) -> (Option<String>, (i32, i32)) {
+        let monitors = wm.and_then(|wm| wm["monitors"].as_array());
+        let Some(monitor) = monitors.and_then(|monitors| {
+            monitors
+                .iter()
+                .find(|monitor| monitor["name"].as_str() == Some(display))
+                .or_else(|| {
+                    monitors
+                        .iter()
+                        .find(|monitor| monitor["is_focused"].as_bool() == Some(true))
+                })
+                .or(monitors.first())
+        }) else {
+            return (None, (0, 0));
+        };
+        let name = monitor["connector"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .or_else(|| monitor["name"].as_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        let number = |value: &serde_json::Value| value.as_f64().unwrap_or(0.0).round() as i32;
+        (
+            name,
+            (
+                number(&monitor["position"]["x"]),
+                number(&monitor["position"]["y"]),
+            ),
+        )
+    }
+
+    /// The ring is around `around` (a place on the desktop; none: there
+    /// is no ring). It is drawn on one surface over the whole of the
+    /// tutorial's display, above everything, which the pointer goes
+    /// through: opened where there was none, drawn again where the ring
+    /// is around something else, closed where there is nothing to be
+    /// around. (Windows has four thin surfaces for it, its sides: there a
+    /// surface as large as a display is not seen through everywhere.)
+    fn put_ring(
+        ring: &mut Option<Ring>,
+        around: Option<crate::tutoring::Around>,
+        (output, corner): (Option<String>, (i32, i32)),
+        accent: egui::Color32,
+        control: &mut Control,
+    ) {
+        // (On another display than before: its surface is of that one.)
+        if ring
+            .as_ref()
+            .is_some_and(|ring| around.is_none() || ring.output != output)
+        {
+            if let Some(ring) = ring.take() {
+                if control.is_open(ring.surface) {
+                    control.close(ring.surface);
+                }
+            }
+        }
+        let Some((x, y, width, height)) = around else {
+            return;
+        };
+        let around = (x - corner.0, y - corner.1, width, height);
+        match ring.as_ref() {
+            Some(ring) => {
+                if ring.at.get() != around {
+                    ring.at.set(around);
+                    control.redraw(ring.surface);
+                }
+            }
+            None => {
+                let place = Place {
+                    name: "gevrek-ring".to_string(),
+                    edge: Edge::Fill,
+                    level: Level::Marks,
+                    width: 0,
+                    height: 0,
+                    reserve: false,
+                    overhang: 0,
+                    keyboard: Keyboard::Never,
+                    margin: 0,
+                    output: output.clone(),
+                };
+                let at = Rc::new(std::cell::Cell::new(around));
+                let drawn = Rc::clone(&at);
+                let surface = control.open(place, move |ui, _| {
+                    use crate::tutoring::{RING, RING_GAP};
+                    let (x, y, width, height) = drawn.get();
+                    // As far outside what it is around as on Windows, and
+                    // as thick: the line's middle is half of it further.
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(x as f32, y as f32),
+                        egui::vec2(width as f32, height as f32),
+                    )
+                    .expand(RING_GAP as f32 + RING as f32 / 2.0);
+                    ui.painter().rect_stroke(
+                        rect,
+                        0.0,
+                        egui::Stroke::new(RING as f32, accent),
+                        egui::StrokeKind::Middle,
+                    );
+                    Flow::Continue
+                });
+                *ring = Some(Ring {
+                    surface,
+                    output,
+                    at,
+                });
+            }
+        }
+    }
+
     fn tutorial_start(state: &Rc<RefCell<State>>, control: &mut Control) {
         if state.borrow().tutorial.is_some() {
             return;
@@ -5914,7 +6063,7 @@ mod linux {
         };
         let shared = Rc::clone(state);
         let mut fonts = false;
-        let id = control.open(place, move |ui, _| {
+        let id = control.open(place, move |ui, control| {
             use crate::tutoring::Shown;
             let context = ui.ctx().clone();
             let mut state = shared.borrow_mut();
@@ -5949,11 +6098,20 @@ mod linux {
                 facts.surfaces.push("gevrek-power".to_string());
             }
             let still = state.settings.reduce_motion;
+            let accent = state.accent;
+            let display = ring_display(state.wm.as_ref(), &facts.display);
             let Some((_, tutoring, _)) = state.tutorial.as_mut() else {
+                put_ring(&mut state.ring, None, display, accent, control);
                 return Flow::Close;
             };
-            let mut todo = tutoring.facts(facts, now);
+            let mut todo = tutoring.facts(facts.clone(), now);
             todo.extend(tutoring.tick(now));
+            // The ring around what the step that waits is about: the
+            // window with the keyboard, or all the windows. (Not around
+            // the panel: where it is on the display is its surface's own
+            // to know here.)
+            let around = crate::tutoring::ring_around(tutoring.spot(), &facts, None);
+            put_ring(&mut state.ring, around, display.clone(), accent, control);
             let pressed = match tutoring.shown(now) {
                 Shown::Setting(lesson) => crate::coach::draw_setting(ui, &palette, lesson),
                 Shown::Step {
@@ -5996,6 +6154,7 @@ mod linux {
             }
             tutorial_do(state, todo);
             if state.tutorial.is_none() {
+                put_ring(&mut state.ring, None, display, accent, control);
                 return Flow::Close;
             }
             // (Looked at again a few times a second: a step is done, help

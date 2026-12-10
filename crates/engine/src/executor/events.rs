@@ -313,6 +313,9 @@ impl Executor {
         }
 
         // Process completed drags
+        if !completed_drags.is_empty() {
+            Self::clear_zone_hints(window_manager, snap_zone_manager);
+        }
         for handle in completed_drags {
             if let Some(drag_state) = self.window_state.get_mut(handle).drag.take() {
                 log::debug!("Drag timeout - processing as completed drag");
@@ -563,6 +566,11 @@ impl Executor {
                 self.on_window_created(window_manager, monitor_manager, focus_manager, handle)
             }
             WindowEvent::Destroyed(handle) => {
+                // (One that goes while it is dragged takes what was shown
+                // of the zones for it along.)
+                if self.window_state.get_mut(handle).drag.is_some() {
+                    Self::clear_zone_hints(window_manager, snap_zone_manager);
+                }
                 let result = self.on_window_destroyed(
                     window_manager,
                     monitor_manager,
@@ -586,7 +594,9 @@ impl Executor {
                 self.on_window_focused(window_manager, monitor_manager, focus_manager, handle)
             }
             WindowEvent::Moved(handle, x, y) => {
-                self.on_window_moved(window_manager, monitor_manager, handle, x, y)
+                let result = self.on_window_moved(window_manager, monitor_manager, handle, x, y);
+                self.update_zone_hints(window_manager, monitor_manager, snap_zone_manager, handle);
+                result
             }
             WindowEvent::Resized(handle, width, height) => {
                 self.on_window_resized(window_manager, monitor_manager, handle, width, height)
@@ -595,6 +605,7 @@ impl Executor {
                 self.on_drag_started(window_manager, monitor_manager, handle)
             }
             WindowEvent::DragEnded(handle) => {
+                Self::clear_zone_hints(window_manager, snap_zone_manager);
                 let result =
                     self.on_drag_ended(window_manager, monitor_manager, snap_zone_manager, handle);
                 // The window with the keyboard was dropped on another
@@ -1356,6 +1367,51 @@ impl Executor {
             self.execute_node(window_manager, monitor_manager, node_id, &mut visited)?;
         }
         Ok(())
+    }
+
+    /// Show of the snap zones what the configuration asks for, for a
+    /// window that was moved: the zone it would be put into were it let
+    /// go now, and the zones there are. Only for a window a drop would
+    /// snap (a tiled one that is dragged, not made larger or smaller, and
+    /// not in the overview); for any other, nothing. The backend is asked
+    /// only when what is to be shown is another than before.
+    fn update_zone_hints(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        snap_zone_manager: &mut SnapZoneManager,
+        handle: WindowHandle,
+    ) {
+        let dragged = self
+            .window_state
+            .get_mut(handle)
+            .drag
+            .as_ref()
+            .map(|drag| !drag.is_resizing);
+        let Some(moving) = dragged else {
+            // (Not dragged: moved by the window manager, or by itself.)
+            return;
+        };
+        let snaps = moving
+            && !monitor_manager.is_window_floating(handle)
+            && monitor_manager.find_window(handle).is_some()
+            && !self.is_in_expose(monitor_manager, handle);
+        let hints = snaps
+            .then(|| queries(window_manager).rect(handle).ok())
+            .flatten()
+            .map(|rect| snap_zone_manager.hints_for(&rect, monitor_manager))
+            .unwrap_or_default();
+        if snap_zone_manager.show_hints(&hints) {
+            try_effect(window_manager, Effect::ZoneHints(hints));
+        }
+    }
+
+    /// Nothing is shown of the snap zones any more (the drag is over).
+    fn clear_zone_hints(window_manager: &mut dyn Desktop, snap_zone_manager: &mut SnapZoneManager) {
+        let none = crate::contract::ZoneHints::default();
+        if snap_zone_manager.show_hints(&none) {
+            try_effect(window_manager, Effect::ZoneHints(none));
+        }
     }
 
     /// The user started dragging or resizing a window.

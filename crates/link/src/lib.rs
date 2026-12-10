@@ -521,7 +521,10 @@ async fn fetch(client: &mut WMClient, tell: &Teller) {
         }
         let document = tokio::time::timeout(CALL, client.get_configuration()).await;
         match document {
-            Ok(Ok(document)) => match serde_json::from_str::<Config>(&document.json) {
+            // (Read as a file is: a window manager of an earlier version
+            // sends its configuration as that version wrote it, and it is
+            // brought to this one's layout first.)
+            Ok(Ok(document)) => match Config::from_json(&document.json) {
                 Ok(mut config) => {
                     // Reading does not build the graph's lookup tables.
                     config.node_graph.rebuild_connection_indices();

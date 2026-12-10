@@ -29,6 +29,8 @@ pub struct SnapZoneManager {
     default_layout: SnapZoneLayout,
     /// Currently highlighted zone during drag
     active_zone: Option<SnapZoneHit>,
+    /// What the backend was last asked to show of the zones.
+    shown_hints: crate::contract::ZoneHints,
     /// Windows assigned to zones (window -> (monitor, zone_id))
     window_zones: HashMap<WindowHandle, (MonitorHandle, usize)>,
     /// Asks the backend whether a modifier key is held. Without one, a
@@ -43,6 +45,7 @@ impl SnapZoneManager {
             layouts: HashMap::new(),
             default_layout: presets::columns_2(),
             active_zone: None,
+            shown_hints: Default::default(),
             window_zones: HashMap::new(),
             modifier_probe: |_| false,
         }
@@ -198,6 +201,76 @@ impl SnapZoneManager {
         }
 
         best_hit
+    }
+
+    /// What is to be shown of the zones for a window that is dragged and
+    /// lies at `window_rect` now: the zone it would snap into were it let
+    /// go (found as the drop finds it, so what is shown is what happens),
+    /// and every zone of that display, each as the configuration asks for
+    /// it. Empty while zones do not snap (switched off, or their key is
+    /// not held).
+    pub fn hints_for(
+        &self,
+        window_rect: &Rect,
+        monitor_manager: &MonitorManager,
+    ) -> crate::contract::ZoneHints {
+        use gevrek_model::geometry::Rect as Told;
+        let mut hints = crate::contract::ZoneHints::default();
+        if !self.is_enabled() || !(self.config.show_preview || self.config.highlight_zones) {
+            return hints;
+        }
+        let told = |rect: &Rect| Told {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        };
+        let hit = self.find_zone_for_rect(window_rect, monitor_manager);
+        if self.config.show_preview {
+            hints.target = hit.as_ref().map(|hit| told(&hit.rect));
+        }
+        if self.config.highlight_zones {
+            // The display the window's middle is on, as the drop has it.
+            let (x, y) = (
+                window_rect.x + window_rect.width / 2,
+                window_rect.y + window_rect.height / 2,
+            );
+            let display = hit.as_ref().map(|hit| hit.monitor).or_else(|| {
+                monitor_manager
+                    .get_all_monitors()
+                    .iter()
+                    .find(|m| {
+                        x >= m.work_x
+                            && x < m.work_x + m.work_width
+                            && y >= m.work_y
+                            && y < m.work_y + m.work_height
+                    })
+                    .map(|m| m.handle)
+            });
+            if let Some(display) = display {
+                hints.outlines = self
+                    .get_zones_for_monitor(display, monitor_manager)
+                    .iter()
+                    .map(|(_, rect)| told(rect))
+                    .collect();
+            }
+        }
+        if hints.is_empty() {
+            return hints;
+        }
+        hints.colour = self.config.preview_color;
+        hints.alpha = (self.config.preview_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        hints
+    }
+
+    /// Take `hints` as what is shown from now on. `false` where that is
+    /// what is shown already: the backend is asked only for a change.
+    pub fn show_hints(&mut self, hints: &crate::contract::ZoneHints) -> bool {
+        if self.shown_hints == *hints {
+            return false;
+        }
+        self.shown_hints = hints.clone();
+        true
     }
 
     /// Get all zones for a monitor (for visualization)

@@ -168,6 +168,16 @@ impl<'a> Form<'a> {
     /// One place, whatever it holds.
     pub fn place(&mut self, ui: &mut Ui, pointer: &str, node: Node<'_>, label: &str, depth: usize) {
         let kind = node.kind();
+        // A setting, or a part, that holds on one system alone says so
+        // beside its name (a row says why, with what it is for).
+        let marked;
+        let label = match gevrek_schema::only_on(pointer) {
+            Some((system, _)) => {
+                marked = format!("{label}  ({} only)", system.name());
+                marked.as_str()
+            }
+            None => label,
+        };
         if is_simple(&kind) {
             self.row(ui, pointer, node, &kind, label);
             return;
@@ -215,13 +225,18 @@ impl<'a> Form<'a> {
         // beside its name, and why, with what it is for.
         let waits = gevrek_schema::waits(pointer);
         let (said_label, said_description);
-        let (label, description) = match waits {
-            Some((when, why)) => {
+        let (label, description) = match (waits, gevrek_schema::only_on(pointer)) {
+            (Some((when, why)), _) => {
                 said_label = format!("{label}  ({when})");
                 said_description = format!("{}\n\n{why}", node.description());
                 (said_label.as_str(), said_description.as_str())
             }
-            None => (label, node.description()),
+            // (Which system is beside the name already: `place`.)
+            (None, Some((_, why))) => {
+                said_description = format!("{}\n\n{why}", node.description());
+                (label, said_description.as_str())
+            }
+            (None, None) => (label, node.description()),
         };
         let ((), reset) = line(
             ui,
