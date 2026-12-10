@@ -930,7 +930,8 @@ pub fn concerns(kind: &str, window: Option<u64>, known: &std::collections::HashS
 /// (on Windows the bell is for gevrek's own notifications: the system
 /// keeps its own in its own centre); one it does not know is left out.
 pub fn works_here(module: &PanelModule) -> bool {
-    !matches!(module, PanelModule::Other(_))
+    // (A copy works where what it is a copy of does.)
+    !matches!(module.kind(), PanelModule::Other(_))
 }
 
 /// The modules of a panel that are left out on this system, each once,
@@ -1509,8 +1510,8 @@ pub fn carry_out(asked: &Asked, bar: &PanelProfile, mut dispatch: impl FnMut(Str
     if let Some(sounds) = &asked.mute {
         toggle_mute(sounds.clone());
     }
-    if asked.custom_pressed {
-        crate::extras::start(&bar.custom.on_press);
+    if let Some(name) = &asked.custom_pressed {
+        crate::extras::start(&bar.custom_of(name).on_press);
     }
     if let Some(window) = asked.close_window {
         dispatch(close_window(window));
@@ -2167,9 +2168,9 @@ pub struct Extras {
     pub load: Option<gevrek_system::status::Load>,
     /// What is playing, in one line, and whether it plays now.
     pub playing: Option<(String, bool)>,
-    /// What this panel's program wrote (its `custom`), where it has one
-    /// and it wrote something.
-    pub custom: Option<String>,
+    /// What this panel's programs wrote (its `custom` and its copies),
+    /// by the module's name, where it has one and it wrote something.
+    pub custom: std::collections::BTreeMap<String, String>,
 }
 
 /// What the module of what is playing asks of the player.
@@ -2333,9 +2334,9 @@ pub struct Asked {
     pub calendar: Option<egui::Rect>,
     /// What is playing was pressed: pause or go on, or the next piece.
     pub media: Option<MediaAsk>,
-    /// The panel's own words were pressed (its `custom`, which has a
-    /// program to start then).
-    pub custom_pressed: bool,
+    /// The panel's own words were pressed (its `custom`, or a copy of
+    /// it, by its name), which has a program to start then.
+    pub custom_pressed: Option<String>,
     /// The middle button was pressed on a window's button of the
     /// taskbar: that window is to be closed.
     pub close_window: Option<u64>,
@@ -2572,7 +2573,7 @@ fn folded(
 /// A module has a pill behind it where the panel has them: not a gap
 /// nor a line between two others.
 fn has_capsule(module: &PanelModule) -> bool {
-    !matches!(module, PanelModule::Spacer | PanelModule::Separator)
+    !matches!(module.kind(), PanelModule::Spacer | PanelModule::Separator)
 }
 
 /// What a pill is filled with, and the colours of what is drawn on it:
@@ -2847,7 +2848,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     let mut own = ink.with_look(look);
                     // (Programs' icons in one colour, where it says.)
                     if let Some(tint) = shown.icon_tint {
-                        let here = match module {
+                        let here = match module.kind() {
                             PanelModule::Taskbar => tint.taskbar,
                             PanelModule::Tray => tint.tray,
                             _ => false,
@@ -3072,7 +3073,11 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 }
                 length
             };
-            let has_tasks = |modules: &[PanelModule]| modules.contains(&PanelModule::Taskbar);
+            let has_tasks = |modules: &[PanelModule]| {
+                modules
+                    .iter()
+                    .any(|module| module.kind() == PanelModule::Taskbar)
+            };
             let between = if bar.style == PanelStyle::Islands {
                 padding * 2.0 + spacing
             } else {
@@ -4669,7 +4674,9 @@ fn draw_module(
             pressed: false,
         }
     }
-    match module {
+    // (A copy is drawn as what it is a copy of, with its own settings.)
+    let name = module.key();
+    match &module.kind() {
         PanelModule::Launcher => {
             // gevrek's mark is the launcher's button: the one for a dark
             // ground where the panel's words are light, and the other way
@@ -4807,10 +4814,9 @@ fn draw_module(
         }
         PanelModule::Clock => {
             let now = jiff::Zoned::now();
-            let format = if bar.clock_format.trim().is_empty() {
-                "%H:%M"
-            } else {
-                bar.clock_format.as_str()
+            let format = match bar.clock_format_of(&name) {
+                format if format.trim().is_empty() => "%H:%M",
+                format => format,
             };
             let said = clock_text(format, &now);
             let month = "A press shows the month.";
@@ -5220,14 +5226,15 @@ fn draw_module(
         PanelModule::Custom => {
             // What its program wrote, else its own words; nothing where
             // there is neither.
+            let custom = bar.custom_of(&name);
             let said = shown
                 .extras
                 .custom
-                .as_deref()
-                .unwrap_or(bar.custom.text.as_str())
+                .get(&name)
+                .map_or(custom.text.as_str(), String::as_str)
                 .trim();
             if !said.is_empty() {
-                let starts = !bar.custom.on_press.is_empty();
+                let starts = !custom.on_press.is_empty();
                 let button = cell(
                     ui,
                     ink,
@@ -5237,7 +5244,7 @@ fn draw_module(
                     },
                 );
                 if starts && button.clicked() {
-                    asked.custom_pressed = true;
+                    asked.custom_pressed = Some(name.clone());
                 }
             }
         }
@@ -5932,11 +5939,24 @@ pub fn extras_of(
     custom: &std::collections::HashMap<String, String>,
     panel: &str,
 ) -> Extras {
+    let mine = format!("{panel}/");
     Extras {
         load,
         playing,
-        custom: custom.get(panel).cloned(),
+        custom: custom
+            .iter()
+            .filter_map(|(key, line)| {
+                let module = key.strip_prefix(&mine)?;
+                Some((module.to_string(), line.clone()))
+            })
+            .collect(),
     }
+}
+
+/// What the line a panel's module `custom` (or a copy of it) wrote is
+/// kept by: the panel's id and the module's name.
+pub fn custom_key(panel: &str, module: &str) -> String {
+    format!("{panel}/{module}")
 }
 
 /// The taskbar: its own button (whose windows it has), the programs
@@ -11617,11 +11637,91 @@ mod tests {
                 memory: 48,
             }),
             playing: Some(("A piece — by someone".to_string(), true)),
-            custom: Some("21 °C".to_string()),
+            custom: [("custom".to_string(), "21 °C".to_string())].into(),
         };
         let (pieces, asked) = drawn(&bar, &extras);
         assert_eq!(pieces, 3);
-        assert!(asked.media.is_none() && !asked.custom_pressed);
+        assert!(asked.media.is_none() && asked.custom_pressed.is_none());
+
+        // A copy of it, alone at the right (each side a piece): with
+        // nothing of its own to say, the panel's words; with words of its
+        // own, those. One of a module this version does not know is not
+        // drawn.
+        bar.custom = CustomModule::default();
+        bar.left.clear();
+        bar.centre.clear();
+        bar.right = vec![PanelModule::Other("nothing#2".to_string())];
+        assert_eq!(drawn(&bar, &Extras::default()).0, 0);
+        bar.right = vec![PanelModule::Custom.copy_named("weather")];
+        assert_eq!(drawn(&bar, &Extras::default()).0, 0, "nothing to say");
+        bar.copies.insert(
+            "custom#weather".to_string(),
+            gevrek_model::settings::ModuleCopy {
+                custom: Some(CustomModule {
+                    text: "rain".to_string(),
+                    ..CustomModule::default()
+                }),
+                ..Default::default()
+            },
+        );
+        assert_eq!(drawn(&bar, &Extras::default()).0, 1);
+        // What its own program wrote, not the panel's `custom`'s.
+        bar.copies.clear();
+        let theirs = Extras {
+            custom: [("custom".to_string(), "21 °C".to_string())].into(),
+            ..Extras::default()
+        };
+        assert_eq!(drawn(&bar, &theirs).0, 0);
+        let its_own = Extras {
+            custom: [("custom#weather".to_string(), "rain".to_string())].into(),
+            ..Extras::default()
+        };
+        assert_eq!(drawn(&bar, &its_own).0, 1);
+    }
+
+    #[test]
+    fn what_a_copys_program_wrote_is_its_own() {
+        let written: std::collections::HashMap<String, String> = [
+            (custom_key("main", "custom"), "21 °C".to_string()),
+            (custom_key("main", "custom#mail"), "3 new".to_string()),
+            (custom_key("side", "custom"), "other panel".to_string()),
+        ]
+        .into();
+        let extras = extras_of(None, None, &written, "main");
+        assert_eq!(
+            extras.custom,
+            [
+                ("custom".to_string(), "21 °C".to_string()),
+                ("custom#mail".to_string(), "3 new".to_string()),
+            ]
+            .into()
+        );
+        // Each copy with a program of its own is asked by itself.
+        let mut panel = PanelProfile {
+            right: vec![PanelModule::Custom, PanelModule::Custom.copy_named("mail")],
+            ..PanelProfile::default()
+        };
+        panel.custom.command = vec!["date".to_string()];
+        panel.copies.insert(
+            "custom#mail".to_string(),
+            gevrek_model::settings::ModuleCopy {
+                custom: Some(gevrek_model::settings::CustomModule {
+                    command: vec!["mail-count".to_string()],
+                    ..gevrek_model::settings::CustomModule::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let wanted = crate::extras::Wanted::of(&[panel]);
+        let asked: Vec<(&str, &str)> = wanted
+            .custom
+            .iter()
+            .map(|(key, custom)| (key.as_str(), custom.command[0].as_str()))
+            .collect();
+        assert_eq!(
+            asked,
+            [("main/custom", "date"), ("main/custom#mail", "mail-count")]
+        );
     }
 
     #[test]
@@ -13853,7 +13953,7 @@ mod tests {
                 memory: 48,
             }),
             playing: Some(("Gymnopédie No. 1 — Erik Satie".to_string(), true)),
-            custom: Some("21 °C".to_string()),
+            custom: [("custom".to_string(), "21 °C".to_string())].into(),
         };
         if said("GEVREK_LOOK_EXTRAS").is_some() {
             bar.left = vec![

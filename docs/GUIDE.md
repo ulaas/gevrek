@@ -356,7 +356,7 @@ many more as you add. Each panel has:
   `network`, `keyboard`, `control_centre`, `media` (what is playing),
   `load` (processor and memory), `custom` (words of your own, or the
   first line a program of yours writes: the panel's `custom`), `spacer`
-  and `separator`;
+  and `separator`; a module more than once as a copy (below);
 - `hide`: `never`, `always` (out of sight until the pointer comes to its
   edge of the display) or `covered` (out of sight while a window lies
   where it stands). A panel that hides stands at the display's very edge
@@ -364,6 +364,27 @@ many more as you add. Each panel has:
 - `side_text`, for a panel down a side: `rotated` (words turned a
   quarter and read from the top down, each as long as it is), `stacked`
   (upright and short under each sign) or `signs` (no words).
+
+**Copies of a module.** A module can stand on a panel more than once,
+each with settings of its own: the copy is written with `#` and a suffix
+of small letters, digits or `-` (`clock#2`, `custom#mail`). It has its own
+look under `looks` by its whole name, and its own settings under
+`copies`; what a copy does not set is the panel's:
+
+  ```json
+  "right": ["clock#date", "clock", "custom", "custom#mail"],
+  "clock_format": "%H:%M",
+  "copies": {
+    "clock#date": { "clock_format": "%A %d %B" },
+    "custom#mail": { "custom": { "command": ["mail-count"], "every_seconds": 60 } }
+  },
+  "looks": { "clock#date": { "size": 90 } }
+  ```
+
+A copy of the clock takes `clock_format`, one of `custom` takes `custom`
+(each copy's program is asked on its own); a copy of any other module
+takes a look of its own. In the studio a clock or a `custom` on the panel
+offers its next copy ("Clock 2") among the modules not on it.
 
 Two panels at one edge of a display lie side by side, the first of them
 at the edge. A file written for `desktop.shell.panel` (one panel, with

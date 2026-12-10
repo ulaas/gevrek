@@ -637,6 +637,32 @@ impl ShellConfig {
                     "A panel's corners curve outward 64 pixels at most".to_string(),
                 ));
             }
+            // A copy's settings are of a copy (`clock#2`), and of what it
+            // is a copy of.
+            for (name, copy) in &panel.copies {
+                let place = format!("{path}.copies.{name}");
+                let Some((kind, _)) = PanelModule::Other(name.clone()).copy_of() else {
+                    problems.push((
+                        place,
+                        format!(
+                            "{name:?} is not the name of a copy: a module's name, '#', and small letters, digits or '-' (clock#2)"
+                        ),
+                    ));
+                    continue;
+                };
+                if copy.clock_format.is_some() && kind != PanelModule::Clock {
+                    problems.push((
+                        format!("{place}.clock_format"),
+                        format!("{name} is no clock: a format is for a copy of the clock"),
+                    ));
+                }
+                if copy.custom.is_some() && kind != PanelModule::Custom {
+                    problems.push((
+                        format!("{place}.custom"),
+                        format!("{name} is no copy of `custom`"),
+                    ));
+                }
+            }
             for (name, look) in &panel.looks {
                 if !(50..=200).contains(&look.size) {
                     problems.push((
@@ -1221,6 +1247,61 @@ impl PanelModule {
     pub fn may_repeat(&self) -> bool {
         matches!(self, Self::Spacer | Self::Separator)
     }
+
+    /// A copy of a module this version knows, written as its name and a
+    /// suffix of its own (`clock#2`, `custom#weather`): the module, and
+    /// the suffix. A copy has its own look (`looks`) and its own settings
+    /// (`PanelProfile::copies`). `None` for a module that is no copy, and
+    /// for one of a module this version does not know.
+    pub fn copy_of(&self) -> Option<(PanelModule, &str)> {
+        let Self::Other(name) = self else {
+            return None;
+        };
+        let (base, suffix) = name.split_once('#')?;
+        if !Self::is_suffix(suffix) {
+            return None;
+        }
+        let base: PanelModule =
+            serde_json::from_value(serde_json::Value::String(base.to_string())).ok()?;
+        (!matches!(base, Self::Other(_))).then_some((base, suffix))
+    }
+
+    /// What it is: itself, or for a copy the module it is a copy of.
+    pub fn kind(&self) -> PanelModule {
+        self.copy_of()
+            .map_or_else(|| self.clone(), |(base, _)| base)
+    }
+
+    /// A copy of `self` called `suffix` (`clock` and `2`: `clock#2`).
+    pub fn copy_named(&self, suffix: &str) -> PanelModule {
+        PanelModule::Other(format!("{}#{suffix}", self.key()))
+    }
+
+    /// What may follow the `#` of a copy: small letters, digits and `-`,
+    /// at least one.
+    pub fn is_suffix(suffix: &str) -> bool {
+        !suffix.is_empty()
+            && suffix.chars().all(|letter| {
+                letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-'
+            })
+    }
+}
+
+/// The settings of a copy of a module (`clock#2`) that are its own: each
+/// that is not given is the panel's (`clock_format`, `custom`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct ModuleCopy {
+    /// A copy of the clock: the time, in `strftime` form.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_format: Option<String>,
+    /// A copy of `custom`: what it says, its program, and what a press
+    /// starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<CustomModule>,
+    /// Keys this version does not know: kept, and written back as they were.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
 }
 
 /// A panel: what it shows at its left, in its middle and at its right,
@@ -1373,6 +1454,11 @@ pub struct PanelProfile {
     pub older_tray_icons: bool,
     /// What its module `custom` says.
     pub custom: CustomModule,
+    /// The settings of its copies of modules, by the copy's name
+    /// (`clock#2`, `custom#weather`): what a copy does not give itself is
+    /// the panel's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<String, ModuleCopy>,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -1401,6 +1487,7 @@ impl Default for PanelProfile {
             presses: Presses::default(),
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
+            copies: BTreeMap::new(),
             edge: PanelEdge::Top,
             style: PanelStyle::Bar,
             fit: PanelFit::Full,
@@ -1540,36 +1627,73 @@ impl PanelProfile {
         }
     }
 
-    /// The module is somewhere on the panel.
+    /// The module, or a copy of it, is somewhere on the panel.
     pub fn shows(&self, module: PanelModule) -> bool {
-        self.left
-            .iter()
-            .chain(&self.centre)
-            .chain(&self.right)
-            .any(|shown| *shown == module)
+        self.modules().any(|shown| shown.kind() == module)
+    }
+
+    /// Every module on the panel, from the left to the right.
+    pub fn modules(&self) -> impl Iterator<Item = &PanelModule> {
+        self.left.iter().chain(&self.centre).chain(&self.right)
+    }
+
+    /// The modules on the panel that are `kind` or a copy of it, each
+    /// once, by their names (`custom`, `custom#weather`).
+    pub fn named(&self, kind: &PanelModule) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for module in self.modules().filter(|module| module.kind() == *kind) {
+            let name = module.key();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// How the clock called `name` (`clock`, `clock#2`) writes the time:
+    /// its copy's own format, or the panel's.
+    pub fn clock_format_of(&self, name: &str) -> &str {
+        self.copies
+            .get(name)
+            .and_then(|copy| copy.clock_format.as_deref())
+            .unwrap_or(&self.clock_format)
+    }
+
+    /// What the module `custom` called `name` says and does: its copy's
+    /// own, or the panel's.
+    pub fn custom_of(&self, name: &str) -> &CustomModule {
+        self.copies
+            .get(name)
+            .and_then(|copy| copy.custom.as_ref())
+            .unwrap_or(&self.custom)
     }
 
     /// Put a module on the panel (at the left what is about the windows,
     /// at the right the rest, before the clock), or take it off.
     pub fn set_shown(&mut self, module: PanelModule, shown: bool) {
-        if shown == self.shows(module.clone()) && !(shown && module.may_repeat()) {
+        let there = self.modules().any(|there| *there == module);
+        if shown == there && !(shown && module.may_repeat()) {
             return;
         }
         if !shown {
             for side in [&mut self.left, &mut self.centre, &mut self.right] {
                 side.retain(|there| *there != module);
             }
-        } else if matches!(module, PanelModule::Launcher) {
+            return;
+        }
+        // (A copy goes where the module it is a copy of goes.)
+        let kind = module.kind();
+        if matches!(kind, PanelModule::Launcher) {
             self.left.insert(0, module);
         } else if matches!(
-            module,
+            kind,
             PanelModule::Workspaces
                 | PanelModule::Layout
                 | PanelModule::Title
                 | PanelModule::Taskbar
         ) {
             self.left.push(module);
-        } else if matches!(module, PanelModule::Clock | PanelModule::Power) {
+        } else if matches!(kind, PanelModule::Clock | PanelModule::Power) {
             self.right.push(module);
         } else {
             let before_clock = self
@@ -6879,5 +7003,99 @@ mod workspace_per_display_tests {
         // Written again, nothing of the old way is left.
         let text = serde_json::to_string(&desktop).unwrap();
         assert!(!text.contains("also_called"));
+    }
+}
+
+#[cfg(test)]
+mod module_copy_tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_is_a_module_with_a_suffix_and_has_settings_of_its_own() {
+        let copy: PanelModule = serde_json::from_value(serde_json::json!("clock#2")).unwrap();
+        assert_eq!(copy.copy_of(), Some((PanelModule::Clock, "2")));
+        assert_eq!(copy.kind(), PanelModule::Clock);
+        assert_eq!(copy.key(), "clock#2");
+        assert_eq!(
+            serde_json::to_value(&copy).unwrap(),
+            serde_json::json!("clock#2")
+        );
+        assert_eq!(PanelModule::Clock.copy_named("2"), copy);
+        // Not copies: of nothing this version knows, with no suffix, or
+        // with another one than small letters, digits and '-'.
+        for name in ["weather#2", "clock#", "clock#Big", "clock"] {
+            let module = PanelModule::Other(name.to_string());
+            assert_eq!(module.copy_of(), None, "{name}");
+        }
+        assert_eq!(PanelModule::Clock.kind(), PanelModule::Clock);
+
+        let mut panel = PanelProfile {
+            left: vec![PanelModule::Clock],
+            right: vec![copy.clone()],
+            clock_format: "%H:%M".to_string(),
+            ..PanelProfile::default()
+        };
+        assert!(panel.shows(PanelModule::Clock));
+        assert_eq!(panel.named(&PanelModule::Clock), ["clock", "clock#2"]);
+        // A copy without settings of its own has the panel's.
+        assert_eq!(panel.clock_format_of("clock#2"), "%H:%M");
+        panel.copies.insert(
+            "clock#2".to_string(),
+            ModuleCopy {
+                clock_format: Some("%d %b".to_string()),
+                ..ModuleCopy::default()
+            },
+        );
+        assert_eq!(panel.clock_format_of("clock#2"), "%d %b");
+        assert_eq!(panel.clock_format_of("clock"), "%H:%M");
+        assert_eq!(panel.custom_of("custom#2"), &panel.custom);
+
+        // Taken off by its name, the module it is a copy of stays.
+        panel.set_shown(copy.clone(), false);
+        assert!(panel.shows(PanelModule::Clock));
+        assert!(!panel.modules().any(|module| *module == copy));
+        // Put on, it goes where a clock goes.
+        panel.set_shown(copy.clone(), true);
+        assert_eq!(panel.right.last(), Some(&copy));
+    }
+
+    #[test]
+    fn a_copys_settings_are_checked_against_what_it_is_a_copy_of() {
+        let mut shell = ShellConfig::default();
+        let panel = &mut shell.panels[0];
+        panel.copies.insert(
+            "clock#2".to_string(),
+            ModuleCopy {
+                clock_format: Some("%H".to_string()),
+                ..ModuleCopy::default()
+            },
+        );
+        assert!(shell.problems().is_empty(), "{:?}", shell.problems());
+        let panel = &mut shell.panels[0];
+        panel
+            .copies
+            .insert("clock2".to_string(), ModuleCopy::default());
+        panel.copies.insert(
+            "sound#2".to_string(),
+            ModuleCopy {
+                clock_format: Some("%H".to_string()),
+                ..ModuleCopy::default()
+            },
+        );
+        let places: Vec<String> = shell
+            .problems()
+            .into_iter()
+            .map(|(place, _)| place)
+            .collect();
+        assert!(
+            places.iter().any(|place| place.ends_with("copies.clock2")),
+            "{places:?}"
+        );
+        assert!(
+            places
+                .iter()
+                .any(|place| place.ends_with("copies.sound#2.clock_format")),
+            "{places:?}"
+        );
     }
 }

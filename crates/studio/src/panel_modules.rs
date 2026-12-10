@@ -70,14 +70,44 @@ pub fn moved(rows: &[Vec<String>; 3], from: &From, to: To) -> [Vec<String>; 3] {
 }
 
 /// The modules that can stand on a panel and do not stand on this one
-/// (a spacer always can: there may be several).
+/// (a spacer always can: there may be several), and a copy of each that
+/// has settings of its own (the clock, `custom`) where that stands on it
+/// already: `clock#2`, with the next number no copy has.
 pub fn unused(rows: &[Vec<String>; 3]) -> Vec<String> {
-    gevrek_model::settings::PanelModule::all()
+    use gevrek_model::settings::PanelModule;
+    let on = |name: &str| rows.iter().flatten().any(|there| there == name);
+    let mut free: Vec<String> = PanelModule::all()
         .iter()
-        .filter_map(|module| serde_json::to_value(module).ok())
-        .filter_map(|value| value.as_str().map(str::to_string))
-        .filter(|name| may_repeat(name) || !rows.iter().flatten().any(|there| there == name))
-        .collect()
+        .map(PanelModule::key)
+        .filter(|name| may_repeat(name) || !on(name))
+        .collect();
+    for kind in [PanelModule::Clock, PanelModule::Custom] {
+        if rows.iter().flatten().any(|there| kind_of(there) == kind) {
+            let copy = (2..)
+                .map(|number| kind.copy_named(&number.to_string()).key())
+                .find(|name| !on(name))
+                .unwrap_or_default();
+            free.push(copy);
+        }
+    }
+    free
+}
+
+/// What a module by this name is (a copy: what it is a copy of).
+fn kind_of(name: &str) -> gevrek_model::settings::PanelModule {
+    serde_json::from_value::<gevrek_model::settings::PanelModule>(Value::from(name)).map_or(
+        gevrek_model::settings::PanelModule::Other(name.to_string()),
+        |module| module.kind(),
+    )
+}
+
+/// What a module is called on its piece: its name in words, and a copy's
+/// suffix after it (`clock#2`: Clock 2).
+pub fn piece_title(name: &str) -> String {
+    match name.split_once('#') {
+        Some((base, suffix)) => format!("{} {suffix}", gevrek_schema::title(base)),
+        None => gevrek_schema::title(name),
+    }
 }
 
 /// A module a panel may have more than once (a gap, a line).
@@ -110,7 +140,7 @@ fn piece(ui: &mut Ui, name: &str, palette: &theme::Palette) {
         .inner_margin(egui::Margin::symmetric(9, 4))
         .show(ui, |ui| {
             // On one line: a piece is as wide as its word.
-            ui.add(egui::Label::new(RichText::new(gevrek_schema::title(name)).size(13.0)).extend());
+            ui.add(egui::Label::new(RichText::new(piece_title(name)).size(13.0)).extend());
         });
 }
 
@@ -118,7 +148,7 @@ fn piece(ui: &mut Ui, name: &str, palette: &theme::Palette) {
 /// narrow for the next (its word would be broken letter by letter).
 fn room_for(ui: &mut Ui, name: &str) {
     let word = ui.painter().layout_no_wrap(
-        gevrek_schema::title(name),
+        piece_title(name),
         egui::FontId::proportional(13.0),
         egui::Color32::WHITE,
     );
@@ -293,5 +323,28 @@ mod tests {
         );
         assert!(free.contains(&"sound".to_string()));
         assert!(!free.contains(&"clock".to_string()) && !free.contains(&"workspaces".to_string()));
+    }
+
+    #[test]
+    fn a_clock_on_the_panel_may_have_a_copy_with_its_own_settings() {
+        // No clock: no copy of one.
+        let free = unused(&rows(&["workspaces"], &[], &[]));
+        assert!(!free.iter().any(|name| name.contains('#')), "{free:?}");
+        // A clock and a copy of it: the next copy is the third.
+        let start = rows(&["workspaces"], &["clock#2"], &["clock", "custom"]);
+        let free = unused(&start);
+        assert!(free.contains(&"clock#3".to_string()), "{free:?}");
+        assert!(free.contains(&"custom#2".to_string()), "{free:?}");
+        // Put on, it stands beside the clock, which stays.
+        assert_eq!(
+            moved(&start, &From::Unused("clock#3".to_string()), To::Row(2, 1)),
+            rows(
+                &["workspaces"],
+                &["clock#2"],
+                &["clock", "clock#3", "custom"]
+            )
+        );
+        assert_eq!(piece_title("clock#3"), "Clock 3");
+        assert_eq!(piece_title("control_centre"), "Control centre");
     }
 }

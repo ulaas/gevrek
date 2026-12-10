@@ -132,9 +132,9 @@ be seen nested (`scripts/run-nested.sh`); those marked *(hardware)* want
       anew. (2026-12-10, Fedora natively: 1855 tests pass; every page
       within the picture test's 0.4 %; only the Workspaces page's picture
       drawn anew, for its new cards.)
-- [ ] **L** The CI's Linux job green to its end on a push (it used to
+- [x] **L** The CI's Linux job green to its end on a push (it used to
       fail at that picture test, and the nested checks were never
-      reached).
+      reached) (2026-12-10, 6f09453).
 - [ ] **person, L** The round of tests of 2026-11-17 on the desktop,
       again: nothing of it should be different.
 - [ ] **person, L** The panel's clock and the lock screen's show the
@@ -369,6 +369,11 @@ it):
       does; on the panel itself, where nothing stands, they replace its
       menu and the wheel's going through the workspaces; off while the
       modules are being placed.
+- [ ] **person, L** Copies of a module: `clock#2` with its own
+      `copies.clock#2.clock_format` beside the clock, and `custom#mail`
+      with a program of its own, each asked on its own; a look
+      (`looks.clock#2`) for the copy only. In the studio, "Clock 2" under
+      "Not on it" once a clock stands on the panel.
 
 ### 1h. The tutorial
 
@@ -404,9 +409,10 @@ and becomes a test item in section 1 until it is seen.
 
 ### 2a. The panel ideas left (from Noctalia)
 
-- [ ] **any** Copies of a module with settings of their own (two clocks,
+- [x] **any** Copies of a module with settings of their own (two clocks,
       each with its format; two `custom`s): a module named with a suffix
-      (`clock#2`) whose `looks` and settings are its own.
+      (`clock#2`) whose `looks` and settings are its own (2026-12-10;
+      seeing it is in 1f).
 - [ ] **any** Several modules in one pill: a group named in the panel
       whose modules share one capsule.
 - [ ] **any** Rules for notifications by program: popup or not, kept in
@@ -577,8 +583,8 @@ work.
 
 ## 4. macOS
 
-- [ ] **M** Type-checked again (`scripts/check-macos.sh`); last on
-      2026-11-25, before the panels' and the looks' work.
+- [x] **M** Type-checked again (`scripts/check-macos.sh`), here and in
+      the CI's macOS job (2026-12-10, 6f09453).
 - [ ] **M** The `unsafe` of macOS read through (`crates/backend-macos`,
       the macOS halves of `shellkit` and `system`, some 250 places).
 - [ ] **person, M** A window whose program hangs does not hold the keys up
@@ -639,6 +645,12 @@ Nothing here is decided; move one up when it is wanted.
   a template is `templates/<name>.toml`; the code reads
   `templates/<name>.json` (`crates/system/src/app_colours.rs`). The
   comment is wrong, and the studio shows it.
+- **W** The CI's Windows job failed once (run 48434548482, on `6f09453`,
+  which changed only `Cargo.lock`) at
+  `zones::windows::tests::recent_files_and_downloads_are_told_whole_from_folders_of_the_tests_own`:
+  "not told in time" after 20 seconds, with the folder's first listing
+  told. It passed on the runs before; to be run again on Windows, and
+  made to wait on what it waits for if it fails there too.
 
 ## Log
 
@@ -646,3 +658,4 @@ Nothing here is decided; move one up when it is wanted.
 |---|---|---|---|
 | 2026-12-09 | Windows 11 | The roadmap rewritten from scratch for going on from Linux: how to work there (section 0), what is built and not seen on a Linux desktop (section 1), what to build next (section 2). The old one is in git at `bcd9b6e` | Tests and clippy pass on Windows and in WSL. `bcd9b6e` not pushed |
 | 2026-12-10 | Fedora | Layout settings for every workspace (`desktop.layouts`, schema 28), a workspace's own as overrides; Linux, Windows and macOS sides checked; item 1a ticked | Tests and clippy pass natively; Windows and macOS type-checked |
+| 2026-12-10 | Fedora | Copies of a panel module (`clock#2`, `custom#mail`) with their own looks and settings (`copies`), in the shell's shared code for Linux and Windows and in the studio; item 2a.1 ticked | Tests and clippy pass natively and for Windows; macOS type-checked |

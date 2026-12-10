@@ -26,8 +26,9 @@ pub enum News {
     Load(Option<gevrek_system::status::Load>),
     /// It is time to ask what is playing.
     MediaDue,
-    /// What the program of a panel's `custom` wrote: the panel's id, and
-    /// its line (`None`: it wrote none, or did not start).
+    /// What the program of a panel's `custom` (or of a copy of it)
+    /// wrote: what it is kept by (`panel::custom_key`), and its line
+    /// (`None`: it wrote none, or did not start).
     Custom(String, Option<String>),
 }
 
@@ -36,7 +37,8 @@ pub enum News {
 pub struct Wanted {
     pub load: bool,
     pub media: bool,
-    /// The panels whose `custom` has a program to ask: each one's id.
+    /// The modules `custom` (and their copies) that have a program to
+    /// ask: what each is kept by (`panel::custom_key`), and what it says.
     pub custom: Vec<(String, CustomModule)>,
 }
 
@@ -47,8 +49,13 @@ impl Wanted {
         for panel in panels.iter().filter(|panel| panel.enabled) {
             wanted.load |= panel.shows(PanelModule::Load);
             wanted.media |= panel.shows(PanelModule::Media);
-            if panel.shows(PanelModule::Custom) && !panel.custom.command.is_empty() {
-                wanted.custom.push((panel.id.clone(), panel.custom.clone()));
+            for name in panel.named(&PanelModule::Custom) {
+                let custom = panel.custom_of(&name);
+                if !custom.command.is_empty() {
+                    wanted
+                        .custom
+                        .push((crate::panel::custom_key(&panel.id, &name), custom.clone()));
+                }
             }
         }
         wanted
@@ -171,6 +178,7 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     }
                     let line = first_line(&custom.command);
                     if said.as_ref() != Some(&line) {
+                        log::debug!("the panel's module {id} says now {line:?}");
                         *said = Some(line.clone());
                         tell(News::Custom(id.clone(), line));
                     }
@@ -237,7 +245,7 @@ mod tests {
         let wanted = Wanted::of(std::slice::from_ref(&panel));
         assert!(wanted.media);
         assert_eq!(wanted.custom.len(), 1);
-        assert_eq!(wanted.custom[0].0, "main");
+        assert_eq!(wanted.custom[0].0, "main/custom");
         // Switched off: nothing of it.
         panel.enabled = false;
         assert!(Wanted::of(&[panel]).is_nothing());
