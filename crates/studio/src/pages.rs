@@ -382,6 +382,9 @@ impl Page {
             card("Shadow", "/desktop/shell/shadow", Show::AllBut(&[])),
             // (Programs' icons in one colour: the taskbar, tray, launcher.)
             card("Icon colour", "/desktop/shell/icon_tint", Show::AllBut(&[])),
+            // (The mark on every panel while the microphone, the camera
+            // or the screen is in use.)
+            card("Privacy mark", "/desktop/shell/privacy", Show::AllBut(&[])),
             // (How round the displays' own corners are drawn.)
             card(
                 "Display corners",

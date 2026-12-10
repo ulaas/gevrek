@@ -965,6 +965,24 @@
         "taskbar": true,
         "tray": true,
         "launcher": true
+      },
+      "privacy": {
+        "enabled": true,
+        "microphone_colour": [
+          245,
+          150,
+          40
+        ],
+        "camera_colour": [
+          60,
+          190,
+          90
+        ],
+        "screen_colour": [
+          220,
+          60,
+          60
+        ]
       }
     },
     "input": {

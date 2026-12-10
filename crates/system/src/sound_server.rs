@@ -287,6 +287,33 @@ impl Server {
         }
     }
 
+    /// The programs that record from a device that is not only listening
+    /// to what plays (paused ones not counted).
+    fn recording(&mut self) -> Option<Vec<String>> {
+        let sources: protocol::SourceInfoList = self.ask(&Command::GetSourceInfoList)?;
+        let recording: protocol::SourceOutputInfoList =
+            self.ask(&Command::GetSourceOutputInfoList)?;
+        let listening: Vec<u32> = sources
+            .iter()
+            .filter(|source| source.monitor_of_sink_index.is_some())
+            .map(|source| source.index)
+            .collect();
+        Some(
+            recording
+                .iter()
+                .filter(|stream| !stream.corked && !listening.contains(&stream.source_index))
+                .map(|stream| {
+                    stream
+                        .props
+                        .get(Prop::ApplicationName)
+                        .map(text)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| text(stream.name.as_bytes()))
+                })
+                .collect(),
+        )
+    }
+
     fn stream(&mut self, id: u32) -> Option<protocol::SinkInputInfo> {
         let playing: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
         playing.into_iter().find(|stream| stream.index == id)
@@ -336,6 +363,11 @@ fn with<T>(deed: impl Fn(&mut Server) -> Option<T>) -> Option<T> {
         *kept = None;
     }
     None
+}
+
+/// The programs that use a microphone now. `None`: no server to ask.
+pub fn recording() -> Option<Vec<String>> {
+    with(|server| server.recording())
 }
 
 /// Whether there is a server to speak to in this way at all.

@@ -324,6 +324,8 @@ mod linux {
         Panel,
         /// The month's calendar, under the clock.
         Calendar,
+        /// Who uses the microphone, the camera and the screen.
+        Privacy,
     }
 
     /// What the surfaces share.
@@ -2014,6 +2016,11 @@ mod linux {
                 notices: state.notices.len(),
                 mode: &state.mode,
                 recording: state.recording.is_some(),
+                privacy: state
+                    .running
+                    .as_ref()
+                    .map(|(config, _)| &config.desktop.shell.privacy)
+                    .filter(|mark| mark.enabled),
                 sharing: !state.casts.is_empty(),
                 output: panel_key,
                 tray: &state.tray_items,
@@ -2289,7 +2296,8 @@ mod linux {
                 .as_ref()
                 .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
             .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
-            .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)));
+            .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)))
+            .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)));
         // (The windows a button of the taskbar lists, as they are now.)
         let listed = asked
             .task_menu
@@ -2508,6 +2516,13 @@ mod linux {
             Menu::Sound => crate::panel_menus::Menu::Sound,
             Menu::Panel => crate::panel_menus::Menu::Panel(Box::new(bar.clone())),
             Menu::Calendar => crate::panel_menus::Menu::Calendar,
+            Menu::Privacy => {
+                let state = shared.borrow();
+                crate::panel_menus::Menu::Privacy(crate::panel::in_use_shown(
+                    &state.system.privacy,
+                    !state.casts.is_empty(),
+                ))
+            }
             Menu::Windows(_) => {
                 if listed.is_empty() {
                     return Flow::Continue;
@@ -2757,6 +2772,23 @@ mod linux {
                     picture.rgba.as_slice(),
                 )
             })
+        }
+
+        fn privacy_mark(&self) -> gevrek_model::settings::PrivacyMark {
+            self.running
+                .as_ref()
+                .map(|(config, _)| config.desktop.shell.privacy.clone())
+                .unwrap_or_default()
+        }
+
+        fn end_sharing(&mut self) {
+            let sessions: Vec<String> = self.casts.keys().cloned().collect();
+            self.casts.clear();
+            if let Some(portal) = &self.portal {
+                for session in sessions {
+                    portal.share_closed(&session);
+                }
+            }
         }
 
         fn do_line(&self, doing: crate::panel::Doing) {

@@ -355,6 +355,17 @@ it):
       (`folds` until schema 30) opens under the pointer and closes after; a
       `peek` module shows its sign alone, its words sliding out under the
       pointer; a panel with `fit: content` grows with them.
+- [ ] **person, L** The privacy mark (`desktop.shell.privacy`): on
+      every panel while a program records from the microphone (not one
+      that only listens to what plays), holds a camera open, or (Windows)
+      takes pictures of the screen without its border, and while gevrek
+      shares the screen (where the separate "sharing" mark was); a sign
+      each in its colour, gone when nothing is in use. Its hint names the
+      programs; a press lists them, mutes the microphone and lets it be
+      heard again, and ends gevrek's sharing. On Windows it comes within a
+      moment of a program starting to record (the system's records are
+      watched); on Linux within three seconds. `enabled: false` brings the
+      sharing mark back.
 - [ ] **person, L** Groups on one pill, and presses through: the modules
       of a `groups` entry on one pill where the first of them stands (the
       panel's pill, or the group's own `capsule`), folding inside it with

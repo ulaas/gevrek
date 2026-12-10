@@ -107,6 +107,8 @@ enum Message {
     Line,
     /// Time for the look that no event asks for.
     Look,
+    /// Who uses the microphone, the camera, the screen is another now.
+    Privacy(gevrek_system::privacy::InUse),
     /// Open the launcher, or put it away (`--launcher`).
     Launcher,
     /// The applications were read.
@@ -187,6 +189,8 @@ enum Menu {
     Panel,
     /// The month's calendar, under the clock.
     Calendar,
+    /// Who uses the microphone, the camera and the screen.
+    Privacy,
 }
 
 /// What the surfaces share.
@@ -488,6 +492,8 @@ pub fn run() -> anyhow::Result<()> {
             network: None,
             // (A laptop's panel; a desktop machine has none to set.)
             brightness: gevrek_system::brightness::read().map(|now| now.percent()),
+            // (Looked at with the rest, below.)
+            privacy: Default::default(),
         },
         show_volume: true,
         clipboard: {
@@ -549,6 +555,12 @@ pub fn run() -> anyhow::Result<()> {
     }) {
         log::warn!("changes of the volume are not shown");
     }
+    // Who uses the microphone, the camera, the screen: the system tells
+    // when that changes.
+    let told = shell.sender();
+    if !gevrek_system::privacy::watch(move |in_use| told.send(Message::Privacy(in_use))) {
+        log::warn!("who uses the microphone and the camera is not shown");
+    }
     // The look that no event asks for. The thread ends with the shell.
     let again = shell.sender();
     std::thread::Builder::new()
@@ -592,6 +604,13 @@ pub fn run() -> anyhow::Result<()> {
             // Nor have Windows' own settings for movement and contrast.
             if follow_look(&mut state) {
                 control.redraw_all();
+            }
+        }
+        Message::Privacy(in_use) => {
+            let mut state = state.borrow_mut();
+            if in_use != state.system.privacy {
+                state.system.privacy = in_use;
+                redraw_panels(&state, control);
             }
         }
         Message::Network(network) => {
@@ -1573,6 +1592,13 @@ impl crate::panel_menus::PanelShell for State {
                 picture.rgba.as_slice(),
             )
         })
+    }
+
+    fn privacy_mark(&self) -> gevrek_model::settings::PrivacyMark {
+        self.config
+            .as_ref()
+            .map(|config| config.desktop.shell.privacy.clone())
+            .unwrap_or_default()
     }
 
     fn do_line(&self, doing: panel::Doing) {
@@ -3809,6 +3835,11 @@ fn draw_panel(
             notices: state.notices.len(),
             mode: &state.mode,
             recording: false,
+            privacy: state
+                .config
+                .as_ref()
+                .map(|config| &config.desktop.shell.privacy)
+                .filter(|mark| mark.enabled),
             sharing: false,
             output: key,
             // (Empty unless the panel has a place for them: Windows has
@@ -4193,7 +4224,8 @@ fn draw_panel(
             .as_ref()
             .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
         .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
-        .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)));
+        .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)))
+        .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)));
     // Another workspace is asked for: the menu was for this one.
     if let (Some((id, _)), true, None) = (open, asked.show.is_some(), wanted) {
         control.close(id);
@@ -4233,6 +4265,7 @@ fn draw_panel(
         | Menu::Windows(_)
         | Menu::TaskActions(_)
         | Menu::Calendar
+        | Menu::Privacy
         | Menu::Panel => {
             let kind = match which {
                 Menu::Layouts => crate::panel_menus::Menu::Layouts {
@@ -4287,6 +4320,10 @@ fn draw_panel(
                     crate::panel_menus::Menu::TaskActions(lines)
                 }
                 Menu::Calendar => crate::panel_menus::Menu::Calendar,
+                Menu::Privacy => crate::panel_menus::Menu::Privacy(panel::in_use_shown(
+                    &shared.borrow().system.privacy,
+                    false,
+                )),
                 // (This panel as it is now.)
                 Menu::Panel | Menu::Tray => {
                     let own = shared

@@ -53,6 +53,10 @@ pub trait PanelShell: 'static {
     /// Do what a line of a button's menu does in the shell itself
     /// (`panel::carry_out_doing`).
     fn do_line(&self, doing: panel::Doing);
+    /// How the privacy mark looks (`desktop.shell.privacy`).
+    fn privacy_mark(&self) -> gevrek_model::settings::PrivacyMark;
+    /// End gevrek's own sharing of the screen (where it shares it).
+    fn end_sharing(&mut self) {}
 }
 
 /// A menu of a panel, with what it shows.
@@ -77,6 +81,9 @@ pub enum Menu {
     Calendar,
     /// The panel's own menu, for this panel.
     Panel(Box<PanelProfile>),
+    /// Who uses the microphone, the camera and the screen, as it was when
+    /// the mark was pressed.
+    Privacy(gevrek_system::privacy::InUse),
 }
 
 /// The look of the shell on a menu's surface: its fonts once, its colours
@@ -238,6 +245,33 @@ pub fn open<S: PanelShell>(
                     shell.do_line(doing.clone());
                 }
                 Flow::Close
+            })
+        }
+        Menu::Privacy(in_use) => {
+            let size = panel::privacy_menu_size(&in_use);
+            let mark = shared.borrow().privacy_mark();
+            let microphone = gevrek_system::sound::Device::Microphone;
+            let mut muted = gevrek_system::sound::level(microphone).is_some_and(|now| now.muted);
+            control.popup(panel, anchor, size, move |ui, _| {
+                let _held = &alive;
+                let ask = {
+                    let shell = state.borrow();
+                    let palette = begin!(ui, shell);
+                    panel::privacy_menu(ui, &palette, &mark, &in_use, muted)
+                };
+                match ask {
+                    None => Flow::Continue,
+                    Some(panel::PrivacyAsk::ToggleMicrophone) => {
+                        if let Some(now) = gevrek_system::sound::toggle_mute(microphone) {
+                            muted = now.muted;
+                        }
+                        Flow::Continue
+                    }
+                    Some(panel::PrivacyAsk::EndSharing) => {
+                        state.borrow_mut().end_sharing();
+                        Flow::Close
+                    }
+                }
             })
         }
         Menu::Calendar => {

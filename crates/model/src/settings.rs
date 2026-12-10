@@ -206,6 +206,9 @@ pub struct ShellConfig {
     pub screen_corners: u32,
     /// Programs' icons in one colour, where it says (off: in their own).
     pub icon_tint: IconTint,
+    /// A mark on every panel while a program uses the microphone, the
+    /// camera or the screen.
+    pub privacy: PrivacyMark,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -223,6 +226,38 @@ impl Default for ShellConfig {
             shadow: Default::default(),
             screen_corners: 0,
             icon_tint: Default::default(),
+            privacy: Default::default(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// The mark on the panels while a program uses the microphone, the camera
+/// or the screen: a sign for each in use, in its colour, and on a press
+/// the programs that use them (with the microphone's mute, and an end to
+/// gevrek's own sharing of the screen). It takes the place of the mark
+/// that said the screen is shared.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PrivacyMark {
+    /// Shown while one is in use. (Off: the screen's sharing has its own
+    /// mark again.)
+    pub enabled: bool,
+    pub microphone_colour: (u8, u8, u8),
+    pub camera_colour: (u8, u8, u8),
+    pub screen_colour: (u8, u8, u8),
+    /// Keys this version does not know: kept, and written back as they were.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for PrivacyMark {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            microphone_colour: (245, 150, 40),
+            camera_colour: (60, 190, 90),
+            screen_colour: (220, 60, 60),
             extra: Default::default(),
         }
     }

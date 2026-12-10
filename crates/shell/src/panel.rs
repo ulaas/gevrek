@@ -1931,6 +1931,10 @@ pub struct Shown<'a> {
     pub mode: &'a str,
     /// A film of a display is being taken.
     pub recording: bool,
+    /// The mark while the microphone, the camera or the screen is in use,
+    /// where it is shown (`desktop.shell.privacy`); it says the screen's
+    /// sharing then, which has no mark of its own.
+    pub privacy: Option<&'a gevrek_model::settings::PrivacyMark>,
     /// A display or a window is being shared with an application.
     pub sharing: bool,
     /// The display, to tell one panel's memory from another's.
@@ -2201,6 +2205,8 @@ pub struct SystemView {
     pub network: Option<gevrek_system::status::Network>,
     /// How bright the machine's own display is, in percent of the most.
     pub brightness: Option<u32>,
+    /// The programs that use the microphone, the camera, the screen now.
+    pub privacy: gevrek_system::privacy::InUse,
 }
 
 impl SystemView {
@@ -2222,6 +2228,7 @@ impl SystemView {
                 None => gevrek_system::status::network(),
             },
             brightness: gevrek_system::brightness::read().map(|now| now.percent()),
+            privacy: gevrek_system::privacy::in_use(),
         }
     }
 }
@@ -2305,6 +2312,9 @@ pub struct Asked {
     pub over_sound: bool,
     /// The recording's mark was pressed: end the recording.
     pub end_recording: bool,
+    /// The privacy mark was pressed: who uses what is listed next to
+    /// this rectangle.
+    pub privacy_menu: Option<egui::Rect>,
     /// The sharing's mark was pressed: end the sharing.
     pub end_sharing: bool,
     /// The sound's module was pressed with the other button: open, or
@@ -3697,6 +3707,102 @@ fn draw_tray(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked, fro
     }
 }
 
+/// Who uses what, as the privacy mark shows it: what the system says, and
+/// gevrek's own sharing of the screen.
+pub fn in_use_shown(
+    system: &gevrek_system::privacy::InUse,
+    sharing: bool,
+) -> gevrek_system::privacy::InUse {
+    let mut in_use = system.clone();
+    if sharing {
+        in_use.screen.insert(0, SHARED_BY_GEVREK.to_string());
+    }
+    in_use
+}
+
+/// What gevrek's own sharing of the screen is called in the privacy mark.
+pub const SHARED_BY_GEVREK: &str = "shared through gevrek";
+
+/// The privacy mark's signs: each in use, in its colour.
+fn privacy_signs(
+    mark: &gevrek_model::settings::PrivacyMark,
+    in_use: &gevrek_system::privacy::InUse,
+) -> Vec<(&'static str, egui::Color32, &'static str)> {
+    let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+    [
+        (
+            !in_use.microphone.is_empty(),
+            icons::MICROPHONE,
+            mark.microphone_colour,
+            "microphone",
+        ),
+        (
+            !in_use.camera.is_empty(),
+            icons::VIDEO_CAMERA,
+            mark.camera_colour,
+            "camera",
+        ),
+        (
+            !in_use.screen.is_empty(),
+            icons::SCREENCAST,
+            mark.screen_colour,
+            "screen",
+        ),
+    ]
+    .into_iter()
+    .filter(|(used, ..)| *used)
+    .map(|(_, sign, colour, what)| (sign, rgb(colour), what))
+    .collect()
+}
+
+/// What the privacy mark's hint says: who uses what.
+pub fn privacy_hint(in_use: &gevrek_system::privacy::InUse) -> String {
+    let mut lines = Vec::new();
+    for (what, names) in [
+        ("The microphone", &in_use.microphone),
+        ("The camera", &in_use.camera),
+        ("The screen", &in_use.screen),
+    ] {
+        if !names.is_empty() {
+            lines.push(format!("{what}: {}", names.join(", ")));
+        }
+    }
+    lines.push("A press lists them.".to_string());
+    lines.join("\n")
+}
+
+/// Draw the privacy mark where anything is in use: its signs on a faint
+/// ground, a press on it to be heard.
+fn draw_privacy(
+    ui: &mut egui::Ui,
+    mark: &gevrek_model::settings::PrivacyMark,
+    in_use: &gevrek_system::privacy::InUse,
+    ink: &Ink,
+) -> Option<egui::Response> {
+    let signs = privacy_signs(mark, in_use);
+    if signs.is_empty() {
+        return None;
+    }
+    let mut text = egui::text::LayoutJob::default();
+    for (at, (sign, colour, _)) in signs.iter().enumerate() {
+        let gap = if at == 0 { 0.0 } else { 5.0 };
+        text.append(
+            sign,
+            gap,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(13.0),
+                color: *colour,
+                ..Default::default()
+            },
+        );
+    }
+    let button = egui::Button::new(text)
+        .fill(ink.text.gamma_multiply(0.12))
+        .corner_radius(10);
+    let response = ui.add(button).hint(privacy_hint(in_use));
+    Some(response)
+}
+
 /// What is on a panel without being one of its modules, for as long as
 /// there is something to say: the window manager's notices, and the keys'
 /// mode when it is not the usual one.
@@ -3723,9 +3829,20 @@ fn draw_marks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             asked.end_recording = true;
         }
     }
+    // The microphone, the camera or the screen is in use: a sign for each,
+    // in its colour; a press lists who uses them.
+    if let Some(mark) = shown.privacy {
+        let in_use = in_use_shown(&shown.system.privacy, shown.sharing);
+        if let Some(response) = draw_privacy(ui, mark, &in_use, ink) {
+            if response.clicked() {
+                asked.privacy_menu = Some(response.rect);
+            }
+        }
+    }
     // The screen is shared with an application: said for as long as it
-    // is, and a press on it ends it.
-    if shown.sharing {
+    // is, and a press on it ends it. (Where the privacy mark is shown, it
+    // says so.)
+    if shown.sharing && shown.privacy.is_none() {
         let red = egui::Color32::from_rgb(220, 60, 60);
         let words = if ink.upright { "" } else { "  sharing" };
         let words = if ink.turned() { "sharing" } else { words };
@@ -9030,6 +9147,105 @@ pub fn notices_size(notices: &[Notice]) -> egui::Vec2 {
     )
 }
 
+/// What a line of the privacy menu asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyAsk {
+    /// Mute the microphone in use, or let it be heard again.
+    ToggleMicrophone,
+    /// End gevrek's own sharing of the screen.
+    EndSharing,
+}
+
+/// How large the privacy menu is for who uses what.
+pub fn privacy_menu_size(in_use: &gevrek_system::privacy::InUse) -> egui::Vec2 {
+    let kinds = [&in_use.microphone, &in_use.camera, &in_use.screen];
+    let lines: usize = kinds.iter().map(|names| names.len()).sum();
+    let headings = kinds.iter().filter(|names| !names.is_empty()).count();
+    let buttons = usize::from(!in_use.microphone.is_empty())
+        + usize::from(in_use.screen.iter().any(|name| name == SHARED_BY_GEVREK));
+    egui::vec2(
+        300.0,
+        (24.0 + 24.0 * headings as f32 + 20.0 * lines as f32 + 34.0 * buttons as f32)
+            .clamp(60.0, 420.0),
+    )
+}
+
+/// The privacy menu: who uses the microphone, the camera and the screen,
+/// with the microphone's mute (`muted`: it is muted now) and an end to
+/// gevrek's own sharing. What was pressed.
+pub fn privacy_menu(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    mark: &gevrek_model::settings::PrivacyMark,
+    in_use: &gevrek_system::privacy::InUse,
+    muted: bool,
+) -> Option<PrivacyAsk> {
+    let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+    let mut asked = None;
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(palette.surface)
+                .inner_margin(egui::Margin::same(10)),
+        )
+        .show(ui, |ui| {
+            if in_use.is_empty() {
+                ui.label(egui::RichText::new("Nothing is in use.").color(palette.muted));
+            }
+            for (sign, colour, what, names) in [
+                (
+                    icons::MICROPHONE,
+                    mark.microphone_colour,
+                    "Microphone",
+                    &in_use.microphone,
+                ),
+                (
+                    icons::VIDEO_CAMERA,
+                    mark.camera_colour,
+                    "Camera",
+                    &in_use.camera,
+                ),
+                (
+                    icons::SCREENCAST,
+                    mark.screen_colour,
+                    "Screen",
+                    &in_use.screen,
+                ),
+            ] {
+                if names.is_empty() {
+                    continue;
+                }
+                ui.label(
+                    egui::RichText::new(format!("{sign}  {what}"))
+                        .size(13.5)
+                        .strong()
+                        .color(rgb(colour)),
+                );
+                for name in names {
+                    ui.label(egui::RichText::new(name).size(13.0).color(palette.text));
+                }
+                if what == "Microphone" {
+                    let words = if muted {
+                        "Let the microphone be heard"
+                    } else {
+                        "Mute the microphone"
+                    };
+                    if ui.button(words).clicked() {
+                        asked = Some(PrivacyAsk::ToggleMicrophone);
+                    }
+                }
+                if what == "Screen"
+                    && names.iter().any(|name| name == SHARED_BY_GEVREK)
+                    && ui.button("End the sharing").clicked()
+                {
+                    asked = Some(PrivacyAsk::EndSharing);
+                }
+                ui.add_space(6.0);
+            }
+        });
+    asked
+}
+
 /// What the window manager has to tell, in full.
 pub fn notices_list(ui: &mut egui::Ui, palette: &theme::Palette, notices: &[Notice]) {
     egui::CentralPanel::default()
@@ -10197,6 +10413,7 @@ mod tests {
                 name: "Home".to_string(),
             }),
             brightness: Some(60),
+            privacy: Default::default(),
         };
         let mut frame = |events: Vec<egui::Event>, notices: usize, mode: &str| {
             let input = egui::RawInput {
@@ -10222,6 +10439,7 @@ mod tests {
                         mode,
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "Monitor ACM2702 (1)",
                         tray: &[],
                         system: &system,
@@ -10417,6 +10635,7 @@ mod tests {
                     mode: "",
                     recording: false,
                     sharing: false,
+                    privacy: None,
                     output: "Monitor ACM2702 (1)",
                     tray: &[],
                     system: &system,
@@ -10555,6 +10774,7 @@ mod tests {
                             mode: "",
                             recording: false,
                             sharing: false,
+                            privacy: None,
                             output: "Monitor ACM2702 (1)",
                             tray: &[],
                             system: &system,
@@ -10609,6 +10829,38 @@ mod tests {
         assert_eq!(pills[0].height(), 26.0);
         // The panel is longer by the pill's room at both ends.
         assert!((wider - bare - 20.0).abs() < 0.6, "{bare} {wider}");
+    }
+
+    #[test]
+    fn the_privacy_mark_says_who_uses_what_in_its_colours() {
+        use gevrek_model::settings::PrivacyMark;
+        use gevrek_system::privacy::InUse;
+        let mark = PrivacyMark::default();
+        let system = InUse {
+            microphone: vec!["firefox".to_string()],
+            camera: Vec::new(),
+            screen: Vec::new(),
+        };
+        // Nothing in use: no signs, nothing to say.
+        assert!(privacy_signs(&mark, &InUse::default()).is_empty());
+        assert!(in_use_shown(&InUse::default(), false).is_empty());
+        // gevrek's own sharing is the screen's, first.
+        let shown = in_use_shown(&system, true);
+        assert_eq!(shown.screen, [SHARED_BY_GEVREK]);
+        let signs = privacy_signs(&mark, &shown);
+        assert_eq!(
+            signs.iter().map(|(_, _, what)| *what).collect::<Vec<_>>(),
+            ["microphone", "screen"]
+        );
+        assert_eq!(signs[0].1, egui::Color32::from_rgb(245, 150, 40));
+        assert_eq!(
+            privacy_hint(&shown),
+            "The microphone: firefox\nThe screen: shared through gevrek\nA press lists them."
+        );
+        // The menu has room for a heading, its lines and its button each.
+        let alone = privacy_menu_size(&system);
+        let more = privacy_menu_size(&shown);
+        assert!(more.y > alone.y + 50.0, "{alone:?} {more:?}");
     }
 
     #[test]
@@ -10781,6 +11033,7 @@ mod tests {
                         mode: "",
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "Monitor ACM2702 (1)",
                         tray: &[],
                         system: &system,
@@ -11366,6 +11619,7 @@ mod tests {
                     mode: "",
                     recording: false,
                     sharing: false,
+                    privacy: None,
                     output: "Monitor ACM2702 (1)",
                     tray: &[],
                     system: &system,
@@ -11821,6 +12075,7 @@ mod tests {
                             mode: "",
                             recording: false,
                             sharing: false,
+                            privacy: None,
                             output: "Monitor ACM2702 (1)",
                             tray: &[],
                             system: &system,
@@ -12011,6 +12266,7 @@ mod tests {
                             mode: "",
                             recording: false,
                             sharing: false,
+                            privacy: None,
                             output: "Monitor ACM2702 (1)",
                             tray: &[],
                             system: &system,
@@ -12234,6 +12490,7 @@ mod tests {
                             mode: "",
                             recording: false,
                             sharing: false,
+                            privacy: None,
                             output: "Monitor ACM2702 (1)",
                             tray: &[],
                             system: &system,
@@ -12386,6 +12643,7 @@ mod tests {
             }),
             network: None,
             brightness: None,
+            privacy: Default::default(),
         };
         let context = egui::Context::default();
         let mut reach = Vec::new();
@@ -12412,6 +12670,7 @@ mod tests {
                         mode: "",
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "Monitor ACM2702 (1)",
                         tray: &[],
                         system: &system,
@@ -12555,6 +12814,7 @@ mod tests {
             battery: None,
             network: None,
             brightness: None,
+            privacy: Default::default(),
         };
         let context = egui::Context::default();
         let mut asked = Asked::default();
@@ -12600,6 +12860,7 @@ mod tests {
                         mode: "",
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "Monitor ACM2702 (1)",
                         tray: &[],
                         system: &system,
@@ -13002,6 +13263,7 @@ mod tests {
                 battery: None,
                 network: None,
                 brightness: None,
+                privacy: Default::default(),
             };
             self.time += 1.0 / 60.0;
             let input = egui::RawInput {
@@ -13026,6 +13288,7 @@ mod tests {
                         mode: "",
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "Monitor ACM2702 (1)",
                         tray: &[],
                         system: &system,
@@ -14292,6 +14555,7 @@ mod tests {
                 name: "Home".to_string(),
             }),
             brightness: Some(70),
+            privacy: Default::default(),
         };
         let keyboard = KeyboardLayout {
             short: "tr".to_string(),
@@ -14322,6 +14586,7 @@ mod tests {
                         mode: "",
                         recording: false,
                         sharing: false,
+                        privacy: None,
                         output: "DP-1",
                         tray: &[],
                         system: &system,

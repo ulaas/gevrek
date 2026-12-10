@@ -35,6 +35,7 @@ pub mod pins;
 pub mod playing;
 pub mod power_profile;
 pub mod priority;
+pub mod privacy;
 pub mod recent;
 pub mod session;
 pub mod sound;
