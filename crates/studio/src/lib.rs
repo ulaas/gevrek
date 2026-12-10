@@ -13,6 +13,7 @@
 pub mod all_keys;
 pub mod app;
 pub mod bindings;
+pub mod default_apps_page;
 pub mod displays;
 pub mod document;
 pub mod fonts_card;

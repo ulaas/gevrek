@@ -229,6 +229,10 @@ be seen nested (`scripts/run-nested.sh`); those marked *(hardware)* want
       and started again meanwhile goes back.
 - [ ] **person, L** A new startup program and a new scratchpad in the
       studio name kitty, not Windows Terminal.
+- [ ] **person, L** The studio's Default applications: Chrome picked as
+      the web browser opens links from programs (`xdg-open`, a Flatpak
+      through the portal) in Chrome; the arrow beside it gives the
+      system's default back.
 
 ### 1f. Panels
 
@@ -597,6 +601,10 @@ work.
 - [ ] **person, W** All of section 1f and 1g on Windows too (packaged
       programs such as Windows Terminal under their pins, Narrator on the
       taskbar, `windows` and `windows-terminal` in the theme's `apply_to`).
+- [ ] **person, W** The studio's Default applications: the kinds and their
+      programs are listed; Change… on `.txt` opens Windows' chooser (a
+      file name that does not exist is enough for it), on the web browser
+      the Settings' default apps; Read again shows the new choice.
 - [ ] **person, W** The person's own configuration tidied in the studio
       (`Saturn`, `Gevrek`, `Web` are names with `1`, `Gevrek2`, `4` as
       titles on one display; `Gitem-2` and `gitem` are strays).
@@ -612,6 +620,9 @@ work.
 - [ ] **person, M** The location question answered for Gevrek, then the
       networks in the control centre; whether the shell is asked for
       Accessibility and Screen Recording again when run from the bundle.
+- [ ] **person, M** The studio's Default applications: a browser picked
+      is asked for by macOS and then opens links; a picture viewer picked
+      for `public.png` opens PNG files.
 - [ ] **M** macOS in the release workflow: built, signed with a Developer
       ID and notarized on a macOS runner (the secrets are the person's).
 - [ ] **person** What plays on macOS: MediaRemote answers only Apple's
@@ -679,3 +690,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-09 | Windows 11 | The roadmap rewritten from scratch for going on from Linux: how to work there (section 0), what is built and not seen on a Linux desktop (section 1), what to build next (section 2). The old one is in git at `bcd9b6e` | Tests and clippy pass on Windows and in WSL. `bcd9b6e` not pushed |
 | 2026-12-10 | Fedora | Layout settings for every workspace (`desktop.layouts`, schema 28), a workspace's own as overrides; Linux, Windows and macOS sides checked; item 1a ticked | Tests and clippy pass natively; Windows and macOS type-checked |
 | 2026-12-10 | Fedora | Copies of a panel module (`clock#2`, `custom#mail`) with their own looks and settings (`copies`), in the shell's shared code for Linux and Windows and in the studio; item 2a.1 ticked | Tests and clippy pass natively and for Windows; macOS type-checked |
+| 2026-12-10 | Fedora | The studio's Default applications page: the common kinds and every type, chosen in `mimeapps.list` on Linux, through Windows' own chooser on Windows (it lets no program set a default), through LaunchServices on macOS; items in 1e, 3 and 4 | Tests and clippy pass natively; Windows and macOS type-checked and linted |

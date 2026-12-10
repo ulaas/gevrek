@@ -25,6 +25,7 @@ pub enum Page {
     Focus,
     Input,
     Startup,
+    DefaultApps,
     Session,
     System,
     Graph,
@@ -76,7 +77,7 @@ impl Page {
         matches!(self, Page::Bindings | Page::Events | Page::Log | Page::Raw)
     }
 
-    pub const ALL: [Page; 27] = [
+    pub const ALL: [Page; 28] = [
         Page::Overview,
         Page::Displays,
         Page::Workspaces,
@@ -93,6 +94,7 @@ impl Page {
         Page::Focus,
         Page::Input,
         Page::Startup,
+        Page::DefaultApps,
         Page::Session,
         Page::System,
         Page::Graph,
@@ -125,6 +127,7 @@ impl Page {
             Page::Focus => "focus",
             Page::Input => "input",
             Page::Startup => "startup",
+            Page::DefaultApps => "default-apps",
             Page::Session => "session",
             Page::System => "system",
             Page::Graph => "graph",
@@ -161,6 +164,7 @@ impl Page {
             Page::Focus => "Focus",
             Page::Input => "Input",
             Page::Startup => "Startup",
+            Page::DefaultApps => "Default applications",
             Page::Session => "Session",
             Page::System => "This system",
             Page::Graph => "Automation graph",
@@ -193,6 +197,7 @@ impl Page {
             Page::Focus => "Which window has the keyboard, and when that changes.",
             Page::Input => "Keyboard layouts, mouse and touchpad.",
             Page::Startup => "Programs started with the session.",
+            Page::DefaultApps => "Which program opens web addresses, mail, pictures, and every other kind of file. The system's own choice, which every program follows.",
             Page::Session => "The environment of the session's programs, and how gevrek starts.",
             Page::System => "Settings that only one system applies.",
             Page::Graph => "What gevrek does by itself when something happens: nodes, wired from pin to pin.",
@@ -225,6 +230,7 @@ impl Page {
             Page::Focus => icons::CROSSHAIR,
             Page::Input => icons::MOUSE,
             Page::Startup => icons::ROCKET_LAUNCH,
+            Page::DefaultApps => icons::CHECK_SQUARE_OFFSET,
             Page::Session => icons::SIGN_IN,
             Page::System => icons::DESKTOP,
             Page::Graph => icons::TREE_STRUCTURE,
@@ -257,7 +263,7 @@ impl Page {
             | Page::TileSwap
             | Page::Focus
             | Page::Input => "Behaviour",
-            Page::Startup | Page::Session | Page::System => "Session",
+            Page::Startup | Page::DefaultApps | Page::Session | Page::System => "Session",
             Page::Graph | Page::Commands => "Automation",
             Page::Windows | Page::Events | Page::Log => "Inspect",
             Page::Raw | Page::History | Page::Problems | Page::Diagnostics => "Advanced",

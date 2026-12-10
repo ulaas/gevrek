@@ -279,6 +279,26 @@ impl Associations {
         found
     }
 
+    /// Every type some list or some program names: the types a program
+    /// can be chosen for. Sorted, each once.
+    pub fn named_types(&self) -> Vec<String> {
+        let mut types: Vec<String> = self
+            .layers
+            .iter()
+            .flat_map(|layer| {
+                layer
+                    .defaults
+                    .keys()
+                    .chain(layer.added.keys())
+                    .chain(layer.cache.keys())
+            })
+            .cloned()
+            .collect();
+        types.sort();
+        types.dedup();
+        types
+    }
+
     /// The program that opens a type when the person just opens a file.
     pub fn default_for(&self, mimes: &MimeDatabase, mime: &str) -> Option<Program> {
         mimes

@@ -249,6 +249,7 @@ pub struct Studio {
     panels_page: crate::panels_page::PanelsPage,
     /// The zones that hold the desktop's icons: their page.
     zones_page: crate::zones_page::ZonesPage,
+    default_apps: crate::default_apps_page::DefaultAppsPage,
     /// This studio asked the window manager to have a window picked,
     /// and has not heard which yet.
     picking: bool,
@@ -396,6 +397,7 @@ impl Studio {
             workspaces: Default::default(),
             panels_page: Default::default(),
             zones_page: Default::default(),
+            default_apps: Default::default(),
             picking: false,
             arrangement: Default::default(),
             night_light: Default::default(),
@@ -1658,6 +1660,7 @@ impl Studio {
                 self.history.show(ui, &mut self.document, base);
             }
             Page::Problems => self.problems(ui, palette),
+            Page::DefaultApps => self.default_apps.show(ui),
             Page::Diagnostics => self.diagnostics(ui, palette),
             Page::Zones => {
                 // (Whose desktop it is: the window manager's, and this
@@ -3577,6 +3580,41 @@ mod tests {
         off as f64 / (a.len() / 4) as f64
     }
 
+    /// A system with a few programs, and a browser chosen by the person.
+    #[cfg(target_os = "linux")]
+    fn made_up_defaults(root: &std::path::Path) -> gevrek_system::default_apps::Table {
+        let places = gevrek_system::zones::Places::under(root);
+        let folder = places.data_dirs[1].join("applications");
+        std::fs::create_dir_all(&folder).expect("a folder of programs");
+        for (id, name, kinds) in [
+            (
+                "web.desktop",
+                "Web",
+                "x-scheme-handler/http;x-scheme-handler/https;text/html;",
+            ),
+            (
+                "other-web.desktop",
+                "Other web",
+                "x-scheme-handler/https;text/html;",
+            ),
+            ("pictures.desktop", "Pictures", "image/png;image/jpeg;"),
+            ("writer.desktop", "Writer", "text/plain;"),
+        ] {
+            std::fs::write(
+                folder.join(id),
+                format!("[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true %u\nMimeType={kinds}\n"),
+            )
+            .expect("a program");
+        }
+        std::fs::create_dir_all(&places.config_home).expect("the configuration's folder");
+        std::fs::write(
+            places.config_home.join("mimeapps.list"),
+            "[Default Applications]\nx-scheme-handler/https=web.desktop;\n",
+        )
+        .expect("the person's list");
+        gevrek_system::default_apps::Table::at(places, Vec::new())
+    }
+
     /// Every page as a picture, compared with the one that is kept of
     /// it (`tests/pictures/<page>.png`): what a change does to how a
     /// page looks is seen, and meant or mended. `GEVREK_BLESS=1` keeps
@@ -3627,6 +3665,12 @@ mod tests {
         // were drawn so once, and no machine but the one they were drawn
         // on agreed with them (CI's least of all).
         studio.appearance.system_font = false;
+        // (The defaults of a made-up system: the machine's own are
+        // another on every machine.)
+        let made_up =
+            std::env::temp_dir().join(format!("gevrek-studio-defaults-{}", std::process::id()));
+        studio.default_apps =
+            crate::default_apps_page::DefaultAppsPage::showing(made_up_defaults(&made_up));
         let mut other = Vec::new();
         for page in Page::ALL {
             studio.page = page;
@@ -3675,6 +3719,7 @@ mod tests {
                 ));
             }
         }
+        let _ = std::fs::remove_dir_all(&made_up);
         assert!(
             other.is_empty(),
             "pages that do not look as their pictures (meant: GEVREK_BLESS=1):\n{}",

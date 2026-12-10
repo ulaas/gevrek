@@ -864,6 +864,31 @@ the typed command object and validates ambiguous finger/direction pairs before
 Apply. Hardware and recognition state are also available from `gevrek state`
 and the expanded overlay.
 
+## Default applications
+
+The studio's page **Default applications** (under Session) says which
+program opens web addresses, mail, folders, text, PDF files, pictures,
+music, video and archives, and below them every other kind of file or
+address there is a choice for, to be searched by name, type or ending. A
+kind that is not listed can be typed and added.
+
+These are the system's own defaults, not gevrek's configuration, so every
+program follows them:
+
+- **Linux**: the program picked is written into `~/.config/mimeapps.list`
+  at once (the MIME Applications specification: `xdg-open`, GLib and the
+  portals, KDE read it). A default for the same kind in
+  `~/.config/gevrek-mimeapps.list`, which would be read first, is taken
+  out. The arrow beside a kind the person chose takes the choice back:
+  the system's default holds again.
+- **Windows**: no program may set another's default (Windows keeps the
+  choice with a hash only it makes). **Change…** opens Windows' own
+  chooser for one ending, and the default apps of the Settings for an
+  address or a role; **Read again** shows what was chosen there.
+- **macOS**: LaunchServices sets it; macOS asks to confirm a new web
+  browser. macOS keeps no list of every type, so the page lists the common
+  ones, and any other is typed (`public.html`, `https`).
+
 ## Settings for one system only
 
 What only one backend can apply lives under `desktop.platform`, so one

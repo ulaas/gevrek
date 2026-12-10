@@ -212,6 +212,21 @@ impl MimeDatabase {
         self.aliases.get(mime).map_or(mime, String::as_str)
     }
 
+    /// The patterns of file names the database gives a type (`*.png`),
+    /// each once, the heaviest first.
+    pub fn patterns_of(&self, mime: &str) -> Vec<String> {
+        let mime = self.unaliased(mime);
+        let mut globs: Vec<&Glob> = self.globs.iter().filter(|glob| glob.mime == mime).collect();
+        globs.sort_by_key(|glob| std::cmp::Reverse(glob.weight));
+        let mut found: Vec<String> = Vec::new();
+        for glob in globs {
+            if !found.contains(&glob.pattern) {
+                found.push(glob.pattern.clone());
+            }
+        }
+        found
+    }
+
     /// The types a file's name may mean: those of the heaviest patterns
     /// that fit, and of those the longest. More than one is left where the
     /// database does not decide (`*.m` is Objective-C and MATLAB). The

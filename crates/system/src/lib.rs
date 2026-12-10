@@ -22,6 +22,7 @@ pub mod badges;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
+pub mod default_apps;
 #[cfg(windows)]
 pub mod display_ids;
 pub mod every_key;
