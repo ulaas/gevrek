@@ -6,7 +6,10 @@
 //!
 //! These are the lists `left`, `centre`, `right` of one panel of
 //! `desktop.shell.panels`. They are set here and nowhere else: the form
-//! below leaves them out.
+//! below leaves them out. A piece put down on the middle of another joins
+//! it in a group (`groups`: one pill, and folding where it says so); one
+//! taken elsewhere leaves its group. The groups' other settings are in the
+//! form.
 
 use crate::document::Document;
 use egui::{RichText, Ui};
@@ -93,6 +96,76 @@ pub fn unused(rows: &[Vec<String>; 3]) -> Vec<String> {
     free
 }
 
+/// The panel, read as the configuration takes it (what it does not know
+/// left out: only its rows and groups are written back).
+fn profile_of(panel: &Value) -> Option<gevrek_model::settings::PanelProfile> {
+    serde_json::from_value(panel.clone()).ok()
+}
+
+/// The panel's rows and groups after a module was put down on the middle
+/// of the piece at `onto` (a row and its place): it stands behind that
+/// one, in its group. `None` where nothing changes.
+pub fn grouped(
+    panel: &Value,
+    from: &From,
+    onto: (usize, usize),
+) -> Option<([Vec<String>; 3], Value)> {
+    let mut profile = profile_of(panel)?;
+    let mut added = false;
+    let from = match from {
+        From::Row(row, index) => (*row, *index),
+        // (One that is not on the panel comes onto it behind that one.)
+        From::Unused(name) => {
+            let module = serde_json::from_value(Value::from(name.as_str())).ok()?;
+            let side = match onto.0 {
+                0 => &mut profile.left,
+                1 => &mut profile.centre,
+                2 => &mut profile.right,
+                _ => return None,
+            };
+            let at = (onto.1 + 1).min(side.len());
+            side.insert(at, module);
+            added = true;
+            (onto.0, at)
+        }
+    };
+    if !profile.group_onto(from, onto) && !added {
+        return None;
+    }
+    Some(rows_and_groups(&profile))
+}
+
+/// The panel's groups after the module of this name left its group.
+pub fn left_group(panel: &Value, name: &str) -> Option<Value> {
+    let mut profile = profile_of(panel)?;
+    profile
+        .leave_group(name)
+        .then(|| rows_and_groups(&profile).1)
+}
+
+fn rows_and_groups(profile: &gevrek_model::settings::PanelProfile) -> ([Vec<String>; 3], Value) {
+    let names = |side: &[gevrek_model::settings::PanelModule]| {
+        side.iter().map(|module| module.key()).collect::<Vec<_>>()
+    };
+    (
+        [
+            names(&profile.left),
+            names(&profile.centre),
+            names(&profile.right),
+        ],
+        serde_json::to_value(&profile.groups).unwrap_or(Value::Array(Vec::new())),
+    )
+}
+
+/// The group a module is in (its place among the groups), by its name.
+fn group_number(panel: &Value, name: &str) -> Option<usize> {
+    panel["groups"].as_array()?.iter().position(|group| {
+        group["modules"]
+            .as_array()
+            .is_some_and(|modules| modules.iter().any(|module| module == name))
+    })
+}
+
 /// What a module by this name is (a copy: what it is a copy of).
 fn kind_of(name: &str) -> gevrek_model::settings::PanelModule {
     serde_json::from_value::<gevrek_model::settings::PanelModule>(Value::from(name)).map_or(
@@ -131,16 +204,28 @@ fn rows_of(document: &Document, panel: &str) -> [Vec<String>; 3] {
     })
 }
 
-/// A piece: a module by its name.
-fn piece(ui: &mut Ui, name: &str, palette: &theme::Palette) {
+/// A piece: a module by its name; one of a group edged in the accent,
+/// with the group's number.
+fn piece(ui: &mut Ui, name: &str, group: Option<usize>, palette: &theme::Palette) {
+    let edge = match group {
+        Some(_) => egui::Stroke::new(1.5, palette.accent),
+        None => egui::Stroke::new(1.0, palette.border_strong()),
+    };
     egui::Frame::new()
         .fill(palette.control)
-        .stroke(egui::Stroke::new(1.0, palette.border_strong()))
+        .stroke(edge)
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(9, 4))
         .show(ui, |ui| {
             // On one line: a piece is as wide as its word.
             ui.add(egui::Label::new(RichText::new(piece_title(name)).size(13.0)).extend());
+            if let Some(group) = group {
+                ui.label(
+                    RichText::new(format!("{}", group + 1))
+                        .size(11.0)
+                        .color(palette.accent),
+                );
+            }
         });
 }
 
@@ -164,10 +249,14 @@ fn room_for(ui: &mut Ui, name: &str) {
 pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
     let palette = theme::pal(ui.ctx());
     let rows = rows_of(document, panel);
+    let whole = document.get(panel).cloned().unwrap_or(Value::Null);
     let mut done: Option<(From, To)> = None;
+    let mut onto: Option<(From, (usize, usize))> = None;
     ui.label(
-        RichText::new("Drag a module to where it is to stand; drag it down to take it off.")
-            .color(palette.muted),
+        RichText::new(
+            "Drag a module to where it is to stand; drag it down to take it off. Put it down on the middle of another and the two stand together on one pill (a group: its number is on them).",
+        )
+        .color(palette.muted),
     );
     ui.add_space(4.0);
     for (row, (_, title)) in SIDES.iter().enumerate() {
@@ -188,20 +277,42 @@ pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
                     for (index, module) in rows[row].iter().enumerate() {
                         room_for(ui, module);
                         let id = egui::Id::unique(("panel module", row, index, module));
+                        let group = group_number(&whole, module);
                         let response = ui
                             .dnd_drag_source(id, From::Row(row, index), |ui| {
-                                piece(ui, module, &palette)
+                                piece(ui, module, group, &palette)
                             })
                             .response;
-                        // Put down on a piece: before it, or behind it
-                        // when it is let go over its right half.
+                        // Where on the piece: its first quarter, its middle
+                        // half, its last quarter.
+                        let part = |at: egui::Pos2| {
+                            (at.x - response.rect.left()) / response.rect.width().max(1.0)
+                        };
+                        let middle = |at: egui::Pos2| (0.25..=0.75).contains(&part(at));
+                        let pointer = ui.ctx().pointer_interact_pos();
+                        // (Carried over its middle: it is filled.)
+                        if response.dnd_hover_payload::<From>().is_some()
+                            && pointer.is_some_and(middle)
+                        {
+                            ui.painter().rect_filled(
+                                response.rect,
+                                8.0,
+                                palette.accent.gamma_multiply(0.25),
+                            );
+                        }
+                        // Put down on a piece: on its middle, into its
+                        // group; else before it, or behind it when it is
+                        // let go over its right half.
                         if let Some(from) = response.dnd_release_payload::<From>() {
-                            let behind = ui
-                                .ctx()
-                                .pointer_interact_pos()
-                                .is_some_and(|at| at.x > response.rect.center().x);
-                            done =
-                                Some(((*from).clone(), To::Row(row, index + usize::from(behind))));
+                            if *from != From::Row(row, index) && pointer.is_some_and(middle) {
+                                onto = Some(((*from).clone(), (row, index)));
+                            } else {
+                                let behind = pointer.is_some_and(|at| part(at) > 0.5);
+                                done = Some((
+                                    (*from).clone(),
+                                    To::Row(row, index + usize::from(behind)),
+                                ));
+                            }
                         }
                     }
                     if rows[row].is_empty() {
@@ -210,7 +321,7 @@ pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
                 });
             });
             // Put down on the row's free room: at its end.
-            if let (Some(from), None) = (dropped, &done) {
+            if let (Some(from), None, None) = (dropped, &done, &onto) {
                 done = Some(((*from).clone(), To::Row(row, rows[row].len())));
             }
         });
@@ -233,7 +344,7 @@ pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
                     room_for(ui, &module);
                     let id = egui::Id::unique(("unused panel module", &module));
                     ui.dnd_drag_source(id, From::Unused(module.clone()), |ui| {
-                        piece(ui, &module, &palette)
+                        piece(ui, &module, None, &palette)
                     });
                 }
             });
@@ -242,8 +353,7 @@ pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
             done = Some(((*from).clone(), To::Off));
         }
     });
-    if let Some((from, to)) = done {
-        let after = moved(&rows, &from, to);
+    let write_rows = |document: &mut Document, after: &[Vec<String>; 3]| {
         for ((side, _), (before, now)) in SIDES.iter().zip(rows.iter().zip(after.iter())) {
             if before != now {
                 document.set(
@@ -252,6 +362,29 @@ pub fn show(ui: &mut Ui, document: &mut Document, panel: &str) {
                 );
             }
         }
+    };
+    if let Some((from, onto)) = onto {
+        if let Some((after, groups)) = grouped(&whole, &from, onto) {
+            write_rows(document, &after);
+            document.set(&format!("{panel}/groups"), groups);
+            return;
+        }
+        // (A gap or a line joins no group: it goes behind that one.)
+        done = Some((from, To::Row(onto.0, onto.1 + 1)));
+    }
+    if let Some((from, to)) = done {
+        let after = moved(&rows, &from, to);
+        // (Taken elsewhere or off, it leaves its group.)
+        if let (From::Row(row, index), true) = (&from, after != rows) {
+            if let Some(groups) = rows
+                .get(*row)
+                .and_then(|side| side.get(*index))
+                .and_then(|name| left_group(&whole, name))
+            {
+                document.set(&format!("{panel}/groups"), groups);
+            }
+        }
+        write_rows(document, &after);
     }
 }
 
@@ -323,6 +456,53 @@ mod tests {
         );
         assert!(free.contains(&"sound".to_string()));
         assert!(!free.contains(&"clock".to_string()) && !free.contains(&"workspaces".to_string()));
+    }
+
+    #[test]
+    fn a_module_put_down_on_another_joins_it_in_a_group_and_leaves_it_when_taken_away() {
+        let panel = serde_json::json!({ "id": "top", "left": ["launcher", "workspaces"],
+            "centre": [], "right": ["sound", "clock"], "from_later": 1 });
+        // From the panel: behind that one, the two a group.
+        let (rows_after, groups) = grouped(&panel, &From::Row(0, 0), (2, 1)).expect("grouped");
+        assert_eq!(
+            rows_after,
+            rows(&["workspaces"], &[], &["sound", "clock", "launcher"])
+        );
+        assert_eq!(
+            groups,
+            serde_json::json!([{ "modules": ["clock", "launcher"], "fold": false, "capsule": null }])
+        );
+        // Not on the panel yet: it comes on behind that one.
+        let (rows_after, groups) =
+            grouped(&panel, &From::Unused("battery".to_string()), (2, 0)).expect("grouped");
+        assert_eq!(
+            rows_after,
+            rows(
+                &["launcher", "workspaces"],
+                &[],
+                &["sound", "battery", "clock"]
+            )
+        );
+        assert_eq!(
+            groups[0]["modules"],
+            serde_json::json!(["sound", "battery"])
+        );
+        // A gap joins nothing: it only comes on behind that one; one on
+        // the panel already stays where it is.
+        let (rows_after, groups) =
+            grouped(&panel, &From::Unused("spacer".to_string()), (2, 0)).expect("put on");
+        assert_eq!(rows_after[2], ["sound", "spacer", "clock"]);
+        assert_eq!(groups, serde_json::json!([]));
+        let mut gap = panel.clone();
+        gap["left"] = serde_json::json!(["spacer", "workspaces"]);
+        assert!(grouped(&gap, &From::Row(0, 0), (2, 0)).is_none());
+        // Taken away, it leaves; a group of one is none.
+        let mut in_group = panel.clone();
+        in_group["groups"] = serde_json::json!([{ "modules": ["sound", "clock"], "fold": true }]);
+        assert_eq!(left_group(&in_group, "clock"), Some(serde_json::json!([])));
+        assert_eq!(left_group(&panel, "clock"), None);
+        assert_eq!(group_number(&in_group, "clock"), Some(0));
+        assert_eq!(group_number(&in_group, "launcher"), None);
     }
 
     #[test]

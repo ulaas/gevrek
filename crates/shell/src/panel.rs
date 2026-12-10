@@ -2334,6 +2334,9 @@ pub struct Asked {
     /// modules are being placed: from where (its side: 0 the left, 1 the
     /// middle, 2 the right; and its place there) to where.
     pub module_moved: Option<((usize, usize), (usize, usize))>,
+    /// A module was put down onto the middle of another while they are
+    /// being placed: it joins that one's group (`group_onto`).
+    pub module_grouped: Option<((usize, usize), (usize, usize))>,
     /// Where each module stands (its side, its place there), noted while
     /// the modules are being placed.
     pub pieces: Vec<(usize, usize, egui::Rect)>,
@@ -2479,22 +2482,47 @@ fn moving(ui: &egui::Ui, seconds: f32) -> f32 {
     seconds * ui.style().animation_time / 0.12
 }
 
-/// The group that folds a module of a side belongs to (`folds`), and
-/// whether it is its first (shown always). One whose first is not on the
-/// same side does not fold.
-fn fold_of(bar: &PanelProfile, modules: &[PanelModule], index: usize) -> Option<(usize, bool)> {
-    let key = modules[index].key();
-    let here = |name: &String| modules.iter().any(|module| module.key() == *name);
-    bar.folds.iter().enumerate().find_map(|(fold, names)| {
-        let (first, rest) = names.split_first()?;
-        if *first == key {
-            rest.iter().any(here).then_some((fold, true))
-        } else if rest.contains(&key) && here(first) {
-            Some((fold, false))
-        } else {
-            None
+/// What a side of a panel draws, one after the other: a module alone, or
+/// a group (`groups`) of two or more of its modules, all of them where the
+/// first of them stands, in the group's order.
+#[derive(Debug, Clone, PartialEq)]
+enum Unit {
+    One(usize),
+    /// The group's place in `groups`, and its modules' places on the side.
+    Group(usize, Vec<usize>),
+}
+
+fn units_of(bar: &PanelProfile, modules: &[PanelModule]) -> Vec<Unit> {
+    let mut units = Vec::new();
+    let mut drawn = Vec::new();
+    for (index, module) in modules.iter().enumerate() {
+        let group = (!module.may_repeat())
+            .then(|| bar.group_of(&module.key()))
+            .flatten();
+        let Some(group) = group else {
+            units.push(Unit::One(index));
+            continue;
+        };
+        if drawn.contains(&group) {
+            continue;
         }
-    })
+        let members: Vec<usize> = bar.groups[group]
+            .modules
+            .iter()
+            .filter_map(|name| {
+                modules
+                    .iter()
+                    .position(|module| !module.may_repeat() && module.key() == *name)
+            })
+            .collect();
+        if members.len() < 2 {
+            units.push(Unit::One(index));
+        } else {
+            drawn.push(group);
+            units.push(Unit::Group(group, members));
+        }
+    }
+    units
 }
 
 /// How far a group that folds is open: open while the pointer is on what
@@ -2844,16 +2872,21 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 };
                 // One module as it is drawn; where it stood when that is
                 // asked (`need`), or it is being placed by dragging.
+                // (`base`: the colours it is drawn in, the panel's or its
+                // group's pill's; `pilled`: it stands on its group's pill,
+                // and has none of its own.)
                 let drawn = |ui: &mut egui::Ui,
                              index: usize,
                              asked: &mut Asked,
-                             need: bool|
+                             need: bool,
+                             base: &Ink,
+                             pilled: bool|
                  -> egui::Rect {
                     let module = &modules[index];
                     // Its own look over the panel's; one that only shows
                     // asks for nothing.
                     let look = bar.looks.get(&module.key());
-                    let mut own = ink.with_look(look);
+                    let mut own = base.with_look(look);
                     // (Programs' icons in one colour, where it says.)
                     if let Some(tint) = shown.icon_tint {
                         let here = match module.kind() {
@@ -2877,6 +2910,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     let asked = if passive { &mut nothing } else { asked };
                     // (On a pill of its own, where the panel has them.)
                     let capsule = match look {
+                        _ if pilled => None,
                         Some(look) if look.no_capsule => None,
                         Some(look) => look.capsule.as_ref().or(bar.capsule.as_ref()),
                         None => bar.capsule.as_ref(),
@@ -2910,7 +2944,9 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                 let plain = |ui: &mut egui::Ui,
                              index: usize,
                              asked: &mut Asked,
-                             need: bool|
+                             need: bool,
+                             base: &Ink,
+                             pilled: bool|
                  -> egui::Rect {
                     let presses = bar
                         .looks
@@ -2918,10 +2954,10 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                         .map(|look| &look.presses)
                         .filter(|presses| !presses.is_empty() && !shown.editing);
                     let Some(presses) = presses else {
-                        return drawn(ui, index, asked, need);
+                        return drawn(ui, index, asked, need, base, pilled);
                     };
                     let before = asked.clone();
-                    let stood = drawn(ui, index, asked, true);
+                    let stood = drawn(ui, index, asked, true, base, pilled);
                     if !ui.is_visible() || !ui.rect_contains_pointer(stood) {
                         return stood;
                     }
@@ -2937,32 +2973,64 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     }
                     stood
                 };
-                // A module of a group that folds (`folds`): the first as it
-                // is, the others as far open as the group is.
-                let one = |ui: &mut egui::Ui, index: usize, asked: &mut Asked| {
-                    let Some((fold, first)) = fold_of(bar, modules, index) else {
-                        plain(ui, index, asked, false);
-                        return;
+                // A module alone, or a group (`groups`): its modules on one
+                // pill (the group's own, or the panel's where it has them),
+                // where it folds the first as it is and the others as far
+                // open as the group is.
+                let one = |ui: &mut egui::Ui, unit: &Unit, asked: &mut Asked| {
+                    let (group, members) = match unit {
+                        Unit::One(index) => {
+                            plain(ui, *index, asked, false, ink, false);
+                            return;
+                        }
+                        Unit::Group(group, members) => (&bar.groups[*group], members),
                     };
-                    let id = egui::Id::unique(("panel-fold", shown.output, side, fold));
-                    let stood = if first {
-                        plain(ui, index, asked, true)
+                    let number = match unit {
+                        Unit::Group(number, _) => *number,
+                        Unit::One(_) => 0,
+                    };
+                    let id = egui::Id::unique(("panel-group", shown.output, side, number));
+                    let capsule = group.capsule.as_ref().or(bar.capsule.as_ref());
+                    let pilled = capsule.is_some();
+                    let order: Vec<usize> = if reversed {
+                        members.iter().rev().copied().collect()
                     } else {
-                        // (Open while it is being placed by dragging.)
-                        let open = fold_open(ui, id, shown.editing);
-                        folded(ui, id.with(index), open, |ui| {
-                            plain(ui, index, asked, false);
-                        })
+                        members.clone()
                     };
-                    note_fold(ui, id, stood);
+                    let all = |ui: &mut egui::Ui, base: &Ink, asked: &mut Asked| {
+                        ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
+                        for &index in &order {
+                            if group.fold && index != members[0] {
+                                // (Open while it is being placed by dragging.)
+                                let open = fold_open(ui, id, shown.editing);
+                                folded(ui, id.with(index), open, |ui| {
+                                    plain(ui, index, asked, false, base, pilled);
+                                });
+                            } else {
+                                plain(ui, index, asked, false, base, pilled);
+                            }
+                        }
+                    };
+                    let stood = match capsule {
+                        Some(capsule) => {
+                            in_capsule(ui, bar, capsule, ink, (side, 1000 + number), |ui, on| {
+                                all(ui, on, asked)
+                            })
+                        }
+                        None => ui.scope(|ui| all(ui, ink, asked)).response.rect,
+                    };
+                    if group.fold {
+                        note_fold(ui, id, stood);
+                    }
                 };
+                let units = units_of(bar, modules);
                 let rect = ui
                     .scope(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
                         if reversed {
                             // The last one stands at the edge.
-                            for index in (0..modules.len()).rev() {
-                                one(ui, index, asked);
+                            for unit in units.iter().rev() {
+                                one(ui, unit, asked);
                             }
                             if marks {
                                 draw_marks(ui, shown, ink, asked);
@@ -2971,8 +3039,8 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                             if marks {
                                 draw_marks(ui, shown, ink, asked);
                             }
-                            for index in 0..modules.len() {
-                                one(ui, index, asked);
+                            for unit in &units {
+                                one(ui, unit, asked);
                             }
                         }
                     })
@@ -3401,10 +3469,46 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                         }
                     }
                 }
+                // (Over the middle of another piece, the one taken would
+                // join it in a group: that piece is filled.)
+                let middle = |stood: &egui::Rect, at: egui::Pos2| {
+                    let (start, length, here) = if upright {
+                        (stood.top(), stood.height(), at.y)
+                    } else {
+                        (stood.left(), stood.width(), at.x)
+                    };
+                    let part = (here - start) / length.max(1.0);
+                    stood.contains(at) && (0.25..=0.75).contains(&part)
+                };
+                let taken = pieces.iter().find(|(side, index, _)| {
+                    ui.ctx().is_being_dragged(egui::Id::unique((
+                        "panel-piece",
+                        shown.output,
+                        *side,
+                        *index,
+                    )))
+                });
+                if let (Some((from_side, from_index, _)), Some(at)) =
+                    (taken, ui.ctx().pointer_interact_pos())
+                {
+                    if let Some((_, _, stood)) = pieces.iter().find(|(side, index, stood)| {
+                        (*side, *index) != (*from_side, *from_index) && middle(stood, at)
+                    }) {
+                        ui.painter().rect_filled(
+                            stood.expand(1.0),
+                            7.0,
+                            ink.accent.gamma_multiply(0.25),
+                        );
+                    }
+                }
                 if let Some((from, at)) = let_go {
                     let onto = pieces
                         .iter()
                         .find(|(side, index, stood)| (*side, *index) != from && stood.contains(at))
+                        .map(|(side, index, _)| (*side, *index));
+                    let grouped = pieces
+                        .iter()
+                        .find(|(side, index, stood)| (*side, *index) != from && middle(stood, at))
                         .map(|(side, index, _)| (*side, *index));
                     // (Beside the pieces: by the third of the panel it is.)
                     let beside = strip.contains(at).then(|| {
@@ -3422,16 +3526,20 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                         };
                         (side, usize::MAX)
                     });
-                    if let Some(to) = onto.or(beside) {
+                    if let Some(onto) = grouped {
+                        asked.module_grouped = Some((from, onto));
+                    } else if let Some(to) = onto.or(beside) {
                         asked.module_moved = Some((from, to));
                     }
                 }
                 asked.pieces = pieces;
             }
             // What the pointer reaches: the strip, or the pieces.
+            // (Where its presses go through where nothing stands, what it
+            // shows alone, as the pieces are.)
             asked.reach = match bar.style {
-                PanelStyle::Bar => vec![strip],
-                PanelStyle::Islands | PanelStyle::Bare => groups
+                PanelStyle::Bar if !bar.presses_through || shown.editing => vec![strip],
+                PanelStyle::Bar | PanelStyle::Islands | PanelStyle::Bare => groups
                     .iter()
                     .flatten()
                     .map(|rect| {
@@ -10503,6 +10611,118 @@ mod tests {
         assert!((wider - bare - 20.0).abs() < 0.6, "{bare} {wider}");
     }
 
+    #[test]
+    fn a_groups_modules_stand_together_where_its_first_stands() {
+        use gevrek_model::settings::PanelGroup;
+        use PanelModule::{Clock, Layout, Separator, Sound, Title};
+        let mut bar = PanelProfile::default();
+        let group = |names: &[&str]| PanelGroup {
+            modules: names.iter().map(|name| name.to_string()).collect(),
+            ..Default::default()
+        };
+        bar.groups = vec![group(&["clock", "layout"]), group(&["sound", "battery"])];
+        // In the group's order, where the first of them on the side is;
+        // one alone on this side is no group here.
+        let side = [Title, Layout, Separator, Clock, Sound];
+        assert_eq!(
+            units_of(&bar, &side),
+            [
+                Unit::One(0),
+                Unit::Group(0, vec![3, 1]),
+                Unit::One(2),
+                Unit::One(4)
+            ]
+        );
+        assert_eq!(units_of(&bar, &[Separator]), [Unit::One(0)]);
+    }
+
+    #[test]
+    fn a_group_stands_on_one_pill_its_own_or_the_panels() {
+        use gevrek_model::settings::{CapsuleFill, PanelCapsule, PanelGroup};
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        view.layout = "dwindle".to_string();
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            fit: PanelFit::Content,
+            left: vec![PanelModule::Layout, PanelModule::Clock],
+            centre: Vec::new(),
+            right: Vec::new(),
+            capsule: Some(PanelCapsule {
+                fill: CapsuleFill::Accent,
+                padding: 10,
+                inset: 5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let filled = |shapes: &[egui::Shape], colour: egui::Color32| -> Vec<egui::Rect> {
+            shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.fill == colour => Some(rect.rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        let apart = filled(&shapes, accent);
+        assert_eq!(apart.len(), 2, "a pill each: {apart:?}");
+        bar.groups = vec![PanelGroup {
+            modules: vec!["layout".to_string(), "clock".to_string()],
+            ..Default::default()
+        }];
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        let together = filled(&shapes, accent);
+        assert_eq!(together.len(), 1, "one pill: {together:?}");
+        // As long as the two and the room between them, less a pill's
+        // room at the ends of one of them.
+        let both = apart[0].width() + apart[1].width();
+        assert!(
+            together[0].width() > apart[0].width().max(apart[1].width()) + 10.0
+                && together[0].width() < both,
+            "{together:?} {apart:?}"
+        );
+        // Its own pill, in its own colour.
+        let own = egui::Color32::from_rgb(10, 20, 30);
+        bar.groups[0].capsule = Some(PanelCapsule {
+            colour: Some((10, 20, 30)),
+            ..Default::default()
+        });
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert_eq!(filled(&shapes, own).len(), 1);
+        assert!(filled(&shapes, accent).is_empty());
+        // A panel without pills: its group has none either.
+        bar.capsule = None;
+        bar.groups[0].capsule = None;
+        let (_, shapes) = drawn_with(&bar, &view, accent);
+        assert!(filled(&shapes, accent).is_empty());
+    }
+
+    #[test]
+    fn where_presses_go_through_the_pointer_reaches_what_it_shows_alone() {
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut bar = PanelProfile {
+            edge: PanelEdge::Top,
+            height: 36,
+            left: vec![PanelModule::Clock],
+            centre: Vec::new(),
+            right: vec![PanelModule::Clock],
+            ..Default::default()
+        };
+        bar.right = vec![PanelModule::Layout];
+        let (strip, _) = drawn_twice(&bar, accent);
+        assert_eq!(strip.reach.len(), 1);
+        bar.presses_through = true;
+        let (through, _) = drawn_twice(&bar, accent);
+        assert_eq!(through.reach.len(), 2, "{:?}", through.reach);
+        assert!(through
+            .reach
+            .iter()
+            .all(|part| part.width() < strip.reach[0].width() / 2.0));
+    }
+
     /// A panel drawn twice (it settles), headless: what it asked and what
     /// it drew, every shape flattened.
     fn drawn_twice(bar: &PanelProfile, accent: egui::Color32) -> (Asked, Vec<egui::Shape>) {
@@ -10728,11 +10948,11 @@ mod tests {
         let (alone, _) = drawn_with(&bar, &view, accent);
         let alone = alone.reach[0].width();
         bar.left = vec![PanelModule::Layout, PanelModule::Clock];
-        bar.folds = vec![vec!["layout".to_string(), "clock".to_string()]];
-        // Which fold: the first, the rest; not where the first is not.
-        assert_eq!(fold_of(&bar, &bar.left, 0), Some((0, true)));
-        assert_eq!(fold_of(&bar, &bar.left, 1), Some((0, false)));
-        assert_eq!(fold_of(&bar, &[PanelModule::Clock], 0), None);
+        bar.groups = vec![gevrek_model::settings::PanelGroup {
+            modules: vec!["layout".to_string(), "clock".to_string()],
+            fold: true,
+            ..Default::default()
+        }];
         // Folded: as long as its first alone.
         let context = egui::Context::default();
         let mut width = 0.0;
@@ -10778,7 +10998,7 @@ mod tests {
         assert!((width - alone).abs() < 0.6, "{width} {alone}");
 
         // Peeking: its sign alone, its words out under the pointer.
-        bar.folds.clear();
+        bar.groups.clear();
         bar.left = vec![PanelModule::Layout];
         bar.looks.insert(
             "layout".to_string(),
@@ -11810,8 +12030,12 @@ mod tests {
                     );
                 });
                 output.textures_delta.clear();
-                if asked.module_moved.is_some() || asked.pressed.is_some() {
+                if asked.module_moved.is_some()
+                    || asked.module_grouped.is_some()
+                    || asked.pressed.is_some()
+                {
                     found.module_moved = asked.module_moved.or(found.module_moved);
+                    found.module_grouped = asked.module_grouped.or(found.module_grouped);
                     found.pressed = asked.pressed.or(found.pressed);
                 }
                 found.pieces = asked.pieces;
@@ -11838,11 +12062,23 @@ mod tests {
                 .map(|piece| piece.2.center())
                 .expect("the piece")
         };
-        // The power button taken and put down on the workspaces: it is
-        // to stand before them, and nothing was pressed.
-        let moved = drawn(true, Some((at(2, 1), at(0, 1))));
+        let near_start = |side: usize, index: usize| {
+            pieces
+                .iter()
+                .find(|piece| (piece.0, piece.1) == (side, index))
+                .map(|piece| piece.2.left_center() + egui::vec2(2.0, 0.0))
+                .expect("the piece")
+        };
+        // The power button taken and put down near the start of the
+        // workspaces: it is to stand before them, and nothing was pressed.
+        let moved = drawn(true, Some((at(2, 1), near_start(0, 1))));
         assert_eq!(moved.module_moved, Some(((2, 1), (0, 1))));
+        assert_eq!(moved.module_grouped, None);
         assert_eq!(moved.pressed, None);
+        // Put down on their middle: it joins them in a group.
+        let grouped = drawn(true, Some((at(2, 1), at(0, 1))));
+        assert_eq!(grouped.module_grouped, Some(((2, 1), (0, 1))));
+        assert_eq!(grouped.module_moved, None);
         // Put down on the panel beside the pieces, in its middle third:
         // at the end of the middle.
         let beside = drawn(true, Some((at(0, 0), egui::pos2(600.0, 18.0))));

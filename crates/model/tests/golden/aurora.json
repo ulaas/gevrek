@@ -1,7 +1,7 @@
 {
   "version": "0.7.13",
   "desktop": {
-    "schema_version": 29,
+    "schema_version": 30,
     "focus": {
       "history_size": 20,
       "focus_follows_mouse": false,
@@ -3286,7 +3286,7 @@
             "label_length": 0,
             "separator": null
           },
-          "folds": [],
+          "groups": [],
           "presses": {
             "left": null,
             "middle": null,
@@ -3294,6 +3294,7 @@
             "wheel_up": null,
             "wheel_down": null
           },
+          "presses_through": false,
           "side_text": "rotated",
           "height": 36,
           "margin": 0,

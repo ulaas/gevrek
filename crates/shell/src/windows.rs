@@ -4020,9 +4020,13 @@ fn draw_panel(
         }
         redraw_panels(state, control);
     }
-    // A module was taken and put down elsewhere on the panel: kept in the
-    // configuration.
-    if let Some((from, to)) = asked.module_moved {
+    // A module was taken and put down elsewhere on the panel, or onto
+    // another (it joins that one's group): kept in the configuration.
+    let placed = asked
+        .module_moved
+        .map(|moved| (moved, false))
+        .or(asked.module_grouped.map(|grouped| (grouped, true)));
+    if let Some(((from, to), onto)) = placed {
         let mut state = shared.borrow_mut();
         let state = &mut *state;
         if let Some(mut changed) = state.config.clone() {
@@ -4030,7 +4034,13 @@ fn draw_panel(
                 .desktop
                 .shell
                 .panel_of_mut(&panel_id)
-                .is_some_and(|own| own.move_module(from, to));
+                .is_some_and(|own| {
+                    if onto {
+                        own.group_onto(from, to)
+                    } else {
+                        own.move_module(from, to)
+                    }
+                });
             if moved {
                 // (At once here; the configuration that comes back says
                 // the same.)

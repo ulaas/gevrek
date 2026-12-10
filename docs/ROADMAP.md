@@ -301,7 +301,7 @@ it):
   "corners": [16, 16, 4, 4], "shadow": true, "outline": 1,
   "capsule": { "fill": "raised", "padding": 8, "inset": 4 },
   "workspaces": { "style": "pills", "hide_empty": false },
-  "folds": [["clock", "battery", "network"]],
+  "groups": [{ "modules": ["clock", "battery", "network"], "fold": true }],
   "looks": {
     "clock": { "size": 130, "colour": [240, 200, 120] },
     "layout": { "peek": true,
@@ -351,10 +351,19 @@ it):
       keyboard in the shown one's pill); the colours for shown, with
       windows, empty and asking for attention; `hide_empty`,
       `label_length`, `separator`.
-- [ ] **person, L** Folds and peek (`fcd75c4`): a group of `folds` opens
-      under the pointer and closes after; a `peek` module shows its sign
-      alone, its words sliding out under the pointer; a panel with `fit:
-      content` grows with them.
+- [ ] **person, L** Folds and peek (`fcd75c4`): a group with `fold: true`
+      (`folds` until schema 30) opens under the pointer and closes after; a
+      `peek` module shows its sign alone, its words sliding out under the
+      pointer; a panel with `fit: content` grows with them.
+- [ ] **person, L** Groups on one pill, and presses through: the modules
+      of a `groups` entry on one pill where the first of them stands (the
+      panel's pill, or the group's own `capsule`), folding inside it with
+      `fold`; made by putting one module down on the middle of another,
+      on the panel while its modules are placed and in the studio's rows
+      (the target fills; the studio numbers the group's pieces), and left
+      by dragging one elsewhere. `presses_through: true` on a panel drawn
+      as one strip: a press between its modules reaches the desktop, or the
+      window under a floating panel; the modules still take theirs.
 - [ ] **person, L** Smaller looks (`933acaf`): `animations.speed` (25 to
       400) makes the window manager's, the lock's and the shell's motion
       slower or faster, panels sliding and folding too, and reduce-motion

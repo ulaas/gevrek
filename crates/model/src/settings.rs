@@ -9,7 +9,7 @@ use crate::tile_swap::TileSwap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 29;
+pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 30;
 
 /// What is wrong with the pattern in a command's window selector, where
 /// it has one that cannot be read (`re:` and what follows is a regular
@@ -348,6 +348,26 @@ impl Default for WorkspacesLook {
     }
 }
 
+/// Modules of a panel that stand together on one pill: drawn where the
+/// first of them on its side stands, in this order, the others of them on
+/// that side beside it. (A module is in one group at most; a gap and a
+/// line are in none.)
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PanelGroup {
+    /// Its modules, by their names (`clock`, `sound`, `clock#2`).
+    pub modules: Vec<String>,
+    /// It folds into its first module: the others open beside it while
+    /// the pointer is on the group.
+    pub fold: bool,
+    /// A pill of its own instead of the panel's (none: the panel's, where
+    /// it has them; a group of a panel without pills has none then).
+    pub capsule: Option<PanelCapsule>,
+    /// Keys this version does not know: kept, and written back as they were.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
 /// A module's own look on a panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -673,13 +693,46 @@ impl ShellConfig {
                     ));
                 }
             }
-            if let Some(capsule) = &panel.capsule {
-                if capsule.padding > 40 || capsule.inset > 20 || capsule.outline > 8 {
+            let too_big = |capsule: &PanelCapsule| {
+                capsule.padding > 40 || capsule.inset > 20 || capsule.outline > 8
+            };
+            const PILL: &str =
+                "A pill has 40 pixels of room at its ends at most, 20 across, and a line 8 wide";
+            if panel.capsule.as_ref().is_some_and(too_big) {
+                problems.push((format!("{path}.capsule"), PILL.to_string()));
+            }
+            for (number, group) in panel.groups.iter().enumerate() {
+                let place = format!("{path}.groups[{number}]");
+                if group.modules.len() < 2 {
                     problems.push((
-                        format!("{path}.capsule"),
-                        "A pill has 40 pixels of room at its ends at most, 20 across, and a line 8 wide"
-                            .to_string(),
+                        format!("{place}.modules"),
+                        "A group has two modules at least".to_string(),
                     ));
+                }
+                if group.capsule.as_ref().is_some_and(too_big) {
+                    problems.push((format!("{place}.capsule"), PILL.to_string()));
+                }
+                for (at, name) in group.modules.iter().enumerate() {
+                    let module = PanelModule::Other(name.clone());
+                    let module = serde_json::from_value::<PanelModule>(serde_json::json!(name))
+                        .unwrap_or(module);
+                    if module.may_repeat() {
+                        problems.push((
+                            format!("{place}.modules[{at}]"),
+                            format!(
+                                "A {name} is in no group: it may stand on a panel more than once"
+                            ),
+                        ));
+                    } else if group.modules[..at].contains(name)
+                        || panel.groups[..number]
+                            .iter()
+                            .any(|other| other.modules.contains(name))
+                    {
+                        problems.push((
+                            format!("{place}.modules[{at}]"),
+                            format!("{name} is in one group at most"),
+                        ));
+                    }
                 }
             }
             if panel.outline > 16 {
@@ -1361,14 +1414,18 @@ pub struct PanelProfile {
     pub looks: BTreeMap<String, ModuleLook>,
     /// How its workspaces module shows the workspaces.
     pub workspaces: WorkspacesLook,
-    /// Groups of modules, by their names, that fold into the first of
-    /// them: the others open beside it while the pointer is on the
-    /// group (on the same side of the panel as the first).
-    pub folds: Vec<Vec<String>>,
+    /// Modules that stand together on one pill, and may fold into the
+    /// first of them.
+    pub groups: Vec<PanelGroup>,
     /// What presses and the wheel do on the panel where nothing stands
     /// (its empty ends): instead of its menu (the other button) and of
     /// going through the workspaces (the wheel).
     pub presses: Presses,
+    /// Presses go through where nothing stands: only its modules take the
+    /// pointer, and what is under the rest of it (the desktop, a window
+    /// under a floating panel) gets the presses. Its `presses` are not
+    /// heard then.
+    pub presses_through: bool,
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
@@ -1485,8 +1542,9 @@ impl Default for PanelProfile {
             capsule: None,
             looks: BTreeMap::new(),
             workspaces: WorkspacesLook::default(),
-            folds: Vec::new(),
+            groups: Vec::new(),
             presses: Presses::default(),
+            presses_through: false,
             side_text: SideText::Rotated,
             custom: CustomModule::default(),
             copies: BTreeMap::new(),
@@ -1543,6 +1601,20 @@ impl PanelProfile {
     /// what stands at that place, or at the side's end where the place is
     /// past it. Whether anything stands elsewhere now.
     pub fn move_module(&mut self, from: (usize, usize), to: (usize, usize)) -> bool {
+        let key = self
+            .side_mut(from.0.min(2))
+            .get(from.1)
+            .map(PanelModule::key);
+        let moved = self.shift_module(from, to);
+        // (Taken elsewhere, it is out of its group.)
+        if let (true, Some(key)) = (moved, key) {
+            self.leave_group(&key);
+        }
+        moved
+    }
+
+    /// `move_module`, its group kept.
+    fn shift_module(&mut self, from: (usize, usize), to: (usize, usize)) -> bool {
         if from.0 > 2 || to.0 > 2 {
             return false;
         }
@@ -1564,6 +1636,69 @@ impl PanelProfile {
         let at = at.min(side.len());
         side.insert(at, module);
         before != (self.left.clone(), self.centre.clone(), self.right.clone())
+    }
+
+    /// The group a module is in, by its name.
+    pub fn group_of(&self, name: &str) -> Option<usize> {
+        self.groups
+            .iter()
+            .position(|group| group.modules.iter().any(|module| module == name))
+    }
+
+    /// Take a module out of its group; a group left with one module is no
+    /// more. Whether it was in one.
+    pub fn leave_group(&mut self, name: &str) -> bool {
+        let Some(group) = self.group_of(name) else {
+            return false;
+        };
+        self.groups[group].modules.retain(|module| module != name);
+        if self.groups[group].modules.len() < 2 {
+            self.groups.remove(group);
+        }
+        true
+    }
+
+    /// Put the module at one place (a side and its place there) down onto
+    /// the one at another: it stands after that one, and in its group (a
+    /// new one of the two where that one is in none), after it. A gap or a
+    /// line is grouped with nothing. Whether anything changed.
+    pub fn group_onto(&mut self, from: (usize, usize), onto: (usize, usize)) -> bool {
+        if from == onto || from.0 > 2 || onto.0 > 2 {
+            return false;
+        }
+        let (Some(module), Some(target)) = (
+            self.side_mut(from.0).get(from.1).cloned(),
+            self.side_mut(onto.0).get(onto.1).cloned(),
+        ) else {
+            return false;
+        };
+        if module.may_repeat() || target.may_repeat() {
+            return false;
+        }
+        let before = self.clone();
+        let (key, onto_key) = (module.key(), target.key());
+        self.shift_module(from, (onto.0, onto.1 + 1));
+        // (Within its own group it only goes after that one.)
+        if self.group_of(&key).is_none() || self.group_of(&key) != self.group_of(&onto_key) {
+            self.leave_group(&key);
+        } else if let Some(group) = self.group_of(&key) {
+            self.groups[group].modules.retain(|module| *module != key);
+        }
+        match self.group_of(&onto_key) {
+            Some(group) => {
+                let modules = &mut self.groups[group].modules;
+                let at = modules
+                    .iter()
+                    .position(|module| *module == onto_key)
+                    .map_or(modules.len(), |at| at + 1);
+                modules.insert(at, key);
+            }
+            None => self.groups.push(PanelGroup {
+                modules: vec![onto_key, key],
+                ..PanelGroup::default()
+            }),
+        }
+        *self != before
     }
 
     fn side_mut(&mut self, side: usize) -> &mut Vec<PanelModule> {
@@ -5187,6 +5322,92 @@ mod tests {
     }
 
     #[test]
+    fn a_module_put_down_onto_another_stands_after_it_in_its_group() {
+        use PanelModule::{Clock, Launcher, Layout, Separator, Sound, Title, Workspaces};
+        let panel = || PanelProfile {
+            left: vec![Launcher, Workspaces, Layout, Title],
+            centre: Vec::new(),
+            right: vec![Sound, Separator, Clock],
+            ..Default::default()
+        };
+        let names = |panel: &PanelProfile| -> Vec<Vec<String>> {
+            panel
+                .groups
+                .iter()
+                .map(|group| group.modules.clone())
+                .collect()
+        };
+        // Onto one in no group: a new group of the two, it after that one.
+        let mut grouped = panel();
+        assert!(grouped.group_onto((0, 0), (0, 2)));
+        assert_eq!(grouped.left, [Workspaces, Layout, Launcher, Title]);
+        assert_eq!(names(&grouped), [["layout", "launcher"]]);
+        // Onto one of a group from another side: after it, in its group.
+        assert!(grouped.group_onto((2, 2), (0, 1)));
+        assert_eq!(grouped.left, [Workspaces, Layout, Clock, Launcher, Title]);
+        assert_eq!(grouped.right, [Sound, Separator]);
+        assert_eq!(names(&grouped), [["layout", "clock", "launcher"]]);
+        // Within its own group: only its place there changes, and the
+        // group keeps what it is (it folds).
+        grouped.groups[0].fold = true;
+        assert!(grouped.group_onto((0, 1), (0, 3)));
+        assert_eq!(names(&grouped), [["clock", "launcher", "layout"]]);
+        assert!(grouped.groups[0].fold);
+        // Out of one group into another.
+        assert!(grouped.group_onto((0, 0), (2, 0)));
+        assert_eq!(
+            names(&grouped),
+            [
+                vec!["clock", "launcher", "layout"],
+                vec!["sound", "workspaces"]
+            ]
+        );
+        // A line is grouped with nothing, nor anything with it; nor with
+        // itself.
+        let mut same = panel();
+        assert!(!same.group_onto((2, 1), (2, 0)));
+        assert!(!same.group_onto((2, 0), (2, 1)));
+        assert!(!same.group_onto((2, 0), (2, 0)));
+        assert!(!same.group_onto((0, 9), (2, 0)));
+        assert_eq!(same, panel());
+    }
+
+    #[test]
+    fn a_group_has_two_modules_each_in_it_once_and_no_gaps_or_lines() {
+        let mut shell = ShellConfig::default();
+        let mut panel = PanelProfile::default();
+        let group = |names: &[&str]| PanelGroup {
+            modules: names.iter().map(|name| name.to_string()).collect(),
+            ..PanelGroup::default()
+        };
+        panel.groups = vec![
+            group(&["clock"]),
+            group(&["sound", "spacer", "sound"]),
+            group(&["battery", "clock#2"]),
+            PanelGroup {
+                capsule: Some(PanelCapsule {
+                    padding: 99,
+                    ..PanelCapsule::default()
+                }),
+                ..group(&["battery", "network"])
+            },
+        ];
+        shell.panels = vec![panel];
+        let problems: Vec<String> = shell.problems().into_iter().map(|(at, _)| at).collect();
+        let at = "desktop.shell.panels[0].groups";
+        assert_eq!(
+            problems,
+            [
+                format!("{at}[0].modules"),
+                format!("{at}[1].modules[1]"),
+                format!("{at}[1].modules[2]"),
+                format!("{at}[3].capsule"),
+                format!("{at}[3].modules[0]"),
+            ]
+        );
+    }
+
+    #[test]
     fn a_module_is_taken_from_one_place_of_a_panel_and_put_down_at_another() {
         use PanelModule::{Clock, Launcher, Layout, Sound, Title, Workspaces};
         let panel = || PanelProfile {
@@ -5218,6 +5439,14 @@ mod tests {
         assert!(!same.move_module((1, 0), (0, 0)));
         assert!(!same.move_module((3, 0), (0, 0)));
         assert_eq!(same, panel());
+        // Taken elsewhere, it is out of its group.
+        let mut grouped = panel();
+        grouped.groups = vec![PanelGroup {
+            modules: vec!["sound".into(), "clock".into()],
+            ..PanelGroup::default()
+        }];
+        assert!(grouped.move_module((2, 1), (0, 0)));
+        assert!(grouped.groups.is_empty(), "a group of one is none");
     }
 
     #[test]

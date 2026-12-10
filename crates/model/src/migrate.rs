@@ -128,7 +128,46 @@ const STEPS: &[(u32, Step)] = &[
             to_29(desktop);
         }
     }),
+    // 30: a panel's groups that folded (`folds`) are groups of modules
+    // (`groups`), which stand together on one pill and may fold.
+    (30, |config| {
+        if let Some(desktop) = config.get_mut("desktop").and_then(Value::as_object_mut) {
+            to_30(desktop);
+        }
+    }),
 ];
+
+/// 29 -> 30: a panel's `folds`, lists of the modules that folded into the
+/// first of them, become its `groups`: each the same modules, folding
+/// (`fold`). They stand on one pill now, where the panel has them. A panel
+/// that has `groups` already keeps them, and its `folds` go.
+fn to_30(desktop: &mut serde_json::Map<String, Value>) {
+    let Some(panels) = desktop
+        .get_mut("shell")
+        .and_then(|shell| shell.get_mut("panels"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for panel in panels.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(folds) = panel.remove("folds") else {
+            continue;
+        };
+        if panel.contains_key("groups") {
+            continue;
+        }
+        let groups: Vec<Value> = folds
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|fold| fold.as_array().is_some_and(|names| names.len() >= 2))
+            .map(|fold| serde_json::json!({ "modules": fold, "fold": true }))
+            .collect();
+        if !groups.is_empty() {
+            panel.insert("groups".to_string(), Value::Array(groups));
+        }
+    }
+}
 
 /// The commands there were for the snap zones.
 const SNAP_ZONE_COMMANDS: [&str; 3] = [
@@ -705,6 +744,33 @@ mod chain_tests {
             written["desktop"]["layouts"],
             serde_json::json!({ "gaps_in": 3 })
         );
+    }
+
+    #[test]
+    fn a_panels_folds_become_groups_that_fold() {
+        let mut document = serde_json::json!({ "desktop": { "schema_version": 29,
+            "shell": { "panels": [
+                { "id": "top", "folds": [["layout", "clock"], ["sound"]] },
+                { "id": "side", "folds": [["battery", "network"]],
+                    "groups": [{ "modules": ["clock", "sound"] }] },
+                { "id": "bare" }
+            ] } } });
+        migrate(&mut document);
+        let panels = &document["desktop"]["shell"]["panels"];
+        assert_eq!(
+            panels[0]["groups"],
+            serde_json::json!([{ "modules": ["layout", "clock"], "fold": true }])
+        );
+        assert!(panels[0].get("folds").is_none());
+        assert_eq!(
+            panels[1]["groups"],
+            serde_json::json!([{ "modules": ["clock", "sound"] }])
+        );
+        assert!(panels[1].get("folds").is_none());
+        assert!(panels[2].get("groups").is_none());
+        let config = crate::Config::from_json(&document.to_string()).expect("loads");
+        let top = &config.desktop.shell.panels[0];
+        assert!(top.groups[0].fold && top.groups[0].capsule.is_none());
     }
 
     #[test]

@@ -2043,17 +2043,27 @@ mod linux {
             view.focused,
             asked.numbered.clone(),
         );
-        // A module was taken and put down elsewhere on the panel: kept
-        // in the configuration.
-        if let (Some((from, to)), Some((config, revision))) =
-            (asked.module_moved, state.running.clone())
+        // A module was taken and put down elsewhere on the panel, or onto
+        // another (it joins that one's group): kept in the configuration.
+        let placed = asked
+            .module_moved
+            .map(|moved| (moved, false))
+            .or(asked.module_grouped.map(|grouped| (grouped, true)));
+        if let (Some(((from, to), onto)), Some((config, revision))) =
+            (placed, state.running.clone())
         {
             let mut changed = config;
             let moved = changed
                 .desktop
                 .shell
                 .panel_of_mut(&bar.id)
-                .is_some_and(|own| own.move_module(from, to));
+                .is_some_and(|own| {
+                    if onto {
+                        own.group_onto(from, to)
+                    } else {
+                        own.move_module(from, to)
+                    }
+                });
             if moved {
                 state.link.send(Request::Apply {
                     config: Box::new(changed),
