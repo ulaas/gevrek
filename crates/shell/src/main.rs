@@ -2112,10 +2112,23 @@ mod linux {
                 .menu
                 .as_ref()
                 .is_some_and(|(_, _, alive)| alive.strong_count() > 0);
+            // (Nor in the pass a menu is asked for, by the other button
+            // on a window's button or a press on anything else: the menu
+            // opens below, and the panel may not be drawn again before
+            // the pointer moves. The picture of the window stayed up
+            // over the menu until then.)
+            let menu_asked = asked.task_actions.is_some()
+                || asked.task_menu.is_some()
+                || asked.layout_menu.is_some()
+                || asked.notices.is_some()
+                || asked.sound_menu.is_some()
+                || asked.panel_menu.is_some()
+                || asked.calendar.is_some()
+                || asked.privacy_menu.is_some();
             let wanted = asked
                 .hint
                 .as_ref()
-                .filter(|_| !menu_open)
+                .filter(|_| !menu_open && !menu_asked)
                 .map(|(_, words)| words.as_str());
             match hints.step(wanted, std::time::Instant::now()) {
                 HintStep::Nothing => {}
