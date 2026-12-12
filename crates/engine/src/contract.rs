@@ -435,6 +435,16 @@ pub trait Desktop: WindowQueries {
     fn new_windows_go_where_the_keyboard_is(&self) -> bool {
         false
     }
+    /// Whether the system may leave a program gevrek started without the
+    /// keyboard when its window opens. Windows gives a new window the
+    /// keyboard only where its program was started by the program that
+    /// has it; one the window manager starts (a key bound to `exec`)
+    /// opens its window behind the others, and is then given the keyboard
+    /// here (`Executor::program_started`). Where the desktop itself gives
+    /// a new window the keyboard (a Wayland compositor), that stands.
+    fn started_programs_open_without_the_keyboard(&self) -> bool {
+        false
+    }
     /// The output the pointer is on.
     fn output_at_cursor(&self) -> Option<OutputId>;
     /// Where the pointer is, on the whole desktop. None where the backend

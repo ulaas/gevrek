@@ -1398,6 +1398,63 @@ impl Executor {
         Ok(())
     }
 
+    /// A program was started at the person's asking (the `exec` command:
+    /// a key, a button). Its window is to have the keyboard when it
+    /// opens, as a new window has. Windows gives a new window the keyboard
+    /// only where its program was started by the program that has it, and
+    /// the window manager is not that one: the window opened behind the
+    /// others, and the person typed into the window before it. So the
+    /// windows that open on a workspace that is shown within
+    /// `EXPECTED_WINDOW_HOLDS` are given the keyboard here
+    /// (`keyboard_for_a_started_program`), up to the first that is tiled.
+    pub fn program_started(&mut self) {
+        self.started_program = Some(std::time::Instant::now());
+    }
+
+    /// The window that has just been taken is given the keyboard, if a
+    /// program was started a moment ago (`program_started`) and the system
+    /// left its window without it. A window that floats (a splash screen)
+    /// leaves the waiting for the window after it; a tiled one ends it.
+    /// Not one whose rules keep the keyboard from it, nor one on a
+    /// workspace that is not shown (a rule sent it there: the person
+    /// stays where they are).
+    pub(super) fn keyboard_for_a_started_program(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        window: WindowHandle,
+    ) -> Result<()> {
+        let Some(since) = self.started_program else {
+            return Ok(());
+        };
+        if since.elapsed() >= EXPECTED_WINDOW_HOLDS {
+            self.started_program = None;
+            return Ok(());
+        }
+        let Some((output, index)) = monitor_manager.find_window(window) else {
+            return Ok(());
+        };
+        if !monitor_manager.is_window_floating(window) {
+            self.started_program = None;
+        }
+        let shown = monitor_manager
+            .get_workspaces(output)
+            .is_some_and(|workspaces| workspaces.focused_idx() == index);
+        if !shown
+            || !window_manager.started_programs_open_without_the_keyboard()
+            || self.window_state.get(window).hidden_by_wm
+            || self.no_initial_focus_enabled(window)
+            || self.no_focus_enabled(window)
+            || queries(window_manager).active_window() == Some(window)
+        {
+            return Ok(());
+        }
+        log::debug!(
+            "{window:?} opened without the keyboard after a program was started: it is given it"
+        );
+        self.focus_managed_window(window_manager, monitor_manager, window)
+    }
+
     /// The display named for the next new window (`expect_window`), if
     /// it was named a moment ago and is there still. Taken: the window
     /// after it goes where windows go.

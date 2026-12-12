@@ -226,9 +226,13 @@ pub trait Commands: WmHost {
                     args,
                     ..Default::default()
                 };
-                gevrek_engine::Desktop::launch(self.parts().desktop, &launch).map(|pid| {
-                    log::info!("Started '{}' as PID {pid}", launch.program);
-                })
+                let parts = self.parts();
+                let pid = gevrek_engine::Desktop::launch(parts.desktop, &launch)?;
+                log::info!("Started '{}' as PID {pid}", launch.program);
+                // Its window has the keyboard when it opens, also where
+                // the system would leave it behind the others.
+                parts.core.executor.program_started();
+                Ok(())
             }
             DispatchCommand::LaunchStartup { id } => self.parts().host.startup.launch(&id),
             DispatchCommand::StopStartup { id } => self.parts().host.startup.stop(&id),

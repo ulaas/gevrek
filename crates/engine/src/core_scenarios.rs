@@ -4531,6 +4531,70 @@ fn an_expected_window_is_the_systems_to_place_where_it_places_them() {
     assert_eq!(output_of_tile(&core, program), Some(BESIDE));
 }
 
+/// Open a window that the system leaves behind `before`, which keeps the
+/// keyboard (Windows, for a program the window manager started), and
+/// have the core take it.
+fn open_behind(
+    core: &mut WmCore,
+    desktop: &mut FakeDesktop,
+    title: &str,
+    before: WindowHandle,
+    floats: bool,
+) -> WindowHandle {
+    let id = desktop.open(title, "app.exe");
+    desktop.windows.get_mut(&id).expect("opened").floats = floats;
+    desktop.focused = Some(before);
+    core.handle_window_event(desktop, WindowEvent::Created(id))
+        .expect("created");
+    core.flush_pending_layouts(desktop).expect("layout");
+    id
+}
+
+/// A key started a program. Windows leaves its window behind the window
+/// that had the keyboard (the window manager started it, not that
+/// window's program): it is given the keyboard as it is taken. A splash
+/// screen before it has it too, and leaves the waiting for the window
+/// after it; the window after the program's is no longer waited for.
+#[test]
+fn the_window_of_a_started_program_is_given_the_keyboard() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    desktop.started_programs_open_without_the_keyboard = true;
+    let editor = open(&mut core, &mut desktop, "editor");
+
+    // Nothing was started: a window the system leaves behind stays there.
+    let quiet = open_behind(&mut core, &mut desktop, "quiet", editor, false);
+    assert_eq!(desktop.focused, Some(editor));
+
+    core.executor.program_started();
+    let splash = open_behind(&mut core, &mut desktop, "", editor, true);
+    assert_eq!(desktop.focused, Some(splash), "the splash screen has it");
+    let terminal = open_behind(&mut core, &mut desktop, "terminal", editor, false);
+    assert_eq!(
+        desktop.focused,
+        Some(terminal),
+        "the program's window has it"
+    );
+
+    let later = open_behind(&mut core, &mut desktop, "later", terminal, false);
+    assert_eq!(
+        desktop.focused,
+        Some(terminal),
+        "only the started program's window was waited for"
+    );
+    assert!(tiled(&core).contains(&quiet) && tiled(&core).contains(&later));
+}
+
+/// Where the desktop itself gives a new window the keyboard (a Wayland
+/// compositor), a program that was started changes nothing here.
+#[test]
+fn a_started_programs_window_is_the_systems_to_give_the_keyboard_where_it_does() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    core.executor.program_started();
+    open_behind(&mut core, &mut desktop, "terminal", editor, false);
+    assert_eq!(desktop.focused, Some(editor));
+}
+
 /// The last window of the workspace a display shows closes. The system
 /// gives the keyboard to a window on the other display; it is taken back,
 /// and the display that emptied keeps the keyboard, with nobody: what is

@@ -307,6 +307,10 @@ impl gevrek_engine::contract::Desktop for WindowManager {
     /// Windows opens a program's window where the program last had one,
     /// on whichever display that was: a window that is to be tiled goes to
     /// the display with the keyboard instead.
+    fn started_programs_open_without_the_keyboard(&self) -> bool {
+        true
+    }
+
     fn new_windows_go_where_the_keyboard_is(&self) -> bool {
         true
     }

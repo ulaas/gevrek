@@ -77,6 +77,10 @@ pub struct FakeDesktop {
     /// A new window that is to be tiled goes to the output with the
     /// keyboard, as on Windows (`new_windows_go_where_the_keyboard_is`).
     pub new_windows_go_where_the_keyboard_is: bool,
+    /// The window of a program the window manager started opens without
+    /// the keyboard, as on Windows
+    /// (`started_programs_open_without_the_keyboard`).
+    pub started_programs_open_without_the_keyboard: bool,
     next_window: isize,
 }
 
@@ -99,6 +103,7 @@ impl FakeDesktop {
             decorated: Vec::new(),
             pointer: None,
             new_windows_go_where_the_keyboard_is: false,
+            started_programs_open_without_the_keyboard: false,
             next_window: 100,
         }
     }
@@ -384,6 +389,10 @@ impl WindowQueries for FakeDesktop {
 }
 
 impl Desktop for FakeDesktop {
+    fn started_programs_open_without_the_keyboard(&self) -> bool {
+        self.started_programs_open_without_the_keyboard
+    }
+
     fn new_windows_go_where_the_keyboard_is(&self) -> bool {
         self.new_windows_go_where_the_keyboard_is
     }

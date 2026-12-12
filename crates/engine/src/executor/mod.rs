@@ -398,6 +398,10 @@ pub struct Executor {
     /// since when (`expect_window`: a launcher says so before it starts
     /// a program).
     expected_window: Option<(MonitorHandle, std::time::Instant)>,
+    /// Since when a program started at the person's asking is waited for:
+    /// its window is given the keyboard where the system does not give it
+    /// (`program_started`).
+    started_program: Option<std::time::Instant>,
     /// Whether we're in startup phase (affects monitor detection logic)
     is_startup_phase: bool,
     /// Shared reference to the RuleEngine for applying window rules
@@ -684,6 +688,7 @@ impl Executor {
             last_focused_window: None,
             focused_monitor: None,
             expected_window: None,
+            started_program: None,
             is_startup_phase: false,
             rule_engine,
             rule_metadata: crate::rule_state::RuleMetadataMap::new(),

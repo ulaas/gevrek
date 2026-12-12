@@ -713,6 +713,9 @@ impl Executor {
         if !out_of_sight {
             self.pending_window_enters.push(handle);
         }
+        // The window of a program the person just started has the
+        // keyboard, where the system left it with the window before it.
+        self.keyboard_for_a_started_program(window_manager, monitor_manager, handle)?;
         // A window can have the keyboard before it is told of as opened
         // (Windows tells of the two in either order). What follows the
         // keyboard was then carried out for a window that was not in a
