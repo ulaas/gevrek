@@ -10,7 +10,7 @@
 //! order they last had it (so that one Tab is "the window before"); those
 //! not used since the shell began follow, the shown workspace's first.
 
-use crate::launcher::one_line;
+use crate::surface;
 use gevrek_ui::theme;
 use serde_json::Value;
 
@@ -30,9 +30,11 @@ pub fn entries(wm: &Value) -> Vec<Entry> {
     let mut focused: Vec<Entry> = Vec::new();
     let mut here: Vec<Entry> = Vec::new();
     let mut elsewhere: Vec<Entry> = Vec::new();
-    let monitors = wm["monitors"].as_array().cloned().unwrap_or_default();
+    let Some(monitors) = wm["monitors"].as_array() else {
+        return Vec::new();
+    };
     let several = monitors.len() > 1;
-    for monitor in &monitors {
+    for monitor in monitors {
         let display = monitor["name"].as_str().unwrap_or_default();
         let shown = &monitor["workspace"]["id"];
         let has_keyboard = monitor["is_focused"].as_bool().unwrap_or(false);
@@ -156,6 +158,11 @@ pub struct Thumb {
 pub struct Switcher {
     pub entries: Vec<Entry>,
     pub chosen: usize,
+    query: String,
+    // Indices into the original window list. Duplicate titles still resolve
+    // to the right thumbnail after filtering.
+    matches: Vec<usize>,
+    wheel: f32,
     /// Pictures of the windows, once they have been taken, each with
     /// what it is drawn from once it has been drawn.
     pub thumbs: Vec<(Thumb, Option<egui::TextureHandle>)>,
@@ -178,6 +185,9 @@ impl Switcher {
     pub fn new(entries: Vec<Entry>) -> Self {
         let chosen = usize::from(entries.len() > 1);
         Self {
+            matches: (0..entries.len()).collect(),
+            query: String::new(),
+            wheel: 0.0,
             entries,
             chosen,
             thumbs: Vec::new(),
@@ -185,20 +195,34 @@ impl Switcher {
         }
     }
 
+    pub fn current(&self) -> Option<&Entry> {
+        self.matches.get(self.chosen).map(|&i| &self.entries[i])
+    }
+
+    fn filter(&mut self) {
+        let query = self.query.trim().to_lowercase();
+        self.matches.clear();
+        self.matches
+            .extend(self.entries.iter().enumerate().filter_map(|(i, e)| {
+                surface::matches(&query, [&e.title, &e.class, &e.place]).then_some(i)
+            }));
+        self.chosen = usize::from(query.is_empty() && self.matches.len() > 1);
+        self.wheel = 0.0;
+    }
+
     /// Which picture is the window's the choice is on: its place among
     /// the pictures.
     fn picture_of_chosen(&self) -> Option<usize> {
-        let chosen = self.entries.get(self.chosen)?;
+        let chosen = self.current()?;
         // Windows of one title and program: by their order in the list
         // the window manager gave (the order the pictures were taken in).
-        let mut same: Vec<u64> = self
+        let nth = self
             .entries
             .iter()
-            .filter(|entry| entry.title == chosen.title && entry.class == chosen.class)
-            .map(|entry| entry.id)
-            .collect();
-        same.sort_unstable();
-        let nth = same.iter().position(|id| *id == chosen.id)?;
+            .filter(|entry| {
+                entry.id < chosen.id && entry.title == chosen.title && entry.class == chosen.class
+            })
+            .count();
         self.thumbs
             .iter()
             .enumerate()
@@ -209,7 +233,7 @@ impl Switcher {
     }
 
     pub fn step(&mut self, by: i32) {
-        let count = self.entries.len() as i32;
+        let count = self.matches.len() as i32;
         if count > 0 {
             self.chosen = (self.chosen as i32 + by).rem_euclid(count) as usize;
         }
@@ -231,14 +255,19 @@ impl Switcher {
         for _ in 0..previous {
             self.step(-1);
         }
-        let chosen = self.entries.get(self.chosen).map(|entry| entry.id);
+        let chosen = self.current().map(|entry| entry.id);
+        if escape && !self.query.is_empty() && !self.held && !modifier_held {
+            self.query.clear();
+            self.filter();
+            return Asked::default();
+        }
         if escape {
             return Asked {
                 close: true,
                 go: None,
             };
         }
-        if enter {
+        if enter && (chosen.is_some() || self.query.is_empty()) {
             return Asked {
                 close: true,
                 go: chosen,
@@ -262,7 +291,7 @@ impl Switcher {
 pub fn size(count: usize) -> (u32, u32) {
     (
         LIST_WIDTH as u32 + PREVIEW_WIDTH as u32 + 40,
-        (28 + count.clamp(1, SHOWN) as u32 * 46).max(PREVIEW_HEIGHT as u32 + 28),
+        84 + (count.clamp(1, SHOWN) as u32 * 46).max(PREVIEW_HEIGHT as u32 + 50),
     )
 }
 
@@ -326,117 +355,179 @@ pub fn draw_held(
     });
     let held = modifier_held
         .unwrap_or(modifiers.alt || modifiers.command || modifiers.mac_cmd || modifiers.ctrl);
-    let mut asked = switcher.keys(held, next, previous, enter, escape);
+    let mut asked = Asked::default();
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(egui::Stroke::new(1.0, palette.border_strong()))
-                .corner_radius(14)
+                .corner_radius(16)
                 .inner_margin(14),
         )
         .show(ui, |ui| {
-            // The lines are as far apart as `size` reckons with (42 for a
-            // line and 4 between two), whatever the look in use gives
-            // between things: with more, the last lines were cut off at
-            // the surface's lower edge.
             ui.spacing_mut().item_spacing.y = 4.0;
-            if switcher.entries.is_empty() {
-                ui.label(egui::RichText::new("No window is open.").color(palette.muted));
+            let whole = ui.max_rect();
+            let preview = whole.width() > 640.0;
+            let list = if preview {
+                (whole.width() - PREVIEW_WIDTH - 12.0).min(LIST_WIDTH)
+            } else {
+                whole.width()
+            };
+            let search_area = egui::Rect::from_min_size(whole.min, egui::vec2(list, 40.0));
+            if ui
+                .scope_builder(egui::UiBuilder::new().max_rect(search_area), |ui| {
+                    surface::search(
+                        ui,
+                        palette,
+                        &mut switcher.query,
+                        "Find a window, app or workspace",
+                        true,
+                    )
+                })
+                .inner
+            {
+                switcher.filter();
+            }
+            switcher.wheel += context.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .map(|event| match event {
+                        egui::Event::MouseWheel { unit, delta, .. } => {
+                            crate::panel::notches(*unit, delta.y)
+                        }
+                        _ => 0.0,
+                    })
+                    .sum::<f32>()
+            });
+            let steps = crate::panel::steps(&mut switcher.wheel);
+            switcher.step(steps);
+            asked = switcher.keys(held, next, previous, enter, escape);
+            ui.add_space(7.0);
+            let count = switcher.matches.len();
+            if count == 0 {
+                ui.add_space(44.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(if switcher.entries.is_empty() {
+                            "No windows open"
+                        } else {
+                            "No matching windows"
+                        })
+                        .size(17.0),
+                    );
+                    if !switcher.query.is_empty() {
+                        ui.colored_label(palette.muted, "Try fewer words or clear the search.");
+                    }
+                });
                 return;
             }
-            // Beside the list: the window the choice is on, as it looks.
-            let whole = ui.max_rect();
-            let room = egui::Rect::from_min_size(
-                egui::pos2(whole.right() - PREVIEW_WIDTH, whole.top()),
-                egui::vec2(PREVIEW_WIDTH, whole.height()),
-            );
-            ui.painter().rect_filled(room, 10.0, palette.control);
-            if let Some(index) = switcher.picture_of_chosen() {
-                let (thumb, texture) = &mut switcher.thumbs[index];
-                let texture = texture.get_or_insert_with(|| {
-                    context.load_texture(
-                        format!("switcher-{index}"),
-                        egui::ColorImage::from_rgba_unmultiplied(
-                            [thumb.width as usize, thumb.height as usize],
-                            &thumb.rgba,
-                        ),
-                        egui::TextureOptions::LINEAR,
-                    )
-                });
-                let size = texture.size_vec2();
-                let inside = room.shrink(8.0);
-                let fits = (inside.width() / size.x).min(inside.height() / size.y);
-                let place = egui::Rect::from_center_size(inside.center(), size * fits);
-                ui.painter().image(
-                    texture.id(),
-                    place,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
+            if preview {
+                let room = egui::Rect::from_min_size(
+                    egui::pos2(whole.right() - PREVIEW_WIDTH, whole.top()),
+                    egui::vec2(PREVIEW_WIDTH, whole.height()),
                 );
+                switcher.preview(ui, palette, room);
             }
-            ui.set_max_width(LIST_WIDTH);
-            // The lines around the choice, when there are more than fit.
+            let visible = ((ui.available_height() + 4.0) / 46.0)
+                .floor()
+                .clamp(1.0, SHOWN as f32) as usize;
             let first = switcher
                 .chosen
-                .saturating_sub(SHOWN - 1)
-                .min(switcher.entries.len().saturating_sub(SHOWN));
-            for (index, entry) in switcher.entries.iter().enumerate().skip(first).take(SHOWN) {
+                .saturating_sub(visible / 2)
+                .min(count.saturating_sub(visible));
+            for (index, &source) in switcher
+                .matches
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(visible)
+            {
+                let entry = &switcher.entries[source];
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(LIST_WIDTH, 42.0), egui::Sense::click());
-                if index == switcher.chosen {
+                    ui.allocate_exact_size(egui::vec2(list, 42.0), egui::Sense::click());
+                let selected = index == switcher.chosen;
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::ListBoxOption,
+                        true,
+                        selected,
+                        &entry.title,
+                    )
+                });
+                if selected || response.hovered() {
                     ui.painter().rect_filled(
                         rect,
-                        8.0,
-                        theme::mix(palette.surface, palette.accent, 0.22),
+                        9.0,
+                        if selected {
+                            theme::mix(palette.surface, palette.accent, 0.21)
+                        } else {
+                            palette.control_hover()
+                        },
                     );
-                } else if response.hovered() {
-                    ui.painter().rect_filled(rect, 8.0, palette.control_hover());
                 }
-                let icon_place = egui::Rect::from_center_size(
+                if selected {
+                    let rail = egui::Rect::from_center_size(
+                        rect.left_center() + egui::vec2(2.0, 0.0),
+                        egui::vec2(3.0, 22.0),
+                    );
+                    ui.painter().rect_filled(rail, 2.0, palette.accent);
+                }
+                let place = egui::Rect::from_center_size(
                     rect.left_center() + egui::vec2(26.0, 0.0),
-                    egui::vec2(30.0, 30.0),
+                    egui::Vec2::splat(30.0),
                 );
-                match icon(&context, &entry.class) {
-                    Some(texture) => {
-                        let whole =
-                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                        ui.painter()
-                            .image(texture.id(), icon_place, whole, egui::Color32::WHITE);
-                    }
-                    None => {
-                        ui.painter().rect_filled(icon_place, 8.0, palette.control);
-                        let letter: String = entry
-                            .class
-                            .chars()
-                            .chain(entry.title.chars())
-                            .take(1)
-                            .collect::<String>()
-                            .to_uppercase();
-                        ui.painter().text(
-                            icon_place.center(),
-                            egui::Align2::CENTER_CENTER,
-                            letter,
-                            egui::FontId::proportional(15.0),
-                            palette.muted,
-                        );
-                    }
+                if let Some(texture) = icon(&context, &entry.class) {
+                    ui.painter().image(
+                        texture.id(),
+                        place,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    surface::badge(
+                        ui,
+                        place,
+                        &initial(entry),
+                        if selected {
+                            palette.accent
+                        } else {
+                            palette.blue
+                        },
+                        palette,
+                    );
                 }
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(52.0, -8.0),
-                    egui::Align2::LEFT_CENTER,
-                    one_line(&entry.title, 52),
-                    egui::FontId::proportional(16.0),
+                let detail = match (entry.class.is_empty(), entry.place.is_empty()) {
+                    (false, false) => format!("{}  /  {}", entry.class, entry.place),
+                    (true, _) => entry.place.clone(),
+                    _ => entry.class.clone(),
+                };
+                let title = if entry.title.is_empty() {
+                    "Untitled window"
+                } else {
+                    &entry.title
+                };
+                let label = |text: &str, size, colour, y| {
+                    let galley = gevrek_ui::controls::one_line(
+                        ui,
+                        text,
+                        egui::FontId::proportional(size),
+                        colour,
+                        rect.width() - 66.0,
+                    );
+                    let pos = rect.left_center() + egui::vec2(52.0, y - galley.size().y * 0.5);
+                    ui.painter().galley(pos, galley, colour);
+                };
+                label(
+                    title,
+                    15.0,
                     palette.text,
+                    if detail.is_empty() { 0.0 } else { -8.0 },
                 );
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(52.0, 11.0),
-                    egui::Align2::LEFT_CENTER,
-                    one_line(&format!("{}  ·  {}", entry.class, entry.place), 64),
-                    egui::FontId::proportional(12.0),
-                    palette.muted,
-                );
-                if response.clicked() {
+                if !detail.is_empty() {
+                    label(&detail, 12.0, palette.muted, 10.0);
+                }
+                if response.clicked() && !asked.close {
                     asked = Asked {
                         close: true,
                         go: Some(entry.id),
@@ -444,10 +535,95 @@ pub fn draw_held(
                 }
             }
         });
-    // (Drawn again soon: letting the modifier go has no event of its own
-    // that would wake the drawing.)
-    context.request_repaint_after(std::time::Duration::from_millis(40));
+    // Windows needs polling for a modifier released outside the surface.
+    if held {
+        context.request_repaint_after(std::time::Duration::from_millis(40));
+    }
     asked
+}
+
+fn initial(entry: &Entry) -> String {
+    entry
+        .class
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .chain(entry.title.chars())
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .collect()
+}
+
+impl Switcher {
+    fn preview(&mut self, ui: &egui::Ui, p: &theme::Palette, room: egui::Rect) {
+        let painter = ui.painter();
+        painter.rect_filled(room, 12.0, theme::mix(p.control, p.accent, 0.05));
+        let mut canvas = room.shrink(12.0);
+        canvas.min.y += 24.0;
+        canvas.max.y -= 54.0;
+        painter.text(
+            room.min + egui::vec2(15.0, 16.0),
+            egui::Align2::LEFT_CENTER,
+            format!("Window {} of {}", self.chosen + 1, self.matches.len()),
+            egui::FontId::proportional(12.0),
+            p.muted,
+        );
+        let texture = self.picture_of_chosen().and_then(|index| {
+            let (thumb, texture) = &mut self.thumbs[index];
+            if texture.is_none() {
+                let size = [thumb.width as usize, thumb.height as usize];
+                if size[0].checked_mul(size[1])?.checked_mul(4)? != thumb.rgba.len() {
+                    return None;
+                }
+                *texture = Some(ui.ctx().load_texture(
+                    format!("switcher-{index}"),
+                    egui::ColorImage::from_rgba_unmultiplied(size, &thumb.rgba),
+                    egui::TextureOptions::LINEAR,
+                ));
+                thumb.rgba = Vec::new();
+            }
+            texture.clone()
+        });
+        let Some(entry) = self.current() else { return };
+        if let Some(texture) = texture {
+            let size = texture.size_vec2();
+            let scale = (canvas.width() / size.x).min(canvas.height() / size.y);
+            painter.image(
+                texture.id(),
+                egui::Rect::from_center_size(canvas.center(), size * scale),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        } else {
+            surface::badge(
+                ui,
+                egui::Rect::from_center_size(canvas.center(), egui::Vec2::splat(72.0)),
+                &initial(entry),
+                p.accent,
+                p,
+            );
+        }
+        for (text, size, colour, offset) in [
+            (&entry.title, 15.0, p.text, 43.0),
+            (&entry.place, 12.5, p.muted, 21.0),
+        ] {
+            let galley = gevrek_ui::controls::one_line(
+                ui,
+                text,
+                egui::FontId::proportional(size),
+                colour,
+                canvas.width(),
+            );
+            painter.galley(
+                room.center_bottom()
+                    - egui::vec2(galley.size().x / 2.0, offset + galley.size().y / 2.0),
+                galley,
+                colour,
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -466,6 +642,140 @@ mod tests {
                 {"id": 20, "name": "1", "detailed_windows": [window(4, "video", true)]},
             ]},
         ]})
+    }
+
+    #[test]
+    fn typing_and_confirming_in_one_frame_targets_the_visible_match() {
+        let mut switcher = Switcher::new(
+            ["Mail", "Notes", "Photos"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| Entry {
+                    id: i as u64,
+                    title: name.into(),
+                    class: "app".into(),
+                    place: "Home".into(),
+                })
+                .collect(),
+        );
+        let context = egui::Context::default();
+        let palette = theme::pal(&context);
+        let mut frame = |events, held| {
+            let mut asked = Asked::default();
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    asked = draw_held(ui, &palette, &mut switcher, &mut |_, _| None, Some(held));
+                },
+            );
+            output.textures_delta.clear();
+            asked
+        };
+        let press = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![], false);
+        assert_eq!(
+            frame(
+                vec![egui::Event::Text("phot".into()), press(egui::Key::Enter)],
+                false
+            )
+            .go,
+            Some(2)
+        );
+        assert_eq!(
+            frame(vec![press(egui::Key::Escape)], false),
+            Asked::default()
+        );
+        frame(vec![press(egui::Key::Tab), press(egui::Key::Tab)], true);
+        assert_eq!(frame(vec![], false).go, Some(0));
+    }
+
+    #[test]
+    fn searching_preserves_window_identity_and_release_never_selects_a_hidden_window() {
+        let mut switcher = Switcher::new(vec![
+            Entry {
+                id: 11,
+                title: "Budget".into(),
+                class: "Calc".into(),
+                place: "Home".into(),
+            },
+            Entry {
+                id: 22,
+                title: "Budget".into(),
+                class: "Calc".into(),
+                place: "Work".into(),
+            },
+        ]);
+        switcher.query = "work CALC bud".into();
+        switcher.filter();
+        assert_eq!(switcher.current().unwrap().id, 22);
+        switcher.step(1);
+        assert_eq!(switcher.keys(false, 0, 0, true, false).go, Some(22));
+        switcher.query = "not found".into();
+        switcher.filter();
+        assert_eq!(switcher.keys(false, 0, 0, true, false), Asked::default());
+        assert_eq!(switcher.keys(false, 0, 0, false, true), Asked::default());
+        assert_eq!(switcher.matches.len(), 2);
+        switcher.query = "not found".into();
+        switcher.filter();
+        switcher.keys(true, 0, 0, false, false);
+        assert_eq!(
+            switcher.keys(false, 0, 0, false, false),
+            Asked {
+                close: true,
+                go: None
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "render a sample switcher with GEVREK_LOOK_OUT"]
+    fn the_switcher_is_drawn_to_be_looked_at() {
+        let mut switcher = Switcher::new(
+            [
+                ("Project timeline", "Calendar", "Work"),
+                ("Panel layout and spacing", "Studio", "Design"),
+                ("Gallery", "Photos", "Personal"),
+                ("Budget for next quarter", "Calc", "Work"),
+                ("Release notes", "Writer", "Work"),
+                ("Inbox", "Mail", "Personal"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(n, (title, class, place))| Entry {
+                id: n as u64,
+                title: title.into(),
+                class: class.into(),
+                place: place.into(),
+            })
+            .collect(),
+        );
+        let context = egui::Context::default();
+        let settings = gevrek_ui::Settings::default();
+        theme::install_fonts(&context, false);
+        let p = settings.resolve(egui::Theme::Dark, egui::Color32::from_rgb(64, 224, 208));
+        theme::apply(&context, &p, &settings);
+        let mut painter = gevrek_ui::picture::Painter::sized(size(switcher.entries.len())).unwrap();
+        let mut pixels = Vec::new();
+        for n in 0..4 {
+            pixels = painter.frame_of(&context, n as f64, vec![], |ui| {
+                draw(ui, &p, &mut switcher, &mut |_, _| None);
+            });
+        }
+        painter
+            .save(
+                &pixels,
+                std::path::Path::new(&std::env::var("GEVREK_LOOK_OUT").unwrap()),
+            )
+            .unwrap();
     }
 
     #[test]

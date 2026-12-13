@@ -158,6 +158,38 @@ file as a backup in gevrek's state folder. A file written by a newer gevrek
 loads in an older one: what the older one does not know is kept and written
 back, and reported as a warning.
 
+Studio starts in **Simple** on Overview and remembers your last explicit
+mode choice. Links to specific settings and scripts open the full editor.
+Pick a layout from the diagrams, or open **Workspaces and layout** for all twelve and
+the gaps between windows. The default applies only to workspaces without
+their own layout. **Reset layout** restores just that default.
+
+In **Panels**, choose a panel and click a diagram to move it to the top,
+bottom, left or right edge. Adjust its size and appearance or edit pins.
+Switch to **Advanced** for panel modules, individual workspaces, rules, automation,
+the raw configuration and the full set of controls. Both views edit the
+same draft and share Undo. Switching views doesn't apply or discard edits.
+In a narrow window the switch sits above the page list. **Ctrl+K** searches
+both views. Press **Enter** to open the first match. A setting opens in
+Advanced so you can see its surrounding controls.
+
+### Panel, window and motion presets
+
+Each preset is a single edit. Undo restores the previous settings.
+You can fine-tune the individual controls in Advanced after choosing a preset.
+
+- **Panels** offers Slate, Lagoon, Dusk and Paper. Changing the style keeps
+  your modules, pins, screen edge and display assignments.
+- **Appearance** offers Crisp, Soft, Halo and Aurora. Click either sample
+  window to move focus between them and compare borders, shadows and glow.
+- **Animations** offers Quick, Smooth, Spring and Bounce. The curves show
+  how fast each transition moves. Presets preserve your speed, individual
+  animation switches and Reduce motion setting.
+
+![Panel styles and screen edges in Studio](../site/img/studio-panels.png)
+
+### Monitor actions
+
 Monitor actions accept `primary`, a zero-based index, `name:<display name>`,
 `next`, or `previous`. Two displays of one model have a number each in
 their names (`Monitor ACM2702 (2)`, as `gevrek state` shows them); the name
@@ -289,6 +321,18 @@ the Home page (or **Apply configuration**) when the draft is ready. Running
 examples requires the WM connection indicator to be online.
 
 ### Layout settings for every workspace
+
+Click the panel's layout diagram to see the twelve arrangements. Move with
+the arrow keys, use Home or End to jump to the first or last layout, and
+press Enter or Space to select. Escape closes the picker without a change.
+
+![Window layout picker with Grid selected](../site/img/layout-picker.png)
+
+Grid adapts to the usable display area. It stacks two windows on a portrait
+screen and can fit three side by side on an ultrawide. With seven windows
+on a typical landscape display the rows hold three, two and two windows.
+Rows and Columns distribute leftover pixels across the whole layout.
+
 
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets
@@ -691,10 +735,10 @@ The launcher, panels, lock, screenshots, sound, brightness and media are the
 shell's to carry out: a binding announces what is wanted (`gevrek log --json`
 shows `shell.command`, and `gevrek shell <action>` announces the same from
 the command line), and `gevrek-shell` answers. Without it running nothing
-does. On Windows it answers the launcher, the notification centre and "do
-not disturb", the power menu, the lock (the system's own lock screen),
+does. On Windows it answers the launcher, window switcher, control centre,
+notifications, "do not disturb", the power menu, the lock (the system's own lock screen),
 "displays off" and the volume and microphone keys so far; the rest (screenshots, brightness,
-media, the control centre, the night light) is not there yet. `gevrek
+media, the night light) is not there yet. `gevrek
 notify` and `gevrek shell osd` (below) go the same way on both systems.
 
 **The launcher** (`gevrek-shell`; Super+D or Super+Space, `gevrek shell
@@ -705,6 +749,14 @@ it a second time. It lists the installed applications with their icons, the
 best answer first and among equals the one started most often; open windows
 whose title answers what is typed, to switch to; and after a `>` everything
 gevrek can be told to do that needs nothing said with it.
+
+Use `@` to browse open windows alone. For example, `@ budget` finds
+windows whose title or application class contains “budget”. Type `>` by
+itself to browse commands. The launcher shows eight matches at a time.
+Up and Down move through the entire list. Page Up, Page Down, the mouse
+wheel and the buttons beside the result count move between pages.
+Right opens an application's extra actions when the arrow is visible.
+Left or Escape returns to that application.
 
 - On Linux the applications are the desktop entries, started by the window
   manager in the session's environment; after a `:` the launcher lists what
@@ -721,6 +773,20 @@ gevrek can be told to do that needs nothing said with it.
   rights gevrek-shell runs with. Windows lets no window keep the keyboard:
   a click on another window takes it, and the launcher then closes, as a
   menu does. Nothing is listed after a `:` yet.
+
+**Window switcher.** Type words from the app, window title or workspace
+to narrow the list. Move with Tab, Shift+Tab, the arrows or the mouse wheel.
+Enter switches to the selected window. When opened with a modifier held,
+releasing it picks the visible selection. With no modifier, Escape clears
+the search first and closes the switcher when the field is empty.
+
+**Control centre.** Use the shortcuts to open Workspaces, Appearance,
+Panels or Key bindings in Studio. With a sound or brightness slider focused,
+hold Shift and press Left or Right for a finer adjustment.
+
+**Notification history.** Search across senders, titles and messages.
+The cross on a row removes that entry from history. An active search
+replaces **Clear all** with **Clear search**, keeping hidden entries safe.
 
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;
@@ -758,8 +824,9 @@ Windows.
 module of the panel): lock, sign out, sleep, restart, shut down, in the
 middle of the display, with the keyboard (L, O, S, R, P; Escape closes).
 They are the system's own calls, so signing out ends the Windows session,
-not only gevrek. Sign out, restart and shut down want a second press;
-programs with unsaved work are asked first, as when the Start menu is used.
+not only gevrek. Sign out, restart and shut down need a second, separate
+press. Holding the key does not confirm.
+Programs with unsaved work are asked first, as when the Start menu is used.
 `gevrek shell lock` locks at once.
 
 **Locking, the displays and the idle times.** `gevrek lock` locks the

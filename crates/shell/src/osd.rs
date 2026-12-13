@@ -112,37 +112,37 @@ pub fn draw(ui: &mut egui::Ui, palette: &theme::Palette, osd: &Osd) {
                 .inner_margin(egui::Margin::symmetric(18, 10)),
         )
         .show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.label(egui::RichText::new(osd.icon).size(24.0).color(palette.text));
-                ui.add_space(6.0);
-                if let Some(level) = osd.level {
-                    // The rail gives way to words that are longer than a
-                    // number ("40 %"), down to a stub.
-                    let words = ui.painter().layout_no_wrap(
-                        osd.text.clone(),
-                        egui::FontId::proportional(14.0),
-                        palette.text,
-                    );
-                    let room = ui.available_width() - words.size().x - 6.0;
-                    let (rail, _) = ui.allocate_exact_size(
-                        egui::vec2(room.clamp(40.0, 170.0), 8.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(rail, 4.0, palette.control);
-                    let mut filled = rail;
-                    filled.set_width(rail.width() * level.clamp(0.0, 1.0));
-                    ui.painter().rect_filled(filled, 4.0, palette.accent);
-                    ui.add_space(6.0);
-                }
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&osd.text)
-                            .size(14.0)
-                            .color(palette.text),
-                    )
-                    .truncate(),
+            let room = ui.max_rect();
+            let badge = egui::Rect::from_center_size(
+                room.left_center() + egui::vec2(19.0, 0.0),
+                egui::Vec2::splat(38.0),
+            );
+            crate::surface::badge(ui, badge, osd.icon, palette.accent, palette);
+            let left = badge.right() + 13.0;
+            let words = gevrek_ui::controls::one_line(
+                ui,
+                &osd.text,
+                egui::FontId::proportional(14.5),
+                palette.text,
+                room.right() - left,
+            );
+            let y = room.center().y - if osd.level.is_some() { 9.0 } else { 0.0 };
+            ui.painter().galley(
+                egui::pos2(left, y - words.size().y / 2.0),
+                words,
+                palette.text,
+            );
+            if let Some(level) = osd.level {
+                let y = room.center().y + 10.0;
+                let mut rail = egui::Rect::from_min_max(
+                    egui::pos2(left, y - 3.0),
+                    egui::pos2(room.right(), y + 3.0),
                 );
-            });
+                ui.painter()
+                    .rect_filled(rail, 3.0, palette.control_active());
+                rail.set_width(rail.width() * level.clamp(0.0, 1.0));
+                ui.painter().rect_filled(rail, 3.0, palette.accent);
+            }
         });
 }
 

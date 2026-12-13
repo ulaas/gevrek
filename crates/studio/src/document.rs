@@ -27,6 +27,7 @@ pub struct Document {
     typed: Result<Config, String>,
     /// What the model's own validation says about it.
     issues: Vec<ConfigIssue>,
+    pub(crate) graph_problems: Vec<gevrek_model::graph::GraphProblem>,
     /// gevrek's defaults, to say which settings differ from them.
     defaults: Value,
     undo: Vec<Value>,
@@ -46,6 +47,7 @@ impl Document {
             value: Value::Null,
             typed: Err(String::new()),
             issues: Vec::new(),
+            graph_problems: Vec::new(),
             defaults: serde_json::to_value(Config::default()).unwrap_or(Value::Null),
             was_typed: None,
             undo: Vec::new(),
@@ -226,6 +228,10 @@ impl Document {
             }
         }
         let (was_typed, issues_before) = (self.was_typed, self.issues.len());
+        self.graph_problems = self
+            .config()
+            .map(|c| c.node_graph.problems())
+            .unwrap_or_default();
         self.issues = match &self.typed {
             Ok(config) => config.validate(),
             Err(_) => Vec::new(),

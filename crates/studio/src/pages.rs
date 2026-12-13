@@ -187,7 +187,7 @@ impl Page {
             Page::Appearance => "Borders, opacity, and the drawn effects around windows.",
             Page::Animations => "How windows and workspaces move.",
             Page::Wallpaper => "The picture, or the colour, behind the windows. A display can have its own.",
-            Page::Bar => "The panels at the edges of the displays, and what stands on each.",
+            Page::Bar => "Choose a screen edge, adjust the panel and pin your favourite programs.",
             Page::Zones => "Containers on the desktop that hold its icons: the zones there are, the rules that sort items into them, and how they look. (Not the places windows snap to.)",
             Page::Bindings => "What the keys do.",
             Page::Gestures => "What the corners of a display do, and touchpad gestures.",
@@ -267,6 +267,97 @@ impl Page {
             Page::Graph | Page::Commands => "Automation",
             Page::Windows | Page::Events | Page::Log => "Inspect",
             Page::Raw | Page::History | Page::Problems | Page::Diagnostics => "Advanced",
+        }
+    }
+    pub fn in_simple(self) -> bool {
+        matches!(
+            self,
+            Self::Overview
+                | Self::Displays
+                | Self::Workspaces
+                | Self::Appearance
+                | Self::Animations
+                | Self::Bar
+                | Self::Wallpaper
+                | Self::Bindings
+                | Self::Focus
+                | Self::Input
+                | Self::Session
+                | Self::History
+                | Self::Problems
+        )
+    }
+
+    /// Use the same pointers and controls as the complete editor. Complex
+    /// cards (theme, night light) still go through their dedicated editors.
+    pub fn simple_cards(self) -> &'static [Card] {
+        use Show::{AllBut, Only};
+        const LOOK: &[Card] = &[
+            card("Theme", "/desktop/appearance/theme", AllBut(&[])),
+            card(
+                "Window borders",
+                "/desktop/appearance",
+                Only(&["border_enabled", "border_width", "high_contrast"]),
+            ),
+            card(
+                "Window shape",
+                "/desktop/appearance/effects",
+                Only(&["corner_radius"]),
+            ),
+        ];
+        const INPUT: &[Card] = &[
+            card(
+                "Mouse",
+                "/desktop/input/mouse",
+                Only(&["speed", "natural_scroll", "left_handed"]),
+            ),
+            card(
+                "Touchpad",
+                "/desktop/input/touchpad",
+                Only(&["tap", "natural_scroll", "disable_while_typing", "speed"]),
+            ),
+        ];
+        const FOCUS: &[Card] = &[card(
+            "Window focus",
+            "/desktop/focus",
+            Only(&[
+                "focus_follows_mouse",
+                "mouse_follows_focus",
+                "prevent_focus_steal",
+                "focus_next_on_close",
+            ]),
+        )];
+        const MOTION: &[Card] = &[card(
+            "Motion",
+            "/desktop/animations",
+            Only(&["enabled", "reduce_motion", "speed", "workspace_style"]),
+        )];
+        const WALL: &[Card] = &[card(
+            "Background",
+            "/desktop/wallpaper",
+            Only(&["image", "fit", "color"]),
+        )];
+        const SESSION: &[Card] = &[card(
+            "At startup",
+            "/desktop",
+            Only(&["manage_existing_on_startup", "restore_session_on_startup"]),
+        )];
+        const LAYOUT: &[Card] = &[card(
+            "Spacing",
+            "/desktop/layouts",
+            Only(&["gaps_in", "gaps_out"]),
+        )];
+        const SCREENS: &[Card] = &[card("Night light", "/desktop/night_light", AllBut(&[]))];
+        match self {
+            Self::Appearance => LOOK,
+            Self::Input => INPUT,
+            Self::Focus => FOCUS,
+            Self::Animations => MOTION,
+            Self::Wallpaper => WALL,
+            Self::Session => SESSION,
+            Self::Workspaces => LAYOUT,
+            Self::Displays => SCREENS,
+            _ => &[],
         }
     }
 
@@ -626,7 +717,7 @@ mod tests {
     #[test]
     fn every_card_names_a_place_the_schema_has() {
         for page in Page::ALL {
-            for card in page.cards() {
+            for card in page.cards().iter().chain(page.simple_cards()) {
                 assert!(
                     gevrek_schema::schema().at(card.pointer).is_some(),
                     "{:?}: {} is not in the schema",

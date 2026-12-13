@@ -3246,6 +3246,40 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     ui.painter().add(cast.as_shape(strip, radius));
                 }
                 ui.painter().rect_filled(strip, radius, background);
+                // A hairline facing the desktop keeps a flush panel legible
+                // against a dark wallpaper without adding a second outline.
+                if outline.is_none()
+                    && radius == egui::CornerRadius::ZERO
+                    && curves.is_empty()
+                    && bar.opacity > 0
+                {
+                    let (a, b) = match bar.edge {
+                        PanelEdge::Top => (strip.left_bottom(), strip.right_bottom()),
+                        PanelEdge::Bottom => (strip.left_top(), strip.right_top()),
+                        PanelEdge::Left => (strip.right_top(), strip.right_bottom()),
+                        PanelEdge::Right => (strip.left_top(), strip.left_bottom()),
+                    };
+                    let opacity = bar.opacity as f32 / 255.;
+                    let mut mesh = egui::Mesh::default();
+                    let normal = if upright {
+                        egui::vec2((strip.center().x - a.x).signum(), 0.)
+                    } else {
+                        egui::vec2(0., (strip.center().y - a.y).signum())
+                    };
+                    for (point, colour) in [
+                        (a, ink.accent.gamma_multiply(0.65 * opacity)),
+                        (a + (b - a) * 0.46, ink.text.gamma_multiply(0.1 * opacity)),
+                        (b, ink.accent.gamma_multiply(0.32 * opacity)),
+                    ] {
+                        mesh.colored_vertex(point, colour);
+                        mesh.colored_vertex(point + normal, colour);
+                    }
+                    for i in [0, 2] {
+                        mesh.add_triangle(i, i + 1, i + 2);
+                        mesh.add_triangle(i + 1, i + 3, i + 2);
+                    }
+                    ui.painter().add(mesh);
+                }
                 if let Some(outline) = outline {
                     ui.painter()
                         .rect_stroke(strip, radius, outline, egui::StrokeKind::Inside);
@@ -3341,7 +3375,12 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     (inner.left(), strip.center().x, inner.right())
                 };
                 // (A group, with the room between it and the next.)
-                let kept = |long: f32| if long > 0.0 { long + spacing } else { 0.0 };
+                let gap = if bar.style == PanelStyle::Islands {
+                    between
+                } else {
+                    spacing
+                };
+                let kept = |long: f32| if long > 0.0 { long + gap } else { 0.0 };
                 // The room a group may take, by how long the others are.
                 let most_of = |slot: usize, lengths: &[f32; 3]| -> f32 {
                     let half = kept(lengths[1] / 2.0);
@@ -4318,6 +4357,7 @@ pub fn tray_menu(
 /// What a cell of the panel shows before its words.
 #[derive(Clone, Copy)]
 enum Sign<'a> {
+    Layout(gevrek_model::layout::LayoutType),
     None,
     /// A sign of the icon font.
     Font(&'a str),
@@ -4498,13 +4538,23 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let lit = cell.pressed && response.hovered();
+    let lit = cell.pressed && (response.hovered() || response.has_focus());
     if let Some(fill) = cell.fill {
         ui.painter().rect_filled(rect, 8.0, fill);
     }
-    if lit {
-        ui.painter()
-            .rect_filled(rect, 8.0, ink.text.gamma_multiply(0.10));
+    if cell.pressed {
+        let t =
+            ui.ctx()
+                .animate_bool_with_time(response.id.with("panel hover"), lit, moving(ui, 0.12));
+        if t > 0.0 {
+            let strength = if response.is_pointer_button_down_on() {
+                0.23
+            } else {
+                0.13
+            };
+            ui.painter()
+                .rect_filled(rect, 8., ink.text.gamma_multiply(strength * t));
+        }
     }
     let sign_at = if ink.upright {
         egui::pos2(
@@ -4541,6 +4591,13 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
     match cell.sign {
         Sign::None => {}
         Sign::Font(sign) => font_sign(ui, sign),
+        Sign::Layout(layout) => crate::layout_picker::diagram(
+            ui.painter(),
+            egui::Rect::from_center_size(sign_at, egui::vec2(17., 14.) * k),
+            layout,
+            sign_colour,
+            sign_colour.gamma_multiply(0.57),
+        ),
         Sign::Brand(icon, or) => {
             match gevrek_ui::brand_icons::image(ui.ctx(), icon, 15.0 * k, sign_colour) {
                 Some(image) => image.paint_at(
@@ -4728,7 +4785,11 @@ fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Aske
                         };
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         if tabs && tab.shown {
-                            ui.painter().rect_filled(rect, 7.0, shown_colour);
+                            ui.painter().rect_filled(
+                                rect,
+                                rect.height().min(rect.width()) / 2.,
+                                shown_colour,
+                            );
                         } else if response.hovered() {
                             ui.painter()
                                 .rect_filled(rect, 7.0, text.gamma_multiply(0.12));
@@ -4757,12 +4818,21 @@ fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Aske
                             } else {
                                 egui::pos2(rect.center().x, rect.bottom() - 3.0)
                             };
-                            let dot_colour = if tab.urgent {
-                                urgent_colour
+                            if tab.urgent {
+                                ui.painter().circle_filled(dot, 2.0 * k, urgent_colour);
                             } else {
-                                text.gamma_multiply(0.6)
-                            };
-                            ui.painter().circle_filled(dot, 1.5, dot_colour);
+                                let length = (3.0 + 2.0 * tab.windows.min(5) as f32) * k;
+                                let dash = egui::Rect::from_center_size(
+                                    dot,
+                                    if ink.turned() {
+                                        egui::vec2(2.5 * k, length)
+                                    } else {
+                                        egui::vec2(length, 2.5 * k)
+                                    },
+                                );
+                                ui.painter()
+                                    .rect_filled(dash, 2.0, text.gamma_multiply(0.6));
+                            }
                         }
                         if !tabs && tab.shown && !upright {
                             let line = egui::Rect::from_center_size(
@@ -4874,6 +4944,42 @@ fn short_name(name: &str) -> String {
     }
 }
 
+/// A small meter in the cell's padding, away from the label. Its
+/// identifier belongs to the visible cell, never to the sizing pass.
+fn meter(ui: &egui::Ui, ink: &Ink, response: &egui::Response, percent: u32, colour: egui::Color32) {
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) || rect.width().min(rect.height()) < 24. * ink.size {
+        return;
+    }
+    let level = ui
+        .ctx()
+        .animate_value_with_time(
+            response.id.with("level"),
+            percent.min(100) as f32 / 100.,
+            moving(ui, 0.14),
+        )
+        .clamp(0., 1.);
+    let k = ink.size;
+    let (a, b) = if ink.upright {
+        (
+            rect.left_bottom() + egui::vec2(1.8, -6.) * k,
+            rect.left_top() + egui::vec2(1.8, 6.) * k,
+        )
+    } else {
+        (
+            rect.left_bottom() + egui::vec2(7., -1.8) * k,
+            rect.right_bottom() + egui::vec2(-7., -1.8) * k,
+        )
+    };
+    let stroke = |c| egui::Stroke::new(1.8 * k, c);
+    ui.painter()
+        .line_segment([a, b], stroke(ink.text.gamma_multiply(0.16)));
+    if level > 0. {
+        ui.painter()
+            .line_segment([a, a + (b - a) * level], stroke(colour));
+    }
+}
+
 /// One module, wherever it stands.
 fn draw_module(
     ui: &mut egui::Ui,
@@ -4920,10 +5026,22 @@ fn draw_module(
                 Some(mark) => {
                     let (rect, response) =
                         ui.allocate_exact_size(along(across.max(26.0)), egui::Sense::click());
-                    if response.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, 8.0, text.gamma_multiply(0.10));
+                    if !ui.is_rect_visible(rect) {
+                        return;
                     }
+                    let hover = ui.ctx().animate_bool_with_time(
+                        response.id.with("launcher hover"),
+                        response.hovered(),
+                        moving(ui, 0.16),
+                    );
+                    ui.painter().rect(
+                        rect,
+                        9.,
+                        ink.accent.gamma_multiply(0.11 + 0.13 * hover),
+                        egui::Stroke::new(1., ink.accent.gamma_multiply(0.23 + 0.35 * hover)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let side = side * (0.90 + 0.1 * hover);
                     ui.painter().image(
                         mark.id(),
                         egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side)),
@@ -4962,10 +5080,15 @@ fn draw_module(
                 ui,
                 ink,
                 &Cell {
-                    sign: Sign::Font(icons::SQUARES_FOUR),
+                    sign: crate::layout_picker::lookup(if view.floating {
+                        "Floating"
+                    } else {
+                        &view.layout
+                    })
+                    .map_or(Sign::Font(icons::SQUARES_FOUR), Sign::Layout),
                     words: (!ink.short()).then_some(said.as_str()),
                     colour: text,
-                    fill: Some(text.gamma_multiply(0.07)),
+                    fill: Some(ink.accent.gamma_multiply(0.11)),
                     pressed: true,
                 },
             )
@@ -5018,31 +5141,38 @@ fn draw_module(
         // (Not where words are short or left out: a title is as long as
         // it is.)
         PanelModule::Title if !view.title.is_empty() && !upright => {
-            let title: String = view.title.chars().take(200).collect();
-            let words = egui::RichText::new(title)
-                .size(13.0)
-                .color(text.gamma_multiply(if view.focused { 0.95 } else { 0.55 }));
-            if bar.title_width == 0 {
-                ui.label(words);
+            // The measuring pass has an intentionally huge UI. The panel
+            // group, not that UI, knows what is left between its neighbours.
+            let limit = if bar.title_width == 0 {
+                ui.ctx().content_rect().width() * 0.4
             } else {
-                // A place of one width, whatever it says: a title that
-                // changes (a count, a progress) moves nothing after it,
-                // and one that is too long ends in "…".
-                let wide = (bar.title_width as f32).min(ui.available_width().max(20.0));
-                // (Where there is room for a few letters only, a title
-                // would be its three dots and nothing else: left out.)
-                if wide < 48.0 {
-                    return;
+                bar.title_width as f32
+            };
+            let wide = limit.min(ink.room).min(ui.available_width());
+            if wide < 48. {
+                return;
+            }
+            let colour = text.gamma_multiply(if view.focused { 0.95 } else { 0.55 });
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                view.title.chars().take(200).collect(),
+                ink.font(13.),
+                colour,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(wide);
+            let words = ui.painter().layout_job(job);
+            let width = if bar.title_width == 0 {
+                words.size().x.min(wide)
+            } else {
+                wide
+            };
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, across), egui::Sense::hover());
+            if ui.is_rect_visible(rect) {
+                let at = egui::pos2(rect.left(), rect.center().y - words.size().y * 0.5);
+                if words.elided {
+                    response.hint(&view.title);
                 }
-                ui.allocate_ui_with_layout(
-                    egui::vec2(wide, across),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(wide);
-                        ui.set_max_width(wide);
-                        ui.add(egui::Label::new(words).truncate().selectable(false));
-                    },
-                );
+                ui.painter_at(rect).galley(at, words, colour);
             }
         }
         PanelModule::Clock => {
@@ -5116,6 +5246,7 @@ fn draw_module(
                     ink,
                     &Cell {
                         pressed: true,
+                        fill: Some(text.gamma_multiply(0.085)),
                         ..says(Sign::None, Some(&said), text)
                     },
                 )
@@ -5187,6 +5318,7 @@ fn draw_module(
                 ink,
                 &Cell {
                     pressed: true,
+                    fill: Some(text.gamma_multiply(0.075)),
                     ..says(Sign::Brand(BrandIcon::Power, icons::POWER), None, text)
                 },
             );
@@ -5200,6 +5332,7 @@ fn draw_module(
                 ink,
                 &Cell {
                     pressed: true,
+                    fill: Some(ink.accent.gamma_multiply(0.16)),
                     ..says(Sign::Font(icons::SLIDERS_HORIZONTAL), None, text)
                 },
             );
@@ -5241,6 +5374,13 @@ fn draw_module(
                     },
                 )
                 .hint(hint);
+                meter(
+                    ui,
+                    ink,
+                    &button,
+                    if muted { 0 } else { percent },
+                    ink.accent,
+                );
                 if button.clicked() {
                     asked.sound = Some(SoundAsk::Mute);
                 }
@@ -5262,6 +5402,13 @@ fn draw_module(
                 };
                 let response = cell(ui, ink, &says(Sign::Font(icons::SUN), Some(&said), text))
                     .hint("Brightness. The wheel makes it brighter and darker.");
+                meter(
+                    ui,
+                    ink,
+                    &response,
+                    percent,
+                    egui::Color32::from_rgb(248, 184, 83),
+                );
                 // (The wheel over it is its own, as over the sound.)
                 if response.contains_pointer() {
                     asked.over_brightness = true;
@@ -5288,11 +5435,23 @@ fn draw_module(
                 } else {
                     Sign::Brand(BrandIcon::Battery, battery_icon(battery))
                 };
-                cell(ui, ink, &says(sign, Some(&said), colour)).hint(if battery.charging {
-                    "Battery, on the mains"
-                } else {
-                    "Battery"
-                });
+                let response =
+                    cell(ui, ink, &says(sign, Some(&said), colour)).hint(if battery.charging {
+                        "Battery, on the mains"
+                    } else {
+                        "Battery"
+                    });
+                meter(
+                    ui,
+                    ink,
+                    &response,
+                    battery.percent as u32,
+                    if low {
+                        colour
+                    } else {
+                        egui::Color32::from_rgb(87, 205, 146)
+                    },
+                );
             }
         }
         PanelModule::Network => {
@@ -5675,18 +5834,22 @@ impl Slot<'_> {
 /// button each: in the order the windows have (a program's button where
 /// its first window is).
 fn grouped<'a>(tasks: impl IntoIterator<Item = &'a Task>, together: bool) -> Vec<Vec<&'a Task>> {
+    if !together {
+        return tasks.into_iter().map(|task| vec![task]).collect();
+    }
     let mut buttons: Vec<Vec<&Task>> = Vec::new();
+    let tasks = tasks.into_iter();
+    let mut positions = std::collections::HashMap::with_capacity(tasks.size_hint().0 / 2);
     for task in tasks {
-        let program = task_program(task).filter(|_| together);
-        let place = program.and_then(|program| {
-            buttons
-                .iter()
-                .position(|button| task_program(button[0]) == Some(program))
+        let Some(program) = task_program(task) else {
+            buttons.push(vec![task]);
+            continue;
+        };
+        let at = *positions.entry(program).or_insert_with(|| {
+            buttons.push(Vec::new());
+            buttons.len() - 1
         });
-        match place {
-            Some(place) => buttons[place].push(task),
-            None => buttons.push(vec![task]),
-        }
+        buttons[at].push(task);
     }
     buttons
 }
@@ -5714,18 +5877,17 @@ pub fn task_slots<'a>(
         TaskGrouping::Always => true,
     };
     // (A window is the first pin's whose program it is.)
-    let owners: Vec<Option<usize>> = tasks
-        .iter()
-        .map(|task| pins.iter().position(|pin| pin.has(task)))
-        .collect();
-    let mut pinned: Vec<Slot> = Vec::new();
-    for (index, pin) in pins.iter().enumerate() {
-        let windows: Vec<&Task> = tasks
-            .iter()
-            .zip(&owners)
-            .filter(|(_, owner)| **owner == Some(index))
-            .map(|(task, _)| task)
-            .collect();
+    let mut owned = vec![Vec::new(); pins.len()];
+    let mut unpinned = Vec::new();
+    for task in tasks {
+        if let Some(owner) = pins.iter().position(|pin| pin.has(task)) {
+            owned[owner].push(task);
+        } else if running != RunningPlace::Hidden {
+            unpinned.push(task);
+        }
+    }
+    let mut pinned = Vec::with_capacity(pins.len());
+    for (pin, windows) in pins.iter().zip(owned) {
         if together || windows.len() <= 1 {
             pinned.push(Slot {
                 pin: Some(pin),
@@ -5740,25 +5902,14 @@ pub fn task_slots<'a>(
             }));
         }
     }
-    let loose: Vec<Slot> = if running == RunningPlace::Hidden {
-        Vec::new()
-    } else {
-        grouped(
-            tasks
-                .iter()
-                .zip(&owners)
-                .filter(|(_, owner)| owner.is_none())
-                .map(|(task, _)| task),
-            together,
-        )
+    let loose: Vec<Slot> = grouped(unpinned, together)
         .into_iter()
         .map(|windows| Slot {
             pin: None,
             windows,
             line: false,
         })
-        .collect()
-    };
+        .collect();
     let slots = match running {
         RunningPlace::Mixed => mixed(pinned, loose, order),
         _ => {
@@ -5908,7 +6059,7 @@ const BOUNCE_HEIGHT: f32 = 6.0;
 /// The pill under the button whose window is in use: how long, and how
 /// long it takes to slide to another; and how far apart the dots for a
 /// button's windows are.
-const PILL_LONG: f32 = 14.0;
+const PILL_LONG: f32 = 18.0;
 const PILL_TIME: f32 = 0.18;
 const DOT_APART: f32 = 5.5;
 /// The colours of a progress that is paused, of one that failed, of a
@@ -6227,7 +6378,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     };
     // The room the windows' buttons have: the taskbar's, less its own
     // button (as long as `cell` makes one that has a sign and no words).
-    let own = if upright { 27.0 } else { across.max(26.0) };
+    let own = if upright {
+        27.0 * ink.size
+    } else {
+        across.max(26.0 * ink.size)
+    };
     let room = (ink.room - own - gap).max(0.0);
     // Along a panel that lies: as wide as the setting says, or narrower
     // when the buttons would not fit beside each other. Down a side: a
@@ -6276,7 +6431,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
         wanted,
     )
     .1 == apart_windows;
-    let slots = if all_fit {
+    let slots = if all_fit || bar.task_grouping != TaskGrouping::WhenFull {
         apart
     } else {
         task_slots(
@@ -6411,21 +6566,6 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             program,
         });
     }
-    // What each shows besides its windows (counts, progress, what plays,
-    // attention).
-    let extras: Vec<Extra> = drawn
-        .iter()
-        .map(|button| {
-            if button.line {
-                return Extra::default();
-            }
-            Extra::of(
-                shown.lively,
-                button.pin.map(|pin| pin.key.as_str()),
-                button.windows,
-            )
-        })
-        .collect();
     // (Away from the panel's edge: where a button bounces to.)
     let away = match bar.edge {
         PanelEdge::Top => egui::vec2(0.0, 1.0),
@@ -6495,6 +6635,34 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
     let mut motion: Motion = context
         .data_mut(|data| data.get_temp(motion_id))
         .unwrap_or_default();
+    // Layout runs off screen before the interactive pass. Registering the
+    // same task IDs there can steal clicks and duplicates animation work.
+    if measuring && motion.lifted.is_none() && shown.drop_over.is_none() {
+        let long = own
+            + drawn.iter().map(|button| gap + button.long).sum::<f32>()
+            + if hidden.is_empty() {
+                0.0
+            } else {
+                gap + TASK_MORE
+            };
+        ui.allocate_exact_size(along(long), egui::Sense::hover());
+        context.data_mut(|data| data.insert_temp(task_long_id(), long));
+        return;
+    }
+    // Progress, counts and attention only matter when painting.
+    let extras: Vec<Extra> = drawn
+        .iter()
+        .map(|button| {
+            if button.line {
+                return Extra::default();
+            }
+            Extra::of(
+                shown.lively,
+                button.pin.map(|pin| pin.key.as_str()),
+                button.windows,
+            )
+        })
+        .collect();
     let reversed = matches!(
         ui.layout().main_dir(),
         egui::Direction::RightToLeft | egui::Direction::BottomUp
@@ -6902,7 +7070,11 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             .expect("every button is in a block");
         let block = &blocks[block_index];
         let key = tween_key(index, block);
-        let id = egui::Id::unique(("gevrek-task", &key));
+        let id = if measuring {
+            ui.scope_id().with(("measure-task", &key))
+        } else {
+            egui::Id::unique(("gevrek-task", &key))
+        };
         let carried_here = carried.filter(|(carried, ..)| *carried == block_index);
         // (Off the panel it has no place on it: only the pointer's.)
         let place = match carried_here {
@@ -7063,7 +7235,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     ui,
                     ink,
                     &Cell {
-                        sign: Sign::Font(if all { icons::STACK } else { icons::SQUARE }),
+                        sign: Sign::Font(if all { icons::STACK } else { icons::APP_WINDOW }),
                         words: None,
                         colour: if all { accent } else { quiet },
                         fill: None,
@@ -7320,6 +7492,14 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                     button.minimized,
                 );
                 painter.rect_filled(place, 8.0, look.fill);
+                if look.keys_line {
+                    painter.rect_stroke(
+                        place,
+                        8.,
+                        egui::Stroke::new(1., accent.gamma_multiply(0.42)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 if let Some(outline) = look.outline {
                     painter.rect_stroke(
                         place,
@@ -9083,48 +9263,6 @@ pub fn sound_menu(
                 }
                 if (response.clicked() || (chose && on == Some(index))) && !output.chosen {
                     chosen = Some(output.id);
-                }
-            }
-        });
-    chosen
-}
-
-/// How large the menu of layouts is, in points.
-pub fn layout_menu_size() -> egui::Vec2 {
-    let layouts = gevrek_model::layout::LayoutType::all();
-    // A line of the menu is 30 points high and two apart from the next.
-    egui::vec2(220.0, 14.0 + 32.0 * layouts.len() as f32)
-}
-
-/// The menu under a panel's layout: every layout, the one in use marked.
-/// The layout that was pressed, if one was.
-pub fn layout_menu(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    current: &str,
-) -> Option<gevrek_model::layout::LayoutType> {
-    let mut chosen = None;
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .inner_margin(egui::Margin::same(6)),
-        )
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let layouts = gevrek_model::layout::LayoutType::all();
-            let (on, chose) = menu_keys(ui.ctx(), layouts.len(), |_| true, false);
-            for (index, layout) in layouts.into_iter().enumerate() {
-                let name = layout_name(layout);
-                let label = egui::RichText::new(layout_label(&name)).size(13.0);
-                let button = egui::Button::selectable(name == current, label)
-                    .min_size(egui::vec2(ui.available_width(), 28.0));
-                let response = ui.add(button);
-                if on == Some(index) {
-                    menu_mark(ui, response.rect, palette);
-                }
-                if response.clicked() || (chose && on == Some(index)) {
-                    chosen = Some(layout);
                 }
             }
         });
@@ -12597,6 +12735,38 @@ mod tests {
     }
 
     #[test]
+    fn centre_title_yields_to_the_controls_on_a_narrow_display() {
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").unwrap();
+        view.title = "Long project name ".repeat(25);
+        for title_width in [0, 360] {
+            let bar = PanelProfile {
+                style: PanelStyle::Islands,
+                title_width,
+                left: vec![PanelModule::Launcher],
+                centre: vec![PanelModule::Title],
+                right: vec![
+                    PanelModule::Sound,
+                    PanelModule::Clock,
+                    PanelModule::ControlCentre,
+                    PanelModule::Power,
+                ],
+                ..Default::default()
+            };
+            for width in [600., 760., 1024.] {
+                let mut pieces = panel_drawn(&bar, &view, egui::vec2(width, 36.), 3, None).reach;
+                pieces.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                assert!(pieces.len() >= 2);
+                assert!(
+                    pieces
+                        .windows(2)
+                        .all(|pair| pair[0].right() <= pair[1].left()),
+                    "{width} {pieces:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn down_a_side_the_ends_of_the_panel_keep_apart() {
         use gevrek_model::settings::{PanelEdge, PanelStyle};
         let bar = PanelProfile {
@@ -12903,6 +13073,21 @@ mod tests {
             pin: gevrek_system::pins::Pin::of(gevrek_system::pins::What::Separator),
             missing: false,
             starting: false,
+        }
+    }
+
+    #[test]
+    #[ignore = "local measurement of taskbar grouping"]
+    fn measure_taskbar_grouping() {
+        for count in [12, 120, 600] {
+            let tasks: Vec<_> = (0..count)
+                .map(|id| task_of(id, "", &format!("app-{}", id % (count / 2))))
+                .collect();
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(task_buttons(&tasks, TaskGrouping::Always, false));
+            }
+            println!("{count} tasks, 100 groups: {:?}", start.elapsed());
         }
     }
 

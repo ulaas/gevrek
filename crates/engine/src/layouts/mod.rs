@@ -190,6 +190,30 @@ impl Default for LayoutConfig {
     }
 }
 
+/// Snap cumulative boundaries rather than rounding every tile independently.
+/// This keeps the last tile usable with many siblings, and works with saved
+/// weights even when they no longer sum to exactly one.
+fn divisions(span: i32, count: usize, weights: &[f32]) -> impl Iterator<Item = (i32, i32)> + '_ {
+    let weighted = weights.len() == count && weights.iter().all(|w| w.is_finite() && *w > 0.);
+    let total = if weighted {
+        weights.iter().map(|&w| f64::from(w)).sum::<f64>()
+    } else {
+        count as f64
+    };
+    let mut used = 0.;
+    let mut start = 0;
+    let span = span.max(0);
+    let minimum = i32::from(span as usize >= count);
+    (0..count).map(move |i| {
+        used += if weighted { f64::from(weights[i]) } else { 1. };
+        let end = ((used / total * f64::from(span)).round() as i32)
+            .clamp(start + minimum, span - minimum * (count - i - 1) as i32);
+        let result = (start, end - start);
+        start = end;
+        result
+    })
+}
+
 /// Apply a layout to containers with optional split ratios
 pub fn apply_layout_with_ratios(
     layout_type: LayoutType,
@@ -500,5 +524,23 @@ mod tests {
                 Rect::new(10, 220, 100, 101),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod division_tests {
+    use super::divisions;
+    #[test]
+    fn balanced_rounding_and_custom_weights_keep_the_edges() {
+        let widths = |weights: &[f32]| {
+            divisions(10, 4, weights)
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(widths(&[]), [3, 2, 3, 2]);
+        assert_eq!(widths(&[1., 1., 2., 1.]), [2, 2, 4, 2]);
+        assert_eq!(widths(&[1000., 1., 1., 1.]), [7, 1, 1, 1]);
+        assert_eq!(widths(&[1., f32::NAN, 1., 1.]), widths(&[]));
+        assert_eq!(divisions(2, 4, &[]).map(|(_, n)| n).sum::<i32>(), 2);
     }
 }

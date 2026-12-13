@@ -36,34 +36,14 @@ impl Layout for RowsLayout {
         let work_area = work_area.with_padding(padding);
         let container_count = containers.len();
 
-        // Use provided ratios or fall back to equal sizing
-        let use_ratios = ratios.len() == container_count;
-
-        let mut current_y = work_area.y;
-
-        for (idx, container) in containers.iter_mut().enumerate() {
-            let height = if use_ratios {
-                // Use the ratio for this container
-                (work_area.height as f32 * ratios[idx]).round() as i32
-            } else {
-                // Equal sizing
-                work_area.height / container_count as i32
-            };
-
-            // Last row gets remaining height to account for rounding
-            let final_height = if idx == container_count - 1 {
-                work_area.y + work_area.height - current_y
-            } else {
-                height
-            };
-
+        let parts = super::divisions(work_area.height, container_count, ratios);
+        for (container, (offset, length)) in containers.iter_mut().zip(parts) {
             container.set_rect(Rect::new(
                 work_area.x,
-                current_y,
+                work_area.y + offset,
                 work_area.width,
-                final_height,
+                length,
             ));
-            current_y += final_height;
         }
     }
 }

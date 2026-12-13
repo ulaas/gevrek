@@ -14,6 +14,7 @@ use gevrek_ui::theme;
 /// The pictures of the two windows, kept until what they show changes.
 #[derive(Default)]
 pub struct AppearancePreview {
+    back_focused: bool,
     painted: Vec<(DecorationSpec, egui::TextureHandle)>,
 }
 
@@ -27,9 +28,24 @@ const FRONT: egui::Rect =
 impl AppearancePreview {
     pub fn show(&mut self, ui: &mut Ui, appearance: &AppearanceProfile) {
         let palette = theme::pal(ui.ctx());
-        let width = STAGE.x.min(ui.available_width());
-        let (stage, _) = ui.allocate_exact_size(egui::vec2(width, STAGE.y), egui::Sense::hover());
+        let scale = (ui.available_width() / STAGE.x).clamp(0.01, 1.);
+        let (stage, response) = ui.allocate_exact_size(STAGE * scale, egui::Sense::click());
         let painter = ui.painter_at(stage);
+        let place = |rect: egui::Rect| {
+            egui::Rect::from_min_size(stage.min + rect.min.to_vec2() * scale, rect.size() * scale)
+        };
+        let (back, front) = (place(BACK), place(FRONT));
+        if response.clicked() {
+            self.back_focused = match response.interact_pointer_pos() {
+                Some(pos) if back.contains(pos) && !front.contains(pos) => true,
+                Some(pos) if front.contains(pos) && !back.contains(pos) => false,
+                _ => !self.back_focused,
+            };
+        }
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, "Switch preview focus")
+        });
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
         // The desktop behind the windows: the colour gevrek clears with,
         // lightened a little so a dark shadow can be seen on it.
         let desktop = if palette.dark {
@@ -39,12 +55,17 @@ impl AppearancePreview {
         };
         painter.rect_filled(stage, 10.0, desktop);
         let mut used = Vec::new();
-        for (rect, focused) in [(BACK, false), (FRONT, true)] {
-            let rect = rect.translate(stage.min.to_vec2());
+        let (other, active) = if self.back_focused {
+            (front, back)
+        } else {
+            (back, front)
+        };
+        for (rect, focused) in [(other, false), (active, true)] {
             self.window(ui, &painter, appearance, rect, focused, &mut used);
         }
         // Pictures of settings that are gone are let go.
         self.painted.retain(|(spec, _)| used.contains(spec));
+        ui.colored_label(palette.muted, "Click either window to preview focus.");
     }
 
     fn window(
@@ -162,16 +183,17 @@ impl AppearancePreview {
             Color32::from_gray(60)
         };
         let faint = ink.gamma_multiply(if focused { 0.55 } else { 0.25 });
+        let scale = rect.height() / 180.;
         let bar = egui::Rect::from_min_size(
-            rect.min + egui::vec2(16.0, 16.0),
-            egui::vec2(rect.width() * 0.45, 8.0),
+            rect.min + egui::vec2(16.0, 16.0) * scale,
+            egui::vec2(rect.width() * 0.45, 8.0 * scale),
         );
         painter.rect_filled(bar, 4.0, faint);
         for line in 0..4 {
-            let at = rect.min + egui::vec2(16.0, 42.0 + line as f32 * 18.0);
+            let at = rect.min + egui::vec2(16.0, 42.0 + line as f32 * 18.0) * scale;
             let long = rect.width() * [0.78, 0.62, 0.7, 0.4][line];
             painter.rect_filled(
-                egui::Rect::from_min_size(at, egui::vec2(long, 6.0)),
+                egui::Rect::from_min_size(at, egui::vec2(long, 6.0 * scale)),
                 3.0,
                 faint.gamma_multiply(0.6),
             );
@@ -634,6 +656,39 @@ pub fn scenes(ui: &mut Ui, animations: &gevrek_model::settings::AnimationProfile
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_can_be_previewed_even_in_a_half_width_pane() {
+        let context = egui::Context::default();
+        let mut preview = AppearancePreview::default();
+        let mut appearance = AppearanceProfile::default();
+        appearance.effects.gradient.enabled = true;
+        let mut draw = |events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, STAGE * 0.5)),
+                    events,
+                    ..Default::default()
+                },
+                |ui| preview.show(ui, &appearance),
+            );
+            output.textures_delta.clear();
+            assert_eq!(preview.painted.len(), 2);
+            preview.back_focused
+        };
+        assert!(!draw(vec![]));
+        for (pos, expected) in [(egui::pos2(245., 65.), true), (egui::pos2(70., 90.), false)] {
+            draw(vec![egui::Event::PointerMoved(pos)]);
+            let click = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            draw(vec![click(true)]);
+            assert_eq!(draw(vec![click(false)]), expected);
+        }
+    }
     use gevrek_model::layout::LayoutType;
 
     #[test]

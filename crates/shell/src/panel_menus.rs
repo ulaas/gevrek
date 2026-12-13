@@ -127,11 +127,11 @@ pub fn open<S: PanelShell>(
     }
     Some(match menu {
         Menu::Layouts { current, first } => {
-            control.popup(panel, anchor, panel::layout_menu_size(), move |ui, _| {
+            control.popup(panel, anchor, crate::layout_picker::size(), move |ui, _| {
                 let _held = &alive;
                 let shell = state.borrow();
                 let palette = begin!(ui, shell);
-                let Some(layout) = panel::layout_menu(ui, &palette, &current) else {
+                let Some(layout) = crate::layout_picker::show(ui, &palette, &current) else {
                     return Flow::Continue;
                 };
                 if let Some(first) = &first {

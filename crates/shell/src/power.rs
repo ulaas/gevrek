@@ -163,7 +163,15 @@ pub fn draw(
     let context = ui.ctx().clone();
     let mut chosen = None;
     for choice in Choice::ALL {
-        if context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, choice.key())) {
+        // A held key can generate repeat events after the menu arms.
+        // Only a fresh press can confirm a session-ending choice.
+        if context.input_mut(|input| {
+            let fresh = input.events.iter().any(|event| {
+                matches!(event,
+                egui::Event::Key {key,pressed:true,repeat:false,..} if *key == choice.key())
+            });
+            input.consume_key(egui::Modifiers::NONE, choice.key()) && fresh
+        }) {
             chosen = Some(choice);
         }
     }
@@ -187,40 +195,81 @@ pub fn draw(
                         Choice::Restart => icons::ARROW_CLOCKWISE,
                         Choice::ShutDown => icons::POWER,
                     };
-                    let words = if waiting {
-                        "Again to confirm".to_string()
+                    let key = choice.key().name();
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(108.0, 80.0), egui::Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            ui.is_enabled(),
+                            choice.words(),
+                        )
+                    });
+                    let hot = response.hovered() || response.has_focus();
+                    let colour = if waiting {
+                        palette.error
                     } else {
-                        choice.words().to_string()
+                        palette.accent
                     };
-                    let label = egui::RichText::new(format!("{icon}\n{words}"))
-                        .size(13.5)
-                        .color(palette.text);
-                    let fill = if waiting {
-                        theme::mix(palette.surface, palette.error, 0.35)
+                    let bg = if waiting || hot {
+                        theme::mix(palette.control, colour, 0.18)
                     } else {
                         palette.control
                     };
-                    let button = egui::Button::new(label)
-                        .fill(fill)
-                        .corner_radius(10)
-                        .min_size(egui::vec2(108.0, 78.0));
-                    let key = choice.key().name();
-                    if ui
-                        .add(button)
-                        .on_hover_text(format!("Key: {key}"))
-                        .clicked()
-                    {
+                    let edge = if waiting || hot {
+                        colour
+                    } else {
+                        palette.border
+                    };
+                    ui.painter().rect(
+                        rect,
+                        12.0,
+                        bg,
+                        egui::Stroke::new(1.0, edge),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        rect.center_top() + egui::vec2(0.0, 28.0),
+                        egui::Align2::CENTER_CENTER,
+                        icon,
+                        egui::FontId::proportional(25.0),
+                        theme::readable(colour, bg, 3.5),
+                    );
+                    ui.painter().text(
+                        rect.right_top() + egui::vec2(-9.0, 7.0),
+                        egui::Align2::RIGHT_TOP,
+                        key,
+                        egui::FontId::proportional(11.0),
+                        palette.muted,
+                    );
+                    ui.painter().text(
+                        rect.center_bottom() - egui::vec2(0.0, 20.0),
+                        egui::Align2::CENTER_CENTER,
+                        choice.words(),
+                        egui::FontId::proportional(14.0),
+                        palette.text,
+                    );
+                    if response.on_hover_text(format!("Key: {key}")).clicked() {
                         chosen = Some(choice);
                     }
                 }
             });
             ui.add_space(6.0);
-            let hint = if problem.is_empty() {
-                egui::RichText::new(hint()).color(palette.faint)
-            } else {
+            let hint = if !problem.is_empty() {
                 egui::RichText::new(problem).color(palette.error)
+            } else if let Some(choice) = armed {
+                egui::RichText::new(format!(
+                    "Choose {} again to confirm, or press Esc to cancel.",
+                    choice.words()
+                ))
+                .color(palette.text)
+            } else {
+                egui::RichText::new(hint()).color(palette.muted)
             };
-            ui.label(hint.size(12.0));
+            ui.horizontal_centered(|ui| {
+                ui.add(egui::Label::new(hint.size(12.0)).truncate())
+                    .on_hover_text(problem);
+            });
         });
     chosen
 }
@@ -345,5 +394,10 @@ mod tests {
         };
         assert_eq!(frame(vec![key(egui::Key::R)], None), Some(Choice::Restart));
         assert_eq!(frame(vec![key(egui::Key::X)], None), None);
+        let mut repeat = key(egui::Key::R);
+        if let egui::Event::Key { repeat, .. } = &mut repeat {
+            *repeat = true;
+        }
+        assert_eq!(frame(vec![repeat], Some(Choice::Restart)), None);
     }
 }

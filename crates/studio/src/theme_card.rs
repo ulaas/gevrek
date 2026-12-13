@@ -164,7 +164,7 @@ fn tile(ui: &mut Ui, name: &str, colours: Option<&[Colour; 16]>, chosen: bool) -
 
 /// Draw the card's inside. `wallpaper`: the wallpaper's colour, where the
 /// running desktop has it.
-pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>) {
+pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, simple: bool) {
     let palette_at = format!("{PLACE}/palette");
     let accent_at = format!("{PLACE}/accent");
     let p = theme::pal(ui.ctx());
@@ -440,10 +440,8 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(
-                    "Colours of the borders or the stack bar are set by hand below: they hold                      over the theme.",
-                )
-                .color(p.muted),
+                RichText::new("Colours of the borders or the stack bar override the theme.")
+                    .color(p.muted),
             );
             if widgets::text_button(ui, gevrek_ui::icons::CARET_DOWN, "Take the theme's")
                 .on_hover_text("Lets go of the colours set by hand, so the theme gives them.")
@@ -464,6 +462,9 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>) {
             ))
             .color(p.warn),
         );
+    }
+    if simple {
+        return;
     }
     ui.add_space(10.0);
     other_programs(ui, document, &theme_profile, palette.is_some() || follows);
@@ -656,7 +657,7 @@ mod tests {
             for _ in 0..2 {
                 let mut drawn = context.run_ui(egui::RawInput::default(), |ui| {
                     egui::CentralPanel::default()
-                        .show(ui, |ui| show(ui, &mut document, Some((40, 90, 200))));
+                        .show(ui, |ui| show(ui, &mut document, Some((40, 90, 200)), false));
                 });
                 drawn.textures_delta.clear();
             }

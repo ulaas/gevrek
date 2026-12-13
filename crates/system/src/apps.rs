@@ -824,48 +824,66 @@ pub fn start_elevated(app: &App) -> std::io::Result<Option<u32>> {
 /// one of its words, a part of it, its letters in order; then what kind
 /// of thing it is, its keywords, its description.
 pub fn score(app: &App, typed: &str) -> Option<u32> {
-    let typed = typed.trim().to_lowercase();
+    Query::new(typed).rank(app).map(|(score, _)| score)
+}
+
+/// A normalised search shared across all applications in one lookup.
+pub struct Query(String);
+
+impl Query {
+    pub fn new(typed: &str) -> Self {
+        Self(typed.trim().to_lowercase())
+    }
+
+    /// Return the score and the case-insensitive name used for tie breaking.
+    pub fn rank(&self, app: &App) -> Option<(u32, String)> {
+        let name = app.name.to_lowercase();
+        let score = score_for(app, &name, &self.0)?;
+        Some((score, name))
+    }
+}
+
+fn score_for(app: &App, name: &str, typed: &str) -> Option<u32> {
     if typed.is_empty() {
         return Some(1);
     }
-    let name = app.name.to_lowercase();
     if name == typed {
         return Some(1000);
     }
-    if name.starts_with(&typed) {
+    if name.starts_with(typed) {
         return Some(900 - name.len().min(100) as u32);
     }
     if name
         .split(|letter: char| !letter.is_alphanumeric())
-        .any(|word| word.starts_with(&typed))
+        .any(|word| word.starts_with(typed))
     {
         return Some(700);
     }
-    if name.contains(&typed) {
+    if name.contains(typed) {
         return Some(600);
     }
     let id = app.id.to_lowercase();
     if id
         .rsplit('.')
         .next()
-        .is_some_and(|last| last.starts_with(&typed))
+        .is_some_and(|last| last.starts_with(typed))
     {
         return Some(550);
     }
-    if app.generic_name.to_lowercase().contains(&typed) {
+    if app.generic_name.to_lowercase().contains(typed) {
         return Some(450);
     }
     if app
         .keywords
         .iter()
-        .any(|keyword| keyword.to_lowercase().starts_with(&typed))
+        .any(|keyword| keyword.to_lowercase().starts_with(typed))
     {
         return Some(400);
     }
-    if in_order(&name, &typed) {
+    if in_order(name, typed) {
         return Some(300);
     }
-    if app.comment.to_lowercase().contains(&typed) {
+    if app.comment.to_lowercase().contains(typed) {
         return Some(200);
     }
     None
@@ -875,33 +893,34 @@ pub fn score(app: &App, typed: &str) -> Option<u32> {
 /// with the first letter of a word ("tbd" finds Thunderbird; "fire" does
 /// not find LibreOffice Writer, whose letters merely contain it).
 fn in_order(text: &str, typed: &str) -> bool {
-    let letters: Vec<char> = text.chars().collect();
-    let Some(first) = typed.chars().next() else {
+    let mut wanted = typed.chars();
+    let Some(first) = wanted.next() else {
         return true;
     };
-    (0..letters.len())
-        .filter(|&at| letters[at] == first && (at == 0 || !letters[at - 1].is_alphanumeric()))
-        .any(|at| {
-            let mut rest = letters[at..].iter();
-            typed
-                .chars()
-                .all(|wanted| rest.any(|letter| *letter == wanted))
-        })
+    let mut letters = text.chars();
+    let mut boundary = true;
+    // Starting at the earliest valid word leaves every later match available.
+    for ch in letters.by_ref() {
+        if boundary && ch == first {
+            return wanted.all(|next| letters.any(|letter| letter == next));
+        }
+        boundary = !ch.is_alphanumeric();
+    }
+    false
 }
 
 /// The applications that answer what was typed, the best first.
 pub fn search<'a>(apps: &'a [App], typed: &str) -> Vec<&'a App> {
-    let mut found: Vec<(u32, &App)> = apps
+    let query = Query::new(typed);
+    let mut found: Vec<_> = apps
         .iter()
-        .filter_map(|app| score(app, typed).map(|score| (score, app)))
+        .filter_map(|app| {
+            let (score, name) = query.rank(app)?;
+            Some((std::cmp::Reverse(score), name, app))
+        })
         .collect();
-    found.sort_by(|one, other| {
-        other
-            .0
-            .cmp(&one.0)
-            .then_with(|| one.1.name.to_lowercase().cmp(&other.1.name.to_lowercase()))
-    });
-    found.into_iter().map(|(_, app)| app).collect()
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, _, app)| app).collect()
 }
 
 #[cfg(test)]

@@ -45,6 +45,13 @@ impl RectTransition {
         let linear = progress(self.started_at, self.duration, now);
         let start = components_of(self.start);
         let target = components_of(self.target);
+        if linear >= 1.0 {
+            return target;
+        }
+        if self.curve.spring_damping().is_none() {
+            let t = self.curve.sample(linear);
+            return std::array::from_fn(|i| start[i] + (target[i] - start[i]) * t);
+        }
         let whole = self.duration.as_secs_f32();
         let mut at = [0.0; 4];
         for index in 0..4 {
@@ -133,6 +140,21 @@ pub struct RuntimeAnimationScheduler {
     /// the transitions so a re-target (a layout pass, an opacity change) can
     /// never drop the close and leave a faded or shrunk window behind.
     pending_closes: HashSet<WindowHandle>,
+}
+
+impl BorderTransition {
+    fn at(&self, now: Instant) -> ((u8, u8, u8), u8) {
+        let t = self
+            .curve
+            .sample(progress(self.started_at, self.duration, now));
+        let mix = |a, b| lerp_u8(a, b, t);
+        let (r, g, b) = self.start_color;
+        let (x, y, z) = self.target_color;
+        (
+            (mix(r, x), mix(g, y), mix(b, z)),
+            mix(self.start_alpha, self.target_alpha),
+        )
+    }
 }
 
 impl RuntimeAnimationScheduler {
@@ -244,7 +266,24 @@ impl RuntimeAnimationScheduler {
         target_alpha: u8,
         now: Instant,
     ) -> bool {
-        if !self.border_enabled() || (start_color == target_color && start_alpha == target_alpha) {
+        if !self.border_enabled() {
+            self.borders.remove(&handle);
+            return false;
+        }
+        // Focus can change several times before a fade has finished.
+        // Continue from the colour on screen, even if the caller only
+        // knows the previous target.
+        let (start_color, start_alpha) = match self.borders.get(&handle) {
+            Some(previous)
+                if previous.target_color == target_color
+                    && previous.target_alpha == target_alpha =>
+            {
+                return true
+            }
+            Some(previous) => previous.at(now),
+            None => (start_color, start_alpha),
+        };
+        if start_color == target_color && start_alpha == target_alpha {
             self.borders.remove(&handle);
             return false;
         }
@@ -431,57 +470,37 @@ impl RuntimeAnimationScheduler {
     }
 
     pub fn tick(&mut self, now: Instant) -> AnimationFrame {
-        let mut frame = AnimationFrame::default();
-        let mut completed_rectangles = Vec::new();
-        let mut completed_borders = Vec::new();
-        let mut completed_opacities = Vec::new();
-
-        for (&handle, transition) in &self.rectangles {
-            let linear = progress(transition.started_at, transition.duration, now);
+        let mut frame = AnimationFrame {
+            rectangles: Vec::with_capacity(self.rectangles.len()),
+            borders: Vec::with_capacity(self.borders.len()),
+            opacities: Vec::with_capacity(self.opacities.len()),
+            ..Default::default()
+        };
+        self.rectangles.retain(|&handle, transition| {
             frame.rectangles.push((handle, transition.rect_at(now)));
             self.recently_positioned.insert(handle, now);
-            if linear >= 1.0 {
-                completed_rectangles.push(handle);
-            }
-        }
+            now.saturating_duration_since(transition.started_at) < transition.duration
+        });
 
-        for (&handle, transition) in &self.borders {
-            let linear = progress(transition.started_at, transition.duration, now);
-            let eased = transition.curve.sample(linear);
+        self.borders.retain(|&handle, transition| {
+            let (color, alpha) = transition.at(now);
             frame.borders.push(BorderFrame {
                 handle,
-                color: (
-                    lerp_u8(transition.start_color.0, transition.target_color.0, eased),
-                    lerp_u8(transition.start_color.1, transition.target_color.1, eased),
-                    lerp_u8(transition.start_color.2, transition.target_color.2, eased),
-                ),
-                alpha: lerp_u8(transition.start_alpha, transition.target_alpha, eased),
+                color,
+                alpha,
             });
-            if linear >= 1.0 {
-                completed_borders.push(handle);
-            }
-        }
+            now.saturating_duration_since(transition.started_at) < transition.duration
+        });
 
-        for (&handle, transition) in &self.opacities {
+        self.opacities.retain(|&handle, transition| {
             let linear = progress(transition.started_at, transition.duration, now);
             let eased = transition.curve.sample(linear);
             frame
                 .opacities
                 .push((handle, lerp_u8(transition.start, transition.target, eased)));
-            if linear >= 1.0 {
-                completed_opacities.push(handle);
-            }
-        }
+            linear < 1.0
+        });
 
-        for handle in completed_rectangles {
-            self.rectangles.remove(&handle);
-        }
-        for handle in completed_borders {
-            self.borders.remove(&handle);
-        }
-        for handle in completed_opacities {
-            self.opacities.remove(&handle);
-        }
         // Close once every exit transition of the window has finished (or
         // was removed, e.g. by a profile change).
         let rectangles = &self.rectangles;
@@ -544,6 +563,24 @@ mod tests {
             window: AnimationChannelProfile::new(true, 100, AnimationCurve::Linear),
             ..AnimationProfile::default()
         }
+    }
+
+    #[test]
+    fn focus_reversal_keeps_colour_and_repeated_requests_keep_the_deadline() {
+        let mut s = RuntimeAnimationScheduler::new(profile());
+        let h = WindowHandle(1);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let dim = (0, 0, 0);
+        let bright = (200, 120, 240);
+        s.schedule_border(h, dim, bright, 0, 200, start);
+        s.schedule_border(h, dim, bright, 0, 200, at(20));
+        s.schedule_border(h, bright, dim, 200, 0, at(50));
+        let frame = s.tick(at(50));
+        assert_eq!(frame.borders[0].color, (100, 60, 120));
+        assert_eq!(frame.borders[0].alpha, 100);
+        assert_eq!(s.tick(at(150)).borders[0].alpha, 0);
+        assert_eq!(s.active_count(), 0);
     }
 
     #[test]

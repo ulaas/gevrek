@@ -36,34 +36,14 @@ impl Layout for ColumnsLayout {
         let work_area = work_area.with_padding(padding);
         let container_count = containers.len();
 
-        // Use provided ratios or fall back to equal sizing
-        let use_ratios = ratios.len() == container_count;
-
-        let mut current_x = work_area.x;
-
-        for (idx, container) in containers.iter_mut().enumerate() {
-            let width = if use_ratios {
-                // Use the ratio for this container
-                (work_area.width as f32 * ratios[idx]).round() as i32
-            } else {
-                // Equal sizing
-                work_area.width / container_count as i32
-            };
-
-            // Last column gets remaining width to account for rounding
-            let final_width = if idx == container_count - 1 {
-                work_area.x + work_area.width - current_x
-            } else {
-                width
-            };
-
+        let parts = super::divisions(work_area.width, container_count, ratios);
+        for (container, (offset, length)) in containers.iter_mut().zip(parts) {
             container.set_rect(Rect::new(
-                current_x,
+                work_area.x + offset,
                 work_area.y,
-                final_width,
+                length,
                 work_area.height,
             ));
-            current_x += final_width;
         }
     }
 }

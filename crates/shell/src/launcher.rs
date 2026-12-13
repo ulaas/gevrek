@@ -1,8 +1,8 @@
 //! The launcher: type a few letters, press Enter, the program starts.
 //!
 //! It finds the installed applications (`gevrek_system::apps`) and, after
-//! a `>`, everything gevrek itself can be told to do (the commands of the
-//! model, from its schema). What is chosen is handed to the window
+//! an `@`, open windows. After a `>` it lists commands that need no extra
+//! arguments. What is chosen is handed to the window
 //! manager to carry out, so a program started here is started the same
 //! way as one started by a key. (On Windows an application is started as
 //! the Start menu starts it, by the shell's half for that system; the
@@ -15,6 +15,7 @@
 use gevrek_system::apps::App;
 use gevrek_ui::theme;
 use serde_json::Value;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// One line of the list.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +123,27 @@ impl Usage {
     }
 }
 
+// Keep lightweight references into the launcher's source lists. Even a
+// broad search only constructs commands for one screen of results.
+#[derive(Clone, Copy)]
+enum Hit {
+    App(usize),
+    Window(usize),
+    Action(usize, usize),
+    Clipboard(usize),
+    Command(usize),
+}
+
+#[derive(Default)]
+struct Results {
+    query: Option<String>,
+    actions: Option<String>,
+    hits: Vec<Hit>,
+    offset: usize,
+    wheel: f32,
+    visible: Option<Arc<[Entry]>>,
+}
+
 pub struct Launcher {
     /// The programs' icons in this one colour (`desktop.shell.icon_tint`);
     /// the icons given it are then grey.
@@ -133,7 +155,8 @@ pub struct Launcher {
     usage: Usage,
     /// What was copied lately, the newest first.
     copied: Vec<String>,
-    commands: Vec<Entry>,
+    results: Results,
+    recent: OnceLock<Arc<[Entry]>>,
     /// The terminal applications that ask for one are started in.
     terminal: String,
     /// The application whose actions are listed in place of everything
@@ -258,18 +281,14 @@ pub fn open_windows(wm: &Value) -> Vec<Open> {
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|monitor| {
-            monitor["workspaces"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        })
+        .flat_map(|monitor| monitor["workspaces"].as_array().into_iter().flatten())
         .flat_map(|workspace| {
             workspace["detailed_windows"]
                 .as_array()
-                .cloned()
-                .unwrap_or_default()
+                .into_iter()
+                .flatten()
         })
+        .filter(|window| window["is_border_window"] != true)
         .filter_map(|window| {
             Some(Open {
                 id: window["window_id"].as_u64()?,
@@ -289,7 +308,8 @@ impl Launcher {
             windows: Vec::new(),
             usage: Usage::default(),
             copied: Vec::new(),
-            commands: commands(),
+            results: Results::default(),
+            recent: OnceLock::new(),
             terminal: terminal.to_string(),
             actions_of: None,
             on_row: None,
@@ -320,20 +340,25 @@ impl Launcher {
 
     /// The applications started last that are still installed, the
     /// newest first: the row under the field.
-    pub fn recent(&self) -> Vec<Entry> {
-        self.usage
-            .recent()
-            .iter()
-            .filter_map(|id| self.apps.iter().find(|app| app.id == *id))
-            .take(RECENT)
-            .map(|app| self.entry_of(app))
-            .collect()
+    pub fn recent(&self) -> Arc<[Entry]> {
+        self.recent
+            .get_or_init(|| {
+                self.usage
+                    .recent()
+                    .iter()
+                    .filter_map(|id| self.apps.iter().find(|app| app.id == *id))
+                    .take(RECENT)
+                    .map(|app| self.entry_of(app))
+                    .collect()
+            })
+            .clone()
     }
 
     /// With the windows that are open and how often what was started.
     pub fn with(mut self, windows: Vec<Open>, usage: Usage) -> Self {
         self.windows = windows;
         self.usage = usage;
+        self.invalidate();
         self
     }
 
@@ -349,11 +374,20 @@ impl Launcher {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_apps(&mut self, apps: Vec<App>) {
         self.apps = apps;
+        self.invalidate();
+        if self
+            .actions_of
+            .as_ref()
+            .is_some_and(|id| self.app(id).is_none())
+        {
+            self.actions_of = None;
+        }
     }
 
     /// With what was copied lately (listed after a `:`).
     pub fn with_copied(mut self, copied: Vec<String>) -> Self {
         self.copied = copied;
+        self.results = Results::default();
         self
     }
 
@@ -380,30 +414,136 @@ impl Launcher {
         match self.actions_of.take() {
             Some(app) => {
                 // The choice is on that application again.
-                self.chosen = self
-                    .entries()
+                self.refresh();
+                let at = self
+                    .results
+                    .hits
                     .iter()
-                    .position(|entry| entry.app.as_deref() == Some(app.as_str()))
+                    .position(|hit| matches!(hit, Hit::App(index) if self.apps[*index].id == app))
                     .unwrap_or(0);
+                self.select(at);
                 true
             }
             None => false,
         }
     }
 
-    /// The lines for what is typed now.
-    pub fn entries(&self) -> Vec<Entry> {
-        // An application's actions, in place of everything else.
-        if let Some(app) = self
+    fn invalidate(&mut self) {
+        self.results = Results::default();
+        self.recent.take();
+        self.on_row = None;
+    }
+
+    fn matches(&self) -> Vec<Hit> {
+        if let Some(index) = self
             .actions_of
             .as_ref()
-            .and_then(|id| self.apps.iter().find(|app| app.id == *id))
+            .and_then(|id| self.apps.iter().position(|app| app.id == *id))
         {
-            return app
-                .actions
+            return (0..self.apps[index].actions.len())
+                .map(|n| Hit::Action(index, n))
+                .collect();
+        }
+        let typed = self.typed.trim();
+        let query = typed
+            .strip_prefix([':', '>', '@'])
+            .unwrap_or(typed)
+            .trim()
+            .to_lowercase();
+        let contains = |text: &str| {
+            if query.is_empty() {
+                return true;
+            }
+            let text = text.to_lowercase();
+            query.split_whitespace().all(|word| text.contains(word))
+        };
+        if typed.starts_with(':') {
+            return self
+                .copied
                 .iter()
-                .take(SHOWN)
-                .map(|action| Entry {
+                .enumerate()
+                .filter(|(_, text)| contains(text))
+                .map(|(n, _)| Hit::Clipboard(n))
+                .collect();
+        }
+        if typed.starts_with('>') {
+            return COMMANDS
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    query.is_empty() || contains(&format!("{} {}", entry.title, entry.detail))
+                })
+                .map(|(n, _)| Hit::Command(n))
+                .collect();
+        }
+        let windows = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter(|(_, window)| {
+                query.is_empty() || contains(&format!("{} {}", window.title, window.class))
+            })
+            .map(|(n, _)| Hit::Window(n));
+        if typed.starts_with('@') {
+            return windows.collect();
+        }
+        let search = gevrek_system::apps::Query::new(typed);
+        let mut apps: Vec<_> = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter_map(|(index, app)| {
+                let (score, name) = search.rank(app)?;
+                let rank = score + self.usage.count(&app.id).min(20) * 6;
+                Some((std::cmp::Reverse(rank), name, index))
+            })
+            .collect();
+        apps.sort_unstable();
+        let mut hits: Vec<_> = apps.into_iter().map(|(_, _, n)| Hit::App(n)).collect();
+        if !typed.is_empty() {
+            let at = hits.len().min(1);
+            hits.splice(at..at, windows.take(3));
+        }
+        hits
+    }
+
+    fn entry(&self, hit: Hit) -> Entry {
+        match hit {
+            Hit::App(i) => self.entry_of(&self.apps[i]),
+            Hit::Command(i) => COMMANDS[i].clone(),
+            Hit::Window(i) => {
+                let window = &self.windows[i];
+                Entry {
+                    title: window.title.clone(),
+                    detail: format!("Switch to this window  \u{b7}  {}", window.class),
+                    command: serde_json::json!({"command": "focus_window", "selector": {"kind": "handle", "value": window.id}}),
+                    icon: window.class.clone(),
+                    app: None,
+                    copy: None,
+                    more: false,
+                    activate: None,
+                }
+            }
+            Hit::Clipboard(i) => {
+                let text = &self.copied[i];
+                Entry {
+                    title: one_line(text, 70),
+                    detail: format!(
+                        "Put back on the clipboard  \u{b7}  {} letters",
+                        text.chars().count()
+                    ),
+                    command: Value::Null,
+                    app: None,
+                    icon: String::new(),
+                    copy: Some(text.clone()),
+                    more: false,
+                    activate: None,
+                }
+            }
+            Hit::Action(i, n) => {
+                let app = &self.apps[i];
+                let action = &app.actions[n];
+                Entry {
                     title: action.name.clone(),
                     detail: app.name.clone(),
                     command: start_command(
@@ -421,113 +561,112 @@ impl Launcher {
                         app: app.id.clone(),
                         action: Some(action.id.clone()),
                     }),
-                })
-                .collect();
+                }
+            }
         }
-        let typed = self.typed.trim_start();
-        if let Some(rest) = typed.strip_prefix(':') {
-            let needle = rest.trim().to_lowercase();
-            return self
-                .copied
-                .iter()
-                .filter(|text| {
-                    needle
-                        .split_whitespace()
-                        .all(|word| text.to_lowercase().contains(word))
-                })
-                .take(SHOWN)
-                .map(|text| Entry {
-                    title: one_line(text, 70),
-                    detail: format!(
-                        "Put back on the clipboard  ·  {} letters",
-                        text.chars().count()
-                    ),
-                    command: Value::Null,
-                    app: None,
-                    icon: String::new(),
-                    copy: Some(text.clone()),
-                    more: false,
-                    activate: None,
-                })
-                .collect();
+    }
+
+    fn refresh(&mut self) {
+        if self.results.query.as_deref() == Some(self.typed.as_str())
+            && self.results.actions == self.actions_of
+        {
+            return;
         }
-        if let Some(rest) = typed.strip_prefix('>') {
-            let needle = rest.trim().to_lowercase();
-            return self
-                .commands
-                .iter()
-                .filter(|entry| {
-                    needle.split_whitespace().all(|word| {
-                        entry.title.to_lowercase().contains(word)
-                            || entry.detail.to_lowercase().contains(word)
-                    })
-                })
-                .take(SHOWN)
-                .cloned()
-                .collect();
+        self.results = Results {
+            query: Some(self.typed.clone()),
+            actions: self.actions_of.clone(),
+            hits: self.matches(),
+            ..Default::default()
+        };
+        self.chosen = 0;
+    }
+
+    fn select(&mut self, at: usize) {
+        let results = &mut self.results;
+        let at = at.min(results.hits.len().saturating_sub(1));
+        let offset = at / SHOWN * SHOWN;
+        if offset != results.offset {
+            results.offset = offset;
+            results.visible = None;
         }
-        // Applications: the best answer first, and among equals (all of
-        // them, when nothing is typed) the one started most often.
-        let mut apps: Vec<(u32, &App)> = self
-            .apps
+        self.chosen = at - offset;
+    }
+
+    /// Rows for this page. The renderer and diagnostics share the same snapshot.
+    pub fn entries(&mut self) -> Arc<[Entry]> {
+        self.refresh();
+        let results = &self.results;
+        if let Some(entries) = &results.visible {
+            return entries.clone();
+        }
+        let entries: Arc<[Entry]> = results.hits[results.offset..]
             .iter()
-            .filter_map(|app| gevrek_system::apps::score(app, typed).map(|score| (score, app)))
-            .collect();
-        // (Each one's place is worked out once, not for every pair that is
-        // held against each other; and a line is made only of those that
-        // can be shown, not of every application there is.)
-        apps.sort_by_cached_key(|(score, app)| {
-            (
-                std::cmp::Reverse(*score + self.usage.count(&app.id).min(20) * 6),
-                app.name.to_lowercase(),
-            )
-        });
-        let mut entries: Vec<Entry> = apps
-            .into_iter()
             .take(SHOWN)
-            .map(|(_, app)| self.entry_of(app))
+            .map(|&hit| self.entry(hit))
             .collect();
-        // Open windows that answer what is typed: to switch to, after the
-        // best application and before the rest.
-        let needle = typed.trim().to_lowercase();
-        if !needle.is_empty() {
-            let switches: Vec<Entry> = self
-                .windows
-                .iter()
-                .filter(|window| {
-                    needle.split_whitespace().all(|word| {
-                        window.title.to_lowercase().contains(word) || window.class.to_lowercase().contains(word)
-                    })
-                })
-                .take(3)
-                .map(|window| Entry {
-                    title: window.title.clone(),
-                    detail: format!("Switch to this window  ·  {}", window.class),
-                    command: serde_json::json!({"command": "focus_window", "selector": {"kind": "handle", "value": window.id}}),
-                    app: None,
-                    // A window's class is usually its application's icon.
-                    icon: window.class.clone(),
-                    copy: None,
-                    more: false,
-                    activate: None,
-                })
-                .collect();
-            let at = entries.len().min(1);
-            entries.splice(at..at, switches);
-        }
-        entries.truncate(SHOWN);
+        self.results.visible = Some(entries.clone());
         entries
     }
 
     /// Move the choice up or down, staying on the list.
-    pub fn step(&mut self, by: i32, count: usize) {
-        if count == 0 {
-            self.chosen = 0;
-            return;
-        }
-        let at = self.chosen as i32 + by;
-        self.chosen = at.clamp(0, count as i32 - 1) as usize;
+    fn step(&mut self, by: isize) {
+        self.refresh();
+        self.select((self.results.offset + self.chosen).saturating_add_signed(by));
     }
+
+    fn turn_page(&mut self, direction: isize) {
+        let offset = self
+            .results
+            .offset
+            .saturating_add_signed(direction * SHOWN as isize);
+        if offset < self.results.hits.len() && offset != self.results.offset {
+            self.select(offset + self.chosen);
+        }
+    }
+}
+
+/// Consistent initials for programs without an icon, including the
+/// interval while the platform loads their pictures.
+fn fallback_icon(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    entry: &Entry,
+    palette: &theme::Palette,
+    tint: Option<egui::Color32>,
+) {
+    use theme::icons;
+    let (symbol, colour) = if entry.copy.is_some() {
+        (icons::COPY.to_owned(), palette.purple)
+    } else if entry.app.is_none() {
+        if entry.command["command"] == "focus_window" {
+            (icons::APP_WINDOW.to_owned(), palette.blue)
+        } else {
+            (icons::TERMINAL_WINDOW.to_owned(), palette.accent)
+        }
+    } else {
+        let initial = entry.title.chars().next().unwrap_or('?');
+        let colours = [
+            palette.accent,
+            palette.blue,
+            palette.purple,
+            palette.ok,
+            palette.warn,
+        ];
+        (
+            initial.to_uppercase().collect(),
+            colours[initial as usize % colours.len()],
+        )
+    };
+    let colour = tint.unwrap_or(colour);
+    let bg = theme::mix(palette.control, colour, 0.15);
+    ui.painter().rect_filled(rect, 7.0, bg);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        symbol,
+        egui::FontId::proportional(rect.height() * 0.52),
+        theme::readable(colour, bg, 4.5),
+    );
 }
 
 /// What the launcher's drawing says was asked for.
@@ -585,37 +724,30 @@ pub fn draw(
     let context = ui.ctx().clone();
     let mut asked = Asked::default();
     let tint = launcher.tint;
-    let entries = launcher.entries();
-    launcher.chosen = launcher.chosen.min(entries.len().saturating_sub(1));
+
     let pressed =
         |key: egui::Key| context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
     // The row under the field: the applications started last, and what
     // is always there. Tab goes along it and back to the list (taken
     // here, before the toolkit moves its own focus with it).
     let recent = launcher.recent();
-    let fixed = always_there();
-    let row: Vec<Entry> = recent
-        .iter()
-        .cloned()
-        .chain(fixed.iter().map(|(_, entry)| entry.clone()))
-        .collect();
+    static FIXED: LazyLock<Vec<(&str, Entry)>> = LazyLock::new(always_there);
+    let fixed = &*FIXED;
+    let row_len = recent.len() + fixed.len();
     if context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)) {
-        launcher.on_row = tabbed(launcher.on_row, row.len(), true);
+        launcher.on_row = tabbed(launcher.on_row, row_len, true);
     } else if pressed(egui::Key::Tab) {
-        launcher.on_row = tabbed(launcher.on_row, row.len(), false);
+        launcher.on_row = tabbed(launcher.on_row, row_len, false);
     }
-    launcher.on_row = launcher.on_row.filter(|at| *at < row.len());
+    launcher.on_row = launcher.on_row.filter(|at| *at < row_len);
     if let Some(at) = launcher.on_row {
         // On the row: the arrows go along it, Enter presses the button,
         // Escape and the arrows up and down go back to the list.
         if pressed(egui::Key::ArrowRight) {
-            launcher.on_row = Some((at + 1).min(row.len() - 1));
+            launcher.on_row = Some((at + 1).min(row_len - 1));
         }
         if pressed(egui::Key::ArrowLeft) {
             launcher.on_row = Some(at.saturating_sub(1));
-        }
-        if pressed(egui::Key::Enter) {
-            asked.run = row.get(at).cloned();
         }
         if pressed(egui::Key::Escape)
             || context.input(|input| {
@@ -632,36 +764,26 @@ pub fn draw(
     // The right arrow on an application that can be started to do other
     // things lists them; the left arrow goes back. (Otherwise the arrows
     // are the field's, to move in what is typed.)
-    let has_more = entries.get(launcher.chosen).is_some_and(|entry| entry.more);
-    if has_more && pressed(egui::Key::ArrowRight) {
-        launcher.open_actions();
-    }
+    let right = context.input(|input| input.key_pressed(egui::Key::ArrowRight))
+        && launcher
+            .entries()
+            .get(launcher.chosen)
+            .is_some_and(|entry| entry.more)
+        && pressed(egui::Key::ArrowRight);
     if launcher.actions_of.is_some() && pressed(egui::Key::ArrowLeft) {
         launcher.close_actions();
     }
-    let entries = launcher.entries();
-    launcher.chosen = launcher.chosen.min(entries.len().saturating_sub(1));
-    if pressed(egui::Key::ArrowDown) {
-        launcher.step(1, entries.len());
-    }
-    if pressed(egui::Key::ArrowUp) {
-        launcher.step(-1, entries.len());
-    }
-    // (Shift+Enter first: Enter alone would take it otherwise.)
-    if context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)) {
-        asked.run = entries.get(launcher.chosen).cloned();
-        asked.in_gamescope = true;
-    }
-    // (And Ctrl+Enter: with an administrator's rights.)
-    if cfg!(target_os = "windows")
-        && context.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter))
-    {
-        asked.run = entries.get(launcher.chosen).cloned();
-        asked.elevated = asked.run.is_some();
-    }
-    if pressed(egui::Key::Enter) {
-        asked.run = entries.get(launcher.chosen).cloned();
-    }
+    // Reserve navigation and submission before TextEdit sees them, but
+    // resolve them against the text it produces in this very frame.
+    let down = pressed(egui::Key::ArrowDown);
+    let up = pressed(egui::Key::ArrowUp);
+    let next = pressed(egui::Key::PageDown);
+    let previous = pressed(egui::Key::PageUp);
+    let gamescope =
+        context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter));
+    let elevated = cfg!(windows)
+        && context.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+    let enter = pressed(egui::Key::Enter);
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
@@ -671,29 +793,70 @@ pub fn draw(
                 .inner_margin(14),
         )
         .show(ui, |ui| {
-            let before = launcher.typed.clone();
             // The field has the keyboard from the first key on:
             // asked for before it is drawn, not after.
             let field_id = egui::Id::unique("gevrek launcher field");
             ui.memory_mut(|memory| memory.request_focus(field_id));
-            ui.add(
-                egui::TextEdit::singleline(&mut launcher.typed)
-                    .id(field_id)
-                    .hint_text(hint)
-                    .font(egui::FontId::proportional(20.0))
-                    .desired_width(f32::INFINITY)
-                    .frame(egui::Frame::NONE),
-            );
-            if launcher.typed != before {
-                launcher.chosen = 0;
+            let field = egui::Frame::new()
+                .fill(palette.control)
+                .corner_radius(9)
+                .inner_margin(egui::Margin::symmetric(11, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(theme::icons::MAGNIFYING_GLASS)
+                                .size(19.0)
+                                .color(palette.accent_fg()),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut launcher.typed)
+                                .id(field_id)
+                                .hint_text(hint)
+                                .font(egui::FontId::proportional(17.0))
+                                .desired_width(f32::INFINITY)
+                                .frame(egui::Frame::NONE),
+                        )
+                    })
+                    .inner
+                })
+                .inner;
+            if field.changed() {
                 launcher.actions_of = None;
-                // (Typing is the list's.)
                 launcher.on_row = None;
+            } else if right {
+                launcher.open_actions();
             }
-            ui.add_space(6.0);
+            launcher.refresh();
+            let results = &mut launcher.results;
+            let count = results.hits.len();
+            results.wheel += context.input(|i| {
+                i.events
+                    .iter()
+                    .map(|event| match event {
+                        egui::Event::MouseWheel { unit, delta, .. } => {
+                            crate::panel::notches(*unit, delta.y)
+                        }
+                        _ => 0.0,
+                    })
+                    .sum::<f32>()
+            });
+            let scroll = results.wheel.trunc();
+            results.wheel = results.wheel.fract();
+            if down || up || next || previous || scroll != 0.0 {
+                launcher.on_row = None;
+                if next || scroll < 0.0 {
+                    launcher.turn_page(1);
+                } else if previous || scroll > 0.0 {
+                    launcher.turn_page(-1);
+                } else {
+                    launcher.step(if down { 1 } else { -1 });
+                }
+            }
+            ui.add_space(2.0);
             // The row: started last at the left, always there at the right.
             let side = 36.0;
             let mut over = None;
+            let mut page = 0;
             let button = |ui: &mut egui::Ui,
                           index: usize,
                           entry: &Entry,
@@ -739,22 +902,7 @@ pub fn draw(
                             if on { palette.text } else { palette.muted },
                         );
                     }
-                    (None, None) => {
-                        // Its first letter, where it has no icon.
-                        ui.painter().rect_filled(place, 7.0, palette.control);
-                        ui.painter().text(
-                            place.center(),
-                            egui::Align2::CENTER_CENTER,
-                            entry
-                                .title
-                                .chars()
-                                .take(1)
-                                .collect::<String>()
-                                .to_uppercase(),
-                            egui::FontId::proportional(13.0),
-                            palette.muted,
-                        );
-                    }
+                    (None, None) => fallback_icon(ui, place, entry, palette, tint),
                 }
                 response.on_hover_text(&entry.title)
             };
@@ -763,7 +911,7 @@ pub fn draw(
                 ui.set_height(side);
                 if recent.is_empty() {
                     ui.label(
-                        egui::RichText::new("What you start from here stands in this row.")
+                        egui::RichText::new("Recent apps appear here")
                             .size(12.0)
                             .color(palette.faint),
                     );
@@ -790,14 +938,57 @@ pub fn draw(
                             over = Some(entry.clone());
                         }
                     }
+                    let offset = launcher.results.offset;
+                    ui.add_space(8.0);
+                    if count > SHOWN {
+                        if ui
+                            .add_enabled(
+                                offset + SHOWN < count,
+                                egui::Button::new(theme::icons::CARET_RIGHT),
+                            )
+                            .on_hover_text("Next page (Page Down)")
+                            .clicked()
+                        {
+                            page = 1;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}-{} / {}",
+                                offset + 1,
+                                (offset + SHOWN).min(count),
+                                count
+                            ))
+                            .size(12.0)
+                            .color(palette.muted),
+                        );
+                        if ui
+                            .add_enabled(offset != 0, egui::Button::new(theme::icons::CARET_LEFT))
+                            .on_hover_text("Previous page (Page Up)")
+                            .clicked()
+                        {
+                            page = -1;
+                        }
+                    }
                 });
             });
+            if page != 0 {
+                launcher.on_row = None;
+                launcher.turn_page(page);
+            }
+            let entries = launcher.entries();
+            if (enter || gamescope || elevated) && !asked.close && asked.run.is_none() {
+                asked.run = match launcher.on_row {
+                    Some(at) if at < recent.len() => Some(recent[at].clone()),
+                    Some(at) => Some(fixed[at - recent.len()].1.clone()),
+                    None => entries.get(launcher.chosen).cloned(),
+                };
+                asked.in_gamescope = gamescope;
+                asked.elevated = elevated && asked.run.is_some();
+            }
             if over.is_some() {
                 asked.run = over;
             }
-            ui.add_space(4.0);
             ui.separator();
-            ui.add_space(4.0);
             for (index, entry) in entries.iter().enumerate() {
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 42.0),
@@ -814,6 +1005,11 @@ pub fn draw(
                         8.0,
                         theme::mix(palette.surface, palette.accent, 0.22),
                     );
+                    let rail = egui::Rect::from_center_size(
+                        rect.left_center() + egui::vec2(2.0, 0.0),
+                        egui::vec2(3.0, 22.0),
+                    );
+                    ui.painter().rect_filled(rail, 2.0, palette.accent);
                 } else if response.hovered() {
                     ui.painter().rect_filled(rect, 8.0, palette.control_hover());
                 }
@@ -835,40 +1031,44 @@ pub fn draw(
                             tint.unwrap_or(egui::Color32::WHITE),
                         );
                     }
-                    None => {
-                        // Its first letter, where it has no icon.
-                        ui.painter().rect_filled(icon_place, 8.0, palette.control);
-                        let letter: String = entry
-                            .title
-                            .chars()
-                            .take(1)
-                            .collect::<String>()
-                            .to_uppercase();
-                        ui.painter().text(
-                            icon_place.center(),
-                            egui::Align2::CENTER_CENTER,
-                            letter,
-                            egui::FontId::proportional(15.0),
-                            palette.muted,
-                        );
-                    }
+                    None => fallback_icon(ui, icon_place, entry, palette, tint),
                 }
-                ui.painter().text(
-                    rect.left_center()
-                        + egui::vec2(52.0, if entry.detail.is_empty() { 0.0 } else { -8.0 }),
-                    egui::Align2::LEFT_CENTER,
+                let end = if entry.more {
+                    32.0
+                } else if chosen {
+                    72.0
+                } else {
+                    12.0
+                };
+                let label = |text: &str, size, colour, y| {
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        text.to_string(),
+                        egui::FontId::proportional(size),
+                        colour,
+                    );
+                    job.wrap.max_width = (rect.width() - 52.0 - end).max(1.0);
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let galley = ui.painter().layout_job(job);
+                    let pos = rect.left_center() + egui::vec2(52.0, y - galley.size().y / 2.0);
+                    ui.painter().galley(pos, galley, colour);
+                };
+                label(
                     &entry.title,
-                    egui::FontId::proportional(16.0),
+                    16.0,
                     palette.text,
+                    if entry.detail.is_empty() { 0.0 } else { -8.0 },
                 );
                 if !entry.detail.is_empty() {
-                    let detail: String = entry.detail.chars().take(84).collect();
+                    label(&entry.detail, 12.0, palette.muted, 10.0);
+                }
+                if chosen && !entry.more && launcher.on_row.is_none() {
                     ui.painter().text(
-                        rect.left_center() + egui::vec2(52.0, 11.0),
-                        egui::Align2::LEFT_CENTER,
-                        detail,
+                        rect.right_center() - egui::vec2(14.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        "Enter",
                         egui::FontId::proportional(12.0),
-                        palette.muted,
+                        palette.text,
                     );
                 }
                 // More that it can be started to do: the right arrow.
@@ -889,7 +1089,17 @@ pub fn draw(
                     launcher.chosen = index;
                 }
                 if response.clicked() {
-                    asked.run = Some(entry.clone());
+                    if entry.more
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|pos| pos.x >= rect.right() - 40.0)
+                    {
+                        launcher.chosen = index;
+                        launcher.on_row = None;
+                        launcher.open_actions();
+                    } else {
+                        asked.run = Some(entry.clone());
+                    }
                 }
                 if cfg!(target_os = "windows") && response.secondary_clicked() {
                     asked.run = Some(entry.clone());
@@ -897,8 +1107,29 @@ pub fn draw(
                 }
             }
             if entries.is_empty() {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Nothing like that.").color(palette.muted));
+                ui.add_space(64.0);
+                ui.vertical_centered(|ui| {
+                    let (title, tip) = match launcher.typed.trim_start().chars().next() {
+                        Some('@') => (
+                            "No matching windows",
+                            "Search by window title or application name.",
+                        ),
+                        Some('>') => (
+                            "No matching commands",
+                            "Type > alone to browse all commands.",
+                        ),
+                        Some(':') => (
+                            "No matching clipboard items",
+                            "Type : alone to browse available items.",
+                        ),
+                        _ => (
+                            "No matching applications or windows",
+                            "Try fewer letters, @ for windows or > for commands.",
+                        ),
+                    };
+                    ui.label(egui::RichText::new(title).size(17.0).color(palette.text));
+                    ui.colored_label(palette.muted, tip);
+                });
             }
         });
     asked
@@ -921,6 +1152,8 @@ pub fn start_command(app: &App, terminal: &str) -> Value {
 }
 
 /// Everything gevrek can be told to do that needs nothing said with it.
+static COMMANDS: LazyLock<Vec<Entry>> = LazyLock::new(commands);
+
 fn commands() -> Vec<Entry> {
     let Some(node) = gevrek_schema::schema().at("/desktop/bindings/0/command") else {
         return Vec::new();
@@ -1132,7 +1365,7 @@ mod tests {
         );
         // A command that needs something said with it is not offered here.
         launcher.typed = ">".to_string();
-        launcher.commands.iter().for_each(|entry| {
+        COMMANDS.iter().for_each(|entry| {
             let read: Result<gevrek_model::command::DispatchCommand, _> =
                 serde_json::from_value(entry.command.clone());
             assert!(
@@ -1142,7 +1375,7 @@ mod tests {
                 entry.command
             );
         });
-        assert!(launcher.commands.len() > 20);
+        assert!(COMMANDS.len() > 20);
     }
 
     #[test]
@@ -1187,8 +1420,8 @@ mod tests {
         // Nothing typed: by use, then by name; no windows.
         let names: Vec<String> = launcher
             .entries()
-            .into_iter()
-            .map(|entry| entry.title)
+            .iter()
+            .map(|entry| entry.title.clone())
             .collect();
         assert_eq!(names, ["Firefox", "Figma", "Files"]);
         // "fi" fits all three equally at the start: the one used most first.
@@ -1246,8 +1479,8 @@ mod tests {
         let launcher = Launcher::new(apps, "foot").with(Vec::new(), read);
         let row: Vec<String> = launcher
             .recent()
-            .into_iter()
-            .map(|entry| entry.title)
+            .iter()
+            .map(|entry| entry.title.clone())
             .collect();
         assert_eq!(row, ["Files", "Firefox"]);
         assert_eq!(launcher.recent()[0].app.as_deref(), Some("files"));
@@ -1294,23 +1527,29 @@ mod tests {
         let tabs: usize = said("GEVREK_LOOK_TABS")
             .and_then(|text| text.parse().ok())
             .unwrap_or(0);
-        let names = [
-            "Files",
-            "Firefox",
-            "Figma",
-            "Terminal",
-            "Calculator",
-            "Music",
-            "Mail",
-            "Maps",
-            "Notes",
-        ];
-        let apps: Vec<App> = names.iter().map(|name| app(name, &[name], false)).collect();
+        let apps = [
+            ("Files", "File manager"),
+            ("Firefox", "Web browser"),
+            ("Figma", "Interface design"),
+            ("Terminal", "Command line"),
+            ("Calculator", "Scientific calculator"),
+            ("Music", "Music player"),
+            ("Mail", "Email client"),
+            ("Maps", "Maps and directions"),
+            ("Notes", "Text editor"),
+        ]
+        .into_iter()
+        .map(|(name, detail)| App {
+            generic_name: detail.to_owned(),
+            ..app(name, &[name], false)
+        })
+        .collect();
         let mut usage = Usage::default();
         for id in ["mail", "music", "terminal", "firefox"] {
             usage.started(id);
         }
         let mut launcher = Launcher::new(apps, "foot").with(Vec::new(), usage);
+        launcher.typed = said("GEVREK_LOOK_QUERY").unwrap_or_default();
         let mut painter = gevrek_ui::picture::Painter::sized((SIZE.0, SIZE.1))
             .expect("a graphics device that computes on the processor");
         let context = egui::Context::default();
@@ -1336,7 +1575,7 @@ mod tests {
                     ui,
                     &palette,
                     &mut launcher,
-                    "An application · > a command",
+                    "Search apps    @ windows    > commands    Ctrl+Enter as admin",
                     &mut |_, _| None,
                 );
             });
@@ -1375,6 +1614,7 @@ mod tests {
                     {"window_id": 9, "title": "Budget"},
                     // No title, or no number: nothing to show or to switch to.
                     {"window_id": 11},
+                    {"window_id": 13, "title": "internal border", "is_border_window": true},
                     {"title": "lost"},
                 ]},
                 {"detailed_windows": []},
@@ -1407,6 +1647,139 @@ mod tests {
     }
 
     #[test]
+    fn pages_cover_every_match_and_return_to_the_app_after_actions() {
+        let mut apps: Vec<_> = (0..19)
+            .map(|i| app(&format!("App {i:02}"), &["app"], false))
+            .collect();
+        apps[18].actions = (0..10)
+            .map(|n| gevrek_system::apps::AppAction {
+                id: n.to_string(),
+                name: format!("Action {n}"),
+                command: vec!["app".into()],
+            })
+            .collect();
+        let mut launcher = Launcher::new(apps, "");
+        let first = launcher.entries();
+        assert!(Arc::ptr_eq(&first, &launcher.entries()));
+        launcher.turn_page(-1);
+        assert_eq!(launcher.chosen, 0);
+        launcher.step(7);
+        launcher.step(1);
+        assert_eq!(launcher.entries()[0].title, "App 08");
+        launcher.step(-1);
+        assert_eq!(launcher.entries()[launcher.chosen].title, "App 07");
+        launcher.turn_page(1);
+        launcher.turn_page(1);
+        assert_eq!(launcher.entries().len(), 3);
+        assert_eq!(launcher.chosen, 2);
+        assert!(launcher.open_actions());
+        assert_eq!(launcher.entries()[0].title, "Action 0");
+        launcher.turn_page(1);
+        assert_eq!(launcher.entries()[0].title, "Action 8");
+        assert!(launcher.close_actions());
+        assert_eq!(launcher.entries()[launcher.chosen].title, "App 18");
+        launcher.set_apps(vec![app("New", &["new"], false)]);
+        assert_eq!(launcher.entries()[0].title, "New");
+        assert_eq!(launcher.chosen, 0);
+    }
+
+    #[test]
+    fn window_search_can_reach_every_window_and_resets_for_new_text() {
+        let windows = (0..12)
+            .map(|id| Open {
+                id,
+                title: format!("Report {id}"),
+                class: "Writer".into(),
+            })
+            .collect();
+        let mut launcher = Launcher::new(vec![app("Report", &["report"], false)], "")
+            .with(windows, Usage::default());
+        launcher.typed = "@".into();
+        assert_eq!(launcher.entries().len(), SHOWN);
+        launcher.turn_page(1);
+        assert_eq!(launcher.entries()[3].command["selector"]["value"], 11);
+        launcher.typed = "@ writer REPORT 5".into();
+        assert_eq!(launcher.entries().len(), 1);
+        assert_eq!(launcher.entries()[0].command["selector"]["value"], 5);
+        launcher.typed = "report".into();
+        assert_eq!(launcher.entries()[0].title, "Report");
+    }
+
+    #[test]
+    fn text_and_enter_in_one_frame_run_the_new_result() {
+        let mut launcher = Launcher::new(
+            vec![
+                app("Calculator", &["calc"], false),
+                app("Mail", &["mail"], false),
+            ],
+            "",
+        );
+        let ctx = egui::Context::default();
+        let settings = gevrek_ui::Settings::default();
+        theme::install_fonts(&ctx, false);
+        let palette = settings.resolve(egui::Theme::Dark, egui::Color32::LIGHT_BLUE);
+        theme::apply(&ctx, &palette, &settings);
+        let mut frame = |events| {
+            let mut run = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(SIZE.0 as f32, SIZE.1 as f32),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                if let Some(entry) =
+                    draw(ui, &palette, &mut launcher, "Search", &mut |_, _| None).run
+                {
+                    run = Some(entry.title);
+                }
+            });
+            output.textures_delta.clear();
+            run
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(frame(vec![]).is_none());
+        assert!(frame(vec![key(egui::Key::Tab)]).is_none());
+        assert_eq!(
+            frame(vec![egui::Event::Text("mai".into()), key(egui::Key::Enter)]).as_deref(),
+            Some("Mail")
+        );
+        assert!(frame(vec![egui::Event::Text("zzz".into()), key(egui::Key::Enter)]).is_none());
+    }
+
+    #[test]
+    #[ignore = "local launcher performance measurement"]
+    fn measure_launcher_queries() {
+        use std::{hint::black_box, time::Instant};
+        let apps = (0..2000)
+            .map(|n| app(&format!("Editor {n:04}"), &["editor"], false))
+            .collect();
+        let mut launcher = Launcher::new(apps, "");
+        for query in ["", "editor", "ed99"] {
+            launcher.typed = query.into();
+            let start = Instant::now();
+            black_box(launcher.entries());
+            let first = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..100 {
+                black_box(launcher.entries());
+            }
+            println!(
+                "{query:?}: first {first:?}, 100 repeats {:?}",
+                start.elapsed()
+            );
+        }
+    }
+
+    #[test]
     fn a_long_text_is_one_short_line_in_a_list() {
         assert_eq!(
             one_line("  several\n  lines\tof text ", 40),
@@ -1417,14 +1790,22 @@ mod tests {
 
     #[test]
     fn the_choice_stays_on_the_list() {
-        let mut launcher = Launcher::new(Vec::new(), "foot");
-        launcher.step(1, 3);
-        launcher.step(1, 3);
-        launcher.step(1, 3);
+        let mut launcher = Launcher::new(
+            vec![
+                app("A", &[], false),
+                app("B", &[], false),
+                app("C", &[], false),
+            ],
+            "foot",
+        );
+        launcher.step(1);
+        launcher.step(1);
+        launcher.step(1);
         assert_eq!(launcher.chosen, 2);
-        launcher.step(-5, 3);
+        launcher.step(-5);
         assert_eq!(launcher.chosen, 0);
-        launcher.step(1, 0);
+        launcher.set_apps(Vec::new());
+        launcher.step(1);
         assert_eq!(launcher.chosen, 0);
     }
 

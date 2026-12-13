@@ -41,6 +41,8 @@ pub mod sample;
 pub mod sandbox;
 pub mod session;
 pub mod shortcuts;
+mod simple;
+mod styles;
 /// The system's own idle times, where the system keeps them.
 #[cfg(windows)]
 pub mod system_idle;

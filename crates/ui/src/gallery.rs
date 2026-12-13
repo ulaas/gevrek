@@ -431,6 +431,7 @@ mod tests {
             radius: 3,
             system_font: false,
             custom_titlebar: false,
+            studio_advanced: true,
             reduce_motion: false,
             animation_speed: 100,
             fonts,

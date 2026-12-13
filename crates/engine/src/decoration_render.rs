@@ -236,12 +236,40 @@ struct BandPixel {
     under: [f32; 4],
 }
 
+/// Interpolate in linear light so a transition between saturated colours
+/// keeps its brightness. Rotation only changes the sampling coordinates.
+fn gradient_ramp(start: [u8; 3], end: [u8; 3]) -> Box<[[u8; 3]; 256]> {
+    let linear = |channel: u8| {
+        let v = channel as f32 / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let srgb = |v: f32| {
+        let encoded = if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        };
+        (encoded * 255.).round() as u8
+    };
+    let a = start.map(linear);
+    let b = end.map(linear);
+    Box::new(std::array::from_fn(|i| {
+        let t = i as f32 / 255.;
+        std::array::from_fn(|channel| srgb(a[channel] + (b[channel] - a[channel]) * t))
+    }))
+}
+
 /// A picture that is drawn once and whose border can be turned afterwards.
 #[derive(Debug, Clone)]
 pub struct Prepared {
     spec: DecorationSpec,
     pixels: Vec<u32>,
     band: Vec<BandPixel>,
+    ramp: Option<Box<[[u8; 3]; 256]>>,
     reach_w: f32,
     reach_h: f32,
 }
@@ -268,6 +296,9 @@ impl Prepared {
             spec: spec.clone(),
             pixels: vec![0u32; width * height],
             band: Vec::new(),
+            ramp: spec
+                .border_color_end
+                .map(|end| gradient_ramp(spec.border_color, end)),
             reach_w: 0.0,
             reach_h: 0.0,
         };
@@ -365,22 +396,18 @@ impl Prepared {
 
     fn colour_border(&mut self, angle: f32) {
         let start = self.spec.border_color;
-        let end = self.spec.border_color_end;
+        let ramp = self.ramp.as_ref();
         let radians = angle.to_radians();
         let (dir_x, dir_y) = (radians.cos(), radians.sin());
         // The gradient runs along this direction, from one end of the
         // frame to the other.
         let reach = self.reach_w * dir_x.abs() + self.reach_h * dir_y.abs();
         for band in &self.band {
-            let color = match end {
-                Some(end) if reach > 0.0 => {
+            let color = match ramp {
+                Some(ramp) if reach > 0.0 => {
                     let t =
                         ((band.px * dir_x + band.py * dir_y) / reach * 0.5 + 0.5).clamp(0.0, 1.0);
-                    [
-                        (start[0] as f32 + (end[0] as f32 - start[0] as f32) * t) as u8,
-                        (start[1] as f32 + (end[1] as f32 - start[1] as f32) * t) as u8,
-                        (start[2] as f32 + (end[2] as f32 - start[2] as f32) * t) as u8,
-                    ]
+                    ramp[(t * 255.).round() as usize]
                 }
                 _ => start,
             };
@@ -418,6 +445,7 @@ impl Prepared {
     pub fn release(&mut self) {
         self.pixels = Vec::new();
         self.band = Vec::new();
+        self.ramp = None;
     }
 
     pub fn is_released(&self) -> bool {
@@ -579,6 +607,14 @@ mod tests {
         assert!(a1 > a2 && a2 > 0);
         assert!(r1 > 0 && g1 == 0, "the glow is red");
         assert_eq!(at(&spec, &pixels, 2, y).0, 0, "beyond its radius");
+    }
+
+    #[test]
+    fn saturated_gradient_does_not_go_dark_in_the_middle() {
+        let ramp = gradient_ramp([255, 0, 0], [0, 0, 255]);
+        assert_eq!(ramp[0], [255, 0, 0]);
+        assert_eq!(ramp[255], [0, 0, 255]);
+        assert_eq!(ramp[128], [187, 0, 188]);
     }
 
     #[test]

@@ -499,6 +499,11 @@ impl Stack {
         }
     }
 
+    /// The history and live popups have separate lifetimes.
+    pub fn forget_one(&mut self, id: u32) {
+        self.history.retain(|entry| entry.id != id);
+    }
+
     pub fn forget_history(&mut self) {
         self.history.clear();
     }
@@ -1005,6 +1010,7 @@ pub struct CentreAsked {
     pub close: bool,
     /// Forget everything that arrived.
     pub forget: bool,
+    pub forget_one: Option<u32>,
     /// Do not disturb, as its switch stands after this frame.
     pub quiet: bool,
     /// Where the button that forgets everything is, on the surface.
@@ -1027,13 +1033,22 @@ pub fn ago(seconds: u64) -> String {
 
 /// What arrived, put together by who sent it: the senders in the order
 /// of their newest notification, each with its own, the newest first.
-pub fn by_sender(history: &[Notification]) -> Vec<(&str, Vec<&Notification>)> {
+fn by_sender<'a>(
+    history: &'a [Notification],
+    query: &str,
+) -> Vec<(&'a str, Vec<&'a Notification>)> {
     let mut groups: Vec<(&str, Vec<&Notification>)> = Vec::new();
+    let mut indices = std::collections::HashMap::new();
+    let query = query.trim().to_lowercase();
     for note in history {
-        match groups.iter_mut().find(|(app, _)| *app == note.app) {
-            Some((_, notes)) => notes.push(note),
-            None => groups.push((note.app.as_str(), vec![note])),
+        if !crate::surface::matches(&query, [&note.app, &note.summary, &note.body]) {
+            continue;
         }
+        let index = *indices.entry(note.app.as_str()).or_insert_with(|| {
+            groups.push((&note.app, Vec::new()));
+            groups.len() - 1
+        });
+        groups[index].1.push(note);
     }
     groups
 }
@@ -1048,13 +1063,14 @@ pub fn draw_centre(
     palette: &gevrek_ui::theme::Palette,
     stack: &Stack,
     now: Instant,
-    quiet: bool,
+    query: &mut String,
     look: &crate::frost::Look,
     copies: bool,
 ) -> CentreAsked {
     use gevrek_ui::controls::{self, Tile};
     use gevrek_ui::theme::icons;
     use gevrek_ui::widgets;
+    let quiet = stack.quiet;
     let mut asked = CentreAsked {
         quiet,
         ..Default::default()
@@ -1070,17 +1086,12 @@ pub fn draw_centre(
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let history = stack.history();
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Notifications")
-                            .size(15.0)
-                            .strong()
-                            .color(palette.text),
-                    );
+                    crate::surface::title(ui, palette, icons::BELL, "Notifications");
                     if !history.is_empty() {
                         ui.label(
                             egui::RichText::new(history.len().to_string())
-                                .size(12.0)
-                                .color(palette.faint),
+                                .color(palette.accent_fg())
+                                .strong(),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1109,9 +1120,9 @@ pub fn draw_centre(
                         },
                         name: "Do not disturb",
                         state: if quiet {
-                            "What arrives is kept here and not shown"
+                            "On. Only critical alerts pop up."
                         } else {
-                            "Off: what arrives is shown as it comes"
+                            "Off. Show alerts as they arrive."
                         },
                         on: quiet,
                         more: None,
@@ -1122,6 +1133,10 @@ pub fn draw_centre(
                     asked.quiet = !quiet;
                 }
 
+                let changed =
+                    crate::surface::search(ui, palette, query, "Search notifications", false);
+                let groups = by_sender(history, query);
+                let filtered = !query.trim().is_empty();
                 // The foot is kept room for; what is between scrolls, its
                 // bar in the card's margin.
                 let foot = 30.0 + ui.spacing().item_spacing.y + 8.0;
@@ -1129,14 +1144,17 @@ pub fn draw_centre(
                 let part =
                     egui::Rect::from_min_size(ui.cursor().min, egui::vec2(inside + 12.0, room));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(part), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("the notifications")
+                    let mut scroll = egui::ScrollArea::vertical().id_salt("the notifications");
+                    if changed {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                    }
+                    scroll
                         .max_height(room)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_max_width(inside);
                             ui.spacing_mut().item_spacing.y = 6.0;
-                            if history.is_empty() {
+                            if groups.is_empty() {
                                 ui.add_space(room * 0.28);
                                 ui.vertical_centered(|ui| {
                                     ui.label(
@@ -1145,18 +1163,45 @@ pub fn draw_centre(
                                             .color(palette.faint),
                                     );
                                     ui.label(
-                                        egui::RichText::new("Nothing has arrived.")
-                                            .color(palette.muted),
+                                        egui::RichText::new(if filtered {
+                                            "No matching notifications"
+                                        } else {
+                                            "No notifications yet"
+                                        })
+                                        .color(palette.muted),
                                     );
                                 });
                                 return;
                             }
-                            for (app, notes) in by_sender(history) {
+                            for (app, notes) in groups {
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    widgets::caption(
+                                    let name = if app.is_empty() { "Other" } else { app };
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(22.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let initial = name
+                                        .chars()
+                                        .next()
+                                        .unwrap_or('?')
+                                        .to_uppercase()
+                                        .to_string();
+                                    crate::surface::badge(
                                         ui,
-                                        if app.is_empty() { "a program" } else { app },
+                                        rect,
+                                        &initial,
+                                        palette.accent,
+                                        palette,
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(name)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(palette.text),
+                                        )
+                                        .truncate(),
                                     );
                                     if notes.len() > 1 {
                                         ui.label(
@@ -1204,18 +1249,23 @@ pub fn draw_centre(
                                                 );
                                                 // (Room is left at the end
                                                 // for the button that copies.)
-                                                let button = if copies {
-                                                    18.0 + ui.spacing().item_spacing.x
-                                                } else {
-                                                    0.0
-                                                };
-                                                let (rect, _) = ui.allocate_exact_size(
-                                                    egui::vec2(
-                                                        (ui.available_width() - button).max(0.0),
-                                                        20.0,
-                                                    ),
-                                                    egui::Sense::hover(),
-                                                );
+                                                let button = 24.0
+                                                    + ui.spacing().item_spacing.x
+                                                    + if copies {
+                                                        18.0 + ui.spacing().item_spacing.x
+                                                    } else {
+                                                        0.0
+                                                    };
+                                                let (rect, title_response) = ui
+                                                    .allocate_exact_size(
+                                                        egui::vec2(
+                                                            (ui.available_width() - button)
+                                                                .max(0.0),
+                                                            20.0,
+                                                        ),
+                                                        egui::Sense::hover(),
+                                                    );
+                                                title_response.on_hover_text(&note.summary);
                                                 let title = controls::one_line(
                                                     ui,
                                                     &note.summary,
@@ -1241,6 +1291,38 @@ pub fn draw_centre(
                                                 );
                                                 if copies && copy_button(ui, palette, note.id) {
                                                     asked.copy = Some(note.id);
+                                                }
+                                                let (place, remove) = ui.allocate_exact_size(
+                                                    egui::vec2(24.0, 22.0),
+                                                    egui::Sense::click(),
+                                                );
+                                                remove.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Button,
+                                                        true,
+                                                        "Remove from history",
+                                                    )
+                                                });
+                                                let hot = remove.hovered() || remove.has_focus();
+                                                if hot {
+                                                    ui.painter().rect_filled(
+                                                        place,
+                                                        5.0,
+                                                        palette.control_hover(),
+                                                    );
+                                                }
+                                                ui.painter().text(
+                                                    place.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    icons::X,
+                                                    egui::FontId::proportional(14.0),
+                                                    if hot { palette.text } else { palette.muted },
+                                                );
+                                                if remove
+                                                    .on_hover_text("Remove from history")
+                                                    .clicked()
+                                                {
+                                                    asked.forget_one = Some(note.id);
                                                 }
                                             });
                                             if !note.body.is_empty() {
@@ -1268,13 +1350,21 @@ pub fn draw_centre(
                 );
                 ui.add_space(7.0);
                 let clear = ui.add_enabled(
-                    !history.is_empty(),
-                    egui::Button::new(format!("{}  Clear all", icons::TRASH))
-                        .min_size(egui::vec2(inside, 30.0)),
+                    filtered || !history.is_empty(),
+                    egui::Button::new(if filtered {
+                        format!("{}  Clear search", icons::X)
+                    } else {
+                        format!("{}  Clear all", icons::TRASH)
+                    })
+                    .min_size(egui::vec2(inside, 30.0)),
                 );
                 asked.clear = Some(clear.rect);
                 if clear.clicked() {
-                    asked.forget = true;
+                    if filtered {
+                        query.clear();
+                    } else {
+                        asked.forget = true;
+                    }
                 }
             });
         });
@@ -1284,6 +1374,21 @@ pub fn draw_centre(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_history_search_spans_fields_and_removing_a_match_leaves_live_cards_alone() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let one = stack.tell("Mail", "Invoice", "Zürich office", 0, now);
+        let two = stack.tell("Chat", "Invoice", "Other office", 0, now);
+        let matches = by_sender(stack.history(), "MAIL zÜrich inv");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].1[0].id, one);
+        stack.forget_one(one);
+        assert_eq!(stack.history().len(), 1);
+        assert_eq!(stack.history()[0].id, two);
+        assert_eq!(stack.shown().len(), 2);
+    }
 
     #[test]
     fn what_arrived_is_put_together_by_who_sent_it_and_says_how_long_ago() {
@@ -1308,7 +1413,7 @@ mod tests {
         }
         // The newest first: so the senders are in the order of their
         // newest, and each has its own together.
-        let groups: Vec<(&str, Vec<&str>)> = by_sender(stack.history())
+        let groups: Vec<(&str, Vec<&str>)> = by_sender(stack.history(), "")
             .into_iter()
             .map(|(app, notes)| {
                 (
@@ -1325,7 +1430,7 @@ mod tests {
                 ("Mail", vec!["three", "one"]),
             ]
         );
-        assert!(by_sender(&[]).is_empty());
+        assert!(by_sender(&[], "").is_empty());
     }
 
     /// The notification centre drawn into a picture, to be looked at:
@@ -1380,6 +1485,7 @@ mod tests {
         let palette = settings.resolve(egui::Theme::Dark, egui::Color32::from_rgb(64, 224, 208));
         gevrek_ui::theme::apply(&context, &palette, &settings);
         let later = start + Duration::from_secs(7 * 60);
+        let mut query = said("GEVREK_LOOK_QUERY").unwrap_or_default();
         let mut pixels = Vec::new();
         for step in 0..4 {
             pixels = painter.frame_of(&context, 10.0 + f64::from(step) * 0.4, Vec::new(), |ui| {
@@ -1388,7 +1494,7 @@ mod tests {
                     &palette,
                     &stack,
                     later,
-                    false,
+                    &mut query,
                     &crate::frost::Look::plain(),
                     true,
                 );
@@ -1683,7 +1789,7 @@ mod tests {
                 &palette,
                 &stack,
                 now,
-                false,
+                &mut String::new(),
                 &crate::frost::Look::plain(),
                 true,
             ));

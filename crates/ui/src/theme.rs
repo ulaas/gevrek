@@ -393,6 +393,8 @@ pub struct Settings {
     /// Draw our own title bar with window controls instead of asking the compositor for
     /// decorations.
     pub custom_titlebar: bool,
+    /// Last mode chosen explicitly in Studio.
+    pub studio_advanced: bool,
     /// Nothing moves by itself: controls are in their new state at once
     /// (the desktop's `animations.reduce_motion`, which the program that
     /// knows it sets here; it is not kept in the preferences' file).
@@ -413,6 +415,7 @@ impl Default for Settings {
             density: Density::Comfortable,
             radius: 7,
             system_font: true,
+            studio_advanced: false,
             custom_titlebar: true,
             reduce_motion: false,
             animation_speed: 100,
@@ -461,6 +464,7 @@ impl Settings {
                     }
                 }
                 "radius" => s.radius = v.parse().unwrap_or(s.radius).min(14),
+                "studio-advanced" => s.studio_advanced = v == "true",
                 "system-font" => s.system_font = v != "false",
                 "titlebar" => s.custom_titlebar = v != "system",
                 key => {
@@ -482,11 +486,12 @@ impl Settings {
             Density::Compact => "compact",
         };
         let text = format!(
-            "# gevrek appearance\ntheme = {}\naccent = {accent}\ndensity = {density}\nradius = {}\nsystem-font = {}\ntitlebar = {}\n{}",
+            "# gevrek appearance\ntheme = {}\naccent = {accent}\ndensity = {density}\nradius = {}\nsystem-font = {}\ntitlebar = {}\nstudio-advanced = {}\n{}",
             self.preset.key(),
             self.radius,
             self.system_font,
             if self.custom_titlebar { "app" } else { "system" },
+            self.studio_advanced,
             self.fonts.lines(),
         );
         if let Some(dir) = path.parent() {
@@ -517,22 +522,51 @@ impl Settings {
 /// the accessibility guidelines for the web name.
 pub const HIGH_CONTRAST: f32 = 7.0;
 
+#[derive(Clone, Copy, PartialEq)]
+struct Applied {
+    palette: Palette,
+    density: Density,
+    radius: u8,
+    reduce_motion: bool,
+    animation_speed: u32,
+}
+
 /// The palette in use; widgets call this instead of hard-coding colors.
 pub fn pal(ctx: &egui::Context) -> Palette {
-    ctx.data(|d| d.get_temp::<Palette>(egui::Id::NULL.with("palette")))
-        .unwrap_or_else(|| Preset::StudioDark.palette(Theme::Dark))
+    ctx.data(|d| {
+        d.get_temp::<Applied>(egui::Id::NULL.with("palette"))
+            .map(|key| key.palette)
+    })
+    .unwrap_or_else(|| Preset::StudioDark.palette(Theme::Dark))
 }
 
 /// Applies a palette and settings to the egui style (both its dark and light slots, since the
 /// app resolves "follow system" itself).
 pub fn apply(ctx: &egui::Context, p: &Palette, s: &Settings) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("palette"), *p));
+    let key = Applied {
+        palette: *p,
+        density: s.density,
+        radius: s.radius,
+        reduce_motion: s.reduce_motion,
+        animation_speed: s.animation_speed,
+    };
+    let id = egui::Id::NULL.with("palette");
+    if ctx.data_mut(|d| {
+        if d.get_temp::<Applied>(id) == Some(key) {
+            return true;
+        }
+        d.insert_temp(id, key);
+        false
+    }) {
+        return;
+    }
     let mut style = style(p, s);
     // Text: hinted (stems on the pixel grid) and placed to a quarter of a
     // pixel. These are egui's defaults; said here so that a change of
     // defaults there does not change how gevrek's text looks.
     style.visuals.text_options.font_hinting = true;
     style.visuals.text_options.subpixel_binning = true;
+    let style = std::sync::Arc::new(style);
     ctx.set_style_of(Theme::Dark, style.clone());
     ctx.set_style_of(Theme::Light, style);
 }
@@ -759,6 +793,24 @@ pub mod icons {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unchanged_frames_share_styles_and_edits_refresh_them() {
+        let ctx = egui::Context::default();
+        let mut settings = Settings::default();
+        let mut palette = Preset::StudioDark.palette(Theme::Dark);
+        apply(&ctx, &palette, &settings);
+        let old = ctx.style_of(Theme::Dark);
+        apply(&ctx, &palette, &settings);
+        assert!(std::sync::Arc::ptr_eq(&old, &ctx.style_of(Theme::Light)));
+        settings.reduce_motion = true;
+        apply(&ctx, &palette, &settings);
+        assert_eq!(ctx.style_of(Theme::Dark).animation_time, 0.);
+        assert!(!std::sync::Arc::ptr_eq(&old, &ctx.style_of(Theme::Dark)));
+        palette.accent = egui::Color32::RED;
+        apply(&ctx, &palette, &settings);
+        assert!(pal(&ctx) == palette);
+    }
+
     use super::*;
 
     #[test]

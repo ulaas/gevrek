@@ -17,6 +17,51 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+// The schema and page map are fixed for the lifetime of the program.
+struct SearchEntry {
+    pointer: String,
+    label: String,
+    detail: String,
+    keywords: String,
+}
+
+static SEARCH: std::sync::LazyLock<Vec<SearchEntry>> = std::sync::LazyLock::new(|| {
+    gevrek_schema::catalogue()
+        .into_iter()
+        .filter_map(|setting| {
+            let page = Page::of(&setting.pointer)?;
+            let keywords = format!(
+                "{} {} {} {} {}",
+                page.title(),
+                setting.title,
+                setting.group.join(" "),
+                setting.description,
+                setting.pointer
+            )
+            .to_lowercase();
+            let label = format!(
+                "{}   {}  ›  {}",
+                page.icon(),
+                setting.group.join(" › "),
+                setting.title
+            );
+            let detail = setting
+                .description
+                .lines()
+                .next()
+                .filter(|line| !line.is_empty())
+                .map(|line| format!("        {line}"))
+                .unwrap_or_default();
+            Some(SearchEntry {
+                pointer: setting.pointer,
+                label,
+                detail,
+                keywords,
+            })
+        })
+        .collect()
+});
+
 /// How long after the last change a live edit is sent.
 const LIVE_PAUSE: Duration = Duration::from_millis(350);
 const TOAST: Duration = Duration::from_secs(5);
@@ -189,6 +234,7 @@ pub struct Studio {
     applying: bool,
     live: bool,
     page: Page,
+    simple: bool,
     appearance: gevrek_ui::Settings,
     appearance_path: PathBuf,
     appearance_open: bool,
@@ -334,6 +380,7 @@ impl Studio {
             }
         };
         let generation = document.generation();
+        let appearance = gevrek_ui::Settings::load(&options.appearance);
         Self {
             file_mark: file.as_deref().and_then(file_mark),
             file_problem,
@@ -354,7 +401,10 @@ impl Studio {
             applying: false,
             live: false,
             page: options.page,
-            appearance: gevrek_ui::Settings::load(&options.appearance),
+            simple: !appearance.studio_advanced
+                && options.page == Page::Overview
+                && options.script.is_empty(),
+            appearance,
             appearance_path: options.appearance,
             appearance_open: false,
             fonts_ready: false,
@@ -1246,6 +1296,10 @@ impl Studio {
                 );
             }
 
+            if !two_rows {
+                ui.add_space(8.0);
+                self.mode_picker(ui);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.window_buttons(ui, &context, maximized);
                 if !two_rows {
@@ -1411,11 +1465,30 @@ impl Studio {
 
     /// What is wrong in the automation graph of the draft: wires the
     /// window manager would take out when it loads it.
-    fn graph_problems(&self) -> Vec<gevrek_model::graph::GraphProblem> {
-        self.document
-            .config()
-            .map(|config| config.node_graph.problems())
-            .unwrap_or_default()
+    fn graph_problems(&self) -> &[gevrek_model::graph::GraphProblem] {
+        &self.document.graph_problems
+    }
+
+    fn mode_picker(&mut self, ui: &mut Ui) {
+        if let Some(simple) = widgets::segmented(
+            ui,
+            ui.scope_id().with("settings mode"),
+            Some(&self.simple),
+            &[(true, "Simple"), (false, "Advanced")],
+            false,
+        ) {
+            self.simple = simple;
+            if self.appearance.studio_advanced == simple {
+                self.appearance.studio_advanced = !simple;
+                if let Err(error) = self.appearance.save(&self.appearance_path) {
+                    log::warn!("Could not save Studio mode: {error}");
+                }
+            }
+            self.highlight = None;
+            if simple && !self.page.in_simple() {
+                self.page = Page::Overview;
+            }
+        }
     }
 
     fn problem_counts(&self) -> (usize, usize) {
@@ -1431,24 +1504,38 @@ impl Studio {
     }
 
     fn navigation(&mut self, ui: &mut Ui, palette: &Palette) {
+        if ui.ctx().content_rect().width() - 16.0 < TOP_BAR_IN_ONE_ROW {
+            ui.add_space(8.0);
+            self.mode_picker(ui);
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 let mut group = "";
                 for page in Page::ALL {
-                    if page.group() != group {
-                        group = page.group();
+                    if self.simple && !page.in_simple() {
+                        continue;
+                    }
+                    let heading = if self.simple && page.group() == "Advanced" {
+                        "Review"
+                    } else {
+                        page.group()
+                    };
+                    if heading != group {
+                        group = heading;
                         ui.add_space(8.0);
                         widgets::caption(ui, group);
                     }
                     let selected = self.page == page;
                     // Problems under the page's settings show on its entry.
                     let (mut errors, mut warnings) = (0, 0);
-                    for place in page.places() {
-                        let (more_errors, more_warnings) = self.document.issues_under(&place);
-                        errors += more_errors;
-                        warnings += more_warnings;
+                    if !self.document.issues().is_empty() {
+                        for place in page.places() {
+                            let (more_errors, more_warnings) = self.document.issues_under(&place);
+                            errors += more_errors;
+                            warnings += more_warnings;
+                        }
                     }
                     if page == Page::Problems {
                         (errors, warnings) = self.problem_counts();
@@ -1604,7 +1691,16 @@ impl Studio {
     fn page_body(&mut self, ui: &mut Ui, palette: &Palette) {
         let page = self.page;
         if page != Page::Raw {
-            widgets::heading(ui, page.title(), page.subtitle());
+            let subtitle = match (self.simple, page) {
+                (true, Page::Overview) => "Start with a layout and adjust the basics. Advanced shows every setting.",
+                (true, Page::Displays) => "Arrange displays and adjust the night light. Advanced includes resolution and scale.",
+            (true, Page::Appearance) => "Choose a palette, accent colour and window borders.",
+            (true, Page::Wallpaper) => "Choose a background for the desktop. Advanced includes slideshows and per-display backgrounds.",
+            (true, Page::Session) => "Choose how gevrek starts and what it restores.",
+            (true, Page::Workspaces) => "Choose how new workspaces arrange windows. Use Advanced to customise individual workspaces.",
+                _ => page.subtitle(),
+            };
+            widgets::heading(ui, page.title(), subtitle);
         }
         let highlight = self
             .highlight
@@ -1685,7 +1781,11 @@ impl Studio {
                 }
             }
             _ => {
+                if self.simple && page == Page::Workspaces {
+                    crate::simple::layouts(ui, &mut self.document, palette, false);
+                }
                 if page == Page::Appearance {
+                    crate::styles::Gallery::Frames.show(ui, &mut self.document);
                     if let Some(config) = self.document.config() {
                         // (As the desktop draws it: with its theme.)
                         let appearance =
@@ -1694,20 +1794,22 @@ impl Studio {
                             self.appearance_preview.show(ui, &appearance);
                         });
                     }
-                    let changed = widgets::card(ui, "Fonts", |ui| {
-                        self.fonts_card.show(
-                            ui,
-                            &mut self.appearance,
-                            &mut self.document,
-                            highlight.as_deref(),
-                        )
-                    });
-                    if changed {
-                        if let Err(error) = self.appearance.save(&self.appearance_path) {
-                            log::warn!("the fonts were not saved: {error}");
+                    if !self.simple {
+                        let changed = widgets::card(ui, "Fonts", |ui| {
+                            self.fonts_card.show(
+                                ui,
+                                &mut self.appearance,
+                                &mut self.document,
+                                highlight.as_deref(),
+                            )
+                        });
+                        if changed {
+                            if let Err(error) = self.appearance.save(&self.appearance_path) {
+                                log::warn!("the fonts were not saved: {error}");
+                            }
+                            // This window is written in its new fonts at once.
+                            self.fonts_ready = false;
                         }
-                        // This window is written in its new fonts at once.
-                        self.fonts_ready = false;
                     }
                 }
                 if page == Page::Displays {
@@ -1716,9 +1818,11 @@ impl Studio {
                         self.arrangement
                             .show(ui, &mut self.document, self.state.as_ref());
                     });
-                    widgets::card(ui, "Each display", |ui| {
-                        crate::displays::settings(ui, &mut self.document, self.state.as_ref());
-                    });
+                    if !self.simple {
+                        widgets::card(ui, "Each display", |ui| {
+                            crate::displays::settings(ui, &mut self.document, self.state.as_ref());
+                        });
+                    }
                 }
                 // The wallpaper on each display, as its fit puts it there.
                 if page == Page::Wallpaper {
@@ -1733,21 +1837,24 @@ impl Studio {
                         ui.add_space(6.0);
                     }
                     if let Some(config) = self.document.config() {
-                        let wallpaper = config.desktop.wallpaper.clone();
+                        let wallpaper = &config.desktop.wallpaper;
                         widgets::card(ui, "As it will look", |ui| {
                             self.wallpaper_preview
-                                .show(ui, &wallpaper, self.state.as_ref());
+                                .show(ui, wallpaper, self.state.as_ref());
                         });
                     }
                 }
                 if page == Page::Animations {
+                    crate::styles::Gallery::Motion.show(ui, &mut self.document);
                     if let Some(config) = self.document.config() {
-                        let animations = config.desktop.animations.clone();
-                        widgets::card(ui, "How they move", |ui| {
-                            crate::preview::motion(ui, &animations);
-                        });
+                        let animations = &config.desktop.animations;
+                        if !self.simple {
+                            widgets::card(ui, "How they move", |ui| {
+                                crate::preview::motion(ui, animations);
+                            });
+                        }
                         widgets::card(ui, "What it looks like", |ui| {
-                            crate::preview::scenes(ui, &animations);
+                            crate::preview::scenes(ui, animations);
                         });
                     }
                 }
@@ -1762,9 +1869,12 @@ impl Studio {
                 // The panels, one at a time: which, what stands on it
                 // (placed by dragging) and its settings.
                 if page == Page::Bar {
-                    let asked = self
-                        .panels_page
-                        .show(ui, &mut self.document, highlight.as_deref());
+                    let asked = self.panels_page.show(
+                        ui,
+                        &mut self.document,
+                        highlight.as_deref(),
+                        self.simple,
+                    );
                     for command in asked {
                         self.link.send(Request::Dispatch(command));
                     }
@@ -1852,7 +1962,11 @@ impl Studio {
                         );
                     });
                 }
-                for card in page.cards() {
+                for card in if self.simple {
+                    page.simple_cards()
+                } else {
+                    page.cards()
+                } {
                     // The displays are set in the cards above, each by
                     // its own controls: no second list of them here.
                     if card.pointer == "/desktop/outputs" {
@@ -1920,9 +2034,9 @@ impl Studio {
                         });
                         // How a layout places so many windows, below the
                         // list it is chosen in.
-                        if let Some(config) = self.document.config().cloned() {
+                        if let Some(config) = self.document.config() {
                             widgets::card(ui, "Where the windows go", |ui| {
-                                self.layout_preview.show(ui, &config);
+                                self.layout_preview.show(ui, config);
                             });
                         }
                         continue;
@@ -1938,7 +2052,7 @@ impl Studio {
                                 ((colour >> 16) as u8, (colour >> 8) as u8, colour as u8)
                             });
                         widgets::card(ui, card.title, |ui| {
-                            crate::theme_card::show(ui, &mut self.document, wallpaper);
+                            crate::theme_card::show(ui, &mut self.document, wallpaper, self.simple);
                         });
                         continue;
                     }
@@ -1963,26 +2077,34 @@ impl Studio {
     }
 
     fn overview(&mut self, ui: &mut Ui, palette: &Palette) {
-        widgets::card(ui, "Connection", |ui| match (&self.peer, &self.file) {
-            (Some(peer), _) => {
-                fact(
-                    ui,
-                    "Window manager",
-                    &format!("gevrek {} ({})", peer.version, peer.backend),
-                );
-                fact(ui, "Address", &peer.address);
-                fact(ui, "System", &peer.platform);
-                let revision = self.session.as_ref().map_or(0, Session::base_revision);
-                fact(ui, "Configuration", &format!("revision {revision}"));
+        if self.simple {
+            if crate::simple::layouts(ui, &mut self.document, palette, true) {
+                self.page = Page::Workspaces;
             }
-            (None, Some(path)) => fact(ui, "File", &path.display().to_string()),
-            (None, None) => {
-                ui.colored_label(
-                    palette.error,
-                    format!("Not connected to {}: {}", self.address, self.line_down),
-                );
-            }
-        });
+            crate::simple::quick_settings(ui, &mut self.document, palette);
+        }
+        if !self.simple || (self.file.is_none() && !self.connected()) {
+            widgets::card(ui, "Connection", |ui| match (&self.peer, &self.file) {
+                (Some(peer), _) => {
+                    fact(
+                        ui,
+                        "Window manager",
+                        &format!("gevrek {} ({})", peer.version, peer.backend),
+                    );
+                    fact(ui, "Address", &peer.address);
+                    fact(ui, "System", &peer.platform);
+                    let revision = self.session.as_ref().map_or(0, Session::base_revision);
+                    fact(ui, "Configuration", &format!("revision {revision}"));
+                }
+                (None, Some(path)) => fact(ui, "File", &path.display().to_string()),
+                (None, None) => {
+                    ui.colored_label(
+                        palette.error,
+                        format!("Not connected to {}: {}", self.address, self.line_down),
+                    );
+                }
+            });
+        }
         // The tutorial: how far the person has come, and the ways to it.
         if self.peer.is_some() {
             let progress = gevrek_tutorial::Progress::load(&gevrek_tutorial::progress::file());
@@ -2042,9 +2164,21 @@ impl Studio {
                 });
             });
             if let Some(page) = go {
+                self.simple = false;
                 self.page = page;
             }
         }
+        if self.simple {
+            ui.collapsing("Start from an example", |ui| self.examples(ui, palette));
+        } else {
+            self.examples(ui, palette);
+        }
+    }
+
+    fn examples(&mut self, ui: &mut Ui, palette: &Palette) {
+        use gevrek_model::examples::{built_in_examples, BuiltInExample};
+        static EXAMPLES: std::sync::LazyLock<Vec<BuiltInExample>> =
+            std::sync::LazyLock::new(built_in_examples);
         let mut load = None;
         widgets::card(ui, "Start from an example", |ui| {
             ui.label(
@@ -2052,7 +2186,7 @@ impl Studio {
                     .color(palette.muted),
             );
             ui.add_space(6.0);
-            for example in gevrek_model::examples::built_in_examples() {
+            for example in EXAMPLES.iter() {
                 ui.horizontal(|ui| {
                     if widgets::secondary_button(ui, "Load").clicked() {
                         load = Some(example.config.clone());
@@ -2621,7 +2755,7 @@ impl Studio {
             });
             return;
         }
-        let in_the_graph = self.graph_problems();
+        let in_the_graph = &self.document.graph_problems;
         if self.document.issues().is_empty() && in_the_graph.is_empty() {
             widgets::card_frame(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2635,7 +2769,7 @@ impl Studio {
         if !in_the_graph.is_empty() {
             let mut open = false;
             widgets::card(ui, "In the automation graph", |ui| {
-                for problem in &in_the_graph {
+                for problem in in_the_graph {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(palette.warn, icons::WARNING);
                         ui.label(&problem.text);
@@ -2728,6 +2862,7 @@ impl Studio {
 
     /// Go to the page that shows a setting and put a ring around it.
     fn show_setting(&mut self, pointer: &str) {
+        self.simple = false;
         // The page is found by the longest place it shows of the pointer.
         let mut place = pointer.to_string();
         loop {
@@ -2757,6 +2892,9 @@ impl Studio {
             .anchor(egui::Align2::CENTER_TOP, [0.0, 90.0])
             .fixed_size([620.0, 420.0])
             .show(context, |ui| {
+                let submit = ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                });
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut query)
                         .hint_text("A page or a setting")
@@ -2767,72 +2905,47 @@ impl Studio {
                     keep = false;
                 }
                 let needle = query.trim().to_lowercase();
+                let enter = !needle.is_empty() && submit;
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .show(ui, |ui| {
                         let mut shown = 0;
                         for page in Page::ALL {
-                            if needle.is_empty() || page.title().to_lowercase().contains(&needle) {
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        format!("{}   {}", page.icon(), page.title()),
-                                    )
-                                    .clicked()
-                                {
+                            if page.title().to_lowercase().contains(&needle) {
+                                let response = ui.selectable_label(false, format!("{}   {}", page.icon(), page.title()));
+                                if response.clicked() || (enter && shown == 0) {
                                     go_page = Some(page);
                                 }
                                 shown += 1;
                             }
                         }
-                        if needle.len() < 2 {
-                            return;
+                        if needle.len() >= 2 {
+                            let words: Vec<_> = needle.split_whitespace().collect();
+                            let mut matches = SEARCH.iter().filter(|entry| words.iter().all(|word| entry.keywords.contains(word))).peekable();
+                            if shown > 0 && matches.peek().is_some() { ui.separator(); }
+                            for entry in matches {
+                                if shown >= 60 {
+                                    ui.colored_label(palette.muted, "More matches available. Add another word to narrow the results.");
+                                    break;
+                                }
+                                let response = ui.selectable_label(false, &entry.label);
+                                if !entry.detail.is_empty() {
+                                    ui.label(RichText::new(&entry.detail).size(12.0).color(palette.muted));
+                                }
+                                if response.clicked() || (enter && shown == 0) {
+                                    go_setting = Some(entry.pointer.clone());
+                                }
+                                shown += 1;
+                            }
                         }
-                        ui.separator();
-                        for setting in gevrek_schema::catalogue() {
-                            if shown > 60 {
-                                break;
-                            }
-                            let hay = format!(
-                                "{} {} {} {}",
-                                setting.title,
-                                setting.group.join(" "),
-                                setting.description,
-                                setting.pointer
-                            )
-                            .to_lowercase();
-                            if !needle.split_whitespace().all(|word| hay.contains(word)) {
-                                continue;
-                            }
-                            let Some(page) = Page::of(&setting.pointer) else {
-                                continue;
-                            };
-                            shown += 1;
-                            let response = ui.selectable_label(
-                                false,
-                                format!(
-                                    "{}   {}  ›  {}",
-                                    page.icon(),
-                                    setting.group.join(" › "),
-                                    setting.title
-                                ),
-                            );
-                            let first_line = setting.description.lines().next().unwrap_or("");
-                            if !first_line.is_empty() {
-                                ui.label(
-                                    RichText::new(format!("        {first_line}"))
-                                        .size(12.0)
-                                        .color(palette.muted),
-                                );
-                            }
-                            if response.clicked() {
-                                go_setting = Some(setting.pointer.clone());
-                            }
+                        if shown == 0 {
+                            ui.colored_label(palette.muted, if needle.len() < 2 {"Type another letter to search settings."} else {"No matching pages or settings. Try fewer words."});
                         }
                     });
             });
         if let Some(page) = go_page {
+            self.simple &= page.in_simple();
             self.page = page;
             keep = false;
         }
@@ -3207,6 +3320,7 @@ impl Studio {
         resize_by_the_edges(&context);
         self.take_in();
         self.run_script(&context);
+        self.simple &= self.page.in_simple();
         let palette = self.palette(&context);
         self.shortcuts(&context);
 
@@ -3254,7 +3368,7 @@ impl Studio {
                 }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .id_salt(self.page.key())
+                    .id_salt((self.page.key(), self.simple))
                     .show(ui, |ui| {
                         // (No wider than the window leaves: what is
                         // long in a line goes on in the next.)
@@ -3336,7 +3450,7 @@ fn pointer_of(path: &str) -> String {
 /// with the window's buttons, and under them what is done with the
 /// document. (All of it in one row is about this wide when a window
 /// manager is connected and there is a draft.)
-const TOP_BAR_IN_ONE_ROW: f32 = 1200.0;
+const TOP_BAR_IN_ONE_ROW: f32 = 1370.0;
 
 /// The field a live list is searched with.
 fn search_field(ui: &mut Ui, typed: &mut String, hint: &str) {
@@ -3538,9 +3652,51 @@ mod tests {
     }
 
     #[test]
+    fn simple_pages_share_the_draft_and_search_reveals_advanced_controls() {
+        let context = egui::Context::default();
+        let mut studio = studio(&context);
+        assert!(studio.simple);
+        let original = studio.document.value().clone();
+        for page in Page::ALL.into_iter().filter(|p| p.in_simple()) {
+            studio.page = page;
+            drawn(&context, &mut studio);
+            assert!(studio.simple);
+        }
+        assert_eq!(studio.document.value(), &original);
+        studio
+            .document
+            .set("/desktop/animations/reduce_motion", Value::Bool(true));
+        let entry = SEARCH
+            .iter()
+            .find(|entry| entry.pointer == "/desktop/animations/fps")
+            .unwrap();
+        assert!(entry.keywords.contains("fps"));
+        studio.search = Some(entry.pointer.clone());
+        drawn(&context, &mut studio);
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut output = context.run_ui(input, |ui| studio.frame(ui));
+        output.textures_delta.clear();
+        assert!(studio.search.is_none());
+        assert_eq!(studio.page, Page::Animations);
+        assert!(!studio.simple);
+        assert!(studio.document.undo());
+        assert_eq!(studio.document.value(), &original);
+    }
+
+    #[test]
     fn every_page_draws_with_nothing_running() {
         let context = egui::Context::default();
         let mut studio = studio(&context);
+        studio.simple = false;
         for page in Page::ALL {
             studio.page = page;
             // Twice: what a page sets up in its first frame it uses in the next.
@@ -3664,6 +3820,7 @@ mod tests {
         // line of every page is another on another machine. The pictures
         // were drawn so once, and no machine but the one they were drawn
         // on agreed with them (CI's least of all).
+        studio.simple = false;
         studio.appearance.system_font = false;
         // (The defaults of a made-up system: the machine's own are
         // another on every machine.)
@@ -3776,6 +3933,9 @@ mod tests {
                 script: Vec::new(),
             },
         );
+        if let Some(mode) = said("GEVREK_LOOK_MODE") {
+            studio.simple = mode == "simple" && studio.page.in_simple();
+        }
         // (What a window manager would say of itself, from a file: a
         // page that shows something of it shows that.)
         if let Some(state) = said("GEVREK_LOOK_STATE") {

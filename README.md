@@ -67,7 +67,8 @@ its Wayland compositor.
 
 **One place to change it** (`gevrek-studio`)
 
-- Every setting in a form, with search; nothing has to be written by hand
+- Simple mode with visual layout and panel placement controls
+- Advanced mode with every setting, shared search and undo history
 - Changes are tried first: applied for fifteen seconds and taken back unless
   you keep them, with undo for everything
 - An automation graph: what gevrek does by itself when something happens,

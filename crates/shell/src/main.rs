@@ -45,8 +45,10 @@ mod frost;
 mod inhibit;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod launcher;
+mod layout_picker;
 #[cfg(target_os = "linux")]
 mod media;
+mod surface;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[allow(dead_code)]
 mod tutoring;
@@ -4777,6 +4779,7 @@ mod linux {
             output: None,
         };
         let shared = Rc::clone(state);
+        let mut query = String::new();
         let mut fonts = false;
         let id = control.open(place, move |ui, _| {
             let context = ui.ctx().clone();
@@ -4824,7 +4827,7 @@ mod linux {
                 &palette,
                 &state.notes,
                 now,
-                state.notes.quiet,
+                &mut query,
                 &look,
                 state.clipboard.is_some(),
             );
@@ -4833,6 +4836,11 @@ mod linux {
             }
             let close = escape || asked.close;
             state.notes.quiet = asked.quiet;
+            if let Some(id) = asked.forget_one {
+                state.notes.forget_one(id);
+
+                context.request_repaint();
+            }
             if asked.forget {
                 state.notes.forget_history();
             }
@@ -5018,9 +5026,9 @@ mod linux {
                         close = true;
                         toggle_power(&shared, control);
                     }
-                    Ask::Settings => {
+                    Ask::Settings(page) => {
                         close = true;
-                        crate::control::open_studio("bar");
+                        crate::control::open_studio(page);
                     }
                     Ask::Wifi(on) => {
                         if let Some(sender) = shared.borrow().verdicts.clone() {
@@ -6321,17 +6329,13 @@ mod linux {
                 };
                 launcher.tint = tint;
                 let grey = tint.is_some();
-                let hint = format!(
-                    "{}  An application · > a command · : what was copied{}",
-                    icons::MAGNIFYING_GLASS,
-                    if gamescope {
-                        " · Shift+Enter: in gamescope"
-                    } else {
-                        ""
-                    }
-                );
+                let hint = if gamescope {
+                    "Apps   @ windows   > commands   : clipboard   Shift+Enter gamescope"
+                } else {
+                    "Search apps    @ windows    > commands    : clipboard"
+                };
                 let icons = &mut state.icons;
-                crate::launcher::draw(ui, &palette, launcher, &hint, &mut |context, entry| {
+                crate::launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
                     // (Grey where they are drawn in one colour.)
                     let key = if grey {
                         format!("{}#grey", entry.icon)

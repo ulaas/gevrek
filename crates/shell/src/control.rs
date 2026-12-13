@@ -158,7 +158,7 @@ pub enum Ask {
     Lock,
     PowerMenu,
     /// Open gevrek studio, where the desktop is set up.
-    Settings,
+    Settings(&'static str),
     /// Make this the machine's power profile.
     Profile(String),
     /// Switch bluetooth's radio on, or off.
@@ -746,10 +746,7 @@ struct PillMoved {
 const PILL: f32 = 40.0;
 const PILL_SIGN: f32 = 44.0;
 
-/// A level as one broad bar: filled as far as the level goes, its sign
-/// at the left end on the filled part (pressed by itself, where that
-/// means something), the level in words at the right end. Held anywhere
-/// and drawn along, it sets the level.
+/// Keep the value outside the rail so the thumb never obscures it.
 #[allow(clippy::too_many_arguments)]
 fn pill(
     ui: &mut egui::Ui,
@@ -770,7 +767,10 @@ fn pill(
         .interact(sign_at, slider.id.with("sign"), egui::Sense::click())
         .on_hover_text(tip);
     let (low, high) = (*range.start(), *range.end());
-    let along = egui::Rangef::new(rect.left() + PILL_SIGN, rect.right() - 6.0);
+    let along = egui::Rangef::new(
+        rect.left() + PILL_SIGN,
+        (rect.right() - 65.0).max(rect.left() + PILL_SIGN + 1.0),
+    );
     if let Some(at) = slider.interact_pointer_pos() {
         if slider.dragged() || slider.clicked() {
             let part = ((at.x - along.min) / along.span()).clamp(0.0, 1.0);
@@ -782,14 +782,15 @@ fn pill(
         }
     }
     if slider.has_focus() {
-        let (left, right) = ui.input(|input| {
+        let (left, right, fine) = ui.input(|input| {
             (
                 input.key_pressed(egui::Key::ArrowLeft),
                 input.key_pressed(egui::Key::ArrowRight),
+                input.modifiers.shift,
             )
         });
         if left || right {
-            let by = (high - low) / 20.0;
+            let by = if fine { 1.0 } else { (high - low) / 20.0 };
             *value = (*value + if right { by } else { -by })
                 .clamp(low, high)
                 .round();
@@ -810,43 +811,37 @@ fn pill(
         egui::Stroke::new(1.0, palette.border),
         egui::StrokeKind::Inside,
     );
-    let filled = egui::Rect::from_min_max(
-        rect.min,
-        egui::pos2(
-            egui::lerp(along.min..=along.max, part) + 6.0 * part,
-            rect.bottom(),
-        ),
+    let centre = rect.center().y;
+    let rail = egui::Rect::from_min_max(
+        egui::pos2(along.min, centre - 3.5),
+        egui::pos2(along.max, centre + 3.5),
     );
-    let fill = if dim {
-        theme::mix(palette.control_active(), palette.text, 0.10)
-    } else {
-        theme::mix(palette.control, palette.accent, 0.80 + 0.12 * hot)
-    };
-    painter.rect_filled(filled, 13.0, fill);
-    let on_fill = if dim {
-        palette.muted
-    } else {
-        palette.on_accent()
-    };
+    painter.rect_filled(rail, 4.0, theme::mix(palette.control, palette.text, 0.15));
+    let level = egui::lerp(along.min..=along.max, part);
+    let colour = if dim { palette.muted } else { palette.accent };
+    let mut fill = rail;
+    fill.max.x = level;
+    painter.rect_filled(fill, 4.0, colour);
+    let thumb = egui::pos2(level, centre);
+    painter.circle_filled(thumb, 7.0 + hot * 2.0, colour);
+    painter.circle_filled(thumb, 4.5 + hot, palette.surface);
     painter.text(
         sign_at.center(),
         egui::Align2::CENTER_CENTER,
         icon,
         egui::FontId::proportional(18.0),
-        on_fill,
+        if dim {
+            palette.muted
+        } else {
+            palette.accent_fg()
+        },
     );
-    // (The words are on the filled part once it reaches them.)
-    let words_at = egui::pos2(rect.right() - 14.0, rect.center().y);
     painter.text(
-        words_at,
+        egui::pos2(rect.right() - 12.0, centre),
         egui::Align2::RIGHT_CENTER,
         said,
         egui::FontId::proportional(13.0),
-        if filled.right() > words_at.x - 34.0 {
-            on_fill
-        } else {
-            palette.muted
-        },
+        palette.text,
     );
     if slider.has_focus() {
         painter.rect_stroke(
@@ -1127,14 +1122,7 @@ pub fn draw(
             ui.scope_builder(builder, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.horizontal(|ui| {
-                    ui.label(
-                        // The desktop's own name: this is where it is set.
-                        egui::RichText::new("GEVREK")
-                            .strong()
-                            .size(15.0)
-                            .extra_letter_spacing(3.5)
-                            .color(palette.text),
-                    );
+                    crate::surface::title(ui, palette, icons::SLIDERS_HORIZONTAL, "Control centre");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::brand_icon_button(
                             ui,
@@ -1153,7 +1141,7 @@ pub fn draw(
                         )
                         .clicked()
                         {
-                            asked.push(Ask::Settings);
+                            asked.push(Ask::Settings("overview"));
                         }
                     });
                 });
@@ -1178,6 +1166,7 @@ pub fn draw(
                             let now = std::time::Instant::now();
 
                             // What is on and what is off.
+                            crate::surface::section(ui, palette, "Quick controls");
                             let tiles = tiles_of(facts, held, now);
                             let wide = (ui.available_width() - BETWEEN) / 2.0;
                             for pair in tiles.chunks(2) {
@@ -1253,11 +1242,12 @@ pub fn draw(
                             }
                             detail(ui, palette, facts, held, &mut asked);
 
-                            // What is playing.
+                            crate::surface::section(ui, palette, "Media");
                             now_playing(ui, palette, facts.playing.as_ref(), &mut asked);
 
                             // The brightness, on a machine that has one to set.
                             if let Some(percent) = facts.brightness {
+                                crate::surface::section(ui, palette, "Brightness");
                                 let percent = held.brightness_asked.level(percent, now);
                                 if held.brightness_asked.waiting() {
                                     ui.ctx().request_repaint_after(
@@ -1287,7 +1277,7 @@ pub fn draw(
                                 }
                             }
 
-                            // The sound.
+                            crate::surface::section(ui, palette, "Sound");
                             match facts.volume {
                                 Some((percent, muted)) => {
                                     // (Where it was put, until the system has it there.)
@@ -1298,7 +1288,11 @@ pub fn draw(
                                         );
                                     }
                                     let mut value = held.volume.unwrap_or(percent as f32);
-                                    let said = format!("{} %", value.round() as u32);
+                                    let said = if muted {
+                                        "Muted".to_string()
+                                    } else {
+                                        format!("{} %", value.round() as u32)
+                                    };
                                     let moved = pill(
                                         ui,
                                         palette,
@@ -1325,7 +1319,7 @@ pub fn draw(
                                     // Which device plays, where there is a choice.
                                     if let Some(device) = devices(
                                         ui,
-                                        "Plays on",
+                                        "Output",
                                         "outputs",
                                         &facts.outputs,
                                         &mut held.outputs_open,
@@ -1399,7 +1393,7 @@ pub fn draw(
                                     // Which device records, where there is a choice.
                                     if let Some(device) = devices(
                                         ui,
-                                        "Records from",
+                                        "Input",
                                         "inputs",
                                         &facts.inputs,
                                         &mut held.inputs_open,
@@ -1410,13 +1404,41 @@ pub fn draw(
                                 None => {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "{}  No sound server answers",
+                                            "{}  Sound is unavailable",
                                             icons::SPEAKER_X
                                         ))
                                         .color(palette.muted),
                                     );
                                 }
                             }
+                            crate::surface::section(ui, palette, "Customise desktop");
+                            for pair in [
+                                [
+                                    (icons::SQUARES_FOUR, "Workspaces", "workspaces"),
+                                    (icons::PAINT_BRUSH, "Appearance", "appearance"),
+                                ],
+                                [
+                                    (icons::SLIDERS_HORIZONTAL, "Panels", "bar"),
+                                    (icons::KEYBOARD, "Key bindings", "bindings"),
+                                ],
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = BETWEEN;
+                                    for (icon, title, page) in pair {
+                                        if ui
+                                            .add_sized(
+                                                [wide, 36.0],
+                                                egui::Button::new(format!("{icon}  {title}"))
+                                                    .corner_radius(10),
+                                            )
+                                            .clicked()
+                                        {
+                                            asked.push(Ask::Settings(page));
+                                        }
+                                    }
+                                });
+                            }
+                            ui.add_space(6.0);
                         });
                 });
 

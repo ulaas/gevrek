@@ -125,12 +125,13 @@ impl PanelsPage {
         ui: &mut Ui,
         document: &mut Document,
         highlight: Option<&str>,
+        simple: bool,
     ) -> Vec<String> {
         let palette = theme::pal(ui.ctx());
-        let panels: Vec<Value> = document
+        let panels = document
             .get(PANELS)
             .and_then(Value::as_array)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         self.shown = self.shown.min(panels.len().saturating_sub(1));
         let mut change: Option<Change> = None;
@@ -178,7 +179,10 @@ impl PanelsPage {
             }
         });
         if let Some(change) = change {
-            if let Some((after, shown)) = changed(&Value::Array(panels.clone()), &change) {
+            if let Some((after, shown)) = document
+                .get(PANELS)
+                .and_then(|value| changed(value, &change))
+            {
                 document.set(PANELS, after);
                 self.shown = shown;
             }
@@ -188,12 +192,32 @@ impl PanelsPage {
             return Vec::new();
         }
         let pointer = self.pointer();
-        widgets::card(ui, "What stands on it", |ui| {
-            crate::panel_modules::show(ui, document, &pointer);
-        });
+        crate::styles::Gallery::Panel(&pointer).show(ui, document);
+        if simple {
+            widgets::card(ui, "Panel position", |ui| {
+                crate::simple::panel_position(ui, document, &pointer, &palette)
+            });
+            widgets::card(ui, "Panel appearance", |ui| {
+                Form::new(document).only(
+                    ui,
+                    &pointer,
+                    &["enabled", "height", "style", "floating", "opacity"],
+                );
+            });
+        } else {
+            widgets::card(ui, "Panel contents", |ui| {
+                crate::panel_modules::show(ui, document, &pointer);
+            });
+        }
         let asked = widgets::card(ui, "Pinned programs", |ui| {
-            self.pins.show(ui, &panels[self.shown])
+            document
+                .get(&pointer)
+                .map(|panel| self.pins.show(ui, panel))
+                .unwrap_or_default()
         });
+        if simple {
+            return asked;
+        }
         widgets::card(ui, "This panel", |ui| {
             let mut form = Form::new(document);
             form.highlight = highlight;

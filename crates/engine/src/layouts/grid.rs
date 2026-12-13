@@ -37,43 +37,39 @@ impl Layout for GridLayout {
 
         let work_area = work_area.with_padding(padding);
 
-        let (cols, rows) = Self::calculate_grid_dimensions(containers.len());
         let n = containers.len();
-
-        let cell_height = work_area.height / rows as i32;
-
-        for (idx, container) in containers.iter_mut().enumerate() {
-            let row = idx / cols;
-
-            // Calculate how many items are in THIS row
-            // Last row may have fewer items than cols
-            let items_in_row = if row == rows - 1 {
-                n - (row * cols) // remaining items
-            } else {
-                cols
-            };
-
-            let col = idx % cols;
-            let row_cell_width = work_area.width / items_in_row as i32;
-
-            let x = work_area.x + (col as i32 * row_cell_width);
-            let y = work_area.y + (row as i32 * cell_height);
-
-            // Last column in this row gets remaining width (handles rounding)
-            let width = if col == items_in_row - 1 {
-                work_area.width - (col as i32 * row_cell_width)
-            } else {
-                row_cell_width
-            };
-
-            // Last row gets remaining height
-            let height = if row == rows - 1 {
-                work_area.height - (row as i32 * cell_height)
-            } else {
-                cell_height
-            };
-
-            container.set_rect(Rect::new(x, y, width, height));
+        let (cols, rows) = Self::calculate_grid_dimensions(n);
+        // Keep reading order, with fewer columns on a portrait display.
+        // Ultrawide displays can fit more columns without crowding a tile.
+        let rows = if work_area.height > work_area.width {
+            cols
+        } else if work_area.width as i64 * 10 >= work_area.height as i64 * 23 {
+            ((n as f64 * work_area.height.max(1) as f64 * 1.4 / work_area.width.max(1) as f64)
+                .sqrt()
+                .round() as usize)
+                .clamp(1, rows)
+        } else {
+            rows
+        };
+        // Divide at shared boundaries. Extra tiles and rounding pixels
+        // are spread across rows instead of accumulating in the last one.
+        let boundary =
+            |span: i32, i: usize, count: usize| (span as i64 * i as i64 / count as i64) as i32;
+        let mut tiles = containers.iter_mut();
+        for row in 0..rows {
+            let count = n / rows + usize::from(row < n % rows);
+            let top = boundary(work_area.height, row, rows);
+            let bottom = boundary(work_area.height, row + 1, rows);
+            for (col, container) in tiles.by_ref().take(count).enumerate() {
+                let left = boundary(work_area.width, col, count);
+                let right = boundary(work_area.width, col + 1, count);
+                container.set_rect(Rect::new(
+                    work_area.x + left,
+                    work_area.y + top,
+                    right - left,
+                    bottom - top,
+                ));
+            }
         }
     }
 }
@@ -90,6 +86,33 @@ mod tests {
         assert_eq!(GridLayout::calculate_grid_dimensions(4), (2, 2));
         assert_eq!(GridLayout::calculate_grid_dimensions(5), (3, 2));
         assert_eq!(GridLayout::calculate_grid_dimensions(9), (3, 3));
+    }
+
+    #[test]
+    fn adaptive_grid_balances_rows_and_conserves_every_pixel() {
+        for (w, h, n, expected) in [
+            (901, 1601, 2, vec![1, 1]),
+            (3440, 1440, 3, vec![3]),
+            (1901, 1081, 7, vec![3, 2, 2]),
+            (901, 1601, 5, vec![2, 2, 1]),
+        ] {
+            let mut tiles: Vec<_> = (0..n).map(Container::new).collect();
+            GridLayout.calculate(Rect::new(-200, 17, w, h), &mut tiles, Padding::default());
+            let mut rows = Vec::new();
+            let mut y = 17;
+            for row in tiles.chunk_by(|a, b| a.rect.y == b.rect.y) {
+                rows.push(row.len());
+                let mut x = -200;
+                for tile in row {
+                    assert_eq!((tile.rect.x, tile.rect.y), (x, y));
+                    x += tile.rect.width;
+                }
+                assert_eq!(x, w - 200);
+                y += row[0].rect.height;
+            }
+            assert_eq!(rows, expected);
+            assert_eq!(y, h + 17);
+        }
     }
 
     #[test]

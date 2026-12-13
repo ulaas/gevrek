@@ -1128,6 +1128,7 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
             })
     };
     let shared = Rc::clone(state);
+    let mut query = String::new();
     let mut fonts = false;
     let mut said = String::new();
     let draw = move |ui: &mut egui::Ui, control: &mut Control| {
@@ -1142,7 +1143,7 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
             &palette,
             &state.notes,
             Instant::now(),
-            state.notes.quiet,
+            &mut query,
             &crate::frost::Look::plain(),
             state.clipboard.is_some(),
         );
@@ -1155,6 +1156,11 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
             for one in state.panels.values() {
                 control.redraw(one.surface);
             }
+        }
+        if let Some(id) = asked.forget_one {
+            state.notes.forget_one(id);
+            keep_notes(&state.notes);
+            context.request_repaint();
         }
         if asked.forget {
             state.notes.forget_history();
@@ -2277,9 +2283,9 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
                         }
                     }
                 }
-                Ask::Settings => {
+                Ask::Settings(page) => {
                     close = true;
-                    crate::control::open_studio("bar");
+                    crate::control::open_studio(page);
                 }
                 Ask::Lock => {
                     close = true;
@@ -2708,7 +2714,7 @@ fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         // Said when asked to: the desktop check reads which window the
         // choice is on before it lets go.
         if log::log_enabled!(log::Level::Debug) {
-            let chosen = switcher.entries.get(switcher.chosen);
+            let chosen = switcher.current();
             let now = serde_json::json!({
                 "windows": switcher.entries.len(),
                 "chosen": chosen.map(|entry| entry.id),
@@ -2960,11 +2966,8 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         launcher.tint = tint;
         let grey = tint.is_some();
         let icons = &mut state.icons;
-        let hint = format!(
-            "{}  An application · > a command · Ctrl+Enter: as administrator",
-            theme::icons::MAGNIFYING_GLASS
-        );
-        let asked = launcher::draw(ui, &palette, launcher, &hint, &mut |context, entry| {
+        let hint = "Search apps    @ windows    > commands    Ctrl+Enter as admin";
+        let asked = launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
             // (Grey where they are drawn in one colour.)
             let key = if grey {
                 format!("{}#grey", entry.icon)
