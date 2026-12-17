@@ -578,6 +578,13 @@ impl Desktop for FakeDesktop {
         self.get(id).is_some_and(|window| window.hidden_by_wm)
     }
 
+    /// (A test shows a window the WM hid by setting `visible` and leaving
+    /// `hidden_by_wm`, as its program does.)
+    fn shown_while_put_away(&self, id: WindowHandle) -> bool {
+        self.get(id)
+            .is_some_and(|window| window.hidden_by_wm && window.visible)
+    }
+
     fn window_for_native_handle(&self, raw: isize) -> WindowHandle {
         WindowHandle(raw)
     }

@@ -2570,6 +2570,23 @@ impl WindowManager {
     /// border, whatever Windows says of it meanwhile. One that goes out
     /// with its workspace keeps its border on the way; it is hidden with
     /// the window (`stop_going_out`).
+    /// The window's program showed it again while gevrek has it put away
+    /// with its workspace: hidden by gevrek, yet on the screen. Not one
+    /// that is on its way out with its workspace (it stays shown until it
+    /// has gone), nor one gevrek hid a moment ago (the hide is posted, and
+    /// may not have happened yet).
+    pub fn shown_while_put_away(&self, handle: WindowHandle) -> bool {
+        super::hidden_journal::is_hidden(handle)
+            && !super::hidden_journal::changed_by_wm_lately(handle)
+            && !self.going_out.leaving.contains_key(&handle)
+            && !self
+                .going_out
+                .waiting
+                .iter()
+                .any(|(waiting, _)| *waiting == handle)
+            && self.is_window_visible(handle)
+    }
+
     fn kept_out_of_sight(&self, handle: WindowHandle) -> bool {
         if self.first_paint.contains_key(&handle) {
             return true;

@@ -540,6 +540,13 @@ pub trait Desktop: WindowQueries {
     /// The backend is hiding this window for the WM (it is on a workspace
     /// that is not shown).
     fn is_hidden_by_backend(&self, id: WindowId) -> bool;
+    /// The window's program showed it again while the backend has it put
+    /// away with its workspace (on Windows: a press on a notification of
+    /// the program, which shows its window and gives it the keyboard). It
+    /// is on the screen, though its workspace is not shown.
+    fn shown_while_put_away(&self, _id: WindowId) -> bool {
+        false
+    }
     /// The window a native handle value names now (on Windows an HWND; a
     /// reused HWND is a different window id than the destroyed one had).
     fn window_for_native_handle(&self, raw: isize) -> WindowId;

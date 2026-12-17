@@ -530,6 +530,84 @@ fn a_window_sent_to_another_workspace_is_hidden_until_that_workspace_is_shown() 
     assert!(desktop.window(editor).visible && !desktop.window(terminal).visible);
 }
 
+/// The workspace that is shown on the output, by index.
+fn shown_workspace(core: &WmCore) -> Option<usize> {
+    core.monitor_manager
+        .get_workspaces(OUTPUT)
+        .map(|workspaces| workspaces.focused_idx())
+}
+
+/// An editor on workspace "one", and a chat put away on "two".
+fn chat_put_away() -> (WmCore, FakeDesktop, WindowHandle, WindowHandle) {
+    let (mut core, mut desktop) = setup(&["one", "two"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let chat = open(&mut core, &mut desktop, "chat");
+    focus(&mut core, &mut desktop, chat);
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::MoveToWorkspaceSelector {
+            selector: WorkspaceSelector::Name("two".to_string()),
+        },
+    );
+    assert!(!desktop.window(chat).visible, "put away with \"two\"");
+    assert_eq!(shown_workspace(&core), Some(0));
+    (core, desktop, editor, chat)
+}
+
+/// A program whose window is put away with its workspace shows it again
+/// and gives it the keyboard (a press on a notification of the program):
+/// its workspace is shown, as when it is picked in the panel. (It stood on
+/// the screen with no border, over the workspace that was shown, and was
+/// taken for one of the other.)
+#[test]
+fn a_window_its_program_brings_forward_shows_its_workspace() {
+    let (mut core, mut desktop, editor, chat) = chat_put_away();
+
+    desktop.windows.get_mut(&chat).unwrap().visible = true;
+    focus(&mut core, &mut desktop, chat);
+
+    assert_eq!(shown_workspace(&core), Some(1), "\"two\" is shown");
+    assert!(!desktop.window(editor).visible, "\"one\" is put away");
+    assert!(desktop.window(chat).visible && !desktop.window(chat).hidden_by_wm);
+    assert_eq!(desktop.focused, Some(chat));
+}
+
+/// Windows may tell of the keyboard before the window is shown: it is
+/// shown a moment later, and that is when its workspace is.
+#[test]
+fn a_window_shown_after_it_got_the_keyboard_shows_its_workspace() {
+    let (mut core, mut desktop, _, chat) = chat_put_away();
+
+    focus(&mut core, &mut desktop, chat);
+    assert_eq!(
+        shown_workspace(&core),
+        Some(0),
+        "not shown yet: nothing to follow"
+    );
+
+    desktop.windows.get_mut(&chat).unwrap().visible = true;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(chat))
+        .expect("shown");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+
+    assert_eq!(shown_workspace(&core), Some(1), "\"two\" is shown");
+}
+
+/// A window put away that is shown again without the keyboard (nobody
+/// asked for it) does not take the display to its workspace.
+#[test]
+fn a_window_put_away_shown_without_the_keyboard_moves_no_workspace() {
+    let (mut core, mut desktop, editor, chat) = chat_put_away();
+    focus(&mut core, &mut desktop, editor);
+
+    desktop.windows.get_mut(&chat).unwrap().visible = true;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(chat))
+        .expect("shown");
+
+    assert_eq!(shown_workspace(&core), Some(0));
+}
+
 /// A window sent to another workspace without following it leaves the
 /// keyboard where it was: with the window that has its turn on the
 /// workspace it left, or with nobody where none is left. (It was left to

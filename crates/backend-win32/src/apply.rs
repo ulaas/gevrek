@@ -487,6 +487,10 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         crate::dwm::hidden_journal::is_hidden(id)
     }
 
+    fn shown_while_put_away(&self, id: crate::dwm::WindowHandle) -> bool {
+        WindowManager::shown_while_put_away(self, id)
+    }
+
     fn window_for_native_handle(&self, raw: isize) -> crate::dwm::WindowHandle {
         crate::dwm::WindowHandle(crate::dwm::hwnd_map::id_for(crate::dwm::hwnd_map::hwnd_of(
             raw,

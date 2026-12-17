@@ -284,9 +284,12 @@ fn stamp_own_change(handle: WindowHandle) {
 /// the window is journaled hidden, or the WM changed its visibility within
 /// the last second. Hides that are not are the app's own (minimize to tray).
 pub fn visibility_changed_by_wm(handle: WindowHandle) -> bool {
-    if is_hidden(handle) {
-        return true;
-    }
+    is_hidden(handle) || changed_by_wm_lately(handle)
+}
+
+/// True when the WM hid or showed `handle` within the last second (its
+/// request is posted, and may not have been carried out yet).
+pub fn changed_by_wm_lately(handle: WindowHandle) -> bool {
     RECENT_OWN_CHANGES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

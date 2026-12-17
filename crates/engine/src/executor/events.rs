@@ -605,6 +605,11 @@ impl Executor {
         // EVENT_OBJECT_SHOW can fire multiple times for the same window
         if self.window_state.get(handle).known {
             log::trace!("{handle:?} is told of as opened again: it is known already");
+            // (Its program may show it again while it is put away with its
+            // workspace, after it was given the keyboard.)
+            if queries(window_manager).active_window() == Some(handle) {
+                self.follow_window_its_program_brought(window_manager, monitor_manager, handle)?;
+            }
             return Ok(());
         }
 
@@ -859,6 +864,34 @@ impl Executor {
     }
 
     /// A window got the keyboard focus.
+    /// A window of a workspace that is not shown, which its program showed
+    /// again and gave the keyboard (a press on a notification of the
+    /// program): its workspace is shown, as when the window is picked in
+    /// the panel. Left alone it stood on the screen with no border, over
+    /// the workspace that is shown, and taken for one of the other.
+    /// Returns whether the workspace was shown.
+    fn follow_window_its_program_brought(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        handle: WindowHandle,
+    ) -> Result<bool> {
+        let Some((output, index)) = monitor_manager.find_window(handle) else {
+            return Ok(false);
+        };
+        let shown = monitor_manager
+            .get_workspaces(output)
+            .is_some_and(|workspaces| workspaces.focused_idx() == index);
+        if shown || !window_manager.shown_while_put_away(handle) {
+            return Ok(false);
+        }
+        log::debug!(
+            "{handle:?} was brought forward by its program while its workspace was put away: that workspace is shown"
+        );
+        self.focus_managed_window(window_manager, monitor_manager, handle)?;
+        Ok(true)
+    }
+
     fn on_window_focused(
         &mut self,
         window_manager: &mut dyn Desktop,
@@ -925,6 +958,7 @@ impl Executor {
             }
             // The workspace focus already follows the window.
             FocusDecision::Accept { output } => {
+                self.follow_window_its_program_brought(window_manager, monitor_manager, handle)?;
                 // A window that has the keyboard before it was told of as
                 // opened (Windows tells of the two in either order) stands
                 // where the system put it, not where it was asked for: the
