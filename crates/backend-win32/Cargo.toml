@@ -18,6 +18,8 @@ windows = { workspace = true, features = [
     # A display's EDID: the device of the display, and that device's key.
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
+    # The clock the compositor tells its pictures' times by.
+    "Win32_System_Performance",
 ] }
 serde = { workspace = true }
 serde_json = { workspace = true }

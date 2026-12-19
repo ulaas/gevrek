@@ -4236,7 +4236,10 @@ pub struct AnimationProfile {
     pub speed: u32,
     /// Scheduler frame rate in frames per second.
     /// The tween math is wall-clock based; this controls how often the
-    /// runtime loop advances and applies animation frames.
+    /// runtime loop advances and applies animation frames. On Windows
+    /// that is at most once for each picture the display shows, and in
+    /// whole pictures of it: 60 on a display of 120 Hz is every second
+    /// one, and more than the display shows is as much as it shows.
     pub fps: u32,
     pub layout: AnimationChannelProfile,
     pub workspace: AnimationChannelProfile,

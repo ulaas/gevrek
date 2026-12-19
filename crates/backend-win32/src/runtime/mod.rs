@@ -590,6 +590,8 @@ impl Runtime {
         let mut last_ffm_window: Option<crate::dwm::WindowHandle> = None;
         let mut last_ffm_check = std::time::Instant::now();
         let mut last_animation_count = 0usize;
+        // When what moves was last moved a frame on.
+        let mut last_frame: Option<std::time::Instant> = None;
         let mut input_suspended = false;
         let mut injected_fault = InjectedFault::from_env();
         let mut last_bar_check = std::time::Instant::now();
@@ -1252,8 +1254,26 @@ impl Runtime {
             }
             // (After the layouts: a maximized window's tile is known.)
             self.fill_maximized_windows();
-            if let Err(e) = self.window_manager.tick_runtime_animations() {
-                log::error!("Error advancing runtime animations: {}", e);
+            // What moves is moved once for each picture the display shows
+            // (see `wait`), however often the loop passes: a window that
+            // is moved tells of it, which wakes the loop, which would move
+            // it again, as fast as it can pass.
+            let frame = std::time::Duration::from_millis(
+                self.config.desktop.animations.frame_interval_ms() as u64,
+            );
+            let in_motion = self.window_manager.active_animation_count() > 0;
+            let pace = wait::motion_frame(
+                frame,
+                wait::composition().map(|composition| composition.period),
+            );
+            let frame_due = !in_motion || last_frame.is_none_or(|at| at.elapsed() >= pace / 2);
+            if frame_due {
+                if in_motion {
+                    last_frame = Some(std::time::Instant::now());
+                }
+                if let Err(e) = self.window_manager.tick_runtime_animations() {
+                    log::error!("Error advancing runtime animations: {}", e);
+                }
             }
             // A window that opened on another display stands where it
             // belongs now, and is seen; the next one that opens is
@@ -1486,14 +1506,12 @@ impl Runtime {
                 }
             }
 
-            // Wait for work. While something moves, and shortly after the
-            // last work, that is one animation frame (default 60 Hz; the
+            // Wait for work. While something moves, that is until the
+            // display's next picture (as often as `fps` asks, at most; the
             // tween math is wall-clock based, so the frame only sets the
-            // tick granularity). Otherwise the loop sleeps until it is
-            // woken or until it is time to look around again.
-            let frame = std::time::Duration::from_millis(
-                self.config.desktop.animations.frame_interval_ms() as u64,
-            );
+            // tick granularity); shortly after the last work, one such
+            // frame. Otherwise the loop sleeps until it is woken or until
+            // it is time to look around again.
             // The night light on its way from one colour to another is
             // looked at every frame, not at the pace of its hours.
             if self.night_light.turning()
@@ -1531,7 +1549,16 @@ impl Runtime {
                     }
                 },
             };
-            wait::for_work(wait::interval(frame, activity), frame);
+            let wait_for = if self.window_manager.active_animation_count() > 0 {
+                wait::until_frame(
+                    pace,
+                    last_frame.map_or(pace, |at| at.elapsed()),
+                    wait::composition(),
+                )
+            } else {
+                wait::interval(pace, activity)
+            };
+            wait::for_work(wait_for, pace);
         }
 
         self.emit_runtime_event(RuntimeEventKind::RuntimeStopping, None, []);
