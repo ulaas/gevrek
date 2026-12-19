@@ -191,6 +191,9 @@ enum Menu {
     Calendar,
     /// Who uses the microphone, the camera and the screen.
     Privacy,
+    /// The system's own tools (the other button on the launcher's
+    /// button): what the other button on Windows' Start button offers.
+    Launcher,
 }
 
 /// What the surfaces share.
@@ -4228,7 +4231,8 @@ fn draw_panel(
             .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
         .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
         .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)))
-        .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)));
+        .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)))
+        .or(asked.launcher_menu.map(|anchor| (Menu::Launcher, anchor)));
     // Another workspace is asked for: the menu was for this one.
     if let (Some((id, _)), true, None) = (open, asked.show.is_some(), wanted) {
         control.close(id);
@@ -4269,8 +4273,13 @@ fn draw_panel(
         | Menu::TaskActions(_)
         | Menu::Calendar
         | Menu::Privacy
+        | Menu::Launcher
         | Menu::Panel => {
             let kind = match which {
+                // (The system's list as it is now: read as the menu opens.)
+                Menu::Launcher => crate::panel_menus::Menu::TaskActions(panel::quick_link_lines(
+                    &gevrek_system::start_menu::quick_links(),
+                )),
                 Menu::Layouts => crate::panel_menus::Menu::Layouts {
                     current: if view.floating {
                         String::new()

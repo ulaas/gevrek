@@ -64,5 +64,13 @@ fn main() {
             gevrek_system::start_menu::read_shortcuts().len(),
             gevrek_system::start_menu::read_packaged().len(),
         );
+        // What the other button on the Start button offers (and on the
+        // launcher's button of a panel).
+        for group in gevrek_system::start_menu::quick_links() {
+            println!("quick links:");
+            for link in group {
+                println!("  {} ({})", link.name, link.file.display());
+            }
+        }
     }
 }

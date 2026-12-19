@@ -462,10 +462,95 @@ pub fn opened_by(app: &App) -> String {
     }
 }
 
+/// One line of the menu Windows opens for the other button on its Start
+/// button (and for Win+X): the Task Manager, the File Explorer, the
+/// settings, the tools of the system. Each is a shortcut in a folder of
+/// the user's (`%LOCALAPPDATA%\Microsoft\Windows\WinX`), in groups.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuickLink {
+    /// What its line says.
+    pub name: String,
+    /// The shortcut the shell is given to open.
+    pub file: PathBuf,
+    /// What its file is called, without its number and its ending
+    /// (`Task Manager`): the same in every language.
+    pub key: String,
+    /// It starts its program as an administrator (Windows asks first).
+    pub elevated: bool,
+}
+
+/// What a quick link's file is called without its number and its ending:
+/// `Task Manager` of `5 - Task Manager.lnk`.
+pub fn quick_link_key(file_name: &str) -> String {
+    let stem = match file_name.rfind('.') {
+        Some(dot) if file_name[dot..].eq_ignore_ascii_case(".lnk") => &file_name[..dot],
+        _ => file_name,
+    };
+    let numbered = stem.split_once(" - ").filter(|(number, _)| {
+        number
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_digit())
+    });
+    numbered.map_or(stem, |(_, name)| name).trim().to_string()
+}
+
+/// What a quick link's line says: the name the shell shows for its file
+/// (`shown`; its key where the shell shows none), and that it asks for an
+/// administrator's rights where it does. The one Windows still calls the
+/// Control Panel has opened the settings since Windows 10, and its menu
+/// says so.
+pub fn quick_link_name(key: &str, shown: &str, elevated: bool) -> String {
+    let name = match (key, shown.trim()) {
+        ("Control Panel", _) => "Settings",
+        (key, "") => key,
+        (_, shown) => shown,
+    };
+    if elevated {
+        format!("{name} (Admin)")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Whether a shortcut starts its program as an administrator, by the
+/// first bytes of its file (its header, and the flag in it that says so).
+pub fn shortcut_runs_elevated(file: &[u8]) -> bool {
+    const HEADER: u32 = 0x4C;
+    const RUN_AS_USER: u32 = 0x2000;
+    let number = |at: usize| {
+        file.get(at..at + 4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    number(0) == Some(HEADER) && number(0x14).is_some_and(|flags| flags & RUN_AS_USER != 0)
+}
+
+/// The quick links in the order their menu has them: the groups from the
+/// last to the first by their folders' names, and so the links of each by
+/// their files' names (which begin with a number for this). A group with
+/// nothing in it is left out.
+pub fn quick_links_in_order(mut groups: Vec<(String, Vec<QuickLink>)>) -> Vec<Vec<QuickLink>> {
+    let name_of = |link: &QuickLink| {
+        link.file
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    groups.sort_by_key(|group| std::cmp::Reverse(group.0.to_lowercase()));
+    groups
+        .into_iter()
+        .map(|(_, mut links)| {
+            links.sort_by_key(|link| std::cmp::Reverse(name_of(link)));
+            links
+        })
+        .filter(|links| !links.is_empty())
+        .collect()
+}
+
 #[cfg(windows)]
 pub use shell::{
-    installed, open, programs_folders, read_one_shortcut, read_packaged, read_shortcuts, start,
-    start_as,
+    installed, open, programs_folders, quick_links, read_one_shortcut, read_packaged,
+    read_shortcuts, start, start_as,
 };
 
 /// Arguments as one line for Windows to split again: an argument with a
@@ -506,8 +591,9 @@ pub fn joined_arguments(arguments: &[String]) -> String {
 #[cfg(windows)]
 mod shell {
     use super::{
-        app_of_program, gather, opened_by, own_program_name, subsystem_of, with_own_programs, App,
-        Found, Packaged, Shortcut,
+        app_of_program, gather, opened_by, own_program_name, quick_link_key, quick_link_name,
+        quick_links_in_order, shortcut_runs_elevated, subsystem_of, with_own_programs, App, Found,
+        Packaged, QuickLink, Shortcut,
     };
     use crate::com::Com;
     use std::path::{Path, PathBuf};
@@ -688,6 +774,56 @@ mod shell {
         shortcuts
     }
 
+    /// The lines of the menu Windows opens for the other button on its
+    /// Start button, group by group as that menu has them. Nothing where
+    /// the user has no such folder.
+    pub fn quick_links() -> Vec<Vec<QuickLink>> {
+        let _com = Com::new();
+        let Some(root) = dirs::data_local_dir().map(|local| local.join(r"Microsoft\Windows\WinX"))
+        else {
+            return Vec::new();
+        };
+        let Ok(folders) = std::fs::read_dir(&root) else {
+            return Vec::new();
+        };
+        let groups = folders
+            .flatten()
+            .filter(|folder| folder.path().is_dir())
+            .map(|folder| {
+                let mut files = Vec::new();
+                collect(&root, &folder.path(), &mut files, 6);
+                let links = files
+                    .into_iter()
+                    .map(|(_, file)| {
+                        let key = quick_link_key(
+                            &file
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        );
+                        // (The header alone says how it is started.)
+                        let elevated = {
+                            use std::io::Read;
+                            let mut header = [0u8; 0x4C];
+                            std::fs::File::open(&file)
+                                .and_then(|mut file| file.read_exact(&mut header))
+                                .is_ok_and(|()| shortcut_runs_elevated(&header))
+                        };
+                        let shown = shown_name(&HSTRING::from(file.as_os_str()));
+                        QuickLink {
+                            name: quick_link_name(&key, &shown, elevated),
+                            file,
+                            key,
+                            elevated,
+                        }
+                    })
+                    .collect();
+                (folder.file_name().to_string_lossy().into_owned(), links)
+            })
+            .collect();
+        quick_links_in_order(groups)
+    }
+
     fn name_of(item: &IShellItem, which: SIGDN) -> String {
         // SAFETY: text the system handed over for this program to free: read
         // and freed once, in `taken`.
@@ -859,6 +995,105 @@ mod shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_link_is_named_as_its_menu_names_it() {
+        assert_eq!(quick_link_key("5 - Task Manager.lnk"), "Task Manager");
+        assert_eq!(quick_link_key("04-1 - NetworkStatus.LNK"), "NetworkStatus");
+        assert_eq!(
+            quick_link_key("02a - Windows PowerShell.lnk"),
+            "Windows PowerShell"
+        );
+        // One a person put there, named as they liked.
+        assert_eq!(quick_link_key("My tool.lnk"), "My tool");
+        assert_eq!(quick_link_key("Notes - old.lnk"), "Notes - old");
+        // What the shell shows, in the user's language.
+        assert_eq!(
+            quick_link_name("Task Manager", "Görev Yöneticisi", false),
+            "Görev Yöneticisi"
+        );
+        // Without one: what the file is called.
+        assert_eq!(
+            quick_link_name("NetworkStatus", " ", false),
+            "NetworkStatus"
+        );
+        assert_eq!(
+            quick_link_name("Windows PowerShell", "Windows PowerShell", true),
+            "Windows PowerShell (Admin)"
+        );
+        // It opens the settings, whatever the shell still calls it.
+        assert_eq!(
+            quick_link_name("Control Panel", "Control Panel", false),
+            "Settings"
+        );
+    }
+
+    #[test]
+    fn a_shortcut_says_in_its_header_that_it_asks_for_an_administrator() {
+        let header = |flags: u32| {
+            let mut bytes = vec![0u8; 0x4C];
+            bytes[..4].copy_from_slice(&0x4Cu32.to_le_bytes());
+            bytes[0x14..0x18].copy_from_slice(&flags.to_le_bytes());
+            bytes
+        };
+        assert!(shortcut_runs_elevated(&header(0x0200_23C0)));
+        assert!(!shortcut_runs_elevated(&header(0x0200_03D0)));
+        // Not a shortcut, or not all of one.
+        assert!(!shortcut_runs_elevated(b"MZ"));
+        assert!(!shortcut_runs_elevated(&header(0x2000)[..0x10]));
+        let mut other = header(0x2000);
+        other[0] = 0;
+        assert!(!shortcut_runs_elevated(&other));
+    }
+
+    #[test]
+    fn the_quick_links_stand_as_their_menu_has_them() {
+        let link = |file: &str| QuickLink {
+            file: PathBuf::from(file),
+            ..QuickLink::default()
+        };
+        let ordered = quick_links_in_order(vec![
+            ("Group1".to_string(), vec![link("1 - Desktop.lnk")]),
+            (
+                "Group3".to_string(),
+                vec![
+                    link("01a - Windows PowerShell.lnk"),
+                    link("04 - Disk Management.lnk"),
+                    link("10 - AppsAndFeatures.lnk"),
+                    link("04-1 - NetworkStatus.lnk"),
+                    link("02a - Windows PowerShell.lnk"),
+                ],
+            ),
+            (
+                "Group2".to_string(),
+                vec![link("1 - Run.lnk"), link("5 - Task Manager.lnk")],
+            ),
+            ("Group4".to_string(), Vec::new()),
+        ]);
+        let files: Vec<Vec<String>> = ordered
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|link| link.file.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            files,
+            vec![
+                vec![
+                    "10 - AppsAndFeatures.lnk",
+                    "04-1 - NetworkStatus.lnk",
+                    "04 - Disk Management.lnk",
+                    "02a - Windows PowerShell.lnk",
+                    "01a - Windows PowerShell.lnk",
+                ],
+                vec!["5 - Task Manager.lnk", "1 - Run.lnk"],
+                vec!["1 - Desktop.lnk"],
+            ]
+        );
+    }
 
     #[test]
     fn arguments_are_joined_for_windows_to_split_again() {

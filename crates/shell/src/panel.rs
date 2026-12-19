@@ -2295,6 +2295,9 @@ pub struct Asked {
     pub notices: Option<egui::Rect>,
     /// A button that opens something of the shell's was pressed.
     pub pressed: Option<PanelModule>,
+    /// The other button was pressed on the launcher's button: the menu
+    /// of the system's own tools, next to this rectangle (on Windows).
+    pub launcher_menu: Option<egui::Rect>,
     /// An icon of the tray was pressed: which, whether its menu is asked
     /// for (the other button, or an icon that is only a menu), and the
     /// rectangle a menu is shown next to.
@@ -5063,8 +5066,14 @@ fn draw_module(
                     },
                 ),
             };
-            if button.hint("Launcher").clicked() {
+            let button = button.hint("Launcher");
+            if button.clicked() {
                 asked.pressed = Some(PanelModule::Launcher);
+            }
+            // The other button: the system's own tools (on Windows, what
+            // the other button on its Start button offers).
+            if button.secondary_clicked() {
+                asked.launcher_menu = Some(button.rect);
             }
         }
         PanelModule::Workspaces => draw_workspaces(ui, shown, ink, asked),
@@ -8779,6 +8788,110 @@ pub fn task_lines(
         });
     }
     (!lines.is_empty()).then_some(lines)
+}
+
+/// The sign before a quick link's line, by what its file is called.
+fn quick_link_sign(key: &str) -> &'static str {
+    match key {
+        "Task Manager" => icons::CPU,
+        "Windows Explorer" => icons::FOLDER,
+        "Control Panel" => icons::GEAR,
+        "Search" => icons::MAGNIFYING_GLASS,
+        "Run" => icons::PLAY,
+        "Desktop" => icons::DESKTOP,
+        "Disk Management" => icons::HARD_DRIVES,
+        "NetworkStatus" => icons::WIFI_HIGH,
+        "PowerAndSleep" => icons::BATTERY_FULL,
+        "SystemAbout" => icons::INFO,
+        _ if ["PowerShell", "Command Prompt", "Terminal"]
+            .iter()
+            .any(|shell| key.contains(shell)) =>
+        {
+            icons::TERMINAL_WINDOW
+        }
+        _ => icons::APP_WINDOW,
+    }
+}
+
+/// The lines of the menu of the launcher's button (the other button on
+/// it) on Windows: what Windows offers for the other button on its Start
+/// button (`groups`, as `gevrek_system::start_menu::quick_links` reads
+/// them), each opened as the shell opens its shortcut, and gevrek's power
+/// menu where Windows has its "Shut down or sign out": before the last
+/// group. Where Windows has no such list, the few everyone looks for.
+pub fn quick_link_lines(groups: &[Vec<gevrek_system::start_menu::QuickLink>]) -> Vec<TaskLine> {
+    use crate::pins::Start;
+    use gevrek_model::command::{DispatchCommand, ShellAction};
+    let line = |words: &str, sign: &'static str, doing: Doing| TaskLine {
+        action: TaskAction::Action,
+        words: words.chars().take(48).collect(),
+        sign,
+        live: true,
+        marked: false,
+        command: None,
+        doing: Some(doing),
+    };
+    let power = TaskLine {
+        action: TaskAction::Action,
+        words: "Shut down or sign out".to_string(),
+        sign: icons::POWER,
+        live: true,
+        marked: false,
+        command: serde_json::to_string(&DispatchCommand::Shell {
+            action: ShellAction::PowerMenu,
+        })
+        .ok(),
+        doing: None,
+    };
+    if groups.iter().all(|group| group.is_empty()) {
+        let open = |what: &str| Doing::Start(Start::Open(what.to_string()));
+        return vec![
+            line("Task Manager", icons::CPU, open("taskmgr.exe")),
+            line("Settings", icons::GEAR, open("ms-settings:")),
+            line("File Explorer", icons::FOLDER, open("explorer.exe")),
+            power,
+        ];
+    }
+    let mut lines = Vec::new();
+    let mut power = Some(power);
+    for (index, group) in groups.iter().enumerate() {
+        if index + 1 == groups.len() && groups.len() > 1 {
+            lines.extend(power.take());
+        }
+        lines.extend(group.iter().map(|link| {
+            let sign = quick_link_sign(&link.key);
+            // Three of them Windows carries out in its taskbar, which is
+            // put away while gevrek's panel stands (their shortcuts do
+            // nothing then): gevrek does what they are for.
+            let own = |command: DispatchCommand| TaskLine {
+                command: serde_json::to_string(&command).ok(),
+                doing: None,
+                ..line(&link.name, sign, Doing::Close(Vec::new()))
+            };
+            match link.key.as_str() {
+                "Search" => own(DispatchCommand::Shell {
+                    action: ShellAction::Launcher,
+                }),
+                "Desktop" => own(DispatchCommand::ShowDesktop { on: None }),
+                // (The system's dialog itself, asked for without the taskbar.)
+                "Run" => line(
+                    &link.name,
+                    sign,
+                    Doing::Start(Start::Command {
+                        exec: vec!["rundll32.exe".to_string(), "shell32.dll,#61".to_string()],
+                        cwd: None,
+                    }),
+                ),
+                _ => line(
+                    &link.name,
+                    sign,
+                    Doing::Start(Start::Open(link.file.to_string_lossy().into_owned())),
+                ),
+            }
+        }));
+    }
+    lines.extend(power);
+    lines
 }
 
 /// How large the menu of a button of the taskbar is, in points.
@@ -12660,6 +12773,89 @@ mod tests {
         // On the launcher's button: not the panel's menu.
         let on_button = pressed_at(egui::pos2(24.0, 18.0));
         assert!(on_button.panel_menu.is_none());
+    }
+
+    #[test]
+    fn the_launchers_menu_offers_what_windows_start_button_does() {
+        use gevrek_system::start_menu::QuickLink;
+        let link = |key: &str, name: &str| QuickLink {
+            name: name.to_string(),
+            file: std::path::PathBuf::from(format!(r"C:\WinX\{key}.lnk")),
+            key: key.to_string(),
+            elevated: false,
+        };
+        let lines = quick_link_lines(&[
+            vec![link("Device Manager", "Device Manager")],
+            vec![
+                link("Task Manager", "Task Manager"),
+                link("Windows Explorer", "File Explorer"),
+            ],
+            vec![link("Desktop", "Desktop")],
+        ]);
+        let words: Vec<&str> = lines.iter().map(|line| line.words.as_str()).collect();
+        // gevrek's power menu where Windows has its own: before the last.
+        assert_eq!(
+            words,
+            [
+                "Device Manager",
+                "Task Manager",
+                "File Explorer",
+                "Shut down or sign out",
+                "Desktop"
+            ]
+        );
+        assert!(lines.iter().all(|line| line.live));
+        // Each is opened as the shell opens its shortcut.
+        assert_eq!(
+            lines[1].doing,
+            Some(Doing::Start(crate::pins::Start::Open(
+                r"C:\WinX\Task Manager.lnk".to_string()
+            )))
+        );
+        assert_eq!(lines[1].sign, icons::CPU);
+        assert_eq!(lines[2].sign, icons::FOLDER);
+        // The power menu is the shell's own, asked for as a binding does.
+        assert_eq!(lines[3].doing, None);
+        assert!(lines[3]
+            .command
+            .as_deref()
+            .is_some_and(|command| command.contains("power_menu")));
+        // What Windows does in its taskbar gevrek does itself: the desktop
+        // shown, the launcher for the search, the Run dialog asked for.
+        assert_eq!(lines[4].doing, None);
+        assert_eq!(
+            lines[4].command.as_deref(),
+            Some(r#"{"command":"show_desktop"}"#)
+        );
+        let search = quick_link_lines(&[vec![link("Search", "Search")]]);
+        assert!(search[0]
+            .command
+            .as_deref()
+            .is_some_and(|command| command.contains("launcher")));
+        // One group: the power menu last. None: the few everyone looks for.
+        let one = quick_link_lines(&[vec![link("Run", "Run")]]);
+        assert_eq!(one.len(), 2);
+        assert_eq!(
+            one[0].doing,
+            Some(Doing::Start(crate::pins::Start::Command {
+                exec: vec!["rundll32.exe".to_string(), "shell32.dll,#61".to_string()],
+                cwd: None,
+            }))
+        );
+        assert_eq!(one[1].words, "Shut down or sign out");
+        let none: Vec<String> = quick_link_lines(&[])
+            .into_iter()
+            .map(|line| line.words)
+            .collect();
+        assert_eq!(
+            none,
+            [
+                "Task Manager",
+                "Settings",
+                "File Explorer",
+                "Shut down or sign out"
+            ]
+        );
     }
 
     #[test]
