@@ -556,6 +556,7 @@ pub fn title(name: &str) -> String {
         .map(|word| match word {
             "ms" => "(ms)".to_string(),
             "fps" => "FPS".to_string(),
+            "gpu" => "GPU".to_string(),
             "x11" => "X11".to_string(),
             "xwayland" => "Xwayland".to_string(),
             "id" => "ID".to_string(),

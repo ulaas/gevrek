@@ -398,6 +398,7 @@ mod linux {
         /// wrote (by the panel's id), and the thread that looks at them
         /// while a panel shows them.
         load: Option<gevrek_system::status::Load>,
+        gpu: Option<gevrek_system::gpu::Gpu>,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -633,6 +634,7 @@ mod linux {
             previews_taken: 0,
             task_hint: std::cell::Cell::new(None),
             load: None,
+            gpu: None,
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -971,6 +973,7 @@ mod linux {
                         let mut state = listening.borrow_mut();
                         match news {
                             crate::extras::News::Load(load) => state.load = load,
+                            crate::extras::News::Gpu(gpu) => state.gpu = gpu,
                             crate::extras::News::Custom(panel, Some(line)) => {
                                 state.custom.insert(panel, line);
                             }
@@ -1661,6 +1664,9 @@ mod linux {
         if !wanted.load {
             state.load = None;
         }
+        if !wanted.gpu {
+            state.gpu = None;
+        }
         if !wanted.media {
             state.panel_playing = None;
         }
@@ -2030,6 +2036,7 @@ mod linux {
                 keyboard: keyboard.as_ref(),
                 extras: &crate::panel::extras_of(
                     state.load,
+                    state.gpu,
                     state.panel_playing.clone(),
                     &state.custom,
                     &bar.id,

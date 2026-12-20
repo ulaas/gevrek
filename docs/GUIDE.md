@@ -402,9 +402,10 @@ many more as you add. Each panel has:
   `launcher`, `workspaces`, `layout`, `title`, `taskbar`, `tray`, `clock`,
   `stats`, `notifications`, `power`, `sound`, `brightness`, `battery`,
   `network`, `keyboard`, `control_centre`, `media` (what is playing),
-  `load` (processor and memory), `custom` (words of your own, or the
-  first line a program of yours writes: the panel's `custom`), `spacer`
-  and `separator`; a module more than once as a copy (below);
+  `load` (processor and memory), `gpu` (the graphics card: how busy, how
+  full its memory and, on Linux, how warm), `custom` (words of your own,
+  or the first line a program of yours writes: the panel's `custom`),
+  `spacer` and `separator`; a module more than once as a copy (below);
 - `hide`: `never`, `always` (out of sight until the pointer comes to its
   edge of the display) or `covered` (out of sight while a window lies
   where it stands). A panel that hides stands at the display's very edge

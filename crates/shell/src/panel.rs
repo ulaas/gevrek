@@ -2178,6 +2178,8 @@ pub struct PinPlace {
 pub struct Extras {
     /// How busy the machine is.
     pub load: Option<gevrek_system::status::Load>,
+    /// How busy its graphics card is.
+    pub gpu: Option<gevrek_system::gpu::Gpu>,
     /// What is playing, in one line, and whether it plays now.
     pub playing: Option<(String, bool)>,
     /// What this panel's programs wrote (its `custom` and its copies),
@@ -5583,6 +5585,39 @@ fn draw_module(
                 ));
             }
         }
+        PanelModule::Gpu => {
+            if let Some(gpu) = shown.extras.gpu {
+                // How busy the card is, and how full its memory. (Upright
+                // and short: how busy alone.)
+                let said = match gpu.memory {
+                    _ if ink.short() => gpu.busy.to_string(),
+                    Some(memory) => format!("{}%  {memory}%", gpu.busy),
+                    None => format!("{}%", gpu.busy),
+                };
+                let hot = gpu.busy >= 90
+                    || gpu.memory.is_some_and(|memory| memory >= 90)
+                    || gpu.temperature.is_some_and(|degrees| degrees >= 85);
+                let colour = if hot {
+                    egui::Color32::from_rgb(240, 110, 90)
+                } else {
+                    text.gamma_multiply(0.8)
+                };
+                let mut hint = format!("The graphics card is {} % busy", gpu.busy);
+                if let Some(memory) = gpu.memory {
+                    hint.push_str(&format!("; its memory is {memory} % full"));
+                }
+                if let Some(degrees) = gpu.temperature {
+                    hint.push_str(&format!("; it is {degrees} °C"));
+                }
+                hint.push('.');
+                cell(
+                    ui,
+                    ink,
+                    &says(Sign::Font(icons::GRAPHICS_CARD), Some(&said), colour),
+                )
+                .hint(hint);
+            }
+        }
         PanelModule::Media => {
             if let Some((line, playing)) = &shown.extras.playing {
                 // What is on, cut to what a panel has room for; a press
@@ -6328,6 +6363,7 @@ pub fn close_window(id: u64) -> String {
 /// show of it, and what this panel's own program wrote.
 pub fn extras_of(
     load: Option<gevrek_system::status::Load>,
+    gpu: Option<gevrek_system::gpu::Gpu>,
     playing: Option<(String, bool)>,
     custom: &std::collections::HashMap<String, String>,
     panel: &str,
@@ -6335,6 +6371,7 @@ pub fn extras_of(
     let mine = format!("{panel}/");
     Extras {
         load,
+        gpu,
         playing,
         custom: custom
             .iter()
@@ -12351,7 +12388,7 @@ mod tests {
         };
         let mut bar = PanelProfile {
             style: PanelStyle::Islands,
-            left: vec![PanelModule::Load],
+            left: vec![PanelModule::Load, PanelModule::Gpu],
             centre: vec![PanelModule::Media],
             right: vec![PanelModule::Custom],
             ..Default::default()
@@ -12369,6 +12406,11 @@ mod tests {
             load: Some(gevrek_system::status::Load {
                 processor: 12,
                 memory: 48,
+            }),
+            gpu: Some(gevrek_system::gpu::Gpu {
+                busy: 37,
+                memory: Some(31),
+                temperature: Some(61),
             }),
             playing: Some(("A piece — by someone".to_string(), true)),
             custom: [("custom".to_string(), "21 °C".to_string())].into(),
@@ -12421,7 +12463,7 @@ mod tests {
             (custom_key("side", "custom"), "other panel".to_string()),
         ]
         .into();
-        let extras = extras_of(None, None, &written, "main");
+        let extras = extras_of(None, None, None, &written, "main");
         assert_eq!(
             extras.custom,
             [
@@ -14840,6 +14882,11 @@ mod tests {
                 processor: 12,
                 memory: 48,
             }),
+            gpu: Some(gevrek_system::gpu::Gpu {
+                busy: 37,
+                memory: Some(31),
+                temperature: Some(61),
+            }),
             playing: Some(("Gymnopédie No. 1 — Erik Satie".to_string(), true)),
             custom: [("custom".to_string(), "21 °C".to_string())].into(),
         };
@@ -14853,6 +14900,7 @@ mod tests {
             bar.right = vec![
                 PanelModule::Custom,
                 PanelModule::Load,
+                PanelModule::Gpu,
                 PanelModule::Separator,
                 PanelModule::Sound,
                 PanelModule::Clock,

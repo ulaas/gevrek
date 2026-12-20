@@ -82,6 +82,10 @@ windows = { workspace = true, features = [
     "Win32_System_Memory",
     # (How full the memory is, for the panel's module of the machine's load.)
     "Win32_System_SystemInformation",
+    # (How busy the graphics card is and how full its memory, for the
+    # panel's module `gpu`: the system's counters, and the card's size.)
+    "Win32_System_Performance",
+    "Win32_Graphics_Dxgi",
     # (A window's picture, for the window switcher.)
     "Win32_Storage_Xps",
     # (The zones: the clipboard and what is dragged, as the shell's menus

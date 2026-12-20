@@ -302,6 +302,7 @@ struct State {
     /// what each panel's own program wrote (by the panel's id), and the
     /// thread that looks at them while a panel shows them.
     load: Option<gevrek_system::status::Load>,
+    gpu: Option<gevrek_system::gpu::Gpu>,
     custom: HashMap<String, String>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
@@ -480,6 +481,7 @@ pub fn run() -> anyhow::Result<()> {
         overview_used: false,
         covered: HashSet::new(),
         load: None,
+        gpu: None,
         custom: HashMap::new(),
         extras_watch: None,
         said_notes: String::new(),
@@ -662,6 +664,7 @@ pub fn run() -> anyhow::Result<()> {
             let mut state = state.borrow_mut();
             match news {
                 crate::extras::News::Load(load) => state.load = load,
+                crate::extras::News::Gpu(gpu) => state.gpu = gpu,
                 crate::extras::News::Custom(panel, Some(line)) => {
                     state.custom.insert(panel, line);
                 }
@@ -1571,6 +1574,9 @@ fn watch_extras(state: &mut State) {
         .retain(|panel, _| wanted.custom.iter().any(|(id, _)| id == panel));
     if !wanted.load {
         state.load = None;
+    }
+    if !wanted.gpu {
+        state.gpu = None;
     }
     let sender = state.sender.clone();
     let mut said: Option<Option<crate::media::Playing>> = None;
@@ -3855,6 +3861,7 @@ fn draw_panel(
             keyboard: None,
             extras: &panel::extras_of(
                 state.load,
+                state.gpu,
                 state
                     .playing
                     .as_ref()

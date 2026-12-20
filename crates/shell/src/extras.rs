@@ -1,7 +1,7 @@
 //! What the panel's later modules show, looked at beside the shell and
-//! only while a panel shows it: how busy the machine is (`load`), what a
-//! program of the person's own writes (`custom`), and when to ask what
-//! is playing (`media`).
+//! only while a panel shows it: how busy the machine is (`load`) and its
+//! graphics card (`gpu`), what a program of the person's own writes
+//! (`custom`), and when to ask what is playing (`media`).
 //!
 //! One thread, started when the panels are known and ended when they are
 //! others. It tells what it found when that is other than it was; a
@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How often the machine's load and what is playing are looked at.
+/// How often the machine's load, its graphics card and what is playing
+/// are looked at.
 const EVERY: Duration = Duration::from_secs(2);
 
 /// What a line of a program's is cut off at, in letters: a panel is no
@@ -24,6 +25,8 @@ const LINE_MOST: usize = 120;
 pub enum News {
     /// How busy the machine is (`None`: nothing says).
     Load(Option<gevrek_system::status::Load>),
+    /// How busy the graphics card is (`None`: nothing says).
+    Gpu(Option<gevrek_system::gpu::Gpu>),
     /// It is time to ask what is playing.
     MediaDue,
     /// What the program of a panel's `custom` (or of a copy of it)
@@ -36,6 +39,7 @@ pub enum News {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Wanted {
     pub load: bool,
+    pub gpu: bool,
     pub media: bool,
     /// The modules `custom` (and their copies) that have a program to
     /// ask: what each is kept by (`panel::custom_key`), and what it says.
@@ -48,6 +52,7 @@ impl Wanted {
         let mut wanted = Self::default();
         for panel in panels.iter().filter(|panel| panel.enabled) {
             wanted.load |= panel.shows(PanelModule::Load);
+            wanted.gpu |= panel.shows(PanelModule::Gpu);
             wanted.media |= panel.shows(PanelModule::Media);
             for name in panel.named(&PanelModule::Custom) {
                 let custom = panel.custom_of(&name);
@@ -62,7 +67,7 @@ impl Wanted {
     }
 
     pub fn is_nothing(&self) -> bool {
-        !self.load && !self.media && self.custom.is_empty()
+        !self.load && !self.gpu && !self.media && self.custom.is_empty()
     }
 }
 
@@ -157,6 +162,10 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
         .spawn(move || {
             let mut worked = None;
             let mut load_said: Option<Option<gevrek_system::status::Load>> = None;
+            // (The card's counters are opened here, on this thread, and
+            // kept: how busy it is, is told between two askings.)
+            let mut card = asked.gpu.then(gevrek_system::gpu::GpuWatch::new).flatten();
+            let mut gpu_said: Option<Option<gevrek_system::gpu::Gpu>> = None;
             // When each program is asked next, and what it said.
             let mut programs: Vec<(Option<Instant>, Option<Option<String>>)> =
                 vec![(Some(Instant::now()), None); asked.custom.len()];
@@ -166,6 +175,13 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     if load_said != Some(load) {
                         load_said = Some(load);
                         tell(News::Load(load));
+                    }
+                }
+                if asked.gpu {
+                    let gpu = card.as_mut().and_then(gevrek_system::gpu::GpuWatch::gpu);
+                    if gpu_said != Some(gpu) {
+                        gpu_said = Some(gpu);
+                        tell(News::Gpu(gpu));
                     }
                 }
                 if asked.media {
@@ -239,7 +255,9 @@ mod tests {
         // (Words alone need no program asked.)
         panel.custom.text = "hello".to_string();
         let wanted = Wanted::of(std::slice::from_ref(&panel));
-        assert!(wanted.load && !wanted.media && wanted.custom.is_empty());
+        assert!(wanted.load && !wanted.gpu && !wanted.media && wanted.custom.is_empty());
+        panel.right.push(PanelModule::Gpu);
+        assert!(Wanted::of(std::slice::from_ref(&panel)).gpu);
         panel.custom.command = vec!["date".to_string()];
         panel.left.push(PanelModule::Media);
         let wanted = Wanted::of(std::slice::from_ref(&panel));

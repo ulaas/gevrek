@@ -8,8 +8,9 @@
 //! So far: [`apps`] (with [`start_menu`] behind it on Windows), [`icons`],
 //! [`sound`], [`session`] (its ends and the displays switched off, on
 //! Windows), [`idle`] (the system's own times, on Windows), [`status`]
-//! (the battery and the network), and [`every_key`] (the keyboard for one
-//! program while a binding's keys are recorded, on Windows).
+//! (the battery and the network), [`gpu`] (the graphics card), and
+//! [`every_key`] (the keyboard for one program while a binding's keys are
+//! recorded, on Windows).
 
 // On Windows every `unsafe` block says why it holds, beside it
 // (docs/ROADMAP.md, section 2: read through on 2026-12-01); one without
@@ -26,6 +27,7 @@ pub mod default_apps;
 #[cfg(windows)]
 pub mod display_ids;
 pub mod every_key;
+pub mod gpu;
 pub mod icons;
 pub mod idle;
 pub mod look;
