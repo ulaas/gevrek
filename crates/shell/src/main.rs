@@ -357,6 +357,13 @@ mod linux {
         /// The menu of a panel that is open, which one it is, and what
         /// tells that it still is (its drawing holds the other end).
         menu: Option<(SurfaceId, Menu, std::rc::Weak<()>)>,
+        /// The display (by its name) of the panel the open menu was
+        /// opened from: what a line of it asks of the shell opens there.
+        menu_from: Option<String>,
+        /// A panel's display that asked the window manager for something
+        /// of the shell's, and when: the shell's part of it, which the
+        /// window manager sends back, opens there (`asked_output`).
+        asked_from: std::cell::RefCell<Option<(String, Instant)>>,
         /// The panels of the configuration.
         bars: Vec<gevrek_model::settings::PanelProfile>,
         /// What each display's panels showed as of the last state, and
@@ -619,6 +626,8 @@ mod linux {
             panel_made: Default::default(),
             screen_corners: Default::default(),
             menu: None,
+            menu_from: None,
+            asked_from: Default::default(),
             bars: Vec::new(),
             panel_views: Default::default(),
             covered: Default::default(),
@@ -873,7 +882,8 @@ mod linux {
             false,
             move |message, control| {
                 if std::mem::take(&mut open_first) {
-                    toggle_launcher(&listening, control);
+                    let on = keyboard_output(&listening.borrow());
+                    toggle_launcher(&listening, on, control);
                 }
                 match message {
                     Message::Line => take_in(&listening, control),
@@ -1248,8 +1258,11 @@ mod linux {
                         "the window manager asks the shell for {}",
                         action.unwrap_or("nothing")
                     );
+                    // (On the display of the panel it was pressed on, if
+                    // one asked for it; else on the one with the keyboard.)
+                    let on = asked_output(&state.borrow());
                     match action {
-                        Some("launcher") => toggle_launcher(state, control),
+                        Some("launcher") => toggle_launcher(state, on.clone(), control),
                         Some("welcome") => {
                             crate::tutoring::open_welcome(state.borrow().link.teller())
                         }
@@ -1269,10 +1282,12 @@ mod linux {
                                 .unwrap_or_default();
                             tutorial_do(state, todo);
                         }
-                        Some("window_switcher") => toggle_switcher(state, control),
-                        Some("power_menu") | Some("logout") => toggle_power(state, control),
-                        Some("notification_center") => toggle_centre(state, control),
-                        Some("control_center") => toggle_control(state, control),
+                        Some("window_switcher") => toggle_switcher(state, on.clone(), control),
+                        Some("power_menu") | Some("logout") => {
+                            toggle_power(state, on.clone(), control)
+                        }
+                        Some("notification_center") => toggle_centre(state, on.clone(), control),
+                        Some("control_center") => toggle_control(state, on.clone(), control),
                         Some("do_not_disturb") => {
                             let quiet = {
                                 let mut state = state.borrow_mut();
@@ -2258,7 +2273,10 @@ mod linux {
         let end_recording = asked.end_recording;
         let end_sharing = asked.end_sharing;
         // What presses and the wheel were set to do (`presses`).
+        // (What of it is the shell's comes back to it, and opens on this
+        // panel's display.)
         for command in &asked.run {
+            asking_from(&state, output, command);
             state.link.send(Request::Dispatch(command.clone()));
         }
         // The keyboard's layout: on to the next one, or back.
@@ -2457,11 +2475,16 @@ mod linux {
             ask_workspace_name(shared, control, output, place, &name, &label);
         }
         match pressed {
-            Some(PanelModule::Launcher) => toggle_launcher(shared, control),
-            Some(PanelModule::Notifications) => toggle_centre(shared, control),
-            Some(PanelModule::Power) => toggle_power(shared, control),
+            // (On this panel's display, whichever has the keyboard.)
+            Some(PanelModule::Launcher) => {
+                toggle_launcher(shared, Some(output.to_string()), control)
+            }
+            Some(PanelModule::Notifications) => {
+                toggle_centre(shared, Some(output.to_string()), control)
+            }
+            Some(PanelModule::Power) => toggle_power(shared, Some(output.to_string()), control),
             Some(PanelModule::Network | PanelModule::ControlCentre) => {
-                toggle_control(shared, control)
+                toggle_control(shared, Some(output.to_string()), control)
             }
             _ => {}
         }
@@ -2568,7 +2591,11 @@ mod linux {
         else {
             return Flow::Continue;
         };
-        shared.borrow_mut().menu = Some((menu, which, Rc::downgrade(&alive)));
+        {
+            let mut state = shared.borrow_mut();
+            state.menu = Some((menu, which, Rc::downgrade(&alive)));
+            state.menu_from = Some(output.to_string());
+        }
         Flow::Continue
     }
 
@@ -2847,6 +2874,11 @@ mod linux {
         }
 
         fn dispatch(&self, command: String) {
+            // (A line of a panel's menu: what of it is the shell's opens
+            // on that panel's display.)
+            if let Some(output) = &self.menu_from {
+                asking_from(self, output, &command);
+            }
             self.link.send(Request::Dispatch(command));
         }
 
@@ -4001,6 +4033,38 @@ mod linux {
         Option<(f32, f32)>,
     );
 
+    /// How long after a panel asked the window manager for something of
+    /// the shell's the shell's part of it is still taken for that panel's.
+    const ASKED_FROM_PANEL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// A panel on `output` sends the window manager `command`: where that
+    /// asks for something of the shell's, what the shell opens for it
+    /// opens on that display (`asked_output`).
+    fn asking_from(state: &State, output: &str, command: &str) {
+        if matches!(
+            serde_json::from_str::<gevrek_model::command::DispatchCommand>(command),
+            Ok(gevrek_model::command::DispatchCommand::Shell { .. })
+        ) {
+            *state.asked_from.borrow_mut() = Some((output.to_string(), Instant::now()));
+        }
+    }
+
+    /// The display what the window manager asks of the shell now opens
+    /// on (`crate::panel::On`): the one of the panel it was pressed on a
+    /// moment ago, else the one with the keyboard. Never merely where the
+    /// pointer is.
+    fn asked_output(state: &State) -> Option<String> {
+        match state.asked_from.borrow_mut().take() {
+            Some((output, when)) if when.elapsed() <= ASKED_FROM_PANEL => Some(output),
+            _ => keyboard_output(state),
+        }
+    }
+
+    /// The display with the keyboard's window, by its name.
+    fn keyboard_output(state: &State) -> Option<String> {
+        focused_place(state).0
+    }
+
     /// The display that has the keyboard's window, and that window's
     /// place on it (logical pixels from the display's corner).
     fn focused_place(state: &State) -> FocusedPlace {
@@ -4761,7 +4825,7 @@ mod linux {
 
     /// Open the notification centre (what arrived, to look at again), or
     /// close it when it is open.
-    fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn toggle_centre(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         // Open: it goes (the way it came), and is closed when it is gone.
         if let Some((id, coming)) = state.borrow_mut().centre.as_mut() {
             log::debug!("the notification centre goes: asked again");
@@ -4783,7 +4847,8 @@ mod linux {
             overhang: 0,
             keyboard: Keyboard::OnDemand,
             margin: 12,
-            output: None,
+            // (On the display it was asked for on: `crate::panel::On`.)
+            output: output.clone(),
         };
         let shared = Rc::clone(state);
         let mut query = String::new();
@@ -4865,7 +4930,7 @@ mod linux {
     }
 
     /// Open the control centre, or close it when it is open.
-    fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn toggle_control(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         // Open: it goes (the way it came), and is closed when it is gone.
         if let Some((id, _, _, coming)) = state.borrow_mut().control_centre.as_mut() {
             log::debug!("the control centre goes: asked again");
@@ -4887,7 +4952,8 @@ mod linux {
             overhang: 0,
             keyboard: Keyboard::OnDemand,
             margin: 12,
-            output: None,
+            // (On the display it was asked for on: `crate::panel::On`.)
+            output: output.clone(),
         };
         let shared = Rc::clone(state);
         let mut fonts = false;
@@ -5031,7 +5097,8 @@ mod linux {
                     }
                     Ask::PowerMenu => {
                         close = true;
-                        toggle_power(&shared, control);
+                        // (On the display the control centre is on.)
+                        toggle_power(&shared, output.clone(), control);
                     }
                     Ask::Settings(page) => {
                         close = true;
@@ -5264,7 +5331,7 @@ mod linux {
     }
 
     /// Open the power menu, or close it when it is open.
-    fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn toggle_power(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         if let Some((id, ..)) = state.borrow_mut().power.take() {
             log::debug!("the power menu is closed: asked again");
             control.close(id);
@@ -5281,7 +5348,8 @@ mod linux {
             overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
-            output: None,
+            // (On the display it was asked for on: `crate::panel::On`.)
+            output: output.clone(),
         };
         let shared = Rc::clone(state);
         let mut fonts = false;
@@ -5869,7 +5937,7 @@ mod linux {
     /// Open the launcher, or close it when it is open.
     /// The window switcher on its key: up, or (pressed again while it is
     /// up without its modifier held) away.
-    fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn toggle_switcher(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         // Its key again while it is up (the modifier still held, Tab
         // pressed once more: the key is the window manager's, the surface
         // never sees it): on to the next window.
@@ -5905,7 +5973,8 @@ mod linux {
             overhang: 0,
             keyboard: Keyboard::Exclusive,
             margin: 0,
-            output: None,
+            // (On the display it was asked for on: `crate::panel::On`.)
+            output: output.clone(),
         };
         let shared = Rc::clone(state);
         let mut fonts = false;
@@ -6267,7 +6336,7 @@ mod linux {
         }
     }
 
-    fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn toggle_launcher(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         let open = state.borrow_mut().launcher.take();
         if let Some((id, _)) = open {
             log::debug!("the launcher is closed: asked again");
@@ -6275,17 +6344,11 @@ mod linux {
             return;
         }
         log::debug!("the launcher is opened");
-        // On the display that has the keyboard: what is chosen in it
-        // opens on that display too, wherever the pointer and the focus
-        // are by the time its window comes.
-        let shown_on: Option<String> = state.borrow().wm.as_ref().and_then(|wm| {
-            let monitors = wm["monitors"].as_array()?;
-            monitors
-                .iter()
-                .find(|monitor| monitor["is_focused"].as_bool().unwrap_or(false))
-                .and_then(crate::panel::name_of)
-                .map(str::to_string)
-        });
+        // On the display it was asked for on (the panel's whose button
+        // was pressed, else the one with the keyboard): what is chosen in
+        // it opens on that display too, wherever the pointer and the
+        // focus are by the time its window comes.
+        let shown_on: Option<String> = output;
         let place = Place {
             name: "gevrek-launcher".to_string(),
             edge: Edge::Centre,

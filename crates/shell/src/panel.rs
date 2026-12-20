@@ -716,6 +716,9 @@ pub struct Room {
     pub scale: f32,
     /// The display has the keyboard's window.
     pub focused: bool,
+    /// The window manager's name for the display (`name_of`): what a
+    /// command names it by (`expect_window`).
+    pub name: String,
 }
 
 /// The rooms of the displays of the window manager's state. A display
@@ -738,9 +741,50 @@ pub fn rooms(state: &Value) -> Vec<Room> {
                     .filter(|scale| scale.is_finite() && *scale >= 0.5)
                     .unwrap_or(1.0) as f32,
                 focused: monitor["is_focused"].as_bool().unwrap_or(false),
+                name: name_of(monitor).unwrap_or_default().to_string(),
             })
         })
         .collect()
+}
+
+/// The display a surface the person asked for opens on.
+///
+/// What is pressed on a panel (its button, a line of its menu, what a
+/// press on it was set to do) opens on that panel's display, whichever
+/// display has the keyboard; what a key or a command asks for, on the one
+/// with the keyboard. Never where the pointer happens to be, nor on the
+/// display with the keyboard for a press on another display's panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    /// The display of the panel the window manager keeps this rectangle
+    /// for.
+    Panel(Rect),
+    /// The display with the keyboard's window.
+    Keyboard,
+}
+
+/// The room of the display a surface asked for `on` there opens in: for
+/// a panel, the display that keeps room for it (else the one its middle
+/// is on, else the one nearest to it); for the keyboard, the display with
+/// it (else the first). `None` while the window manager has told of no
+/// displays.
+pub fn room_on(rooms: &[Room], on: On) -> Option<&Room> {
+    match on {
+        On::Keyboard => rooms.iter().find(|room| room.focused).or(rooms.first()),
+        On::Panel(at) => rooms
+            .iter()
+            .find(|room| room.bars.contains(&at))
+            .or_else(|| {
+                // (Its middle, and how far that is from each room.)
+                let (x, y) = (at.0 + at.2 / 2, at.1 + at.3 / 2);
+                let away = |(left, top, width, height): Rect| {
+                    let across = (left - x).max(x - (left + width)).max(0) as i64;
+                    let down = (top - y).max(y - (top + height)).max(0) as i64;
+                    across * across + down * down
+                };
+                rooms.iter().min_by_key(|room| away(room.work))
+            }),
+    }
 }
 
 /// The rectangle of a surface in the top right corner of a display's
@@ -1782,6 +1826,16 @@ impl<Surface: Copy> Hints<Surface> {
             return HintStep::Open(self.shown.take().map(|(surface, _)| surface));
         }
         HintStep::Wait(HINT_AFTER - rested)
+    }
+
+    /// The hint that was to open (`HintStep::Open`) is not shown yet (what
+    /// it shows is not there yet: a window's picture): it opens at the
+    /// next step that still wants it, without the pointer resting anew.
+    pub fn not_yet(&mut self, wanted: &str, now: std::time::Instant) {
+        self.waiting = Some((
+            wanted.to_string(),
+            now.checked_sub(HINT_AFTER).unwrap_or(now),
+        ));
     }
 }
 
@@ -9607,6 +9661,73 @@ fn clock_text(format: &str, now: &jiff::Zoned) -> String {
 mod tests {
     use super::*;
 
+    /// A hint that could not be shown yet opens at the next step that
+    /// still wants it, at once; another thing's hint waits as ever.
+    #[test]
+    fn a_hint_not_shown_yet_opens_when_asked_again() {
+        let now = std::time::Instant::now();
+        let mut hints: Hints<u32> = Hints::default();
+        assert!(matches!(hints.step(Some("Mail"), now), HintStep::Wait(_)));
+        let later = now + HINT_AFTER;
+        assert_eq!(hints.step(Some("Mail"), later), HintStep::Open(None));
+        hints.not_yet("Mail", later);
+        assert_eq!(hints.step(Some("Mail"), later), HintStep::Open(None));
+        hints.not_yet("Mail", later);
+        assert!(matches!(
+            hints.step(Some("Notes"), later),
+            HintStep::Wait(_)
+        ));
+    }
+
+    /// Two displays side by side, each with a panel at the top; the right
+    /// one has the keyboard.
+    fn two_rooms() -> Vec<Room> {
+        vec![
+            Room {
+                work: (0, 32, 1920, 1048),
+                bars: vec![(0, 0, 1920, 32)],
+                scale: 1.0,
+                focused: false,
+                name: String::new(),
+            },
+            Room {
+                work: (1920, 40, 2560, 1400),
+                bars: vec![(1920, 0, 2560, 40)],
+                scale: 1.25,
+                focused: true,
+                name: String::new(),
+            },
+        ]
+    }
+
+    /// What is pressed on a panel opens on that panel's display, not on
+    /// the one whose workspace has the keyboard.
+    #[test]
+    fn what_a_panel_asks_for_opens_on_its_own_display() {
+        let rooms = two_rooms();
+        let left = room_on(&rooms, On::Panel((0, 0, 1920, 32))).expect("a room");
+        assert_eq!(left.work, (0, 32, 1920, 1048));
+        let right = room_on(&rooms, On::Panel((1920, 0, 2560, 40))).expect("a room");
+        assert_eq!(right.work, (1920, 40, 2560, 1400));
+        // A key: the display with the keyboard.
+        let keys = room_on(&rooms, On::Keyboard).expect("a room");
+        assert!(keys.focused);
+    }
+
+    /// A panel whose rectangle the state no longer gives as it was (it
+    /// floats off the edge, or was moved since) is still on the display
+    /// its middle is on, or the nearest.
+    #[test]
+    fn a_panel_not_among_the_rooms_is_on_the_display_it_is_over() {
+        let rooms = two_rooms();
+        let floating = room_on(&rooms, On::Panel((100, 4, 800, 28))).expect("a room");
+        assert_eq!(floating.work.0, 0);
+        let above_right = room_on(&rooms, On::Panel((3000, -50, 400, 30))).expect("a room");
+        assert_eq!(above_right.work.0, 1920);
+        assert!(room_on(&[], On::Panel((0, 0, 10, 10))).is_none());
+        assert!(room_on(&[], On::Keyboard).is_none());
+    }
+
     /// What a person wrote as the clock's format reads as it did.
     #[test]
     fn the_clock_writes_the_time_as_its_format_says() {
@@ -10277,6 +10398,7 @@ mod tests {
             bars: Vec::new(),
             scale: 1.0,
             focused: true,
+            name: String::new(),
         };
         assert_eq!(corner(&bare, (380, 100), 12), (408, 12, 380, 100));
         // Any corner of the room.

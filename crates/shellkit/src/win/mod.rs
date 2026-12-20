@@ -136,6 +136,9 @@ pub struct Control {
     resize: Vec<(SurfaceId, u32, u32)>,
     popups: Vec<(SurfaceId, SurfaceId, egui::Rect, egui::Vec2, Popped, Draw)>,
     put: Vec<(SurfaceId, Area)>,
+    /// The display each surface opened with [`Control::open_on`] is on:
+    /// the one that holds most of the rectangle.
+    on: Vec<(SurfaceId, Area)>,
     /// The parts of surfaces the pointer reaches (`reach`).
     reach: Vec<(SurfaceId, Vec<egui::Rect>)>,
     /// The surfaces that keep clear of the shell's panels.
@@ -235,6 +238,27 @@ impl Control {
     ) -> SurfaceId {
         let id = self.open(place, draw);
         self.put.push((id, area));
+        id
+    }
+
+    /// Open a surface as [`Control::open`] does, on the display that
+    /// holds most of `display` (a rectangle of the desktop, in the pixels
+    /// of the screen: the room the window manager gives for a display).
+    /// Placed there by its own place, and sized and resized as any other;
+    /// where no display holds any of it, on the one the pointer is on.
+    ///
+    /// For what is asked for on one display and has to open there, not
+    /// wherever the pointer or the keyboard happen to be: the window
+    /// manager's names for the displays are not Windows', so a surface
+    /// cannot be sent to one by its `output`.
+    pub fn open_on(
+        &mut self,
+        place: Place,
+        display: Area,
+        draw: impl FnMut(&mut egui::Ui, &mut Control) -> Flow + 'static,
+    ) -> SurfaceId {
+        let id = self.open(place, draw);
+        self.on.push((id, display));
         id
     }
 
@@ -2266,7 +2290,13 @@ impl Host {
         }
         for (id, place, draw) in std::mem::take(&mut self.control.open) {
             let name = place.name.clone();
-            match self.make(id, place, draw) {
+            let on = self
+                .control
+                .on
+                .iter()
+                .position(|(asked, _)| *asked == id)
+                .map(|at| self.control.on.remove(at).1);
+            match self.make(id, place, on, draw) {
                 Ok(mut surface) => {
                     // Put somewhere before it is first shown: it never
                     // appears at the place it would have found itself.
@@ -2414,15 +2444,28 @@ impl Host {
             .collect();
     }
 
-    fn make(&mut self, id: SurfaceId, place: Place, draw: Draw) -> anyhow::Result<Surface> {
+    fn make(
+        &mut self,
+        id: SurfaceId,
+        place: Place,
+        on: Option<Area>,
+        draw: Draw,
+    ) -> anyhow::Result<Surface> {
         let all = displays();
-        // On the display that is named, when it is there.
+        // On the display that is named, when it is there; else on the one
+        // that holds the rectangle it was asked for on; else where the
+        // pointer is.
+        let wholes: Vec<Area> = all.iter().map(|display| display.whole).collect();
         let display = match &place.output {
             Some(wanted) => all
                 .iter()
                 .find(|display| place::is_display(wanted, &display.device))
                 .with_context(|| format!("there is no display {wanted}"))?,
-            None => display_at_pointer(&all).context("there is no display")?,
+            None => on
+                .and_then(|on| place::display_holding(on, &wholes))
+                .map(|at| &all[at])
+                .or_else(|| display_at_pointer(&all))
+                .context("there is no display")?,
         }
         .device
         .clone();

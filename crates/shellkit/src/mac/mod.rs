@@ -109,6 +109,8 @@ pub struct Control {
     resize: Vec<(SurfaceId, u32, u32)>,
     popups: Vec<(SurfaceId, SurfaceId, egui::Rect, egui::Vec2, Popped, Draw)>,
     put: Vec<(SurfaceId, Area)>,
+    /// The display each surface opened with [`Control::open_on`] is on.
+    on: Vec<(SurfaceId, Area)>,
     quit: bool,
     next_id: u32,
     known: Vec<SurfaceId>,
@@ -155,6 +157,22 @@ impl Control {
     ) -> SurfaceId {
         let id = self.open(place, draw);
         self.put.push((id, area));
+        id
+    }
+
+    /// Open a surface as [`Control::open`] does, on the display that
+    /// holds most of `display` (a rectangle of the desktop, in points:
+    /// the room the window manager gives for a display), placed there by
+    /// its own place. For what is asked for on one display and has to
+    /// open there, not wherever the pointer happens to be.
+    pub fn open_on(
+        &mut self,
+        place: Place,
+        display: Area,
+        draw: impl FnMut(&mut egui::Ui, &mut Control) -> Flow + 'static,
+    ) -> SurfaceId {
+        let id = self.open(place, draw);
+        self.on.push((id, display));
         id
     }
 
@@ -699,6 +717,11 @@ struct Surface {
     popped: Option<(SurfaceId, egui::Rect, Popped)>,
     /// Where someone else put it (`open_at`, `put_at`).
     put: Option<Area>,
+    /// The display it belongs on, as a rectangle that display holds most
+    /// of: the one it was asked for on (`open_on`), else the one the
+    /// pointer was on when it opened. It stays there, wherever the pointer
+    /// goes after.
+    on: Option<Area>,
     /// Where it is, in points.
     area: Area,
     scale: f32,
@@ -781,13 +804,25 @@ impl Host {
         self.surfaces.iter().position(|surface| surface.id == id)
     }
 
-    /// The display a place names, or the one the pointer is on.
-    fn display_for(&self, place: &Place) -> Option<Display> {
+    /// The display a place names, or the one the surface was asked for
+    /// on, or the one the pointer is on.
+    fn display_for(&self, place: &Place, on: Option<Area>) -> Option<Display> {
         if let Some(name) = &place.output {
             if let Some(display) = self.displays.iter().find(|display| display.name == *name) {
                 return Some(display.clone());
             }
         }
+        if let Some(on) = on {
+            let frames: Vec<Area> = self.displays.iter().map(|display| display.frame).collect();
+            if let Some(index) = places::display_holding(on, &frames) {
+                return Some(self.displays[index].clone());
+            }
+        }
+        self.display_at_pointer()
+    }
+
+    /// The display the pointer is on (else the first).
+    fn display_at_pointer(&self) -> Option<Display> {
         let (x, y) = pointer(self.mtm);
         self.displays
             .iter()
@@ -831,7 +866,7 @@ impl Host {
                 Popped::Sub => places::beside_line(anchor, size, room, -4),
             };
         }
-        let Some(display) = self.display_for(&surface.place) else {
+        let Some(display) = self.display_for(&surface.place, surface.on) else {
             return surface.area;
         };
         // What covers a display covers all of it; the rest stays in what
@@ -1053,6 +1088,7 @@ impl Host {
             place,
             popped,
             put: None,
+            on: None,
             area: Area::default(),
             scale: 1.0,
             context: egui::Context::default(),
@@ -1121,8 +1157,26 @@ impl Host {
                 break;
             }
             for (id, place, draw) in opens {
+                let on = self
+                    .control
+                    .on
+                    .iter()
+                    .position(|(asked, _)| *asked == id)
+                    .map(|at| self.control.on.remove(at).1);
                 match self.make_surface(id, place, None, draw) {
-                    Ok(surface) => self.surfaces.push(surface),
+                    Ok(mut surface) => {
+                        // (Named by none: kept to the display the pointer
+                        // is on now, not the one it is on at the next look.)
+                        surface.on = on.or_else(|| {
+                            surface
+                                .place
+                                .output
+                                .is_none()
+                                .then(|| self.display_at_pointer().map(|display| display.frame))
+                                .flatten()
+                        });
+                        self.surfaces.push(surface)
+                    }
                     Err(error) => log::error!("a surface could not be made: {error:#}"),
                 }
             }

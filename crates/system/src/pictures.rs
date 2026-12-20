@@ -43,6 +43,17 @@ pub fn shrink(width: u32, height: u32, pixels: &[u8], side: u32) -> Option<Pictu
     })
 }
 
+/// Whether a picture is only black: what is given for a window that
+/// could not be drawn into it.
+pub fn is_blank(picture: &Picture) -> bool {
+    picture
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|[red, green, blue, _]| *red == 0 && *green == 0 && *blue == 0)
+}
+
 /// The picture of a window (by its handle), no larger than `side` on its
 /// longer side. `None` for a window that is gone, minimised, or gives none.
 #[cfg(target_os = "macos")]
@@ -305,7 +316,11 @@ pub fn of_window(handle: isize, side: u32) -> Option<Picture> {
                         );
                         shrink(width as u32, height as u32, pixels, side)
                     })
-                    .flatten();
+                    .flatten()
+                    // (A window drawn by its graphics card, or one put
+                    // out of sight, often gives an all black picture: that
+                    // is no picture of it.)
+                    .filter(|picture| !is_blank(picture));
                 SelectObject(memory, before);
                 let _ = DeleteObject(bitmap);
                 found
@@ -342,6 +357,10 @@ mod tests {
         // One that is small enough stays as large as it is.
         let same = shrink(4, 2, &pixels, 640).expect("a picture");
         assert_eq!((same.width, same.height, same.rgba.len()), (4, 2, 32));
+        // All black is no picture; one pixel of anything else is.
+        let black = shrink(4, 2, &[0u8; 32], 640).expect("a picture");
+        assert!(is_blank(&black));
+        assert!(!is_blank(&small));
         // Fewer bytes than the size says, or no size.
         assert!(shrink(4, 3, &pixels, 2).is_none());
         assert!(shrink(0, 2, &pixels, 2).is_none());

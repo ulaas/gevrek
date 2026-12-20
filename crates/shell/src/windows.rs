@@ -67,7 +67,7 @@
 
 use crate::launcher::{self, Launcher};
 use crate::osd::{self, Osd};
-use crate::panel::{self, Notice, View};
+use crate::panel::{self, Notice, On, View};
 use crate::power::{self, Choice};
 use crate::{notifications, shortcuts};
 use clap::Parser;
@@ -132,6 +132,9 @@ enum Message {
     /// A picture of a window was taken, to be remembered for the
     /// overview of the workspaces.
     Pictured(u64, gevrek_system::pictures::Picture),
+    /// No picture of the window could be taken (it is gone, minimised,
+    /// or gave only an empty one).
+    NoPicture(u64),
     /// How the wireless side stands (asked beside the shell: it takes
     /// its moment), and whether networks are being looked for.
     Wifi(Option<gevrek_system::wifi::Wifi>),
@@ -205,6 +208,16 @@ struct State {
     /// The menu of a panel that is open, which it is, and what tells that
     /// it still is (its drawing holds the other end).
     menu: Option<(SurfaceId, Menu, std::rc::Weak<()>)>,
+    /// The panel the open menu was opened from (the rectangle the window
+    /// manager keeps for it): what a line of the menu asks of the shell
+    /// opens on that panel's display.
+    menu_from: Option<panel::Rect>,
+    /// A panel that asked the window manager for something of the
+    /// shell's, and when: the shell's part of it (`shell.command`, which
+    /// the window manager sends back) opens on that panel's display, not
+    /// on the one with the keyboard. (A cell: the panel menus send with
+    /// the state only to read.)
+    asked_from: std::cell::Cell<Option<(panel::Rect, Instant)>>,
     /// The panels of the configuration.
     bars: Vec<PanelProfile>,
     /// Where the window manager keeps room for a panel, and what each
@@ -291,6 +304,10 @@ struct State {
     /// The hint of a window's button that is open, to be drawn again when
     /// the window's picture has been taken.
     task_hint: std::cell::Cell<Option<SurfaceId>>,
+    /// The window whose picture a hint of its button waits for (it opens
+    /// only with one), when that picture was asked for, and whether none
+    /// could be taken.
+    peek: std::cell::Cell<Option<(u64, Instant, bool)>>,
     /// The overview of the workspaces was opened at least once since the
     /// shell started: pictures of windows are taken as they get and lose
     /// the keyboard from then on, and not before.
@@ -314,6 +331,8 @@ struct State {
     power: Option<(SurfaceId, Option<Choice>, String)>,
     /// What the on-screen display shows, and until when.
     osd: Option<(SurfaceId, Osd, Instant)>,
+    /// The display it is on (its room), where that was known.
+    osd_room: Option<Area>,
     /// How loud what is heard was when the system last told.
     heard: Option<SoundLevel>,
     /// What the panel shows of the machine: the sound (as the system
@@ -424,6 +443,8 @@ pub fn run() -> anyhow::Result<()> {
         link,
         panels: HashMap::new(),
         menu: None,
+        menu_from: None,
+        asked_from: Default::default(),
         bars: Vec::new(),
         places: Vec::new(),
         views: HashMap::new(),
@@ -478,6 +499,7 @@ pub fn run() -> anyhow::Result<()> {
         panel_keys: None,
         arranging: None,
         task_hint: std::cell::Cell::new(None),
+        peek: std::cell::Cell::new(None),
         overview_used: false,
         covered: HashSet::new(),
         load: None,
@@ -488,6 +510,7 @@ pub fn run() -> anyhow::Result<()> {
         centre: None,
         power: None,
         osd: None,
+        osd_room: None,
         heard: None,
         system: panel::SystemView {
             volume: gevrek_system::sound::level(Device::Speaker)
@@ -686,7 +709,8 @@ pub fn run() -> anyhow::Result<()> {
                 }
             }
         }
-        Message::Launcher => toggle_launcher(&state, control),
+        // (`--launcher`: as the key does, on the display with the keyboard.)
+        Message::Launcher => toggle_launcher(&state, On::Keyboard, control),
         Message::Apps(apps) => {
             // Said aloud: reading them is the one piece of work the shell
             // does unasked after its start, and whoever measures what a
@@ -768,9 +792,28 @@ pub fn run() -> anyhow::Result<()> {
                 control.redraw(*id);
             }
         }
+        Message::NoPicture(window) => {
+            let state = state.borrow();
+            // The hint of its button waited for it: it shows the words
+            // alone (`draw_panel`), not an empty picture.
+            if let Some((waited, asked, _)) =
+                state.peek.get().filter(|(waited, ..)| *waited == window)
+            {
+                state.peek.set(Some((waited, asked, true)));
+                redraw_panels(&state, control);
+            }
+        }
         Message::Pictured(window, picture) => {
             let mut state = state.borrow_mut();
             state.pictures.keep(window, picture);
+            // The hint of its button waited for it: it opens now.
+            if state
+                .peek
+                .get()
+                .is_some_and(|(waited, ..)| waited == window)
+            {
+                redraw_panels(&state, control);
+            }
             // (The list of a program's windows with their pictures too.)
             if let Some((menu, _, alive)) = &state.menu {
                 if alive.strong_count() > 0 && control.is_open(*menu) {
@@ -918,6 +961,90 @@ fn keep_notes(notes: &notifications::Stack) {
     }
 }
 
+/// How long a window's picture, asked for the peek of its button, is
+/// waited for before it is asked for again (the pointer stays on it).
+const PEEK_ASKED_AGAIN: Duration = Duration::from_secs(2);
+
+/// How long after a panel asked the window manager for something of the
+/// shell's the shell's part of it is still taken for that panel's. (The
+/// window manager sends it back at once; later, it was a key's.)
+const ASKED_FROM_PANEL: Duration = Duration::from_secs(2);
+
+impl State {
+    /// The room of the display a surface asked for `on` there opens in
+    /// (`panel::room_on`).
+    fn room_on(&self, on: On) -> Option<&panel::Room> {
+        panel::room_on(&self.rooms, on)
+    }
+
+    /// That display, as a rectangle of the desktop it holds most of
+    /// (`Control::open_on`).
+    fn display_on(&self, on: On) -> Option<Area> {
+        self.room_on(on)
+            .map(|room| Area::new(room.work.0, room.work.1, room.work.2, room.work.3))
+    }
+
+    /// Tell the window manager that the next window to be tiled opens on
+    /// the display asked for `on` (a program is started from there): else
+    /// Windows opens it where its program last had one, and the window
+    /// manager on the display with the keyboard.
+    fn expect_window(&self, on: On) {
+        if let Some(command) = self.expecting(on) {
+            self.link.send(Request::Dispatch(command));
+        }
+    }
+
+    /// The command for that (`None` while the display has no name).
+    fn expecting(&self, on: On) -> Option<String> {
+        let name = self.room_on(on).map(|room| room.name.as_str())?;
+        (!name.is_empty())
+            .then(|| serde_json::json!({"command": "expect_window", "output": name}).to_string())
+    }
+
+    /// A panel (at `at`) sends the window manager `command`: where that
+    /// asks for something of the shell's, what the shell opens for it
+    /// opens on the panel's display (`asked_on`).
+    fn asking_from(&self, at: panel::Rect, command: &str) {
+        if is_shell_command(command) {
+            self.asked_from.set(Some((at, Instant::now())));
+        }
+    }
+
+    /// Where what the window manager asks of the shell now opens: on the
+    /// display of the panel it was pressed on a moment ago, else on the
+    /// one with the keyboard (a key, a command from elsewhere). Asked once
+    /// for each thing asked of the shell.
+    fn asked_on(&self) -> On {
+        match self.asked_from.take() {
+            Some((at, when)) if when.elapsed() <= ASKED_FROM_PANEL => On::Panel(at),
+            _ => On::Keyboard,
+        }
+    }
+}
+
+/// Whether a command for the window manager asks for something of the
+/// shell's (which the window manager sends back to it).
+fn is_shell_command(command: &str) -> bool {
+    matches!(
+        serde_json::from_str::<gevrek_model::command::DispatchCommand>(command),
+        Ok(gevrek_model::command::DispatchCommand::Shell { .. })
+    )
+}
+
+/// Open a surface on the display `display` is on, where that is known;
+/// else where the host puts it (the display the pointer is on).
+fn open_on(
+    control: &mut Control,
+    display: Option<Area>,
+    place: Place,
+    draw: impl FnMut(&mut egui::Ui, &mut Control) -> Flow + 'static,
+) -> SurfaceId {
+    match display {
+        Some(display) => control.open_on(place, display, draw),
+        None => control.open(place, draw),
+    }
+}
+
 /// How far the notifications are from the edges of the room they are in,
 /// in logical pixels.
 const NOTES_GAP: i32 = 12;
@@ -926,11 +1053,7 @@ const NOTES_GAP: i32 = 12;
 /// the top right of the display with the keyboard, under its panel.
 /// `None` while the window manager has not told of its displays.
 fn notes_area(state: &State) -> Option<Area> {
-    let room = state
-        .rooms
-        .iter()
-        .find(|room| room.focused)
-        .or(state.rooms.first())?;
+    let room = state.room_on(On::Keyboard)?;
     let pixels = |logical: i32| gevrek_shellkit::host::place::pixels(logical, room.scale);
     let (x, y, width, height) = panel::corner_at(
         room,
@@ -1086,7 +1209,7 @@ const CENTRE_WIDTH: u32 = 400;
 /// Open the notification centre (what gevrek told, to look at again), or
 /// close it when it is open. It has the keyboard while it is open, for
 /// Escape; a click elsewhere puts it away.
-fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_centre(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     if let Some(id) = state.borrow_mut().centre.take() {
         if control.is_open(id) {
             log::debug!("the notification centre is closed: asked again");
@@ -1113,25 +1236,20 @@ fn toggle_centre(state: &Rc<RefCell<State>>, control: &mut Control) {
         margin: NOTES_GAP,
         output: None,
     };
-    // Down the right side of the display with the keyboard, under its
+    // Down the right side of the display it was asked for on (the panel's
+    // whose bell was pressed, else the one with the keyboard), under its
     // panel; where the displays are not known, where the host puts it.
     let area = {
         let state = state.borrow();
-        state
-            .rooms
-            .iter()
-            .find(|room| room.focused)
-            .or(state.rooms.first())
-            .map(|room| {
-                let pixels =
-                    |logical: i32| gevrek_shellkit::host::place::pixels(logical, room.scale);
-                let (x, y, width, height) = panel::corner(
-                    room,
-                    (pixels(CENTRE_WIDTH as i32), i32::MAX / 2),
-                    pixels(NOTES_GAP),
-                );
-                Area::new(x, y, width, height)
-            })
+        state.room_on(on).map(|room| {
+            let pixels = |logical: i32| gevrek_shellkit::host::place::pixels(logical, room.scale);
+            let (x, y, width, height) = panel::corner(
+                room,
+                (pixels(CENTRE_WIDTH as i32), i32::MAX / 2),
+                pixels(NOTES_GAP),
+            );
+            Area::new(x, y, width, height)
+        })
     };
     let shared = Rc::clone(state);
     let mut query = String::new();
@@ -1244,6 +1362,7 @@ fn carry_out(choice: Choice) -> Result<(), String> {
 fn ask_workspace_name(
     state: &Rc<RefCell<State>>,
     control: &mut Control,
+    on: On,
     place: gevrek_model::settings::DisplayRef,
     name: &str,
     label: &str,
@@ -1263,18 +1382,19 @@ fn ask_workspace_name(
         overhang: 0,
         keyboard: Keyboard::Exclusive,
         margin: 0,
-        // (The display the pointer is on, which is the one of the panel
-        // whose tab was pressed. Not by the display's name: that is the
-        // window manager's name for it, and a surface is put on a display
-        // by Windows' name; asked for by the other, no box was made at
-        // all.)
+        // (On the display of the panel whose tab was pressed, by the
+        // room the window manager gives for it, `open_on`. Not by the
+        // display's name: that is the window manager's name for it, and a
+        // surface is put on a display by Windows' name; asked for by the
+        // other, no box was made at all.)
         output: None,
     };
+    let display = state.borrow().display_on(on);
     let key = name.to_string();
     let shared = Rc::clone(state);
     let mut fonts = false;
     let mut had_keyboard = false;
-    let id = control.open(surface, move |ui, _| {
+    let id = open_on(control, display, surface, move |ui, _| {
         let context = ui.ctx().clone();
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -1407,7 +1527,7 @@ fn zones_woken(state: &Rc<RefCell<State>>, control: &mut Control) {
 
 /// Open the power menu, or close it when it is open. It has the keyboard
 /// while it is open; a click elsewhere puts it away.
-fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_power(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     if let Some((id, ..)) = state.borrow_mut().power.take() {
         if control.is_open(id) {
             log::debug!("the power menu is closed: asked again");
@@ -1416,6 +1536,8 @@ fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
     }
     log::debug!("the power menu is opened");
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
     let place = Place {
         name: surface_name("gevrek-power"),
         edge: Edge::Centre,
@@ -1432,7 +1554,7 @@ fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut fonts = false;
     let mut had_keyboard = false;
     let mut said = String::new();
-    let id = control.open(place, move |ui, _| {
+    let id = open_on(control, display, place, move |ui, _| {
         let context = ui.ctx().clone();
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -1487,19 +1609,32 @@ fn toggle_power(state: &Rc<RefCell<State>>, control: &mut Control) {
 }
 
 /// Say something near the bottom of the display for a moment.
-fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
+fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, on: On, control: &mut Control) {
     let until = Instant::now() + osd::STAY;
     // Said when asked to: the desktop check reads it.
     log::debug!(
         "the on-screen display shows {}",
         serde_json::json!({"text": osd.text, "level": osd.level})
     );
-    let open = state
-        .borrow()
-        .osd
-        .as_ref()
-        .map(|(id, ..)| *id)
-        .filter(|id| control.is_open(*id));
+    let display = state.borrow().display_on(on);
+    let open = {
+        let mut state = state.borrow_mut();
+        let open = state
+            .osd
+            .as_ref()
+            .map(|(id, ..)| *id)
+            .filter(|id| control.is_open(*id));
+        // Up on another display than this is for: it goes, and comes
+        // again on this one.
+        match open {
+            Some(id) if display.is_some() && state.osd_room != display => {
+                control.close(id);
+                state.osd = None;
+                None
+            }
+            open => open,
+        }
+    };
     match open {
         Some(id) => {
             state.borrow_mut().osd = Some((id, osd, until));
@@ -1520,7 +1655,7 @@ fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
             };
             let shared = Rc::clone(state);
             let mut fonts = false;
-            let id = control.open(place, move |ui, _| {
+            let id = open_on(control, display, place, move |ui, _| {
                 let context = ui.ctx().clone();
                 let mut state = shared.borrow_mut();
                 let state = &mut *state;
@@ -1537,7 +1672,9 @@ fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
                 osd::draw(ui, &palette, &osd);
                 Flow::Continue
             });
-            state.borrow_mut().osd = Some((id, osd, until));
+            let mut state = state.borrow_mut();
+            state.osd = Some((id, osd, until));
+            state.osd_room = display;
         }
     }
 }
@@ -1643,6 +1780,11 @@ impl crate::panel_menus::PanelShell for State {
     }
 
     fn dispatch(&self, command: String) {
+        // (A line of a panel's menu: what of it is the shell's comes back
+        // to it, and opens on that panel's display.)
+        if let Some(at) = self.menu_from {
+            self.asking_from(at, &command);
+        }
         self.link.send(Request::Dispatch(command));
     }
 
@@ -1772,7 +1914,12 @@ fn pins_asked(shared: &Rc<RefCell<State>>, fields: &[(String, String)], control:
         || redraw_panels(&shared.borrow(), control),
     );
     if let Some(why) = refused {
-        show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
+        show_osd(
+            shared,
+            Osd::words(icons::PUSH_PIN, &why),
+            On::Keyboard,
+            control,
+        );
     }
     if let Some(start) = start {
         start_pinned(start);
@@ -1864,12 +2011,17 @@ fn heard(state: &Rc<RefCell<State>>, level: SoundLevel, control: &mut Control) {
         changed && state.show_volume
     };
     if show {
-        show_osd(state, Osd::sound(Device::Speaker, Some(level)), control);
+        show_osd(
+            state,
+            Osd::sound(Device::Speaker, Some(level)),
+            On::Keyboard,
+            control,
+        );
     }
 }
 
 /// A shell action that changes the sound: done, and what came of it said.
-fn sound_action(state: &Rc<RefCell<State>>, action: &str, control: &mut Control) {
+fn sound_action(state: &Rc<RefCell<State>>, action: &str, on: On, control: &mut Control) {
     use gevrek_system::sound;
     let (device, level) = match action {
         "volume_up" => (Device::Speaker, sound::change(Device::Speaker, 5)),
@@ -1881,13 +2033,13 @@ fn sound_action(state: &Rc<RefCell<State>>, action: &str, control: &mut Control)
         // The system tells of the change too: it is not said twice.
         state.borrow_mut().heard = level;
     }
-    show_osd(state, Osd::sound(device, level), control);
+    show_osd(state, Osd::sound(device, level), on, control);
 }
 
 /// Open the list of shortcuts, or close it when it is open. It has the
 /// keyboard while it is open, for the search and for Escape; a click
 /// elsewhere puts it away.
-fn toggle_shortcuts(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_shortcuts(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     if let Some(id) = state.borrow_mut().shortcuts.take() {
         if control.is_open(id) {
             log::debug!("the shortcut list is closed: asked again");
@@ -1896,6 +2048,8 @@ fn toggle_shortcuts(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
     }
     log::debug!("the shortcut list is opened");
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
     let place = Place {
         name: surface_name("gevrek-shortcuts"),
         edge: Edge::Centre,
@@ -1913,7 +2067,7 @@ fn toggle_shortcuts(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut had_keyboard = false;
     let mut typed = String::new();
     let mut said = String::new();
-    let id = control.open(place, move |ui, _| {
+    let id = open_on(control, display, place, move |ui, _| {
         let context = ui.ctx().clone();
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -1947,11 +2101,13 @@ fn toggle_shortcuts(state: &Rc<RefCell<State>>, control: &mut Control) {
     state.borrow_mut().shortcuts = Some(id);
 }
 
-/// Something a key (or a command) asks of the shell.
+/// Something a key (or a command) asks of the shell. What it opens
+/// opens `on` the display it was asked for on (`panel::On`).
 fn shell_action(
     state: &Rc<RefCell<State>>,
     action: &str,
     fields: &[(String, String)],
+    on: On,
     control: &mut Control,
 ) {
     let field = |wanted: &str| {
@@ -1961,7 +2117,7 @@ fn shell_action(
             .map(|(_, value)| value.as_str())
     };
     match action {
-        "launcher" => toggle_launcher(state, control),
+        "launcher" => toggle_launcher(state, on, control),
         "welcome" => crate::tutoring::open_welcome(state.borrow().link.teller()),
         "tutorial" => {
             let lesson = fields
@@ -1985,12 +2141,12 @@ fn shell_action(
                 .unwrap_or_default();
             tutorial_do(state, todo);
         }
-        "window_switcher" => toggle_switcher(state, control),
-        gevrek_model::command::SHELL_WORKSPACE_OVERVIEW => toggle_overview(state, control),
-        "notification_center" => toggle_centre(state, control),
-        "power_menu" | "logout" => toggle_power(state, control),
-        "control_center" => toggle_control(state, control),
-        gevrek_model::command::SHELL_SHORTCUTS => toggle_shortcuts(state, control),
+        "window_switcher" => toggle_switcher(state, on, control),
+        gevrek_model::command::SHELL_WORKSPACE_OVERVIEW => toggle_overview(state, on, control),
+        "notification_center" => toggle_centre(state, on, control),
+        "power_menu" | "logout" => toggle_power(state, on, control),
+        "control_center" => toggle_control(state, on, control),
+        gevrek_model::command::SHELL_SHORTCUTS => toggle_shortcuts(state, on, control),
         // Something asked of the pinned programs.
         gevrek_model::command::SHELL_PINS => pins_asked(state, fields, control),
         // Said with a command (`gevrek notify`, `gevrek shell osd`).
@@ -2004,6 +2160,7 @@ fn shell_action(
         "osd" => show_osd(
             state,
             Osd::said(field("text").unwrap_or_default(), field("level")),
+            on,
             control,
         ),
         "do_not_disturb" => {
@@ -2020,10 +2177,10 @@ fn shell_action(
             } else {
                 Osd::words(icons::BELL, "Notifications are shown again")
             };
-            show_osd(state, said, control);
+            show_osd(state, said, on, control);
         }
         "volume_up" | "volume_down" | "volume_mute" | "mic_mute" => {
-            sound_action(state, action, control)
+            sound_action(state, action, on, control)
         }
         // The keys for what plays: passed on to whatever plays (the
         // window manager has them bound, so no player heard them).
@@ -2105,7 +2262,7 @@ fn shell_action(
 /// What the sound has (the devices, the programs that play) is read as
 /// it opens, after each thing asked of it, and every few seconds while
 /// it is open: a program that begins to play comes into the list.
-fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_control(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     if let Some((id, _, _)) = state.borrow_mut().control_centre.take() {
         if control.is_open(id) {
             log::debug!("the control centre is closed: asked again");
@@ -2114,6 +2271,8 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
     }
     log::debug!("the control centre is opened");
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
     let place = Place {
         name: surface_name("gevrek-control-centre"),
         edge: Edge::Right,
@@ -2167,7 +2326,7 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
             }
         });
     }
-    let id = control.open(place, move |ui, control| {
+    let id = open_on(control, display, place, move |ui, control| {
         let _open = &open;
         let context = ui.ctx().clone();
         let asked = {
@@ -2380,7 +2539,8 @@ fn toggle_control(state: &Rc<RefCell<State>>, control: &mut Control) {
                 -1,
                 control,
             ),
-            Some(action) => shell_action(&shared, action, &[], control),
+            // (Opened on the display the control centre is on.)
+            Some(action) => shell_action(&shared, action, &[], on, control),
             None => {}
         }
         if close {
@@ -2435,6 +2595,8 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
         "the tutorial begins with the lesson {}",
         tutoring.lesson().id
     );
+    // (On the display with the keyboard, where the lesson is done.)
+    let display = state.borrow().display_on(On::Keyboard);
     let place = Place {
         name: surface_name("gevrek-coach"),
         edge: Edge::Bottom,
@@ -2449,7 +2611,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
     };
     let shared = Rc::clone(state);
     let mut fonts = false;
-    let id = control.open(place, move |ui, control| {
+    let id = open_on(control, display, place, move |ui, control| {
         use crate::tutoring::Shown;
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -2661,7 +2823,7 @@ fn look_for_networks(sender: &gevrek_shellkit::host::Sender<Message>) {
 /// next window. While the key's modifier is held it stays, and letting go
 /// shows the window the choice is on; asked for without one (a command),
 /// it stays until Enter, a click or Escape.
-fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_switcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     let open = {
         let mut state = state.borrow_mut();
         match state.switcher.as_mut() {
@@ -2687,6 +2849,8 @@ fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         state.used.order(state.switch_to.clone())
     };
     let (width, height) = crate::switcher::size(entries.len());
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
     let place = Place {
         name: surface_name("gevrek-switcher"),
         edge: Edge::Centre,
@@ -2703,7 +2867,7 @@ fn toggle_switcher(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut fonts = false;
     let mut had_keyboard = false;
     let mut said = String::new();
-    let id = control.open(place, move |ui, _| {
+    let id = open_on(control, display, place, move |ui, _| {
         let context = ui.ctx().clone();
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -2816,7 +2980,7 @@ fn take_pictures(state: &mut State, windows: Vec<u64>, after: Duration) {
 /// away when it is up. Every display's workspaces in miniature, each
 /// window in its place with the picture that is remembered of it; a
 /// press or the keys go to a workspace or a window (`overview.rs`).
-fn toggle_overview(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_overview(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     if let Some((id, _)) = state.borrow_mut().overview.take() {
         if control.is_open(id) {
             log::debug!("the overview is closed: asked again");
@@ -2827,21 +2991,18 @@ fn toggle_overview(state: &Rc<RefCell<State>>, control: &mut Control) {
     log::debug!("the overview is opened");
     let (size, in_sight) = {
         let state = state.borrow();
-        // (As large as what it shows, within the display with the keyboard.)
-        let room = state
-            .rooms
-            .iter()
-            .find(|room| room.focused)
-            .or(state.rooms.first())
-            .map_or((1600.0, 900.0), |room| {
-                let scale = room.scale.max(0.5);
-                (room.work.2 as f32 / scale, room.work.3 as f32 / scale)
-            });
+        // (As large as what it shows, within the display it opens on.)
+        let room = state.room_on(on).map_or((1600.0, 900.0), |room| {
+            let scale = room.scale.max(0.5);
+            (room.work.2 as f32 / scale, room.work.3 as f32 / scale)
+        });
         (
             crate::overview::Overview::size(&state.spaces, room),
             crate::overview::in_sight(&state.spaces),
         )
     };
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
     let place = Place {
         name: surface_name("gevrek-overview"),
         edge: Edge::Centre,
@@ -2858,7 +3019,7 @@ fn toggle_overview(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut fonts = false;
     let mut had_keyboard = false;
     let mut said = String::new();
-    let id = control.open(place, move |ui, _| {
+    let id = open_on(control, display, place, move |ui, _| {
         let context = ui.ctx().clone();
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -2916,7 +3077,7 @@ fn toggle_overview(state: &Rc<RefCell<State>>, control: &mut Control) {
 }
 
 /// Open the launcher, or close it when it is open.
-fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
+fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     let open = state.borrow_mut().launcher.take();
     if let Some((id, _)) = open {
         // One the host closed itself (its display went) is not open:
@@ -2928,6 +3089,11 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         }
     }
     log::debug!("the launcher is opened");
+    // On the display it was asked for on (`panel::On`).
+    let display = state.borrow().display_on(on);
+    // (What tells the window manager that a program started from it opens
+    // its window there: `State::expect_window`.)
+    let expect = state.borrow().expecting(on);
     let place = Place {
         name: surface_name("gevrek-launcher"),
         edge: Edge::Centre,
@@ -2946,7 +3112,7 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut pictures: HashMap<String, egui::TextureHandle> = HashMap::new();
     let mut had_keyboard = false;
     let mut said = String::new();
-    let id = control.open(place, move |ui, _control| {
+    let id = open_on(control, display, place, move |ui, _control| {
         let context = ui.ctx().clone();
         let mut held = shared.borrow_mut();
         let state = &mut *held;
@@ -3035,6 +3201,11 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
         if let Some(entry) = asked.run {
             let app = entry.app.as_deref().and_then(|id| launcher.app(id));
             let elevated = asked.elevated;
+            // (A program started here opens its window on the display
+            // the launcher is on.)
+            if let (None, Some(_), Some(expect)) = (&entry.copy, app, &expect) {
+                state.link.send(Request::Dispatch(expect.clone()));
+            }
             match (&entry.copy, app) {
                 // With an administrator's rights: Windows asks first.
                 // (Started beside the shell: Windows takes its time to
@@ -3048,10 +3219,16 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, control: &mut Control) {
                             Ok(_) => log::info!("started {} as administrator", app.name),
                             // (1223: the person said no to Windows' question.)
                             Err(error) if error.raw_os_error() == Some(1223) => {
-                                log::info!("{} was not started: the question was answered with no", app.name)
+                                log::info!(
+                                    "{} was not started: the question was answered with no",
+                                    app.name
+                                )
                             }
                             Err(error) => {
-                                log::warn!("{} could not be started as administrator: {error}", app.name);
+                                log::warn!(
+                                    "{} could not be started as administrator: {error}",
+                                    app.name
+                                );
                                 sender.send(Message::NotStarted(format!(
                                     "{} could not be started as administrator. An application from the Store cannot be.",
                                     app.name
@@ -3188,7 +3365,10 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     action.unwrap_or("nothing")
                 );
                 if let Some(action) = action {
-                    shell_action(state, action, &fields, control);
+                    // (On the display of the panel it was pressed on, if
+                    // one asked for it; else on the one with the keyboard.)
+                    let on = state.borrow().asked_on();
+                    shell_action(state, action, &fields, on, control);
                 }
             }
             Event::Configuration(config, revision) => {
@@ -3726,6 +3906,9 @@ fn draw_panel(
     let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
     theme::apply(&context, &palette, &state.settings);
     let (surface, view) = (one.surface, one.view.clone());
+    // What is pressed here opens on this panel's display, whichever has
+    // the keyboard (`panel::On`).
+    let here = On::Panel(one.at);
     // This panel as the configuration has it now. (Taken off this
     // display meanwhile: its surface is closed at the next state.)
     let Some(bar) = panel::bar_on(&state.bars, panel::key_panel(key), display, &view.place) else {
@@ -3918,26 +4101,53 @@ fn draw_panel(
                 if let Some(hint) = before {
                     control.close(hint);
                 }
-                if let Some((anchor, words)) = asked.hint.clone() {
-                    // The hint of a window's button has the window's
-                    // picture over its title: taken now, beside the
-                    // shell, and shown when it is there.
-                    let of_window = asked
+                // The hint of a window's button has the window's picture
+                // over its title (a peek): taken now, beside the shell. It
+                // opens only once there is a picture: until then nothing
+                // is shown (no empty peek), and when none can be taken,
+                // the window's words alone.
+                let peek = asked.hint.as_ref().and_then(|(anchor, _)| {
+                    asked
                         .over_task
-                        .filter(|(button, _)| *button == anchor)
-                        .map(|(_, window)| window);
-                    if let Some(window) = of_window {
+                        .filter(|(button, _)| button == anchor)
+                        .map(|(_, window)| window)
+                });
+                let mut waits = false;
+                if let Some(window) = peek {
+                    let now = std::time::Instant::now();
+                    let known = state.peek.get().filter(|(waited, ..)| *waited == window);
+                    // (Asked once for each time the pointer comes to it,
+                    // not on every frame it waits in.)
+                    if known.is_none_or(|(_, asked, _)| {
+                        now.saturating_duration_since(asked) > PEEK_ASKED_AGAIN
+                    }) {
+                        state.peek.set(Some((window, now, false)));
                         let sender = state.sender.clone();
                         let _ = std::thread::Builder::new()
                             .name("gevrek-shell-pictures".to_string())
                             .spawn(move || {
-                                if let Some(picture) =
-                                    gevrek_system::pictures::of_window(window as isize, 420)
-                                {
-                                    sender.send(Message::Pictured(window, picture));
+                                match gevrek_system::pictures::of_window(window as isize, 420) {
+                                    Some(picture) => {
+                                        sender.send(Message::Pictured(window, picture))
+                                    }
+                                    None => sender.send(Message::NoPicture(window)),
                                 }
                             });
                     }
+                    let failed = state
+                        .peek
+                        .get()
+                        .is_some_and(|(waited, _, failed)| waited == window && failed);
+                    if state.pictures.of(window).is_none() && !failed {
+                        if let Some((_, words)) = &asked.hint {
+                            hints.not_yet(words, now);
+                        }
+                        waits = true;
+                    }
+                }
+                if let (Some((anchor, words)), false) = (asked.hint.clone(), waits) {
+                    // (Only with a picture to show.)
+                    let of_window = peek.filter(|window| state.pictures.of(*window).is_some());
                     let size = match of_window {
                         Some(_) => panel::task_hint_size(ui, &words),
                         None => panel::hint_size(ui, &words),
@@ -4027,7 +4237,11 @@ fn draw_panel(
         ));
     }
     // What presses and the wheel were set to do (`presses`).
+    // (What of it is the shell's comes back to it, and opens here.)
     for command in &asked.run {
+        if let On::Panel(at) = here {
+            state.asking_from(at, command);
+        }
         state.link.send(Request::Dispatch(command.clone()));
     }
     // By the display and the workspace's name, not by its place among
@@ -4168,7 +4382,7 @@ fn draw_panel(
             || redraw_panels(&shared.borrow(), control),
         );
         if let Some(why) = refused {
-            show_osd(shared, Osd::words(icons::PUSH_PIN, &why), control);
+            show_osd(shared, Osd::words(icons::PUSH_PIN, &why), here, control);
         }
     }
     // The taskbar gives the keyboard back.
@@ -4186,13 +4400,24 @@ fn draw_panel(
             start
         };
         match start {
-            Some(start) => start_pinned(start),
+            Some(start) => {
+                // (Its window opens on this panel's display.)
+                shared.borrow().expect_window(here);
+                start_pinned(start)
+            }
             None => log::info!("pins: {key:?} starts nothing"),
         }
     }
     // A right-click on a workspace's tab: its new name is asked for.
     if let Some(tab) = asked.rename.and_then(|index| view.tabs.get(index)) {
-        ask_workspace_name(shared, control, view.place.clone(), &tab.name, &tab.label);
+        ask_workspace_name(
+            shared,
+            control,
+            here,
+            view.place.clone(),
+            &tab.name,
+            &tab.label,
+        );
     }
     if asked.sound.is_some() || asked.show.is_some() {
         log::debug!(
@@ -4214,10 +4439,10 @@ fn draw_panel(
         }
     }
     match asked.pressed {
-        Some(PanelModule::Launcher) => toggle_launcher(shared, control),
-        Some(PanelModule::Notifications) => toggle_centre(shared, control),
-        Some(PanelModule::Power) => toggle_power(shared, control),
-        Some(PanelModule::ControlCentre) => toggle_control(shared, control),
+        Some(PanelModule::Launcher) => toggle_launcher(shared, here, control),
+        Some(PanelModule::Notifications) => toggle_centre(shared, here, control),
+        Some(PanelModule::Power) => toggle_power(shared, here, control),
+        Some(PanelModule::ControlCentre) => toggle_control(shared, here, control),
         _ => {}
     }
     let wanted = asked
@@ -4409,6 +4634,14 @@ fn draw_panel(
             )
         }
     };
-    shared.borrow_mut().menu = Some((menu, which, Rc::downgrade(&alive)));
+    {
+        let mut state = shared.borrow_mut();
+        state.menu = Some((menu, which, Rc::downgrade(&alive)));
+        // (What a line of it asks of the shell opens on this display.)
+        state.menu_from = match here {
+            On::Panel(at) => Some(at),
+            On::Keyboard => None,
+        };
+    }
     Flow::Continue
 }
