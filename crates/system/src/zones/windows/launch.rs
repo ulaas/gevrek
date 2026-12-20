@@ -17,8 +17,9 @@ use super::shell::{plain, Pidl};
 use gevrek_zones::backend::BackendError;
 use gevrek_zones::ids::ItemId;
 use std::cell::RefCell;
+use windows::core::BOOL;
 use windows::core::{w, Interface, HSTRING, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
@@ -172,7 +173,7 @@ unsafe fn menu_of(pidls: &[Pidl], owner: HWND) -> Option<IContextMenu> {
     // (`child` points into the list it was found in; nothing to free.)
     let parent: IShellFolder = SHBindToParent(*raw.first()?, Some(&mut child)).ok()?;
     parent
-        .GetUIObjectOf::<_, IContextMenu>(owner, &[child as *const ITEMIDLIST], None)
+        .GetUIObjectOf::<IContextMenu>(owner, &[child as *const ITEMIDLIST], None)
         .ok()
 }
 
@@ -202,14 +203,14 @@ pub fn menu_entries(items: &[ItemId]) -> Result<Vec<String>, BackendError> {
         let filled = shell_menu.QueryContextMenu(menu, 0, FIRST, LAST, CMF_NORMAL);
         let mut entries = Vec::new();
         if filled.is_ok() {
-            for position in 0..GetMenuItemCount(menu).max(0) as u32 {
+            for position in 0..GetMenuItemCount(Some(menu)).max(0) as u32 {
                 let mut text = [0u16; 256];
                 let length = GetMenuStringW(menu, position, Some(&mut text), MF_BYPOSITION);
                 entries.push(String::from_utf16_lossy(&text[..length.max(0) as usize]));
             }
         }
         let _ = DestroyMenu(menu);
-        filled.map_err(refused)?;
+        filled.ok().map_err(refused)?;
         Ok(entries)
     }
 }
@@ -266,7 +267,7 @@ unsafe extern "system" fn menu_window(
             // file) is still on this thread: when it is closed, the
             // thread may end.
             if !thread_has_other_windows(window) {
-                let _ = KillTimer(window, 1);
+                let _ = KillTimer(Some(window), 1);
                 PostQuitMessage(0);
             }
             LRESULT(0)
@@ -327,9 +328,9 @@ unsafe fn make_menu_window(owner: HWND, at: POINT) -> Option<HWND> {
         at.y,
         0,
         0,
-        owner,
-        HMENU::default(),
-        module,
+        Some(owner),
+        Some(HMENU::default()),
+        Some(module),
         None,
     )
     .ok()
@@ -350,7 +351,7 @@ pub fn show_menu(owner: isize, items: &[ItemId], at: (i32, i32)) -> Result<(), B
     }
     let owner = HWND(owner as *mut _);
     // SAFETY: only asks whether the handle names a window.
-    if !owner.is_invalid() && !unsafe { IsWindow(owner) }.as_bool() {
+    if !owner.is_invalid() && !unsafe { IsWindow(Some(owner)) }.as_bool() {
         return Err(BackendError::Refused {
             what: "the menu's owner is no window".to_string(),
         });
@@ -408,7 +409,7 @@ unsafe fn run_menu(owner: HWND, items: &[ItemId], at: POINT) {
             window,
             None,
         );
-        let _ = PostMessageW(window, WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
         OPEN.with(|open| *open.borrow_mut() = None);
         let _ = DestroyMenu(menu);
         let picked = picked.0 as u32;
@@ -449,9 +450,9 @@ unsafe fn run_menu(owner: HWND, items: &[ItemId], at: POINT) {
     // long as the thread passes its messages on. Looked at twice a second
     // only while there is such a window; the thread ends when it closed.
     if shown.is_some() && thread_has_other_windows(window) {
-        SetTimer(window, 1, 500, None);
+        SetTimer(Some(window), 1, 500, None);
         let mut message = MSG::default();
-        while GetMessageW(&mut message, HWND::default(), 0, 0).as_bool() {
+        while GetMessageW(&mut message, Some(HWND::default()), 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }

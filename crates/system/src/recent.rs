@@ -282,7 +282,7 @@ fn opener_of(extension: &str) -> String {
             ASSOCSTR_EXECUTABLE,
             &dotted,
             None,
-            PWSTR(buffer.as_mut_ptr()),
+            Some(PWSTR(buffer.as_mut_ptr())),
             &mut length,
         )
     };

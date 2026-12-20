@@ -201,7 +201,7 @@ fn lift(windows: &[isize]) {
         let hwnd = HWND(*window as *mut _);
         // SAFETY: a request about a window that may be gone.
         unsafe {
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 cloak(hwnd, false);
             }
         }

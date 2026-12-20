@@ -200,7 +200,7 @@ mod registry {
             RegOpenKeyExW(
                 HKEY_CURRENT_USER,
                 PCWSTR(path.as_ptr()),
-                0,
+                Some(0),
                 KEY_READ | KEY_NOTIFY,
                 &mut key,
             )
@@ -233,7 +233,7 @@ mod registry {
             RegOpenKeyExW(
                 HKEY_CURRENT_USER,
                 PCWSTR(path.as_ptr()),
-                0,
+                Some(0),
                 KEY_READ,
                 &mut key,
             )
@@ -250,10 +250,10 @@ mod registry {
                 RegEnumKeyExW(
                     key,
                     index,
-                    PWSTR(name.as_mut_ptr()),
+                    Some(PWSTR(name.as_mut_ptr())),
                     &mut length,
                     None,
-                    PWSTR::null(),
+                    Some(PWSTR::null()),
                     None,
                     None,
                 )

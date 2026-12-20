@@ -60,7 +60,15 @@ pub unsafe fn set_window_pos(
             flags: flags.0,
         }));
     }
-    SetWindowPos(hwnd, after.unwrap_or_default(), x, y, width, height, flags)
+    SetWindowPos(
+        hwnd,
+        Some(after.unwrap_or_default()),
+        x,
+        y,
+        width,
+        height,
+        flags,
+    )
 }
 
 /// `SetWindowPos` for several windows of elevated programs at once,
@@ -137,7 +145,7 @@ pub fn post_close(hwnd: HWND) -> windows::core::Result<()> {
         }));
     }
     // SAFETY: posted to a window that may be gone meanwhile.
-    unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) }
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
 }
 
 /// `SetWindowLongW` for a window's style or its extended style. (The

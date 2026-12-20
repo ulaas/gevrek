@@ -22,7 +22,8 @@
 use gevrek_model::geometry::{Point, Rect};
 use gevrek_zones::geometry::{Display, Edge, ReservedArea};
 use gevrek_zones::ids::DisplayId;
-use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, DISPLAY_DEVICEW, HDC, HMONITOR,
     MONITORINFO, MONITORINFOEXW,
@@ -375,7 +376,7 @@ unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, seen: LP
         const ACTIVE: u32 = 0x1;
         const ATTACHED: u32 = 0x2;
         const MIRRORING: u32 = 0x8;
-        let state = device.StateFlags;
+        let state = device.StateFlags.0;
         if state & ACTIVE == 0 || state & ATTACHED == 0 || state & MIRRORING != 0 {
             return true.into();
         }

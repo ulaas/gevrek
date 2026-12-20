@@ -8,6 +8,8 @@ repository.workspace = true
 [dependencies]
 tonic = { workspace = true }
 prost = { workspace = true }
+# The Protobuf codec under tonic (tonic 0.14 keeps it in its own crate).
+tonic-prost = "0.14.11"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
@@ -16,8 +18,8 @@ anyhow = { workspace = true }
 log = { workspace = true }
 gevrek-model = { path = "../model" }
 # The local endpoint (a Unix socket, a named pipe) under tonic's client.
-hyper-util = { version = "0.1", features = ["tokio"] }
-tower = { version = "0.4", features = ["util"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+tower = { version = "0.5.3", features = ["util"] }
 
 # Whose the named pipe is.
 [target.'cfg(windows)'.dependencies]
@@ -27,5 +29,5 @@ windows = { workspace = true }
 gevrek-engine = { path = "../engine" }
 
 [build-dependencies]
-protoc-bin-vendored = "3"
-tonic-build = "0.12"
+protoc-bin-vendored = "3.3.0"
+tonic-prost-build = "0.14.11"

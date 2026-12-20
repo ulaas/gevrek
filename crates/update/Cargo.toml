@@ -12,4 +12,4 @@ log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The check of a downloaded package against the release's SHA256SUMS.txt.
-sha2 = "0.10"
+sha2 = "0.11.3"

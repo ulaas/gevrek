@@ -4,7 +4,8 @@
 //! specification); a key is passed on to the one that is playing, or to
 //! the first one there is when none is.
 
-use zbus::blocking::Connection;
+// (zbus is async only: each call is waited for in `zbus::block_on`.)
+use zbus::{block_on, Connection};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -57,18 +58,17 @@ impl Playing {
 /// The player a key goes to, of those on the bus: the one that is
 /// playing, else the first there is.
 fn player_on(connection: &Connection) -> Option<(String, bool)> {
-    let names: Vec<String> = connection
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "ListNames",
-            &(),
-        )
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
+    let names: Vec<String> = block_on(connection.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "ListNames",
+        &(),
+    ))
+    .ok()?
+    .body()
+    .deserialize()
+    .ok()?;
     let mut players: Vec<String> = names
         .into_iter()
         .filter(|name| name.starts_with(PREFIX))
@@ -86,33 +86,28 @@ fn player_on(connection: &Connection) -> Option<(String, bool)> {
 }
 
 /// A property of a player.
-fn property(
-    connection: &Connection,
-    player: &str,
-    name: &str,
-) -> Option<zbus::zvariant::OwnedValue> {
-    connection
-        .call_method(
-            Some(player),
-            PATH,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(PLAYER, name),
-        )
-        .ok()?
-        .body()
-        .deserialize::<zbus::zvariant::OwnedValue>()
-        .ok()
+fn property(connection: &Connection, player: &str, name: &str) -> Option<zbus::OwnedVariant> {
+    block_on(connection.call_method(
+        Some(player),
+        PATH,
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &(PLAYER, name),
+    ))
+    .ok()?
+    .body()
+    .deserialize::<zbus::OwnedVariant>()
+    .ok()
 }
 
 /// What is on: of the player that is playing, else of the first there
 /// is. `None` when there is no player (or no bus).
 pub fn playing() -> Option<Playing> {
-    let connection = Connection::session().ok()?;
+    let connection = block_on(Connection::session()).ok()?;
     let (player, playing) = player_on(&connection)?;
     let facts = property(&connection, &player, "Metadata")
         .and_then(|value| {
-            std::collections::HashMap::<String, zbus::zvariant::OwnedValue>::try_from(value).ok()
+            std::collections::HashMap::<String, zbus::OwnedVariant>::try_from(value).ok()
         })
         .unwrap_or_default();
     let title = facts
@@ -165,14 +160,20 @@ fn file_of(address: &str) -> Option<std::path::PathBuf> {
 /// Pass a key on to a player. Returns the name of the player that was
 /// told, or `None` when there is none (or no bus).
 pub fn tell(ask: Ask) -> Option<String> {
-    let connection = Connection::session()
+    let connection = block_on(Connection::session())
         .map_err(|error| log::debug!("no player is told {}: no session bus: {error}", ask.call()))
         .ok()?;
     let Some((player, _)) = player_on(&connection) else {
         log::debug!("no player is told {}: there is none", ask.call());
         return None;
     };
-    match connection.call_method(Some(player.as_str()), PATH, Some(PLAYER), ask.call(), &()) {
+    match block_on(connection.call_method(
+        Some(player.as_str()),
+        PATH,
+        Some(PLAYER),
+        ask.call(),
+        &(),
+    )) {
         Ok(_) => log::debug!("{player} is told {}", ask.call()),
         Err(error) => {
             log::debug!("{player} did not take {}: {error}", ask.call());
@@ -239,14 +240,14 @@ mod tests {
         }
 
         #[zbus(property)]
-        fn metadata(&self) -> std::collections::HashMap<String, zbus::zvariant::OwnedValue> {
-            use zbus::zvariant::Value;
-            let own = |value: Value<'_>| value.try_to_owned().expect("a plain value");
+        fn metadata(&self) -> std::collections::HashMap<String, zbus::OwnedVariant> {
+            use zbus::Variant;
+            let own = |value: Variant<'_>| value.try_to_owned().expect("a plain value");
             [
-                ("xesam:title".to_string(), own(Value::from("A Song"))),
+                ("xesam:title".to_string(), own(Variant::from("A Song"))),
                 (
                     "xesam:artist".to_string(),
-                    own(Value::from(vec!["Somebody", "Somebody Else"])),
+                    own(Variant::from(vec!["Somebody", "Somebody Else"])),
                 ),
             ]
             .into_iter()
@@ -262,11 +263,13 @@ mod tests {
     #[ignore = "needs a session bus of its own (dbus-run-session)"]
     fn a_player_on_a_bus_says_what_it_has_on() {
         assert_eq!(playing(), None, "no player yet");
-        let _player = zbus::blocking::connection::Builder::session()
-            .and_then(|builder| builder.name("org.mpris.MediaPlayer2.gevrek_check"))
-            .and_then(|builder| builder.serve_at(PATH, Player))
-            .and_then(|builder| builder.build())
-            .expect("a name on the bus");
+        let _player = block_on(
+            zbus::connection::Builder::session()
+                .name("org.mpris.MediaPlayer2.gevrek_check")
+                .serve_at(PATH, Player)
+                .build(),
+        )
+        .expect("a name on the bus");
         let on = playing().expect("a player");
         assert_eq!(on.player, "gevrek_check");
         assert_eq!(on.title, "A Song");

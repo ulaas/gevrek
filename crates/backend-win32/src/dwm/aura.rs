@@ -107,7 +107,7 @@ unsafe extern "system" fn plain_window_proc(
                 let _ = GetClientRect(hwnd, &mut rect);
                 let brush = CreateSolidBrush(COLORREF(GetWindowLongW(hwnd, GWLP_USERDATA) as u32));
                 FillRect(hdc, &rect, brush);
-                let _ = DeleteObject(brush);
+                let _ = DeleteObject(brush.into());
                 let _ = EndPaint(hwnd, &ps);
             }
             LRESULT(0)
@@ -316,7 +316,7 @@ impl Auras {
                 spec.height(),
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )
             .unwrap_or_default();
@@ -375,7 +375,7 @@ impl Auras {
             // program's window), and shown.
             let _ = SetWindowPos(
                 aura.hwnd,
-                target.behind,
+                Some(target.behind),
                 0,
                 0,
                 0,
@@ -415,7 +415,7 @@ impl Auras {
         // A tint whose window went away with its owner is made anew.
         if let Some(existing) = self.tints.get(&key) {
             // SAFETY: a plain question.
-            if !unsafe { IsWindow(existing.hwnd).as_bool() } {
+            if !unsafe { IsWindow(Some(existing.hwnd)).as_bool() } {
                 self.tints.remove(&key);
             }
         }
@@ -433,7 +433,7 @@ impl Auras {
                 target.frame.3,
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )
             .unwrap_or_default();
@@ -455,7 +455,7 @@ impl Auras {
                 let colorref = (color.2 as u32) << 16 | (color.1 as u32) << 8 | color.0 as u32;
                 SetWindowLongW(entry.hwnd, GWLP_USERDATA, colorref as i32);
                 let _ = SetLayeredWindowAttributes(entry.hwnd, COLORREF(0), alpha, LWA_ALPHA);
-                let _ = InvalidateRect(entry.hwnd, None, true);
+                let _ = InvalidateRect(Some(entry.hwnd), None, true);
                 entry.color = color;
                 entry.alpha = alpha;
             }
@@ -492,9 +492,9 @@ impl Auras {
                 let _ = SetWindowPos(
                     entry.hwnd,
                     if above_owner.is_invalid() {
-                        HWND_TOP
+                        Some(HWND_TOP)
                     } else {
-                        above_owner
+                        Some(above_owner)
                     },
                     0,
                     0,
@@ -540,7 +540,7 @@ impl Auras {
             // SAFETY: this thread's own window, taken out of `auras` with
             // this: destroyed once.
             unsafe {
-                if IsWindow(aura.hwnd).as_bool() {
+                if IsWindow(Some(aura.hwnd)).as_bool() {
                     let _ = DestroyWindow(aura.hwnd);
                 }
             }
@@ -552,7 +552,7 @@ impl Auras {
             // SAFETY: this thread's own window, taken out of `tints` with
             // this: destroyed once (or gone with its owner already).
             unsafe {
-                if IsWindow(tint.hwnd).as_bool() {
+                if IsWindow(Some(tint.hwnd)).as_bool() {
                     let _ = DestroyWindow(tint.hwnd);
                 }
             }
@@ -626,7 +626,7 @@ unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
         return;
     }
     let screen = GetDC(None);
-    let memory = CreateCompatibleDC(screen);
+    let memory = CreateCompatibleDC(Some(screen));
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -640,10 +640,10 @@ unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
         ..Default::default()
     };
     let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-    if let Ok(bitmap) = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+    if let Ok(bitmap) = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
         if !bits.is_null() {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
-            let previous = SelectObject(memory, bitmap);
+            let previous = SelectObject(memory, bitmap.into());
             let destination = POINT {
                 x: position.0,
                 y: position.1,
@@ -661,10 +661,10 @@ unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
             };
             let _ = UpdateLayeredWindow(
                 hwnd,
-                screen,
+                Some(screen),
                 Some(&destination),
                 Some(&size),
-                memory,
+                Some(memory),
                 Some(&source),
                 COLORREF(0),
                 Some(&blend),
@@ -672,7 +672,7 @@ unsafe fn present(hwnd: HWND, position: (i32, i32), look: &render::Prepared) {
             );
             SelectObject(memory, previous);
         }
-        let _ = DeleteObject(bitmap);
+        let _ = DeleteObject(bitmap.into());
     }
     let _ = DeleteDC(memory);
     ReleaseDC(None, screen);

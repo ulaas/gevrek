@@ -33,14 +33,13 @@ use egui_wgpu::wgpu;
 use smithay_client_toolkit::reexports::calloop::EventLoop;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
-    delegate_registry, delegate_seat,
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+    delegate_dispatch2, delegate_registry,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers},
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{AxisScroll, PointerEvent, PointerEventKind, PointerHandler},
         touch::TouchHandler,
         Capability, SeatHandler, SeatState,
@@ -1739,7 +1738,7 @@ impl Host {
         // Told when this frame is shown: the next is not drawn before.
         // (Asked for before the frame is handed over: handing over commits.)
         let wl_surface = surface.role.wl_surface();
-        wl_surface.frame(handle, wl_surface.clone());
+        wl_surface.frame(handle, FrameCallbackData(wl_surface.clone()));
         surface.waiting_for_frame = true;
         gpu.queue.present(frame);
 
@@ -2267,8 +2266,17 @@ impl PointerHandler for Host {
 /// line of a list, a workspace on the panel); what has no notches (a
 /// touchpad) in the points it moved. Away from the user is more than
 /// nothing, which is the other way round from what the compositor sends.
+/// (A pointer of version 8 or later says its notches in 120ths of one,
+/// an older one in whole notches.)
 fn wheel(horizontal: &AxisScroll, vertical: &AxisScroll) -> (egui::MouseWheelUnit, egui::Vec2) {
-    let turned = egui::vec2(-horizontal.discrete as f32, -vertical.discrete as f32);
+    let notches = |axis: &AxisScroll| {
+        if axis.value120 != 0 {
+            axis.value120 as f32 / 120.0
+        } else {
+            axis.discrete as f32
+        }
+    };
+    let turned = egui::vec2(-notches(horizontal), -notches(vertical));
     if turned != egui::Vec2::ZERO {
         return (egui::MouseWheelUnit::Line, turned);
     }
@@ -2332,6 +2340,18 @@ impl KeyboardHandler for Host {
         self.key(&event, true);
     }
 
+    // The compositor repeats the key itself (wl_keyboard 10): pressed again.
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.key_with(&event, true, true);
+    }
+
     fn release_key(
         &mut self,
         _: &Connection,
@@ -2350,6 +2370,7 @@ impl KeyboardHandler for Host {
         _: &wl_keyboard::WlKeyboard,
         _: u32,
         modifiers: Modifiers,
+        _: RawModifiers,
         layout: u32,
     ) {
         // Another layout: whoever shows it draws again.
@@ -2376,6 +2397,11 @@ impl KeyboardHandler for Host {
 
 impl Host {
     fn key(&mut self, event: &KeyEvent, pressed: bool) {
+        self.key_with(event, pressed, false);
+    }
+
+    /// A key, or (`repeat`) a key held down and repeated.
+    fn key_with(&mut self, event: &KeyEvent, pressed: bool, repeat: bool) {
         let modifiers = self.modifiers;
         let on = self.keyboard_on;
         let Some(surface) = self.by_id(on) else {
@@ -2399,7 +2425,7 @@ impl Host {
                 key,
                 physical_key: None,
                 pressed,
-                repeat: false,
+                repeat,
                 modifiers,
             });
         }
@@ -2822,13 +2848,6 @@ impl wayland_client::Dispatch<ZwpTextInputManagerV3, ()> for Host {
     }
 }
 
-delegate_compositor!(Host);
-delegate_output!(Host);
-delegate_seat!(Host);
-delegate_keyboard!(Host);
-delegate_pointer!(Host);
-smithay_client_toolkit::delegate_touch!(Host);
-
 impl Host {
     /// Tell a surface of a finger: as a touch, and, when it is the
     /// first finger down, as the pointer.
@@ -2965,10 +2984,10 @@ impl TouchHandler for Host {
         }
     }
 }
-delegate_layer!(Host);
-smithay_client_toolkit::delegate_xdg_shell!(Host);
-smithay_client_toolkit::delegate_xdg_popup!(Host);
-smithay_client_toolkit::delegate_session_lock!(Host);
+// Every object the toolkit made (the compositor, outputs, the seat and its
+// keyboard, pointer and touch, layers, xdg popups, the session lock, the
+// shared memory and the data device) is answered by the toolkit.
+delegate_dispatch2!(Host);
 delegate_registry!(Host);
 
 impl ProvidesRegistryState for Host {
@@ -3030,7 +3049,7 @@ mod tests {
         let notch = AxisScroll {
             absolute: 15.0,
             discrete: 1,
-            stop: false,
+            ..AxisScroll::default()
         };
         assert_eq!(
             wheel(&still, &notch),
@@ -3039,17 +3058,27 @@ mod tests {
         let away = AxisScroll {
             absolute: -30.0,
             discrete: -2,
-            stop: false,
+            ..AxisScroll::default()
         };
         assert_eq!(
             wheel(&away, &still),
             (egui::MouseWheelUnit::Line, egui::vec2(2.0, 0.0))
         );
+        // The same notch from a newer pointer, in 120ths.
+        let fine = AxisScroll {
+            absolute: 15.0,
+            value120: 120,
+            ..AxisScroll::default()
+        };
+        assert_eq!(
+            wheel(&still, &fine),
+            (egui::MouseWheelUnit::Line, egui::vec2(0.0, -1.0))
+        );
         // Two fingers on a touchpad: no notches, the way in points.
         let fingers = AxisScroll {
             absolute: 3.25,
             discrete: 0,
-            stop: false,
+            ..AxisScroll::default()
         };
         assert_eq!(
             wheel(&still, &fingers),

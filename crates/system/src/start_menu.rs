@@ -553,6 +553,13 @@ pub use shell::{
     read_shortcuts, start, start_as,
 };
 
+/// The menu of the other button on the Start button is Windows' own: no
+/// other system has one, so it has no lines there.
+#[cfg(not(windows))]
+pub fn quick_links() -> Vec<Vec<QuickLink>> {
+    Vec::new()
+}
+
 /// Arguments as one line for Windows to split again: an argument with a
 /// space, a tab or a quote in it in quotes (a quote in it after a
 /// backslash, and the backslashes before a quote doubled).
@@ -840,7 +847,7 @@ mod shell {
         // above (`_com`); one item at a time into a place for one.
         unsafe {
             let Ok(folder) =
-                SHGetKnownFolderItem::<_, IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
+                SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
             else {
                 return found;
             };

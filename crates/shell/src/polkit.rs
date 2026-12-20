@@ -51,7 +51,7 @@ struct Agent<F: Fn(FromAgent) + Send + Sync + 'static> {
 
 type Identity = (
     String,
-    std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    std::collections::HashMap<String, zbus::OwnedVariant>,
 );
 
 #[zbus::interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
@@ -153,7 +153,7 @@ fn name_in(passwd: &str, uid: u32) -> Option<String> {
 }
 
 /// The login session this program belongs to, as the login service knows it.
-fn session_id(connection: &zbus::blocking::Connection) -> Option<String> {
+async fn session_id(connection: &zbus::Connection) -> Option<String> {
     if let Some(id) = std::env::var("XDG_SESSION_ID")
         .ok()
         .filter(|id| !id.is_empty())
@@ -163,7 +163,7 @@ fn session_id(connection: &zbus::blocking::Connection) -> Option<String> {
     // A service of the user is in no session itself: the user's display
     // session is the one meant.
     let uid = own_uid()?;
-    let user_path: zbus::zvariant::OwnedObjectPath = connection
+    let user_path: zbus::OwnedObjectPath = connection
         .call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",
@@ -171,11 +171,12 @@ fn session_id(connection: &zbus::blocking::Connection) -> Option<String> {
             "GetUser",
             &(uid,),
         )
+        .await
         .ok()?
         .body()
         .deserialize()
         .ok()?;
-    let display: zbus::zvariant::OwnedValue = connection
+    let display: zbus::OwnedVariant = connection
         .call_method(
             Some("org.freedesktop.login1"),
             user_path.as_str(),
@@ -183,27 +184,34 @@ fn session_id(connection: &zbus::blocking::Connection) -> Option<String> {
             "Get",
             &("org.freedesktop.login1.User", "Display"),
         )
+        .await
         .ok()?
         .body()
         .deserialize()
         .ok()?;
-    let (id, _path): (String, zbus::zvariant::OwnedObjectPath) = display.try_into().ok()?;
+    let (id, _path): (String, zbus::OwnedObjectPath) = display.try_into().ok()?;
     (!id.is_empty()).then_some(id)
 }
 
 /// Become the session's authentication agent. `tell` is called for what
 /// polkit asks. An error when the system's bus or polkit is not there, or
 /// the session already has an agent.
-pub fn serve(
-    tell: impl Fn(FromAgent) + Send + Sync + 'static,
-) -> anyhow::Result<zbus::blocking::Connection> {
-    let connection = zbus::blocking::connection::Builder::system()?
-        .serve_at(AGENT_PATH, Agent { tell })?
-        .build()?;
-    let session =
-        session_id(&connection).ok_or_else(|| anyhow::anyhow!("the login session is not known"))?;
+pub fn serve(tell: impl Fn(FromAgent) + Send + Sync + 'static) -> anyhow::Result<zbus::Connection> {
+    zbus::block_on(register(Agent { tell }))
+}
+
+async fn register(
+    agent: Agent<impl Fn(FromAgent) + Send + Sync + 'static>,
+) -> anyhow::Result<zbus::Connection> {
+    let connection = zbus::connection::Builder::system()
+        .serve_at(AGENT_PATH, agent)
+        .build()
+        .await?;
+    let session = session_id(&connection)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("the login session is not known"))?;
     let mut details = std::collections::HashMap::new();
-    details.insert("session-id", zbus::zvariant::Value::from(session.as_str()));
+    details.insert("session-id", zbus::Variant::from(session.as_str()));
     let subject = ("unix-session", details);
     let locale = std::env::var("LANG")
         .ok()
@@ -217,6 +225,7 @@ pub fn serve(
             "RegisterAuthenticationAgent",
             &(subject, locale.as_str(), AGENT_PATH),
         )
+        .await
         .map_err(|error| {
             anyhow::anyhow!("polkit did not take the agent for session {session}: {error}")
         })?;

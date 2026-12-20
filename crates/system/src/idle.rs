@@ -157,11 +157,13 @@ pub fn read() -> Option<IdleTimes> {
     // SAFETY: the call writes one pointer, to a name it allocated; it is
     // copied and given back below.
     let scheme = unsafe {
-        if PowerGetActiveScheme(HKEY::default(), &mut named) != ERROR_SUCCESS || named.is_null() {
+        if PowerGetActiveScheme(Some(HKEY::default()), &mut named) != ERROR_SUCCESS
+            || named.is_null()
+        {
             return None;
         }
         let scheme = *named;
-        let _ = LocalFree(HLOCAL(named.cast()));
+        let _ = LocalFree(Some(HLOCAL(named.cast())));
         scheme
     };
     let times = IdleTimes::read_by(|setting, power| {
@@ -174,7 +176,7 @@ pub fn read() -> Option<IdleTimes> {
             match power {
                 Power::Mains => {
                     PowerReadACValueIndex(
-                        HKEY::default(),
+                        Some(HKEY::default()),
                         Some(&scheme),
                         Some(&group),
                         Some(&itself),
@@ -183,7 +185,7 @@ pub fn read() -> Option<IdleTimes> {
                     .0
                 }
                 Power::Battery => PowerReadDCValueIndex(
-                    HKEY::default(),
+                    Some(HKEY::default()),
                     Some(&scheme),
                     Some(&group),
                     Some(&itself),

@@ -11,8 +11,8 @@ log = { workspace = true }
 dirs = { workspace = true }
 # Icons: pictures (PNG) and drawings (SVG).
 # (JPEG and WebP: the pictures small pictures of files are made of.)
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-resvg = { version = "0.45", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+resvg = { version = "0.51.0", default-features = false }
 # The zones' backends: the trait they answer, and what passes through it.
 gevrek-zones = { path = "../zones" }
 gevrek-model = { path = "../model" }
@@ -25,11 +25,11 @@ serde = { workspace = true }
 # which PipeWire serves too), with no library of C.
 [target.'cfg(target_os = "linux")'.dependencies]
 # A rename that never writes over what is there (zones/linux/files.rs).
-libc = "0.2"
-pulseaudio = "0.3"
+libc = "0.2.192"
+pulseaudio = "0.3.2"
 # What changes in the folders zones show: the kernel tells (inotify),
 # nothing is looked at again and again.
-notify = { version = "8", default-features = false }
+notify = { version = "9.0.1", default-features = false }
 # The local time a file was put into the trash at, for its record there.
 jiff = { workspace = true }
 
@@ -37,12 +37,12 @@ jiff = { workspace = true }
 # own, and need what they need on Linux; the folders are watched by macOS's
 # FSEvents.
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+libc = "0.2.192"
+notify = { version = "9.0.1", default-features = false, features = ["macos_fsevent"] }
 jiff = { workspace = true }
 # The keys of what plays and of the sound, which only AppKit makes
 # (`every_key`).
-objc2 = "0.6"
+objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSGeometry", "NSString", "objc2-core-foundation"] }
 # What is copied (`clipboard`).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
@@ -50,7 +50,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 # answer comes in.
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCScreenshotManager", "SCStream", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGImage", "CGDataProvider", "CGWindow"] }
-block2 = "0.6"
+block2 = "0.6.2"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
 
 # Windows: the Start menu and the shell's pictures of what is in it.
@@ -107,8 +107,8 @@ windows = { workspace = true, features = [
 ] }
 # The zones: what changes in the folders they show. Windows tells
 # (`ReadDirectoryChangesW`); nothing is looked at again and again.
-notify = { version = "8", default-features = false }
+notify = { version = "9.0.1", default-features = false }
 # The same crate `windows` is built on, by its own name: what answers the
 # system's calls back (the sound's changes) is written with a macro that
 # names it so.
-windows-core = "0.58"
+windows-core = "0.101.0"

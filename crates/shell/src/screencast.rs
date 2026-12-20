@@ -1511,7 +1511,7 @@ quiet!(wl_seat::WlSeat, ());
 quiet!(wl_pointer::WlPointer, ());
 quiet!(wl_registry::WlRegistry, GlobalListContents);
 
-smithay_client_toolkit::delegate_shm!(Taking);
+smithay_client_toolkit::delegate_dispatch2!(Taking);
 
 #[cfg(test)]
 mod tests {

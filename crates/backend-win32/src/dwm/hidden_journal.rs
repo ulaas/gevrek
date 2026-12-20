@@ -226,7 +226,7 @@ pub fn record_hidden(handle: WindowHandle, cloaked: bool) {
     stamp_own_change(handle);
     let hwnd = handle.to_hwnd();
     // SAFETY: IsWindow accepts any handle value.
-    if !unsafe { IsWindow(hwnd) }.as_bool() {
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
         return;
     }
     let (pid, class) = identity(hwnd);
@@ -317,7 +317,7 @@ pub fn emergency_restore() -> usize {
     for (handle, entry) in &entries {
         let hwnd = WindowHandle(*handle).to_hwnd();
         // SAFETY: IsWindow accepts any handle value.
-        if unsafe { IsWindow(hwnd) }.as_bool() {
+        if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             unhide(hwnd, entry.cloaked);
             restored += 1;
         }
@@ -349,7 +349,9 @@ pub fn recover_orphans(path: PathBuf) -> usize {
     let orphans = live_orphans(&previous, |handle| {
         let hwnd = WindowHandle(handle).to_hwnd();
         // SAFETY: IsWindow accepts any handle value.
-        unsafe { IsWindow(hwnd) }.as_bool().then(|| identity(hwnd))
+        unsafe { IsWindow(Some(hwnd)) }
+            .as_bool()
+            .then(|| identity(hwnd))
     });
     for (handle, cloaked) in &orphans {
         unhide(WindowHandle(*handle).to_hwnd(), *cloaked);

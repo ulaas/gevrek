@@ -31,10 +31,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use windows::core::{implement, HRESULT, PCWSTR};
+use windows::core::{implement, Ref, BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    GlobalFree, BOOL, COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
-    HANDLE, HGLOBAL, HWND, POINT, POINTL, SIZE, S_OK,
+    GlobalFree, COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HANDLE,
+    HGLOBAL, HWND, POINT, POINTL, SIZE, S_OK,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateDIBSection, DeleteObject, ScreenToClient, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
@@ -258,8 +258,8 @@ fn put(object: &IDataObject, kind: u16, bytes: &[u8]) -> windows::core::Result<(
         let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;
         let at = GlobalLock(memory);
         if at.is_null() {
-            let _ = GlobalFree(memory);
-            return Err(windows::core::Error::from_win32());
+            let _ = GlobalFree(Some(memory));
+            return Err(windows::core::Error::from_thread());
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), at.cast::<u8>(), bytes.len());
         let _ = GlobalUnlock(memory);
@@ -270,7 +270,7 @@ fn put(object: &IDataObject, kind: u16, bytes: &[u8]) -> windows::core::Result<(
         };
         let done = object.SetData(&format(kind), &medium, true);
         if done.is_err() {
-            let _ = GlobalFree(memory);
+            let _ = GlobalFree(Some(memory));
         }
         done
     }
@@ -438,16 +438,67 @@ pub fn object_for(payload: &DragPayload) -> windows::core::Result<IDataObject> {
     Ok(object)
 }
 
+/// What is kept on the thread that made it. `#[implement]` asks for
+/// objects that may be sent and shared between threads; OLE's drop
+/// targets and sources are only ever called on the thread they were
+/// registered on (a single-threaded apartment), so what they hold is
+/// bound to that thread: reached from any other, it panics, and dropped
+/// on another, it is leaked rather than touched.
+struct ThreadBound<T> {
+    thread: std::thread::ThreadId,
+    value: std::mem::ManuallyDrop<T>,
+}
+
+impl<T> ThreadBound<T> {
+    fn new(value: T) -> Self {
+        Self {
+            thread: std::thread::current().id(),
+            value: std::mem::ManuallyDrop::new(value),
+        }
+    }
+
+    fn on_its_thread(&self) -> bool {
+        std::thread::current().id() == self.thread
+    }
+}
+
+impl<T> std::ops::Deref for ThreadBound<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        assert!(
+            self.on_its_thread(),
+            "an OLE object was used off the thread it was made on"
+        );
+        &self.value
+    }
+}
+
+impl<T> Drop for ThreadBound<T> {
+    fn drop(&mut self) {
+        if self.on_its_thread() {
+            // SAFETY: dropped once, here, on the thread it belongs to.
+            unsafe { std::mem::ManuallyDrop::drop(&mut self.value) };
+        }
+    }
+}
+
+// SAFETY: the value is only reached (`Deref`) and dropped on the thread
+// that made it; from any other thread it is neither read nor dropped.
+unsafe impl<T> Send for ThreadBound<T> {}
+// SAFETY: as above.
+unsafe impl<T> Sync for ThreadBound<T> {}
+
 /// A window's drop target.
 #[implement(IDropTarget)]
 struct Target {
     window: isize,
     /// Shows the picture another program drags (Explorer's faded icons)
     /// while it is over the window. Not there: no picture, no harm.
-    helper: Option<IDropTargetHelper>,
+    helper: ThreadBound<Option<IDropTargetHelper>>,
     /// Where the drag was last, so that only moves are told as moves
     /// (Windows asks again and again while the pointer rests).
-    last: Cell<Option<(i32, i32)>>,
+    last: ThreadBound<Cell<Option<(i32, i32)>>>,
 }
 
 impl Target {
@@ -460,8 +511,8 @@ impl Target {
             .flatten();
         Self {
             window,
-            helper,
-            last: Cell::new(None),
+            helper: ThreadBound::new(helper),
+            last: ThreadBound::new(Cell::new(None)),
         }
     }
 
@@ -500,11 +551,12 @@ fn effect_of(action: Option<DragAction>) -> DROPEFFECT {
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(
         &self,
-        object: Option<&IDataObject>,
+        object: Ref<IDataObject>,
         keys: MODIFIERKEYS_FLAGS,
         at: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let object = object.as_ref();
         if effect.is_null() {
             return Ok(());
         }
@@ -539,7 +591,7 @@ impl IDropTarget_Impl for Target_Impl {
         // SAFETY: as above; the helper is told what Windows told us.
         unsafe {
             *effect = answer;
-            if let (Some(helper), Some(object)) = (&self.helper, object) {
+            if let (Some(helper), Some(object)) = (&*self.helper, object) {
                 let point = POINT { x: at.x, y: at.y };
                 let _ = helper.DragEnter(self.handle(), object, &point, answer);
             }
@@ -568,7 +620,7 @@ impl IDropTarget_Impl for Target_Impl {
         unsafe {
             let answer = effect_of(self.action(keys, (*effect).0));
             *effect = answer;
-            if let Some(helper) = &self.helper {
+            if let Some(helper) = &*self.helper {
                 let point = POINT { x: at.x, y: at.y };
                 let _ = helper.DragOver(&point, answer);
             }
@@ -585,7 +637,7 @@ impl IDropTarget_Impl for Target_Impl {
         tell(Told::Left {
             window: self.window,
         });
-        if let Some(helper) = &self.helper {
+        if let Some(helper) = &*self.helper {
             // SAFETY: no arguments.
             unsafe {
                 let _ = helper.DragLeave();
@@ -596,11 +648,12 @@ impl IDropTarget_Impl for Target_Impl {
 
     fn Drop(
         &self,
-        object: Option<&IDataObject>,
+        object: Ref<IDataObject>,
         keys: MODIFIERKEYS_FLAGS,
         at: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let object = object.as_ref();
         if effect.is_null() {
             return Ok(());
         }
@@ -614,7 +667,7 @@ impl IDropTarget_Impl for Target_Impl {
         });
         self.last.set(None);
         let (x, y) = self.inside(at);
-        if let Some(helper) = &self.helper {
+        if let Some(helper) = &*self.helper {
             if let Some(object) = object {
                 let point = POINT { x: at.x, y: at.y };
                 // SAFETY: what Windows told us, passed on.
@@ -679,10 +732,10 @@ struct Source {
     /// The buttons that were down when the drag began.
     began: u32,
     /// Gone when the drag is over (Windows may keep the source longer).
-    during: Rc<Cell<Option<During>>>,
+    during: ThreadBound<Rc<Cell<Option<During>>>>,
     /// The shell's own work is under way: it is not begun inside itself.
-    busy: Cell<bool>,
-    worked: Cell<Instant>,
+    busy: ThreadBound<Cell<bool>>,
+    worked: ThreadBound<Cell<Instant>>,
 }
 
 impl Source {
@@ -756,21 +809,21 @@ fn picture(object: &IDataObject, image: &DragImage) -> windows::core::Result<()>
         };
         let mut bits = std::ptr::null_mut();
         let bitmap = CreateDIBSection(
-            HDC::default(),
+            Some(HDC::default()),
             &about,
             DIB_RGB_COLORS,
             &mut bits,
-            HANDLE::default(),
+            Some(HANDLE::default()),
             0,
         )?;
         if bits.is_null() {
-            let _ = DeleteObject(bitmap);
-            return Err(windows::core::Error::from_win32());
+            let _ = DeleteObject(bitmap.into());
+            return Err(windows::core::Error::from_thread());
         }
         let pixels = dnd::premultiplied_bgra(&image.rgba);
         // (No more is copied than the bitmap holds, whoever called.)
         if pixels.len() != image.width as usize * image.height as usize * 4 {
-            let _ = DeleteObject(bitmap);
+            let _ = DeleteObject(bitmap.into());
             return Err(windows::core::Error::from(
                 windows::Win32::Foundation::E_INVALIDARG,
             ));
@@ -792,7 +845,7 @@ fn picture(object: &IDataObject, image: &DragImage) -> windows::core::Result<()>
         };
         let done = helper.InitializeFromBitmap(&dragged, object);
         if done.is_err() {
-            let _ = DeleteObject(bitmap);
+            let _ = DeleteObject(bitmap.into());
         }
         done
     }
@@ -829,9 +882,9 @@ pub(super) fn run(
     let shared = Rc::new(Cell::new(Some(during)));
     let source: IDropSource = Source {
         began,
-        during: Rc::clone(&shared),
-        busy: Cell::new(false),
-        worked: Cell::new(Instant::now()),
+        during: ThreadBound::new(Rc::clone(&shared)),
+        busy: ThreadBound::new(Cell::new(false)),
+        worked: ThreadBound::new(Cell::new(Instant::now())),
     }
     .into();
     let mut effect = DROPEFFECT(0);

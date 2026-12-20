@@ -30,13 +30,13 @@ path = "src/bin/gevrek-wl.rs"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Stackbar titles: a font of the system, drawn with ab_glyph; the built-in
 # 8x8 font where the system has none.
-ab_glyph = "0.2"
+ab_glyph = "0.2.33"
 # The pictures of the pointer, from the cursor theme of the system.
-xcursor = "0.3"
-font8x8 = "0.3"
+xcursor = "0.3.12"
+font8x8 = "0.3.1"
 # The wallpaper's file.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-smithay = { version = "0.7", default-features = false, features = [
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+smithay = { version = "0.7.1", default-features = false, features = [
     "desktop",
     "wayland_frontend",
     "backend_winit",
@@ -55,17 +55,18 @@ smithay = { version = "0.7", default-features = false, features = [
 
 # Nested in another Wayland session: asking the host to leave its shortcuts
 # alone (host_keys.rs), on the connection the window library opened.
-wayland-client = "0.31"
-wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-client = "0.31.15"
+wayland-backend = { version = "0.3.17", features = ["client_system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 # The signal that asks the login's gevrek to go under its veil.
-libc = "0.2"
+libc = "0.2.192"
 # What an X11 window says of itself before it is shown, which the window
 # manager's own line to the X server (the library's) does not read.
-x11rb = "0.13"
+# (XFixes: who holds a selection, for dragging between X11 and Wayland.)
+x11rb = { version = "0.14.0", features = ["xfixes"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The dmabuf example makes a buffer on the display device with ioctls.
-libc = "0.2"
-wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+libc = "0.2.192"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }

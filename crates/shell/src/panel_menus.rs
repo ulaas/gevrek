@@ -207,7 +207,7 @@ pub fn open<S: PanelShell>(
                 let picture = |window: u64| {
                     drawn
                         .get(&window)
-                        .map(|(_, texture)| (texture.id(), texture.size_vec2()))
+                        .map(|(_, texture)| (texture.id(), texture.resolution_vec2()))
                 };
                 let Some(window) = panel::window_pictures(ui, &palette, &tasks, &picture) else {
                     return Flow::Continue;
@@ -275,14 +275,14 @@ pub fn open<S: PanelShell>(
             })
         }
         Menu::Calendar => {
-            let today = jiff::Zoned::now().date();
+            let today = jiff::ZonedDateTime::now().date();
             let mut month = (today.year(), today.month());
             control.popup(panel, anchor, panel::calendar_size(), move |ui, _| {
                 let _held = &alive;
                 let shell = state.borrow();
                 let palette = begin!(ui, shell);
                 // (Today as it is now: left open over midnight, it is right.)
-                panel::calendar(ui, &palette, jiff::Zoned::now().date(), &mut month);
+                panel::calendar(ui, &palette, jiff::ZonedDateTime::now().date(), &mut month);
                 Flow::Continue
             })
         }

@@ -8,13 +8,13 @@ description = "A Wayland client for gevrek's end-to-end checks: a window that do
 
 # Linux only; on other systems it builds to a program that says so.
 [target.'cfg(target_os = "linux")'.dependencies]
-smithay-client-toolkit = "0.19"
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+smithay-client-toolkit = "0.21.1"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 # (Input methods, for the check of them.)
-wayland-protocols-misc = { version = "0.3", features = ["client"] }
-libc = "0.2"
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+libc = "0.2.192"
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 # (Buffers of the graphics card's own memory, for the check of pictures
 # of the screen drawn straight into one.)
-gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+gbm = { version = "0.18.0", default-features = false, features = ["drm-support"] }

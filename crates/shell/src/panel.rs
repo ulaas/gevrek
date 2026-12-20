@@ -1740,7 +1740,7 @@ pub fn draw_task_hint(
             match picture {
                 Some(picture) => {
                     // As large as its room lets it be, in its own shape.
-                    let size = picture.size_vec2();
+                    let size = picture.resolution_vec2();
                     let by = (room.width() / size.x.max(1.0)).min(room.height() / size.y.max(1.0));
                     let place = egui::Rect::from_center_size(room.center(), size * by);
                     ui.painter().image(
@@ -5241,7 +5241,7 @@ fn draw_module(
             }
         }
         PanelModule::Clock => {
-            let now = jiff::Zoned::now();
+            let now = jiff::ZonedDateTime::now();
             let format = match bar.clock_format_of(&name) {
                 format if format.trim().is_empty() => "%H:%M",
                 format => format,
@@ -9626,7 +9626,7 @@ pub fn notices_list(ui: &mut egui::Ui, palette: &theme::Palette, notices: &[Noti
 
 /// The time as a format of the `strftime` kind writes it. A format that
 /// is not one shows as it is written.
-fn clock_text(format: &str, now: &jiff::Zoned) -> String {
+fn clock_text(format: &str, now: &jiff::ZonedDateTime) -> String {
     // The signs that stand for several others are written out, as the
     // clock has always written them.
     let mut whole = String::with_capacity(format.len());

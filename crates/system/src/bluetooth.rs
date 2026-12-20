@@ -239,7 +239,7 @@ mod system {
     use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 
     fn radio() -> Option<Radio> {
-        let radios = Radio::GetRadiosAsync().ok()?.get().ok()?;
+        let radios = Radio::GetRadiosAsync().ok()?.join().ok()?;
         radios
             .into_iter()
             .find(|radio| radio.Kind().ok() == Some(RadioKind::Bluetooth))
@@ -251,7 +251,7 @@ mod system {
         let Some(list) = selector
             .ok()
             .and_then(|selector| DeviceInformation::FindAllAsyncAqsFilter(&selector).ok())
-            .and_then(|asked| asked.get().ok())
+            .and_then(|asked| asked.join().ok())
         else {
             return Vec::new();
         };
@@ -261,7 +261,7 @@ mod system {
                     device.Id().ok()?,
                     device
                         .Name()
-                        .map(|name| name.to_string())
+                        .map(|name| name.to_string_lossy())
                         .unwrap_or_default(),
                 ))
             })
@@ -294,7 +294,7 @@ mod system {
         for (id, name) in found(BluetoothDevice::GetDeviceSelectorFromPairingState(true)) {
             let Some(device) = BluetoothDevice::FromIdAsync(&id)
                 .ok()
-                .and_then(|asked| asked.get().ok())
+                .and_then(|asked| asked.join().ok())
             else {
                 continue;
             };
@@ -308,7 +308,7 @@ mod system {
         for (id, name) in found(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)) {
             let Some(device) = BluetoothLEDevice::FromIdAsync(&id)
                 .ok()
-                .and_then(|asked| asked.get().ok())
+                .and_then(|asked| asked.join().ok())
             else {
                 continue;
             };
@@ -328,7 +328,7 @@ mod system {
             return;
         };
         let state = if on { RadioState::On } else { RadioState::Off };
-        match radio.SetStateAsync(state).and_then(|asked| asked.get()) {
+        match radio.SetStateAsync(state).and_then(|asked| asked.join()) {
             Ok(answer) => log::debug!("bluetooth's radio asked to be {state:?}: {answer:?}"),
             Err(error) => log::warn!("bluetooth's radio was not switched: {error}"),
         }

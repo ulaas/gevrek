@@ -383,7 +383,15 @@ fn sum_of(sums: &str, name: &str) -> Option<String> {
 fn sha256_of(file: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut opened = std::fs::File::open(file)?;
-    std::io::copy(&mut opened, &mut hasher)?;
+    // (sha2 0.11 is not an `io::Write`: the file is read in pieces.)
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut opened, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
     Ok(hasher
         .finalize()
         .iter()

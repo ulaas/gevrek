@@ -122,7 +122,7 @@ mod system {
     /// The session that is told of: one that plays, else the system's own
     /// choice.
     fn session() -> Option<Session> {
-        let manager = Manager::RequestAsync().ok()?.get().ok()?;
+        let manager = Manager::RequestAsync().ok()?.join().ok()?;
         let playing = manager
             .GetSessions()
             .ok()
@@ -131,13 +131,13 @@ mod system {
     }
 
     fn picture_of(from: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
-        let stream = from.OpenReadAsync().ok()?.get().ok()?;
+        let stream = from.OpenReadAsync().ok()?.join().ok()?;
         let size = stream.Size().ok()?;
         if size == 0 || size > LARGEST {
             return None;
         }
         let reader = DataReader::CreateDataReader(&stream).ok()?;
-        let read = reader.LoadAsync(size as u32).ok()?.get().ok()?;
+        let read = reader.LoadAsync(size as u32).ok()?.join().ok()?;
         let mut bytes = vec![0u8; read as usize];
         reader.ReadBytes(&mut bytes).ok()?;
         Some(bytes)
@@ -147,14 +147,14 @@ mod system {
         let session = session()?;
         let player = session
             .SourceAppUserModelId()
-            .map(|name| super::player_name(&name.to_string()))
+            .map(|name| super::player_name(&name.to_string_lossy()))
             .unwrap_or_default();
         let properties = session
             .TryGetMediaPropertiesAsync()
             .ok()
-            .and_then(|asked| asked.get().ok());
+            .and_then(|asked| asked.join().ok());
         let said = |text: windows::core::Result<windows::core::HSTRING>| {
-            text.map(|text| text.to_string()).unwrap_or_default()
+            text.map(|text| text.to_string_lossy()).unwrap_or_default()
         };
         let (title, artist) = properties
             .as_ref()
@@ -184,7 +184,7 @@ mod system {
             Ask::Previous => session.TrySkipPreviousAsync(),
             Ask::Stop => session.TryStopAsync(),
         };
-        asked.and_then(|asked| asked.get()).unwrap_or(false)
+        asked.and_then(|asked| asked.join()).unwrap_or(false)
     }
 }
 

@@ -59,10 +59,8 @@ use place::{Area, Side};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{
-    BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
-};
+use windows::core::{BOOL, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, ValidateRect, HDC, HMONITOR,
     MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
@@ -649,7 +647,7 @@ impl<M: 'static> Shell<M> {
                 0,
                 None,
                 None,
-                host.module,
+                Some(host.module),
                 None,
             )
         }
@@ -1083,7 +1081,7 @@ unsafe extern "system" fn procedure(
             LRESULT(0)
         }
         WM_PAINT => {
-            let _ = ValidateRect(window, None);
+            let _ = ValidateRect(Some(window), None);
             keep();
             LRESULT(0)
         }
@@ -1100,7 +1098,7 @@ unsafe extern "system" fn procedure(
             // The lower half of the second number: the part of the window
             // the pointer is over.
             if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
-                SetCursor(HCURSOR(facts_of(window).pointer as *mut _));
+                SetCursor(Some(HCURSOR(facts_of(window).pointer as *mut _)));
                 LRESULT(1)
             } else {
                 DefWindowProcW(window, message, wparam, lparam)
@@ -1304,8 +1302,8 @@ impl Hooks {
         // by `Hooks` and taken out once as it goes (the first here, where the
         // second could not be).
         unsafe {
-            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_heard), module, 0).ok()?;
-            let keys = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_heard), module, 0) {
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_heard), Some(module), 0).ok()?;
+            let keys = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_heard), Some(module), 0) {
                 Ok(keys) => keys,
                 Err(_) => {
                     let _ = UnhookWindowsHookEx(mouse);
@@ -1894,9 +1892,9 @@ impl Surface {
             };
             SetWindowLongPtrW(window, GWL_EXSTYLE, style);
             if through {
-                SetTimer(window, PASS_TIMER, 40, None);
+                SetTimer(Some(window), PASS_TIMER, 40, None);
             } else {
-                let _ = KillTimer(window, PASS_TIMER);
+                let _ = KillTimer(Some(window), PASS_TIMER);
             }
         }
     }
@@ -1973,8 +1971,8 @@ impl Surface {
             let _ = SetWindowPos(
                 self.window.handle,
                 match self.order() {
-                    place::Order::Bottom => HWND_BOTTOM,
-                    place::Order::Topmost => HWND_TOPMOST,
+                    place::Order::Bottom => Some(HWND_BOTTOM),
+                    place::Order::Topmost => Some(HWND_TOPMOST),
                 },
                 0,
                 0,
@@ -2236,7 +2234,7 @@ impl Host {
             if unsafe { RegisterClassExW(&class) } == 0 {
                 anyhow::bail!(
                     "the window class {name}: {}",
-                    windows::core::Error::from_win32()
+                    windows::core::Error::from_thread()
                 );
             }
             self.classes.push(name.to_string());
@@ -2514,7 +2512,7 @@ impl Host {
                 1,
                 None,
                 None,
-                self.module,
+                Some(self.module),
                 None,
             )
         }
@@ -2589,9 +2587,9 @@ impl Host {
                 0,
                 1,
                 1,
-                owner_window,
+                Some(owner_window),
                 None,
-                self.module,
+                Some(self.module),
                 None,
             )
         }
@@ -3753,7 +3751,7 @@ impl Host {
                 // SAFETY: a pointer of the system's, by its number (or none);
                 // nothing is read through it here.
                 unsafe {
-                    SetCursor(HCURSOR(pointer as *mut _));
+                    SetCursor(Some(HCURSOR(pointer as *mut _)));
                 }
             }
         }
@@ -3913,7 +3911,7 @@ fn take_keyboard(window: HWND) -> isize {
         } else {
             log::debug!("the surface has the keyboard, at the first asking");
         }
-        let _ = SetFocus(window);
+        let _ = SetFocus(Some(window));
         if before == window {
             0
         } else {
@@ -3933,7 +3931,7 @@ fn give_back(window: HWND, before: isize) {
     // first.
     unsafe {
         let before = HWND(before as *mut _);
-        if GetForegroundWindow() == window && IsWindow(before).as_bool() {
+        if GetForegroundWindow() == window && IsWindow(Some(before)).as_bool() {
             let _ = SetForegroundWindow(before);
         }
     }

@@ -53,23 +53,23 @@ pub enum EntryNews {
 /// What an `Update`'s properties say.
 #[cfg(target_os = "linux")]
 fn said_of(
-    properties: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    properties: &std::collections::HashMap<String, zbus::OwnedVariant>,
 ) -> gevrek_system::badges::EntrySaid {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let value = |name: &str| properties.get(name).map(|value| &**value);
     let number = |name: &str| match value(name)? {
-        Value::I64(number) => Some(*number),
-        Value::I32(number) => Some(i64::from(*number)),
-        Value::U32(number) => Some(i64::from(*number)),
-        Value::U64(number) => i64::try_from(*number).ok(),
+        Variant::I64(number) => Some(*number),
+        Variant::I32(number) => Some(i64::from(*number)),
+        Variant::U32(number) => Some(i64::from(*number)),
+        Variant::U64(number) => i64::try_from(*number).ok(),
         _ => None,
     };
     let yes = |name: &str| match value(name)? {
-        Value::Bool(yes) => Some(*yes),
+        Variant::Bool(yes) => Some(*yes),
         _ => None,
     };
     let fraction = |name: &str| match value(name)? {
-        Value::F64(part) => Some(*part),
+        Variant::F64(part) => Some(*part),
         _ => None,
     };
     gevrek_system::badges::EntrySaid {
@@ -100,25 +100,25 @@ pub fn watch_launcher_entries(told: impl Fn(EntryNews) + Send + Sync + 'static) 
 
 #[cfg(target_os = "linux")]
 fn listen(told: impl Fn(EntryNews) + Send + Sync + 'static) -> zbus::Result<()> {
-    let connection = zbus::blocking::Connection::session()?;
-    let updates = zbus::blocking::MessageIterator::for_match_rule(
+    let connection = zbus::block_on(zbus::Connection::session())?;
+    let updates = crate::bus::Messages::for_match_rule(
         zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .interface("com.canonical.Unity.LauncherEntry")?
-            .member("Update")?
+            .interface("com.canonical.Unity.LauncherEntry")
+            .member("Update")
             .build(),
         &connection,
-        Some(64),
+        64,
     )?;
-    let leaving = zbus::blocking::MessageIterator::for_match_rule(
+    let leaving = crate::bus::Messages::for_match_rule(
         zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender("org.freedesktop.DBus")?
-            .interface("org.freedesktop.DBus")?
-            .member("NameOwnerChanged")?
+            .sender("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
             .build(),
         &connection,
-        Some(256),
+        256,
     )?;
     let told = std::sync::Arc::new(told);
     let gone = std::sync::Arc::clone(&told);
@@ -148,7 +148,7 @@ fn listen(told: impl Fn(EntryNews) + Send + Sync + 'static) -> zbus::Result<()> 
             .unwrap_or_default();
         let Ok((address, properties)) = message.body().deserialize::<(
             String,
-            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            std::collections::HashMap<String, zbus::OwnedVariant>,
         )>() else {
             continue;
         };

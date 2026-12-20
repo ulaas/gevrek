@@ -609,7 +609,7 @@ fn style(p: &Palette, s: &Settings) -> egui::Style {
     } else {
         p.surface
     });
-    v.code_bg_color = p.control;
+    v.code.bg_color = p.control;
     v.hyperlink_color = p.accent_fg();
     v.warn_fg_color = p.warn;
     v.error_fg_color = p.error;
@@ -621,7 +621,8 @@ fn style(p: &Palette, s: &Settings) -> egui::Style {
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
-    v.striped = false;
+    v.grid.striped = false;
+    v.table.striped = false;
     v.indent_has_left_vline = true;
     v.collapsing_header_frame = false;
 

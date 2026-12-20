@@ -323,7 +323,7 @@ impl Card {
 
 /// Minutes since midnight, by the machine's clock.
 fn minutes_now() -> u32 {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     now.hour() as u32 * 60 + now.minute() as u32
 }
 

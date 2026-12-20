@@ -113,7 +113,7 @@ mod platform {
     use windows::Win32::System::Performance::{
         PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
         PdhOpenQueryW, PDH_FMT, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_FMT_LARGE,
-        PDH_MORE_DATA,
+        PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
     };
 
     /// The card that is shown: its name to the counters, and how much
@@ -153,7 +153,7 @@ mod platform {
 
     /// The values of a counter with `*` for its instance, by instance.
     fn values<T>(
-        counter: isize,
+        counter: PDH_HCOUNTER,
         format: PDH_FMT,
         value: impl Fn(&PDH_FMT_COUNTERVALUE_ITEM_W) -> T,
     ) -> Vec<(String, T)> {
@@ -198,21 +198,21 @@ mod platform {
     /// The card, watched from one asking to the next: the counters of how
     /// busy it is tell the time between two askings.
     pub struct GpuWatch {
-        query: isize,
-        engines: isize,
-        memory_used: isize,
+        query: PDH_HQUERY,
+        engines: PDH_HCOUNTER,
+        memory_used: PDH_HCOUNTER,
         card: Option<Card>,
     }
 
     impl GpuWatch {
         /// `None`: the system has no counters for graphics cards.
         pub fn new() -> Option<Self> {
-            let mut query = 0isize;
+            let mut query = PDH_HQUERY::default();
             // SAFETY: a place for the query.
             if unsafe { PdhOpenQueryW(None, 0, &mut query) } != 0 {
                 return None;
             }
-            let (mut engines, mut memory_used) = (0isize, 0isize);
+            let (mut engines, mut memory_used) = (PDH_HCOUNTER::default(), PDH_HCOUNTER::default());
             // SAFETY: the query just opened, and places for its counters.
             let added = unsafe {
                 PdhAddEnglishCounterW(
@@ -239,7 +239,7 @@ mod platform {
                 )
             };
             if memory != 0 {
-                memory_used = 0;
+                memory_used = PDH_HCOUNTER::default();
             }
             // (The first collection: what the next one is held against.)
             // SAFETY: the query opened above.
@@ -268,7 +268,7 @@ mod platform {
                 luid,
             );
             let memory = match (&self.card, self.memory_used) {
-                (Some(card), counter) if counter != 0 => {
+                (Some(card), counter) if !counter.is_invalid() => {
                     let used: u64 = values(counter, PDH_FMT_LARGE, |item| {
                         // SAFETY: asked for as a large number.
                         unsafe { item.FmtValue.Anonymous.largeValue }.max(0) as u64

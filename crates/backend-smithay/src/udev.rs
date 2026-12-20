@@ -746,7 +746,7 @@ fn night_light(hardware: &mut Hardware, state: &mut State) {
         state.night_preview = None;
     }
     let config = &state.config.desktop.night_light;
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let minutes = now.hour() as u32 * 60 + now.minute() as u32;
     let wanted = shown
         .filter(|kelvin| *kelvin != NEUTRAL)

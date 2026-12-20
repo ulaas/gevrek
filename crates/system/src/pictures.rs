@@ -269,7 +269,7 @@ pub fn of_window(handle: isize, side: u32) -> Option<Picture> {
     // SAFETY: every handle made here is given back before the function
     // returns; the pixels are read while the bitmap that owns them lives.
     unsafe {
-        if !IsWindow(window).as_bool()
+        if !IsWindow(Some(window)).as_bool()
             || !IsWindowVisible(window).as_bool()
             || IsIconic(window).as_bool()
         {
@@ -283,7 +283,7 @@ pub fn of_window(handle: isize, side: u32) -> Option<Picture> {
             return None;
         }
         let screen = GetDC(None);
-        let memory = CreateCompatibleDC(screen);
+        let memory = CreateCompatibleDC(Some(screen));
         ReleaseDC(None, screen);
         if memory.is_invalid() {
             return None;
@@ -301,36 +301,37 @@ pub fn of_window(handle: isize, side: u32) -> Option<Picture> {
             ..Default::default()
         };
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let picture = match CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(bitmap) if !bits.is_null() => {
-                let before = SelectObject(memory, bitmap);
-                // (The second flag: what the compositor has of it, which
-                // is all there is of most windows today.)
-                let drawn = PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).as_bool();
-                let _ = GdiFlush();
-                let found = drawn
-                    .then(|| {
-                        let pixels = std::slice::from_raw_parts(
-                            bits as *const u8,
-                            width as usize * height as usize * 4,
-                        );
-                        shrink(width as u32, height as u32, pixels, side)
-                    })
-                    .flatten()
-                    // (A window drawn by its graphics card, or one put
-                    // out of sight, often gives an all black picture: that
-                    // is no picture of it.)
-                    .filter(|picture| !is_blank(picture));
-                SelectObject(memory, before);
-                let _ = DeleteObject(bitmap);
-                found
-            }
-            Ok(bitmap) => {
-                let _ = DeleteObject(bitmap);
-                None
-            }
-            Err(_) => None,
-        };
+        let picture =
+            match CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(bitmap) if !bits.is_null() => {
+                    let before = SelectObject(memory, bitmap.into());
+                    // (The second flag: what the compositor has of it, which
+                    // is all there is of most windows today.)
+                    let drawn = PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).as_bool();
+                    let _ = GdiFlush();
+                    let found = drawn
+                        .then(|| {
+                            let pixels = std::slice::from_raw_parts(
+                                bits as *const u8,
+                                width as usize * height as usize * 4,
+                            );
+                            shrink(width as u32, height as u32, pixels, side)
+                        })
+                        .flatten()
+                        // (A window drawn by its graphics card, or one put
+                        // out of sight, often gives an all black picture: that
+                        // is no picture of it.)
+                        .filter(|picture| !is_blank(picture));
+                    SelectObject(memory, before);
+                    let _ = DeleteObject(bitmap.into());
+                    found
+                }
+                Ok(bitmap) => {
+                    let _ = DeleteObject(bitmap.into());
+                    None
+                }
+                Err(_) => None,
+            };
         let _ = DeleteDC(memory);
         picture
     }

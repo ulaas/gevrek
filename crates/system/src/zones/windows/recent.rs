@@ -287,7 +287,6 @@ impl Reader {
 /// is opened. For tests, which make a Recent folder of their own.
 #[cfg(test)]
 pub fn write_link(file: &Path, target: &str) -> bool {
-    use windows::Win32::Foundation::BOOL;
     let _com = Com::new();
     let wide = HSTRING::from(file.as_os_str());
     // SAFETY: the shell's objects are used on this thread alone.
@@ -302,7 +301,7 @@ pub fn write_link(file: &Path, target: &str) -> bool {
         let Ok(stored) = link.cast::<IPersistFile>() else {
             return false;
         };
-        stored.Save(PCWSTR(wide.as_ptr()), BOOL::from(true)).is_ok()
+        stored.Save(PCWSTR(wide.as_ptr()), true).is_ok()
     }
 }
 

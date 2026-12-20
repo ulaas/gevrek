@@ -30,8 +30,9 @@ use super::place::Area;
 use crate::look::{rounded, BlurRegion};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use windows::core::BOOL;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_AUTO, DWMSBT_TRANSIENTWINDOW,
     DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
@@ -218,7 +219,7 @@ pub fn restack_under(surface: HWND) {
         unsafe {
             let _ = SetWindowPos(
                 HWND(backdrop as *mut _),
-                surface,
+                Some(surface),
                 0,
                 0,
                 0,
@@ -273,7 +274,7 @@ fn class(module: HINSTANCE, name: &str) -> Option<Vec<u16>> {
         if unsafe { RegisterClassExW(&class) } == 0 {
             log::warn!(
                 "the window class {name}: {}",
-                windows::core::Error::from_win32()
+                windows::core::Error::from_thread()
             );
             return None;
         }
@@ -327,7 +328,7 @@ impl Backdrops {
                 // named here.)
                 let _ = SetWindowPos(
                     backdrop.window,
-                    surface,
+                    Some(surface),
                     area.x,
                     area.y,
                     area.width,
@@ -381,7 +382,7 @@ fn make(module: HINSTANCE, surface: HWND, name: &str) -> Option<Backdrop> {
             1,
             None,
             None,
-            module,
+            Some(module),
             None,
         )
     }
@@ -425,8 +426,8 @@ fn make(module: HINSTANCE, surface: HWND, name: &str) -> Option<Backdrop> {
         let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
             window,
             WM_NCACTIVATE,
-            WPARAM(BOOL::from(true).0 as usize),
-            LPARAM(0),
+            Some(WPARAM(BOOL::from(true).0 as usize)),
+            Some(LPARAM(0)),
         );
     }
     Some(backdrop)

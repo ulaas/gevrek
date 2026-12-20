@@ -173,8 +173,9 @@ mod windows_keeper {
         pub fn put(&self, text: &str) {
             if self.texts.send(text.to_string()).is_ok() {
                 // SAFETY: a message to the keeper's own window.
-                let _ =
-                    unsafe { PostMessageW(HWND(self.window as *mut _), PUT, WPARAM(0), LPARAM(0)) };
+                let _ = unsafe {
+                    PostMessageW(Some(HWND(self.window as *mut _)), PUT, WPARAM(0), LPARAM(0))
+                };
             }
         }
     }
@@ -221,9 +222,9 @@ mod windows_keeper {
                         0,
                         0,
                         0,
-                        HWND_MESSAGE,
+                        Some(HWND_MESSAGE),
                         None,
-                        module,
+                        Some(module.into()),
                         None,
                     );
                     let Ok(window) = window else {
@@ -290,7 +291,7 @@ mod windows_keeper {
     /// while it is locked, no further than it reaches, and not kept.
     unsafe fn read(window: HWND) -> Option<String> {
         IsClipboardFormatAvailable(TEXT).ok()?;
-        OpenClipboard(window).ok()?;
+        OpenClipboard(Some(window)).ok()?;
         let text = (|| {
             let data = GetClipboardData(TEXT).ok()?;
             let memory = HGLOBAL(data.0);
@@ -320,7 +321,7 @@ mod windows_keeper {
     /// once the clipboard took it, and freed here where it did not.
     unsafe fn write(window: HWND, text: &str) -> bool {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        if OpenClipboard(window).is_err() {
+        if OpenClipboard(Some(window)).is_err() {
             return false;
         }
         let taken = (|| {
@@ -328,15 +329,15 @@ mod windows_keeper {
             let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).ok()?;
             let to = GlobalLock(memory) as *mut u16;
             if to.is_null() {
-                let _ = GlobalFree(memory);
+                let _ = GlobalFree(Some(memory));
                 return None;
             }
             std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
             let _ = GlobalUnlock(memory);
             // (The system's once it took it; ours to free where it did
             // not.)
-            if SetClipboardData(TEXT, HANDLE(memory.0)).is_err() {
-                let _ = GlobalFree(memory);
+            if SetClipboardData(TEXT, Some(HANDLE(memory.0))).is_err() {
+                let _ = GlobalFree(Some(memory));
                 return None;
             }
             Some(())

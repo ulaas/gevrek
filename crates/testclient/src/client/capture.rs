@@ -168,7 +168,7 @@ impl ShmHandler for Capture {
         &mut self.shm
     }
 }
-smithay_client_toolkit::delegate_shm!(Capture);
+smithay_client_toolkit::delegate_dispatch2!(Capture);
 
 macro_rules! ignore {
     ($interface:ty, $data:ty) => {

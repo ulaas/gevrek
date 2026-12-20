@@ -10,6 +10,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+// (zbus is async only: each step is waited for in `block_on`.)
+use futures_util::StreamExt as _;
+use zbus::block_on;
 
 /// How long the lock is given to be on the screen before sleep goes on.
 /// (logind waits five seconds at most for those who hold it off.)
@@ -18,16 +21,16 @@ const FOR_THE_LOCK: Duration = Duration::from_millis(1500);
 /// Start watching for sleep. `lock` is called (from a thread of this
 /// module's own) when the machine is about to sleep and `wanted` is set.
 pub fn watch(wanted: Arc<AtomicBool>, lock: impl Fn() + Send + 'static) -> anyhow::Result<()> {
-    let connection = zbus::blocking::Connection::system()?;
-    let manager = zbus::blocking::Proxy::new(
+    let connection = block_on(zbus::Connection::system())?;
+    let manager = block_on(zbus::Proxy::new(
         &connection,
         "org.freedesktop.login1",
         "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager",
-    )?;
+    ))?;
     // Asked once here, so that a machine without logind says so now.
-    let hold = |manager: &zbus::blocking::Proxy<'_>| -> zbus::Result<zbus::zvariant::OwnedFd> {
-        manager.call(
+    let hold = |manager: &zbus::Proxy<'_>| -> zbus::Result<zbus::OwnedFd> {
+        block_on(manager.call(
             "Inhibit",
             &(
                 "sleep",
@@ -35,15 +38,15 @@ pub fn watch(wanted: Arc<AtomicBool>, lock: impl Fn() + Send + 'static) -> anyho
                 "The screen is locked before the machine sleeps",
                 "delay",
             ),
-        )
+        ))
     };
     let mut held = Some(hold(&manager)?);
     log::debug!("sleep is held off until the screen is locked");
-    let signals = manager.receive_signal("PrepareForSleep")?;
+    let mut signals = block_on(manager.receive_signal("PrepareForSleep"))?;
     std::thread::Builder::new()
         .name("gevrek-sleep".to_string())
         .spawn(move || {
-            for message in signals {
+            while let Some(message) = block_on(signals.next()) {
                 let going = match message.body().deserialize::<bool>() {
                     Ok(going) => going,
                     Err(error) => {

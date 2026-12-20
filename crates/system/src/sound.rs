@@ -782,6 +782,7 @@ mod endpoint {
     use std::sync::{mpsc, Arc};
     use windows::core::Interface;
     use windows::core::{implement, Result, HRESULT, PCWSTR};
+    use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::Media::Audio::Endpoints::{
         IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
     };
@@ -798,7 +799,6 @@ mod endpoint {
         CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Com::{CoTaskMemFree, STGM_READ};
-    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
     /// What is told of a change.
     type Tell = Arc<dyn Fn(Level) + Send + Sync>;

@@ -57,7 +57,7 @@ fn assoc(key: &str, what: ASSOCSTR) -> Option<String> {
             what,
             &key,
             PCWSTR::null(),
-            PWSTR(buffer.as_mut_ptr()),
+            Some(PWSTR(buffer.as_mut_ptr())),
             &mut length,
         )
     };
@@ -99,10 +99,10 @@ impl Table {
                 RegEnumKeyExW(
                     HKEY_CLASSES_ROOT,
                     index,
-                    PWSTR(name.as_mut_ptr()),
+                    Some(PWSTR(name.as_mut_ptr())),
                     &mut length,
                     None,
-                    PWSTR::null(),
+                    Some(PWSTR::null()),
                     None,
                     None,
                 )
@@ -289,7 +289,7 @@ pub fn choose(keys: &[String], _handler: Option<&Handler>) -> std::io::Result<Ch
                 };
                 log::debug!("default applications: Windows' chooser is opened for {ending}");
                 // SAFETY: `info` and the name it points to live for the call.
-                if let Err(error) = unsafe { SHOpenWithDialog(HWND::default(), &info) } {
+                if let Err(error) = unsafe { SHOpenWithDialog(Some(HWND::default()), &info) } {
                     log::debug!("default applications: the chooser for {ending}: {error}; the Settings instead");
                     open_settings();
                 }
@@ -305,7 +305,7 @@ fn open_settings() {
     // SAFETY: the strings live for the call; no window is named.
     let opened = unsafe {
         ShellExecuteW(
-            HWND::default(),
+            Some(HWND::default()),
             windows::core::w!("open"),
             windows::core::w!("ms-settings:defaultapps"),
             PCWSTR::null(),

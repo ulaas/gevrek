@@ -14,7 +14,7 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 log = { workspace = true }
 gevrek-logging = { path = "../logging" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { workspace = true }
 # What the login takes over from a person's configuration.
 gevrek-model = { path = "../model" }
@@ -22,9 +22,9 @@ gevrek-model = { path = "../model" }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The system's own way of checking a password and opening a session (needs
 # the PAM development files to build, as gevrek-lock does).
-pam = "0.8"
-users = "0.10"
-libc = "0.2"
+pam = "0.8.0"
+users = "0.11.0"
+libc = "0.2.192"
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
 # Not used by this crate itself. PAM's bindings are made at build time by a
@@ -32,5 +32,6 @@ libc = "0.2"
 # shell's screen sharing) by one that does and switches that way on in the
 # loader the two share: built together, PAM's then stopped with "a libclang
 # shared library is not loaded on this thread". Named here with that way
-# switched on, both load it.
-bindgen = { version = "0.69", features = ["runtime"] }
+# switched on, both load it. (Features join only within one version: this
+# must stay on the bindgen pam-sys uses, 0.69, not the newest.)
+bindgen = { version = "0.69.5", features = ["runtime"] }

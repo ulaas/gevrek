@@ -200,7 +200,12 @@ pub fn load(path: &Path, size: u32) -> Option<Picture> {
         .is_some_and(|ending| ending.eq_ignore_ascii_case("svg"));
     if is_drawing {
         let data = std::fs::read(path).ok()?;
-        let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_data(
+            &data,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .ok()?;
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
         let drawn = tree.size();
         let scale = (size as f32 / drawn.width()).min(size as f32 / drawn.height());
@@ -382,7 +387,7 @@ pub(crate) mod shell {
             let mut read = None;
             let mut what = BITMAP::default();
             let told = GetObjectW(
-                bitmap,
+                bitmap.into(),
                 std::mem::size_of::<BITMAP>() as i32,
                 Some(&mut what as *mut BITMAP as *mut _),
             );
@@ -421,7 +426,7 @@ pub(crate) mod shell {
                     });
                 }
             }
-            let _ = DeleteObject(bitmap);
+            let _ = DeleteObject(bitmap.into());
             read
         }
     }

@@ -21,7 +21,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.gevrek";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -42,21 +42,21 @@ pub struct Look {
 
 impl Look {
     /// The settings of the appearance namespace, by their names.
-    fn settings(&self) -> Vec<(&'static str, OwnedValue)> {
-        let own = |value: Value<'_>| value.try_to_owned().expect("a plain value");
+    fn settings(&self) -> Vec<(&'static str, OwnedVariant)> {
+        let own = |value: Variant<'_>| value.try_to_owned().expect("a plain value");
         vec![
             // 1: prefer dark, 2: prefer light.
             (
                 "color-scheme",
-                own(Value::from(if self.dark { 1u32 } else { 2u32 })),
+                own(Variant::from(if self.dark { 1u32 } else { 2u32 })),
             ),
-            ("accent-color", own(Value::from(self.accent))),
+            ("accent-color", own(Variant::from(self.accent))),
             // 0: no wish for more contrast; 1: more.
-            ("contrast", own(Value::from(u32::from(self.contrast)))),
+            ("contrast", own(Variant::from(u32::from(self.contrast)))),
             // 1: as little movement as can be; 0: no such wish.
             (
                 "reduced-motion",
-                own(Value::from(u32::from(self.reduce_motion))),
+                own(Variant::from(u32::from(self.reduce_motion))),
             ),
         ]
     }
@@ -165,20 +165,26 @@ impl PartialEq for ShortcutsAsk {
 
 /// Shortcuts, as the portal has them told: each with its description
 /// and its keys in words.
-fn shortcuts_told(bound: &[(String, String, String)]) -> zbus::fdo::Result<OwnedValue> {
-    let told: Vec<(String, HashMap<String, Value<'_>>)> = bound
+fn shortcuts_told(bound: &[(String, String, String)]) -> zbus::fdo::Result<OwnedVariant> {
+    let told: Vec<(String, HashMap<String, Variant<'_>>)> = bound
         .iter()
         .map(|(id, description, keys)| {
             (
                 id.clone(),
                 HashMap::from([
-                    ("description".to_string(), Value::from(description.clone())),
-                    ("trigger_description".to_string(), Value::from(keys.clone())),
+                    (
+                        "description".to_string(),
+                        Variant::from(description.clone()),
+                    ),
+                    (
+                        "trigger_description".to_string(),
+                        Variant::from(keys.clone()),
+                    ),
                 ]),
             )
         })
         .collect();
-    Value::from(told)
+    Variant::from(told)
         .try_to_owned()
         .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
 }
@@ -205,7 +211,7 @@ impl GlobalShortcuts {
         list: bool,
         app: String,
         wanted: Vec<crate::app_shortcuts::Wanted>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let (answer, answered) = async_channel::bounded(1);
         let ask = ShortcutsAsk {
             app,
@@ -233,11 +239,11 @@ impl GlobalShortcuts {
     async fn create_session(
         &self,
         #[zbus(object_server)] server: &zbus::ObjectServer,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         app_id: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let name = session_handle.to_string();
         server
             .at(
@@ -260,16 +266,16 @@ impl GlobalShortcuts {
     /// asked about those that are not bound yet. 1: refused.
     async fn bind_shortcuts(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        shortcuts: Vec<(String, HashMap<String, OwnedValue>)>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
+        shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>,
         _parent_window: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let Some(app) = self.app_of(session_handle.as_str()) else {
             return Ok((2, HashMap::new()));
         };
-        let text = |said: &HashMap<String, OwnedValue>, key: &str| {
+        let text = |said: &HashMap<String, OwnedVariant>, key: &str| {
             said.get(key)
                 .and_then(|value| <&str>::try_from(value).ok())
                 .map(str::to_string)
@@ -287,9 +293,9 @@ impl GlobalShortcuts {
 
     async fn list_shortcuts(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let Some(app) = self.app_of(session_handle.as_str()) else {
             return Ok((2, HashMap::new()));
         };
@@ -300,9 +306,9 @@ impl GlobalShortcuts {
     /// is changed.
     fn configure_shortcuts(
         &self,
-        _session_handle: zbus::zvariant::ObjectPath<'_>,
+        _session_handle: zbus::ObjectPath<'_>,
         _parent_window: &str,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
     ) {
         (self.tell)(Asked::ShortcutsConfigure);
     }
@@ -426,11 +432,11 @@ impl RemoteDesktop {
     async fn create_session(
         &self,
         #[zbus(object_server)] server: &zbus::ObjectServer,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         _app_id: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let name = session_handle.to_string();
         server
             .at(
@@ -453,11 +459,11 @@ impl RemoteDesktop {
     /// What the application would control: the keyboard, the pointer.
     async fn select_devices(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         _app_id: &str,
-        options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         match self
             .sessions
             .lock()
@@ -475,12 +481,12 @@ impl RemoteDesktop {
     /// session is to see the screen too, what of it. 1: refused.
     async fn start(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         app_id: &str,
         _parent_window: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let asked = self
             .sessions
             .lock()
@@ -516,7 +522,7 @@ impl RemoteDesktop {
                 }
             }
         }
-        let broken = |error: zbus::zvariant::Error| zbus::fdo::Error::Failed(error.to_string());
+        let broken = |error: zbus::Error| zbus::fdo::Error::Failed(error.to_string());
         let mut results = HashMap::new();
         let mut outputs = Vec::new();
         if asked.selected {
@@ -559,19 +565,19 @@ impl RemoteDesktop {
         }
         results.insert(
             "devices".to_string(),
-            Value::from(devices).try_to_owned().map_err(broken)?,
+            Variant::from(devices).try_to_owned().map_err(broken)?,
         );
         results.insert(
             "clipboard_enabled".to_string(),
-            Value::from(false).try_to_owned().map_err(broken)?,
+            Variant::from(false).try_to_owned().map_err(broken)?,
         );
         Ok((0, results))
     }
 
     async fn notify_pointer_motion(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         dx: f64,
         dy: f64,
     ) -> zbus::fdo::Result<()> {
@@ -584,8 +590,8 @@ impl RemoteDesktop {
 
     async fn notify_pointer_motion_absolute(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         stream: u32,
         x: f64,
         y: f64,
@@ -620,8 +626,8 @@ impl RemoteDesktop {
 
     async fn notify_pointer_button(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         button: i32,
         state: u32,
     ) -> zbus::fdo::Result<()> {
@@ -634,8 +640,8 @@ impl RemoteDesktop {
 
     async fn notify_pointer_axis(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         dx: f64,
         dy: f64,
     ) -> zbus::fdo::Result<()> {
@@ -648,8 +654,8 @@ impl RemoteDesktop {
 
     async fn notify_pointer_axis_discrete(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         axis: u32,
         steps: i32,
     ) -> zbus::fdo::Result<()> {
@@ -662,8 +668,8 @@ impl RemoteDesktop {
 
     async fn notify_keyboard_keycode(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         keycode: i32,
         state: u32,
     ) -> zbus::fdo::Result<()> {
@@ -676,8 +682,8 @@ impl RemoteDesktop {
 
     async fn notify_keyboard_keysym(
         &self,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
-        _options: HashMap<String, OwnedValue>,
+        session_handle: zbus::ObjectPath<'_>,
+        _options: HashMap<String, OwnedVariant>,
         keysym: i32,
         state: u32,
     ) -> zbus::fdo::Result<()> {
@@ -789,13 +795,13 @@ struct Background {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Background")]
 impl Background {
-    fn get_app_state(&self) -> zbus::fdo::Result<HashMap<String, OwnedValue>> {
+    fn get_app_state(&self) -> zbus::fdo::Result<HashMap<String, OwnedVariant>> {
         self.apps
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
             .map(|(app, stands)| {
-                Value::from(*stands)
+                Variant::from(*stands)
                     .try_to_owned()
                     .map(|stands| (app.clone(), stands))
                     .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
@@ -808,10 +814,10 @@ impl Background {
     /// its own window or the system's tools end it.)
     fn notify_background(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         app_id: &str,
         name: &str,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let who = if name.is_empty() { app_id } else { name };
         (self.tell)(Asked::Notify {
             key: format!("background:{app_id}"),
@@ -823,7 +829,7 @@ impl Background {
             default_action: None,
             picture: None,
         });
-        let allow = Value::from(1u32)
+        let allow = Variant::from(1u32)
             .try_to_owned()
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
         Ok((0, HashMap::from([("result".to_string(), allow)])))
@@ -883,7 +889,7 @@ impl Background {
 
     #[zbus(signal)]
     async fn running_applications_changed(
-        emitter: &zbus::object_server::SignalContext<'_>,
+        emitter: &zbus::object_server::SignalEmitter<'_>,
     ) -> zbus::Result<()>;
 }
 
@@ -898,11 +904,11 @@ impl Screenshot {
     /// 1 says that they left it, 2 that no picture could be had.
     async fn screenshot(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
-        options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let interactive = options
             .get("interactive")
             .and_then(|value| bool::try_from(value).ok())
@@ -914,7 +920,7 @@ impl Screenshot {
         }));
         match answered.recv().await {
             Ok(Some(file)) => {
-                let uri = Value::from(uri_of(&file))
+                let uri = Variant::from(uri_of(&file))
                     .try_to_owned()
                     .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
                 Ok((0, HashMap::from([("uri".to_string(), uri)])))
@@ -927,16 +933,16 @@ impl Screenshot {
     /// A colour the user picks from the screen: red, green and blue.
     async fn pick_color(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let (answer, answered) = async_channel::bounded(1);
         (self.tell)(Asked::Colour(ColourAsk { answer }));
         match answered.recv().await {
             Ok(Some(colour)) => {
-                let colour = Value::from(colour)
+                let colour = Variant::from(colour)
                     .try_to_owned()
                     .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
                 Ok((0, HashMap::from([("color".to_string(), colour)])))
@@ -999,10 +1005,10 @@ const REMEMBERED_VERSION: u32 = 1;
 /// The displays of a remembered choice, from what the portal kept for
 /// the application (`restore_data`): none where it is another desktop's,
 /// or written another way.
-pub fn remembered(kept: Option<&OwnedValue>) -> Vec<String> {
+pub fn remembered(kept: Option<&OwnedVariant>) -> Vec<String> {
     let Some(Ok((by, version, displays))) = kept
         .and_then(|value| value.try_clone().ok())
-        .map(<(String, u32, OwnedValue)>::try_from)
+        .map(<(String, u32, OwnedVariant)>::try_from)
     else {
         return Vec::new();
     };
@@ -1010,8 +1016,8 @@ pub fn remembered(kept: Option<&OwnedValue>) -> Vec<String> {
         return Vec::new();
     }
     // (The third part is a value of any kind: the list is inside it.)
-    let mut inside: &Value<'_> = &displays;
-    while let Value::Value(deeper) = inside {
+    let mut inside: &Variant<'_> = &displays;
+    while let Variant::Variant(deeper) = inside {
         inside = deeper;
     }
     inside
@@ -1022,11 +1028,11 @@ pub fn remembered(kept: Option<&OwnedValue>) -> Vec<String> {
 }
 
 /// A choice to be remembered, as the portal keeps it.
-fn to_remember(displays: &[String]) -> zbus::fdo::Result<OwnedValue> {
-    Value::from((
+fn to_remember(displays: &[String]) -> zbus::fdo::Result<OwnedVariant> {
+    Variant::from((
         REMEMBERED_BY,
         REMEMBERED_VERSION,
-        Value::from(displays.to_vec()),
+        Variant::from(displays.to_vec()),
     ))
     .try_to_owned()
     .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
@@ -1150,24 +1156,24 @@ pub fn wanted(types: Option<u32>, cursor_mode: Option<u32>) -> Wanted {
 
 /// The streams of an answer to `Start`, in the portal's words: each
 /// with its node, its size and what kind of thing it shows.
-fn streams_of(shared: &[Shared]) -> zbus::fdo::Result<OwnedValue> {
-    let broken = |error: zbus::zvariant::Error| zbus::fdo::Error::Failed(error.to_string());
-    let streams: Vec<(u32, HashMap<String, Value<'_>>)> = shared
+fn streams_of(shared: &[Shared]) -> zbus::fdo::Result<OwnedVariant> {
+    let broken = |error: zbus::Error| zbus::fdo::Error::Failed(error.to_string());
+    let streams: Vec<(u32, HashMap<String, Variant<'_>>)> = shared
         .iter()
         .map(|shared| {
-            let mut about: HashMap<String, Value<'_>> = HashMap::new();
+            let mut about: HashMap<String, Variant<'_>> = HashMap::new();
             about.insert(
                 "size".to_string(),
-                Value::from((shared.size.0 as i32, shared.size.1 as i32)),
+                Variant::from((shared.size.0 as i32, shared.size.1 as i32)),
             );
             about.insert(
                 "source_type".to_string(),
-                Value::from(if shared.display { DISPLAYS } else { WINDOWS }),
+                Variant::from(if shared.display { DISPLAYS } else { WINDOWS }),
             );
             (shared.node, about)
         })
         .collect();
-    Value::from(streams).try_to_owned().map_err(broken)
+    Variant::from(streams).try_to_owned().map_err(broken)
 }
 
 struct ScreenCast {
@@ -1176,7 +1182,7 @@ struct ScreenCast {
     sessions: Arc<Mutex<HashMap<String, Wanted>>>,
 }
 
-fn number_of(options: &HashMap<String, OwnedValue>, key: &str) -> Option<u32> {
+fn number_of(options: &HashMap<String, OwnedVariant>, key: &str) -> Option<u32> {
     options.get(key).and_then(|value| u32::try_from(value).ok())
 }
 
@@ -1187,11 +1193,11 @@ impl ScreenCast {
     async fn create_session(
         &self,
         #[zbus(object_server)] server: &zbus::ObjectServer,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         _app_id: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let name = session_handle.to_string();
         server
             .at(
@@ -1214,11 +1220,11 @@ impl ScreenCast {
     /// What the application would take: displays, windows, the pointer.
     async fn select_sources(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         _app_id: &str,
-        options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let asked = Wanted {
             selected: true,
             several: options
@@ -1255,12 +1261,12 @@ impl ScreenCast {
     /// answer waits for the choice; 1 says that the user refused.
     async fn start(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
-        session_handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
+        session_handle: zbus::ObjectPath<'_>,
         app_id: &str,
         _parent_window: &str,
-        _options: HashMap<String, OwnedValue>,
-    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedValue>)> {
+        _options: HashMap<String, OwnedVariant>,
+    ) -> zbus::fdo::Result<(u32, HashMap<String, OwnedVariant>)> {
         let asked = self
             .sessions
             .lock()
@@ -1293,7 +1299,7 @@ impl ScreenCast {
         let kept = answer.remember.filter(|_| asked.persist > 0);
         results.insert(
             "persist_mode".to_string(),
-            Value::from(if kept.is_some() { asked.persist } else { 0 })
+            Variant::from(if kept.is_some() { asked.persist } else { 0 })
                 .try_to_owned()
                 .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?,
         );
@@ -1383,9 +1389,9 @@ pub fn file_of(uri: &str) -> Option<std::path::PathBuf> {
 
 /// The picture a notification of the portal comes with: an icon by its
 /// names (the first is taken), or a PNG file's bytes.
-fn picture_of(icon: Option<&OwnedValue>) -> Option<crate::notifications::Picture> {
+fn picture_of(icon: Option<&OwnedVariant>) -> Option<crate::notifications::Picture> {
     use crate::notifications::{pixels_sent, Picture};
-    let (kind, what) = <(String, OwnedValue)>::try_from(icon?.try_clone().ok()?).ok()?;
+    let (kind, what) = <(String, OwnedVariant)>::try_from(icon?.try_clone().ok()?).ok()?;
     match kind.as_str() {
         "themed" => Vec::<String>::try_from(what)
             .ok()?
@@ -1419,11 +1425,11 @@ impl Inhibit {
     async fn inhibit(
         &self,
         #[zbus(object_server)] server: &zbus::ObjectServer,
-        handle: zbus::zvariant::ObjectPath<'_>,
+        handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _window: &str,
         flags: u32,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
     ) -> zbus::fdo::Result<()> {
         let name = handle.to_string();
         let holds = flags & HOLDS_IDLE != 0;
@@ -1473,7 +1479,12 @@ struct Notification {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Notification")]
 impl Notification {
-    fn add_notification(&self, app_id: &str, id: &str, notification: HashMap<String, OwnedValue>) {
+    fn add_notification(
+        &self,
+        app_id: &str,
+        id: &str,
+        notification: HashMap<String, OwnedVariant>,
+    ) {
         let text = |name: &str| {
             notification
                 .get(name)
@@ -1489,7 +1500,7 @@ impl Notification {
             buttons: notification
                 .get("buttons")
                 .and_then(|value| value.try_clone().ok())
-                .and_then(|value| Vec::<HashMap<String, OwnedValue>>::try_from(value).ok())
+                .and_then(|value| Vec::<HashMap<String, OwnedVariant>>::try_from(value).ok())
                 .unwrap_or_default()
                 .iter()
                 .filter_map(|button| {
@@ -1527,11 +1538,11 @@ impl Wallpaper {
     #[zbus(name = "SetWallpaperURI")]
     fn set_wallpaper_uri(
         &self,
-        _handle: zbus::zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
         uri: &str,
-        _options: HashMap<String, OwnedValue>,
+        _options: HashMap<String, OwnedVariant>,
     ) -> u32 {
         match file_of(uri).filter(|file| file.is_file()) {
             Some(file) => {
@@ -1558,7 +1569,7 @@ fn matches(wanted: &[String], namespace: &str) -> bool {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Settings")]
 impl Settings {
-    fn read_all(&self, namespaces: Vec<String>) -> HashMap<String, HashMap<String, OwnedValue>> {
+    fn read_all(&self, namespaces: Vec<String>) -> HashMap<String, HashMap<String, OwnedVariant>> {
         let mut all = HashMap::new();
         if matches(&namespaces, APPEARANCE) {
             let look = *self
@@ -1576,7 +1587,7 @@ impl Settings {
         all
     }
 
-    fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<OwnedValue> {
+    fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<OwnedVariant> {
         let look = *self
             .look
             .lock()
@@ -1604,7 +1615,7 @@ impl Settings {
 
 /// The running backend: tell it when the desktop's look changes.
 pub struct Portal {
-    connection: zbus::blocking::Connection,
+    connection: zbus::Connection,
     look: Arc<Mutex<Look>>,
     sessions: Arc<Mutex<HashMap<String, Wanted>>>,
     /// The applications that have windows (`apps_of`).
@@ -1626,66 +1637,68 @@ impl Portal {
         let kept = Arc::clone(&sessions);
         let apps = Arc::new(Mutex::new(HashMap::new()));
         let shortcut_sessions = Arc::new(Mutex::new(HashMap::new()));
-        let connection = zbus::blocking::connection::Builder::session()?
-            .name(NAME)?
-            .serve_at(
-                PATH,
-                Settings {
-                    look: Arc::clone(&look),
-                },
-            )?
-            .serve_at(
-                PATH,
-                Notification {
-                    tell: Arc::clone(&tell),
-                },
-            )?
-            .serve_at(
-                PATH,
-                Inhibit {
-                    tell: Arc::clone(&tell),
-                },
-            )?
-            .serve_at(
-                PATH,
-                ScreenCast {
-                    tell: Arc::clone(&tell),
-                    sessions: Arc::clone(&sessions),
-                },
-            )?
-            .serve_at(
-                PATH,
-                Screenshot {
-                    tell: Arc::clone(&tell),
-                },
-            )?
-            .serve_at(
-                PATH,
-                GlobalShortcuts {
-                    tell: Arc::clone(&tell),
-                    sessions: Arc::clone(&shortcut_sessions),
-                },
-            )?
-            .serve_at(
-                PATH,
-                Background {
-                    tell: Arc::clone(&tell),
-                    apps: Arc::clone(&apps),
-                },
-            )?
-            .serve_at(
-                PATH,
-                RemoteDesktop {
-                    tell: Arc::clone(&tell),
-                    sessions: Arc::clone(&sessions),
-                    devices: Arc::new(Mutex::new(None)),
-                },
-            )?
-            .serve_at(PATH, Wallpaper { tell })?
-            .build()
-            .map_err(|error| {
-                anyhow::anyhow!("the portal backend could not take its name on the bus: {error}")
-            })?;
+        let connection = zbus::block_on(
+            zbus::connection::Builder::session()
+                .name(NAME)
+                .serve_at(
+                    PATH,
+                    Settings {
+                        look: Arc::clone(&look),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    Notification {
+                        tell: Arc::clone(&tell),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    Inhibit {
+                        tell: Arc::clone(&tell),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    ScreenCast {
+                        tell: Arc::clone(&tell),
+                        sessions: Arc::clone(&sessions),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    Screenshot {
+                        tell: Arc::clone(&tell),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    GlobalShortcuts {
+                        tell: Arc::clone(&tell),
+                        sessions: Arc::clone(&shortcut_sessions),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    Background {
+                        tell: Arc::clone(&tell),
+                        apps: Arc::clone(&apps),
+                    },
+                )
+                .serve_at(
+                    PATH,
+                    RemoteDesktop {
+                        tell: Arc::clone(&tell),
+                        sessions: Arc::clone(&sessions),
+                        devices: Arc::new(Mutex::new(None)),
+                    },
+                )
+                .serve_at(PATH, Wallpaper { tell })
+                .build(),
+        )
+        .map_err(|error| {
+            anyhow::anyhow!("the portal backend could not take its name on the bus: {error}")
+        })?;
         Ok(Self {
             connection,
             look,
@@ -1711,16 +1724,16 @@ impl Portal {
             .unwrap_or_default()
             .as_millis() as u64;
         for session in sessions {
-            let Ok(path) = zbus::zvariant::ObjectPath::try_from(session.as_str()) else {
+            let Ok(path) = zbus::ObjectPath::try_from(session.as_str()) else {
                 continue;
             };
-            let sent = self.connection.emit_signal(
+            let sent = zbus::block_on(self.connection.emit_signal(
                 Option::<&str>::None,
                 PATH,
                 "org.freedesktop.impl.portal.GlobalShortcuts",
                 if released { "Deactivated" } else { "Activated" },
-                &(path, id, time, HashMap::<String, Value<'_>>::new()),
-            );
+                &(path, id, time, HashMap::<String, Variant<'_>>::new()),
+            ));
             if let Err(error) = sent {
                 log::debug!("an application was not told of its shortcut: {error}");
             }
@@ -1740,13 +1753,13 @@ impl Portal {
             }
             *apps = now;
         }
-        let sent = self.connection.emit_signal(
+        let sent = zbus::block_on(self.connection.emit_signal(
             Option::<&str>::None,
             PATH,
             "org.freedesktop.impl.portal.Background",
             "RunningApplicationsChanged",
             &(),
-        );
+        ));
         if let Err(error) = sent {
             log::debug!("RunningApplicationsChanged: {error}");
         }
@@ -1760,21 +1773,21 @@ impl Portal {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(session);
-        let sent = self.connection.emit_signal(
+        let sent = zbus::block_on(self.connection.emit_signal(
             Option::<&str>::None,
             session,
             "org.freedesktop.impl.portal.Session",
             "Closed",
             &(),
-        );
+        ));
         if let Err(error) = sent {
             log::warn!("the portal was not told that the sharing ended: {error}");
         }
-        if let Err(error) = self
-            .connection
-            .object_server()
-            .remove::<CastSession, _>(session)
-        {
+        if let Err(error) = zbus::block_on(
+            self.connection
+                .object_server()
+                .remove::<CastSession, _>(session),
+        ) {
             log::debug!("the sharing {session} was not taken off the bus: {error}");
         }
     }
@@ -1782,14 +1795,14 @@ impl Portal {
     /// The user chose something a notification of the portal offers: its
     /// application is told, in its own words.
     pub fn chose(&self, app: &str, id: &str, action: &str) {
-        let none: Vec<OwnedValue> = Vec::new();
-        let sent = self.connection.emit_signal(
+        let none: Vec<OwnedVariant> = Vec::new();
+        let sent = zbus::block_on(self.connection.emit_signal(
             Option::<&str>::None,
             PATH,
             "org.freedesktop.impl.portal.Notification",
             "ActionInvoked",
             &(app, id, action, none),
-        );
+        ));
         if let Err(error) = sent {
             log::warn!("{app} was not told what was chosen: {error}");
         }
@@ -1812,13 +1825,13 @@ impl Portal {
             if value == was {
                 continue;
             }
-            let sent = self.connection.emit_signal(
+            let sent = zbus::block_on(self.connection.emit_signal(
                 Option::<&str>::None,
                 PATH,
                 "org.freedesktop.impl.portal.Settings",
                 "SettingChanged",
                 &(APPEARANCE, key, value),
-            );
+            ));
             if let Err(error) = sent {
                 log::warn!("applications were not told of the new {key}: {error}");
             }
@@ -1894,7 +1907,7 @@ mod tests {
             ..one.clone()
         };
         let told = streams_of(&[one, other]).expect("a value");
-        assert_eq!(told.value_signature().as_str(), "a(ua{sv})");
+        assert_eq!(told.value_signature().to_string(), "a(ua{sv})");
     }
 
     #[test]
@@ -1959,10 +1972,10 @@ mod tests {
     fn a_remembered_choice_is_read_back_as_it_was_kept() {
         let displays = vec!["DP-1".to_string(), "HDMI-A-1".to_string()];
         let kept = to_remember(&displays).expect("a value");
-        assert_eq!(kept.value_signature().as_str(), "(suv)");
+        assert_eq!(kept.value_signature().to_string(), "(suv)");
         assert_eq!(remembered(Some(&kept)), displays);
         // Another desktop's, or nothing: the user is asked.
-        let other = Value::from(("GNOME", 1u32, Value::from(vec!["DP-1".to_string()])))
+        let other = Variant::from(("GNOME", 1u32, Variant::from(vec!["DP-1".to_string()])))
             .try_to_owned()
             .expect("a value");
         assert!(remembered(Some(&other)).is_empty());

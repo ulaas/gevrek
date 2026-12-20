@@ -494,7 +494,7 @@ pub fn run_helper_hooks(heard: impl Fn(RawInputEvent) + Send + 'static) -> Resul
             let mut message = MSG::default();
             while {
                 part(Part::Waiting);
-                GetMessageW(&mut message, HWND::default(), 0, 0).as_bool()
+                GetMessageW(&mut message, Some(HWND::default()), 0, 0).as_bool()
             } {
                 if message.message == WM_TIMER && message.wParam.0 == timer {
                     part(Part::Renewing);
@@ -583,7 +583,7 @@ impl Hooks {
                 SetWindowsHookExW(
                     WH_KEYBOARD_LL,
                     Some(keyboard_hook_proc),
-                    HINSTANCE::default(),
+                    Some(HINSTANCE::default()),
                     0,
                 )
             } {
@@ -594,7 +594,12 @@ impl Hooks {
         if self.mouse.is_none() {
             // SAFETY: as the keyboard's.
             match unsafe {
-                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), HINSTANCE::default(), 0)
+                SetWindowsHookExW(
+                    WH_MOUSE_LL,
+                    Some(mouse_hook_proc),
+                    Some(HINSTANCE::default()),
+                    0,
+                )
             } {
                 Ok(hook) => self.mouse = Some(hook),
                 Err(error) => wrong.push(format!("mouse: {error}")),
@@ -660,7 +665,8 @@ impl TouchpadDeviceParser {
     /// from it.
     unsafe fn load(device: HANDLE) -> Result<Self, String> {
         let mut preparsed_size = 0u32;
-        let query = GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, None, &mut preparsed_size);
+        let query =
+            GetRawInputDeviceInfoW(Some(device), RIDI_PREPARSEDDATA, None, &mut preparsed_size);
         if query == u32::MAX || preparsed_size == 0 {
             return Err(format!(
                 "Could not query Precision Touchpad HID descriptor (result {query})"
@@ -668,7 +674,7 @@ impl TouchpadDeviceParser {
         }
         let mut preparsed_data = vec![0u8; preparsed_size as usize];
         let read = GetRawInputDeviceInfoW(
-            device,
+            Some(device),
             RIDI_PREPARSEDDATA,
             Some(preparsed_data.as_mut_ptr().cast()),
             &mut preparsed_size,
@@ -711,7 +717,7 @@ impl TouchpadDeviceParser {
         let mut contacts = HashMap::<u16, PartialTouchpadContact>::new();
         for report in raw_data.chunks(report_size.max(1)) {
             for capability in &self.value_caps {
-                let usage = if capability.IsRange.0 != 0 {
+                let usage = if capability.IsRange != 0 {
                     capability.Anonymous.Range.UsageMin
                 } else {
                     capability.Anonymous.NotRange.Usage
@@ -720,7 +726,7 @@ impl TouchpadDeviceParser {
                 if HidP_GetUsageValue(
                     HidP_Input,
                     capability.UsagePage,
-                    capability.LinkCollection,
+                    Some(capability.LinkCollection),
                     usage,
                     &mut value,
                     preparsed,
@@ -930,7 +936,7 @@ unsafe fn precision_touchpad_device_count() -> Result<u32, String> {
         };
         let mut info_size = info.cbSize;
         let result = GetRawInputDeviceInfoW(
-            device.hDevice,
+            Some(device.hDevice),
             RIDI_DEVICEINFO,
             Some((&mut info as *mut RID_DEVICE_INFO).cast()),
             &mut info_size,
@@ -969,7 +975,7 @@ unsafe fn create_touchpad_input_window(
         0,
         0,
         0,
-        HWND_MESSAGE,
+        Some(HWND_MESSAGE),
         None,
         None,
         None,
@@ -1354,7 +1360,7 @@ fn run_input_loop(
         // and its hooks are called from inside.
         unsafe {
             let mut message = MSG::default();
-            while PeekMessageW(&mut message, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+            while PeekMessageW(&mut message, Some(HWND::default()), 0, 0, PM_REMOVE).as_bool() {
                 more = true;
                 if message.message == WM_QUIT {
                     running = false;
@@ -1467,13 +1473,13 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     // `input_watch`.)
     let _inside = crate::input_watch::KEYBOARD.enter();
     if code < 0 || input_suspended() {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
     let message = wparam.0 as u32;
     let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let up = matches!(message, WM_KEYUP | WM_SYSKEYUP);
     if !down && !up {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
 
     let data = *(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -1482,13 +1488,13 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     // What goes to a window of an elevated program is the helper's to
     // answer, and all else the window manager's (`ROLE`).
     if key_is_anothers() {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
     // A key gevrek pressed itself for the system and its programs (the
     // shell's key for "play", asked for by a key that is bound to the
     // shell; `gevrek_system::every_key::OWN_MARK`) is not answered again.
     if data.dwExtraInfo == 0x6765_7672 {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
     // Escape while a window is being picked ends that (`pick.rs`).
     if data.vkCode == 0x1B && crate::pick::escape(down) {
@@ -1503,10 +1509,10 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
         } else {
             crate::windows_key::key_released();
         }
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
     let Some(key) = vk_to_key_name(data.vkCode as u16) else {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     };
     let (ctrl, alt, shift, win) = current_modifiers();
     let raw = RawInputEvent {
@@ -1529,7 +1535,7 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(context) = context_guard.as_mut() else {
             drop(context_guard);
-            return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
         };
         let identity = (raw.device, raw.key.clone());
         let configured_consume = context.by_key.should_consume(&context.registrations, &raw);
@@ -1569,7 +1575,7 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
     if consume {
         return LRESULT(1);
     }
-    CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+    CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam)
 }
 
 /// Unassigned virtual key used to mask a modifier release. Its name
@@ -1614,7 +1620,7 @@ fn mask_modifier_release(raw: &RawInputEvent) {
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let _inside = crate::input_watch::MOUSE.enter();
     if code < 0 || input_suspended() {
-        return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+        return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
     }
     let data = *(lparam.0 as *const MSLLHOOKSTRUCT);
     let message = wparam.0 as u32;
@@ -1629,14 +1635,14 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     match message {
         WM_MOUSEMOVE => {
             crate::windows_key::pointer_moved(at);
-            return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
         }
         // What goes to a window of an elevated program is the helper's to
         // answer, and all else the window manager's (`ROLE`). A drag that
         // this program began is its own to its end, wherever the pointer
         // is by then.
         _ if !crate::windows_key::is_dragging() && press_is_anothers(at) => {
-            return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             crate::windows_key::note_press(at);
@@ -1686,7 +1692,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
             };
             (key, true, true)
         }
-        _ => return CallNextHookEx(HHOOK::default(), code, wparam, lparam),
+        _ => return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam),
     };
     let (ctrl, alt, shift, win) = current_modifiers();
     let raw = RawInputEvent {
@@ -1708,7 +1714,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(context) = context_guard.as_mut() else {
             drop(context_guard);
-            return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            return CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam);
         };
         let identity = (raw.device, raw.key.clone());
         let configured_consume = context.by_key.should_consume(&context.registrations, &raw);
@@ -1736,7 +1742,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     if consume {
         return LRESULT(1);
     }
-    CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+    CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam)
 }
 
 /// The modifier keys that are down, a bit each (left and right apart:

@@ -7,27 +7,27 @@ repository.workspace = true
 description = "Surfaces for gevrek's shell: a place on the screen (a panel, a launcher, a notification) that egui draws into and that gets input, on each system's own terms."
 
 [dependencies]
-egui = "0.37"
-egui-wgpu = "0.37"
+egui = "0.38.1"
+egui-wgpu = "0.38.1"
 anyhow = { workspace = true }
 log = { workspace = true }
-pollster = "1"
+pollster = "1.0.3"
 
 # Linux: layer-shell surfaces of a Wayland compositor.
 [target.'cfg(target_os = "linux")'.dependencies]
-smithay-client-toolkit = "0.19"
-wayland-client = "0.31"
+smithay-client-toolkit = "0.21.1"
+wayland-client = "0.31.15"
 # (And text-input, for input methods in the shell's own text fields.)
 # (And what lies behind parts of a surface shown soft: a protocol that is
 # still on trial, hence "staging".)
-wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
 # The system's own libwayland, loaded when the program runs: the graphics
 # library needs the display and the surface as that library knows them.
-wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
-raw-window-handle = "0.6"
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
+raw-window-handle = "0.6.2"
 # What is drawn, told to screen readers and other aids (AT-SPI): the
 # toolkit describes each surface as a tree, and this carries it over.
-accesskit_unix = "0.24"
+accesskit_unix = "0.24.2"
 
 # Windows: borderless tool windows.
 [target.'cfg(windows)'.dependencies]
@@ -46,19 +46,19 @@ windows = { workspace = true, features = [
 ] }
 # The same crate `windows` is built on, by its own name: the drop target
 # and the drag source are written with a macro that names it so.
-windows-core = "0.58"
-raw-window-handle = "0.6"
+windows-core = "0.101.0"
+raw-window-handle = "0.6.2"
 # What is drawn, told to screen readers and other aids (UI Automation).
-accesskit_windows = "0.35"
+accesskit_windows = "0.35.3"
 
 # macOS: panels without a frame (AppKit), drawn on with Metal.
 [target.'cfg(target_os = "macos")'.dependencies]
-accesskit_macos = "0.27"
-objc2 = "0.6"
+accesskit_macos = "0.27.3"
+objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDate", "NSEnumerator", "NSGeometry", "NSObjCRuntime", "NSObject", "NSRange", "NSRunLoop", "NSString"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSGraphics", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
-raw-window-handle = "0.6"
+raw-window-handle = "0.6.2"
 
 [dev-dependencies]
 env_logger = { workspace = true }

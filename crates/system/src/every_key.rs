@@ -283,7 +283,12 @@ mod windows {
             // this thread while it takes messages; the hook is held by what
             // is given back and taken out once as that goes.
             match unsafe {
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_heard), HINSTANCE::default(), 0)
+                SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(key_heard),
+                    Some(HINSTANCE::default()),
+                    0,
+                )
             } {
                 Ok(hook) => Some(Self {
                     hook: hook.0 as isize,

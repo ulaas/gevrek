@@ -588,7 +588,7 @@ impl Switcher {
         });
         let Some(entry) = self.current() else { return };
         if let Some(texture) = texture {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let scale = (canvas.width() / size.x).min(canvas.height() / size.y);
             painter.image(
                 texture.id(),

@@ -9,7 +9,7 @@
 
 use crate::launcher::Activation;
 use std::collections::HashMap;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 const APPLICATION: &str = "org.freedesktop.Application";
 
@@ -26,32 +26,38 @@ fn ask(activation: &Activation) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("{} is no name on the bus", activation.app))?;
     // The bus answers by itself where there is no such service or it does
     // not come up (it gives one 25 seconds), so the wait has an end.
-    let connection = zbus::blocking::Connection::session()?;
-    // What the application is told of where it is started from: nothing.
-    let platform: HashMap<&str, Value<'_>> = HashMap::new();
-    let method = method_of(activation);
-    match &activation.action {
-        Some(action) => {
-            let parameters: Vec<Value<'_>> = Vec::new();
-            connection.call_method(
-                Some(activation.app.as_str()),
-                path.as_str(),
-                Some(APPLICATION),
-                method,
-                &(action.as_str(), parameters, platform),
-            )?;
+    zbus::block_on(async {
+        let connection = zbus::Connection::session().await?;
+        // What the application is told of where it is started from: nothing.
+        let platform: HashMap<&str, Variant<'_>> = HashMap::new();
+        let method = method_of(activation);
+        match &activation.action {
+            Some(action) => {
+                let parameters: Vec<Variant<'_>> = Vec::new();
+                connection
+                    .call_method(
+                        Some(activation.app.as_str()),
+                        path.as_str(),
+                        Some(APPLICATION),
+                        method,
+                        &(action.as_str(), parameters, platform),
+                    )
+                    .await?;
+            }
+            None => {
+                connection
+                    .call_method(
+                        Some(activation.app.as_str()),
+                        path.as_str(),
+                        Some(APPLICATION),
+                        method,
+                        &(platform,),
+                    )
+                    .await?;
+            }
         }
-        None => {
-            connection.call_method(
-                Some(activation.app.as_str()),
-                path.as_str(),
-                Some(APPLICATION),
-                method,
-                &(platform,),
-            )?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Start the application over the bus, without holding the caller up.
@@ -96,15 +102,15 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.Application")]
     impl Heard {
-        fn activate(&self, _platform: HashMap<String, zbus::zvariant::OwnedValue>) {
+        fn activate(&self, _platform: HashMap<String, zbus::OwnedVariant>) {
             let _ = self.0.send("activate".to_string());
         }
 
         fn activate_action(
             &self,
             action: String,
-            _parameters: Vec<zbus::zvariant::OwnedValue>,
-            _platform: HashMap<String, zbus::zvariant::OwnedValue>,
+            _parameters: Vec<zbus::OwnedVariant>,
+            _platform: HashMap<String, zbus::OwnedVariant>,
         ) {
             let _ = self.0.send(format!("action {action}"));
         }
@@ -116,11 +122,13 @@ mod tests {
     #[ignore = "needs a session bus of its own (dbus-run-session)"]
     fn an_application_hears_what_is_asked_over_a_bus() {
         let (tell, heard) = std::sync::mpsc::channel();
-        let _service = zbus::blocking::connection::Builder::session()
-            .and_then(|builder| builder.name("org.gevrek.Activate-Check"))
-            .and_then(|builder| builder.serve_at("/org/gevrek/Activate_Check", Heard(tell)))
-            .and_then(|builder| builder.build())
-            .expect("a name on the bus");
+        let _service = zbus::block_on(
+            zbus::connection::Builder::session()
+                .name("org.gevrek.Activate-Check")
+                .serve_at("/org/gevrek/Activate_Check", Heard(tell))
+                .build(),
+        )
+        .expect("a name on the bus");
         let app = Activation {
             app: "org.gevrek.Activate-Check".to_string(),
             action: None,

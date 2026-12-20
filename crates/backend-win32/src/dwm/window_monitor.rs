@@ -302,7 +302,7 @@ unsafe fn create_display_watch_window() -> Option<HWND> {
         0,
         None,
         None,
-        instance,
+        Some(instance.into()),
         None,
     )
     .ok()

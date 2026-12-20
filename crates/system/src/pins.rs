@@ -924,7 +924,7 @@ pub fn aumid_of_window(window: u64) -> String {
     // SAFETY: a window that is gone is an error, not a fault; the text
     // the call gives is ours, read once and freed once.
     let own = unsafe {
-        SHGetPropertyStoreForWindow::<_, IPropertyStore>(hwnd)
+        SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd)
             .and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
             .and_then(|value| PropVariantToStringAlloc(&value))
             .map(|text| {
@@ -955,13 +955,13 @@ pub fn aumid_of_window(window: u64) -> String {
     // was opened above and is closed here, once.
     unsafe {
         use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-        let _ = GetApplicationUserModelId(process, &mut length, windows::core::PWSTR::null());
+        let _ = GetApplicationUserModelId(process, &mut length, Some(windows::core::PWSTR::null()));
         if length > 0 && length < 1024 {
             let mut buffer = vec![0u16; length as usize];
             if GetApplicationUserModelId(
                 process,
                 &mut length,
-                windows::core::PWSTR(buffer.as_mut_ptr()),
+                Some(windows::core::PWSTR(buffer.as_mut_ptr())),
             )
             .is_ok()
             {

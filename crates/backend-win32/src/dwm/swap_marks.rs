@@ -87,7 +87,7 @@ unsafe extern "system" fn window_proc(
                 let _ = GetClientRect(hwnd, &mut rect);
                 let brush = CreateSolidBrush(COLORREF(GetWindowLongW(hwnd, GWLP_USERDATA) as u32));
                 FillRect(hdc, &rect, brush);
-                let _ = DeleteObject(brush);
+                let _ = DeleteObject(brush.into());
                 let _ = EndPaint(hwnd, &ps);
             }
             LRESULT(0)
@@ -138,8 +138,8 @@ impl SwapMarks {
                                 continue;
                             }
                             let edge = CreateRectRgn(x, y, x + w, y + h);
-                            let _ = CombineRgn(shape, shape, edge, RGN_OR);
-                            let _ = DeleteObject(edge);
+                            let _ = CombineRgn(Some(shape), Some(shape), Some(edge), RGN_OR);
+                            let _ = DeleteObject(edge.into());
                         }
                     }
                     Self::place(hwnd, room, colour, EDGE_ALPHA);
@@ -181,7 +181,7 @@ impl SwapMarks {
     /// one there was is gone). `None` where the system makes none.
     fn window(slot: &mut Option<HWND>) -> Option<HWND> {
         // SAFETY: a plain question.
-        if slot.is_some_and(|hwnd| !unsafe { IsWindow(hwnd).as_bool() }) {
+        if slot.is_some_and(|hwnd| !unsafe { IsWindow(Some(hwnd)).as_bool() }) {
             *slot = None;
         }
         if slot.is_none() {
@@ -203,7 +203,7 @@ impl SwapMarks {
                     1,
                     None,
                     None,
-                    HINSTANCE(std::ptr::null_mut()),
+                    Some(HINSTANCE(std::ptr::null_mut())),
                     None,
                 )
             };
@@ -224,12 +224,12 @@ impl SwapMarks {
     unsafe fn place(hwnd: HWND, at: Piece, colour: u32, alpha: u8) {
         if GetWindowLongW(hwnd, GWLP_USERDATA) as u32 != colour {
             SetWindowLongW(hwnd, GWLP_USERDATA, colour as i32);
-            let _ = InvalidateRect(hwnd, None, true);
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         let _ = SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            Some(HWND_TOPMOST),
             at.0,
             at.1,
             at.2,

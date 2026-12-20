@@ -183,7 +183,7 @@ impl Look<'_> {
         match self.glass {
             Some(texture) => {
                 let behind = card.translate(self.origin.to_vec2());
-                let part = part_behind(behind, self.display, texture.size_vec2());
+                let part = part_behind(behind, self.display, texture.resolution_vec2());
                 painter.add(
                     egui::epaint::RectShape::filled(card, radius, egui::Color32::WHITE)
                         .with_texture(texture.id(), part),

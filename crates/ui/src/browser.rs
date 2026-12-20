@@ -1000,7 +1000,7 @@ impl Browser {
                         match preview {
                             Preview::Ready(texture, size) => {
                                 // (Whole, in the middle of its frame.)
-                                let own = texture.size_vec2();
+                                let own = texture.resolution_vec2();
                                 let scale =
                                     (frame.width() / own.x).min(frame.height() / own.y).min(1.0);
                                 let place =

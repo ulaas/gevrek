@@ -609,7 +609,7 @@ mod windows_net {
                 };
                 let name = network
                     .GetName()
-                    .map(|name| name.to_string())
+                    .map(|name| name.display().to_string())
                     .unwrap_or_default();
                 names.push((format!("{adapter:?}"), name));
             }

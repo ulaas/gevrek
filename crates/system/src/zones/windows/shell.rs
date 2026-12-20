@@ -21,6 +21,7 @@ use gevrek_zones::ids::ItemId;
 use gevrek_zones::item::{extension_of, Item, ItemFacts, ItemKind};
 use std::collections::HashMap;
 use windows::core::{w, Interface, GUID, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
@@ -35,7 +36,6 @@ use windows::Win32::UI::Shell::Common::{
     PERCEIVED_TYPE_COMPRESSED, PERCEIVED_TYPE_DOCUMENT, PERCEIVED_TYPE_IMAGE,
     PERCEIVED_TYPE_SYSTEM, PERCEIVED_TYPE_TEXT, PERCEIVED_TYPE_VIDEO,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::UI::Shell::{
     AssocGetPerceivedType, AssocQueryStringW, BHID_SFObject, FOLDERID_Desktop,
     FOLDERID_PublicDesktop, IEnumIDList, ILFree, IShellFolder, IShellItem, IShellItem2,
@@ -172,7 +172,7 @@ fn content_type(dotted: &HSTRING) -> Option<String> {
             ASSOCSTR_CONTENTTYPE,
             dotted,
             PCWSTR::null(),
-            PWSTR(buffer.as_mut_ptr()),
+            Some(PWSTR(buffer.as_mut_ptr())),
             &mut length,
         )
     };
@@ -330,7 +330,8 @@ pub fn desktop_folders() -> Vec<String> {
         .filter_map(|folder| {
             // SAFETY: the text is the shell's to give and ours to free.
             let path =
-                unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, HANDLE::default()) }.ok()?;
+                unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, Some(HANDLE::default())) }
+                    .ok()?;
             // SAFETY: text the system handed over for this program to free:
             // read and freed once, in `taken`.
             let path = unsafe { taken(path) };
@@ -373,7 +374,7 @@ fn registered_on_desktop(root: HKEY, class: &str) -> bool {
     let mut opened = HKEY::default();
     // SAFETY: the key is opened for reading only and closed again.
     unsafe {
-        if RegOpenKeyExW(root, &key, 0, KEY_READ, &mut opened).is_err() {
+        if RegOpenKeyExW(root, &key, Some(0), KEY_READ, &mut opened).is_err() {
             return false;
         }
         let _ = RegCloseKey(opened);

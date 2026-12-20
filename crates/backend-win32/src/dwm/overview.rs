@@ -133,7 +133,7 @@ unsafe fn paint(hwnd: HWND) {
         around.bottom += MARK;
         let brush = CreateSolidBrush(colour(shared.accent));
         FillRect(dc, &around, brush);
-        let _ = DeleteObject(brush);
+        let _ = DeleteObject(brush.into());
     }
     // The titles, each under its picture.
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
@@ -146,14 +146,14 @@ unsafe fn paint(hwnd: HWND) {
         0,
         0,
         0,
-        DEFAULT_CHARSET.0 as u32,
-        OUT_DEFAULT_PRECIS.0 as u32,
-        CLIP_DEFAULT_PRECIS.0 as u32,
-        CLEARTYPE_QUALITY.0 as u32,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
         (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
         windows::core::w!("Segoe UI"),
     );
-    let before = SelectObject(dc, font);
+    let before = SelectObject(dc, font.into());
     SetBkMode(dc, TRANSPARENT);
     for (at, one) in shared.shown.iter().enumerate() {
         let picture = within(&one.rect);
@@ -182,7 +182,7 @@ unsafe fn paint(hwnd: HWND) {
         );
     }
     SelectObject(dc, before);
-    let _ = DeleteObject(font);
+    let _ = DeleteObject(font.into());
     drop(shared);
     let _ = EndPaint(hwnd, &painted);
 }
@@ -283,14 +283,14 @@ impl Backdrop {
                 area.height.max(1),
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )
             .ok()?;
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
             let _ = SetWindowPos(
                 hwnd,
-                HWND_TOP,
+                Some(HWND_TOP),
                 0,
                 0,
                 0,
@@ -326,7 +326,7 @@ impl Backdrop {
             drop(shared);
             // SAFETY: the window is this program's own.
             unsafe {
-                let _ = InvalidateRect(self.hwnd, None, false);
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
             }
         }
     }

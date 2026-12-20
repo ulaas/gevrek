@@ -618,7 +618,7 @@ impl<F: Fn(FromBus) + Send + Sync + 'static> Service<F> {
         summary: &str,
         body: &str,
         actions: Vec<String>,
-        hints: std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        hints: std::collections::HashMap<String, zbus::OwnedVariant>,
         expire_timeout: i32,
     ) -> u32 {
         let urgency = match hints
@@ -708,13 +708,15 @@ const NAME: &str = "org.freedesktop.Notifications";
 pub fn serve(
     tell: impl Fn(FromBus) + Send + Sync + 'static,
 ) -> anyhow::Result<std::sync::mpsc::Sender<ToBus>> {
-    let connection = zbus::blocking::connection::Builder::session()?
-        .name(NAME)?
-        .serve_at(PATH, Service { tell })?
-        .build()
-        .map_err(|error| {
-            anyhow::anyhow!("the notification service could not take its name on the bus: {error}")
-        })?;
+    let connection = zbus::block_on(
+        zbus::connection::Builder::session()
+            .name(NAME)
+            .serve_at(PATH, Service { tell })
+            .build(),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("the notification service could not take its name on the bus: {error}")
+    })?;
     let (sender, receiver) = std::sync::mpsc::channel::<ToBus>();
     std::thread::Builder::new()
         .name("gevrek-notifications".to_string())
@@ -725,20 +727,20 @@ pub fn serve(
                     ToBus::Action(id, key) => log::debug!("on notification {id}, {key} was chosen"),
                 }
                 let sent = match message {
-                    ToBus::Closed(id, why) => connection.emit_signal(
+                    ToBus::Closed(id, why) => zbus::block_on(connection.emit_signal(
                         Option::<&str>::None,
                         PATH,
                         NAME,
                         "NotificationClosed",
                         &(id, why as u32),
-                    ),
-                    ToBus::Action(id, key) => connection.emit_signal(
+                    )),
+                    ToBus::Action(id, key) => zbus::block_on(connection.emit_signal(
                         Option::<&str>::None,
                         PATH,
                         NAME,
                         "ActionInvoked",
                         &(id, key.as_str()),
-                    ),
+                    )),
                 };
                 if let Err(error) = sent {
                     log::warn!("a notification's sender was not told: {error}");
@@ -902,7 +904,7 @@ pub fn draw_cards(
                         ui.horizontal_top(|ui| {
                             if let Some(texture) = &picture {
                                 // As high as two lines, its shape kept.
-                                let size = texture.size_vec2();
+                                let size = texture.resolution_vec2();
                                 let scale = PICTURE_DRAWN / size.x.max(size.y).max(1.0);
                                 ui.add(
                                     egui::Image::new(texture)
@@ -1228,7 +1230,7 @@ pub fn draw_centre(
                                             ui.horizontal(|ui| {
                                                 // Its picture, as high as the line.
                                                 if let Some(texture) = texture_of(ui, note) {
-                                                    let size = texture.size_vec2();
+                                                    let size = texture.resolution_vec2();
                                                     let scale = 18.0 / size.x.max(size.y).max(1.0);
                                                     ui.add(
                                                         egui::Image::new(&texture)

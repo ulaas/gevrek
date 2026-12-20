@@ -630,7 +630,7 @@ mod windows {
                         (kept.id as usize, message as usize)
                     };
                     let _ = PostMessageW(
-                        window,
+                        Some(window),
                         kept.callback,
                         WPARAM(first),
                         LPARAM(second as isize),
@@ -664,7 +664,12 @@ mod windows {
         fn drop(&mut self) {
             // SAFETY: the window is the host's; its thread ends with it.
             unsafe {
-                let _ = PostMessageW(HWND(self.window as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(self.window as *mut _)),
+                    WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
             *LISTENING.lock().unwrap_or_else(|error| error.into_inner()) = None;
         }
@@ -717,7 +722,7 @@ mod windows {
             // are read while the bitmap that owns them lives.
             unsafe {
                 let screen = GetDC(None);
-                let memory = CreateCompatibleDC(screen);
+                let memory = CreateCompatibleDC(Some(screen));
                 ReleaseDC(None, screen);
                 if memory.is_invalid() {
                     return None;
@@ -736,7 +741,7 @@ mod windows {
                 let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
                 let mut found = None;
                 if let Ok(bitmap) =
-                    CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                    CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
                 {
                     if !bits.is_null() {
                         let pixels = std::slice::from_raw_parts_mut(
@@ -744,7 +749,7 @@ mod windows {
                             (SIDE * SIDE * 4) as usize,
                         );
                         pixels.fill(background);
-                        let before = SelectObject(memory, bitmap);
+                        let before = SelectObject(memory, bitmap.into());
                         let drawn = DrawIconEx(
                             memory,
                             0,
@@ -763,7 +768,7 @@ mod windows {
                         }
                         SelectObject(memory, before);
                     }
-                    let _ = DeleteObject(bitmap);
+                    let _ = DeleteObject(bitmap.into());
                 }
                 let _ = DeleteDC(memory);
                 found
@@ -825,7 +830,7 @@ mod windows {
     /// The taskbar behind the host's window: the next of the class.
     fn real_taskbar(own: HWND) -> Option<HWND> {
         // SAFETY: a plain search among the top-level windows.
-        unsafe { FindWindowExW(None, own, w!("Shell_TrayWnd"), PCWSTR::null()) }
+        unsafe { FindWindowExW(None, Some(own), w!("Shell_TrayWnd"), PCWSTR::null()) }
             .ok()
             .filter(|window| !window.is_invalid())
     }
@@ -846,7 +851,7 @@ mod windows {
         match message {
             // (With nothing beside it, it is not read: passed on.)
             WM_COPYDATA if lparam.0 == 0 => match real_taskbar(window) {
-                Some(real) => SendMessageW(real, message, wparam, lparam),
+                Some(real) => SendMessageW(real, message, Some(wparam), Some(lparam)),
                 None => LRESULT(0),
             },
             WM_COPYDATA => {
@@ -870,7 +875,7 @@ mod windows {
                 }
                 // Passed on as it came; the taskbar's answer is ours.
                 match real_taskbar(window) {
-                    Some(real) => SendMessageW(real, message, wparam, lparam),
+                    Some(real) => SendMessageW(real, message, Some(wparam), Some(lparam)),
                     None => LRESULT(1),
                 }
             }
@@ -880,7 +885,7 @@ mod windows {
                 // (a program that was ended tells nobody) are taken off.
                 let _ = SetWindowPos(
                     window,
-                    HWND_TOPMOST,
+                    Some(HWND_TOPMOST),
                     0,
                     0,
                     0,
@@ -891,7 +896,7 @@ mod windows {
                     if let Some(listening) = listening.as_mut() {
                         let before = listening.kept.len();
                         listening.kept.retain(|kept| {
-                            IsWindow(HWND(kept.window as usize as *mut _)).as_bool()
+                            IsWindow(Some(HWND(kept.window as usize as *mut _))).as_bool()
                         });
                         if listening.kept.len() != before {
                             log::debug!(
@@ -903,7 +908,7 @@ mod windows {
                         // (And the badges of windows that are gone.)
                         let before = listening.badges.len();
                         listening.badges.retain(|window, _| {
-                            IsWindow(HWND(*window as usize as *mut _)).as_bool()
+                            IsWindow(Some(HWND(*window as usize as *mut _))).as_bool()
                         });
                         if listening.badges.len() != before {
                             tell_badges(listening);
@@ -922,7 +927,7 @@ mod windows {
             }
             // Whatever else a program sends the taskbar is the real one's.
             other if other >= 0x0400 => match real_taskbar(window) {
-                Some(real) => SendMessageW(real, message, wparam, lparam),
+                Some(real) => SendMessageW(real, message, Some(wparam), Some(lparam)),
                 None => DefWindowProcW(window, message, wparam, lparam),
             },
             _ => DefWindowProcW(window, message, wparam, lparam),
@@ -1025,7 +1030,7 @@ mod windows {
             return LRESULT(0);
         };
         if what == badges::BAND_PROGRESS_VALUE || what == badges::BAND_PROGRESS_STATE {
-            let _ = PostMessageW(real, message, wparam, lparam);
+            let _ = PostMessageW(Some(real), message, wparam, lparam);
             LRESULT(0)
         } else {
             // (The overlay's icon is the program's while it waits.)
@@ -1066,13 +1071,13 @@ mod windows {
             0,
             None,
             None,
-            module,
+            Some(module.into()),
             None,
         ) else {
             log::warn!("programs' badges and progress are not heard: Windows gave no window");
             return;
         };
-        if SetPropW(front, w!("TaskbandHWND"), HANDLE(band.0)).is_err() {
+        if SetPropW(front, w!("TaskbandHWND"), Some(HANDLE(band.0))).is_err() {
             log::warn!("programs' badges and progress are not heard: the band is not named");
             return;
         }
@@ -1081,10 +1086,7 @@ mod windows {
             return;
         }
         // (Each window that has a button: shown, of nobody, not a tool's.)
-        unsafe extern "system" fn each(
-            window: HWND,
-            created: LPARAM,
-        ) -> windows::Win32::Foundation::BOOL {
+        unsafe extern "system" fn each(window: HWND, created: LPARAM) -> windows::core::BOOL {
             let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
             let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
             if IsWindowVisible(window).as_bool() && !owned && style & WS_EX_TOOLWINDOW.0 == 0 {
@@ -1119,7 +1121,7 @@ mod windows {
                 0,
                 None,
                 None,
-                module,
+                Some(module.into()),
                 None,
             ) {
                 Ok(window) => window,
@@ -1131,14 +1133,14 @@ mod windows {
             };
             let _ = SetWindowPos(
                 window,
-                HWND_TOPMOST,
+                Some(HWND_TOPMOST),
                 0,
                 0,
                 0,
                 0,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
             );
-            SetTimer(window, 1, 5000, None);
+            SetTimer(Some(window), 1, 5000, None);
             FRONT.store(window.0 as isize, std::sync::atomic::Ordering::Relaxed);
             make_band(window, module);
             let _ = ready.send(window.0 as isize);

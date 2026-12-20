@@ -32,16 +32,16 @@ impl Pictures {
         };
         kept.options = said.options;
         let (ImageData::Color(kept), ImageData::Color(part)) = (&mut kept.image, &said.image);
-        let [width, height] = part.size;
-        if left + width > kept.size[0] || top + height > kept.size[1] {
+        let [width, height] = part.resolution();
+        if left + width > kept.width() || top + height > kept.height() {
             return;
         }
         let kept = Arc::make_mut(kept);
-        let across = kept.size[0];
+        let across = kept.width();
         for row in 0..height {
             let to = (top + row) * across + left;
             let from = row * width;
-            kept.pixels[to..to + width].copy_from_slice(&part.pixels[from..from + width]);
+            kept.pixels_mut()[to..to + width].copy_from_slice(&part.pixels()[from..from + width]);
         }
     }
 
@@ -82,7 +82,7 @@ mod tests {
             .expect("kept");
         assert_eq!(picture.pos, None);
         let ImageData::Color(image) = &picture.image;
-        image.pixels.clone()
+        image.pixels().to_vec()
     }
 
     #[test]
@@ -103,7 +103,7 @@ mod tests {
         pictures.take_in(id, &first);
         pictures.take_in(id, &said([1, 1], Color32::WHITE, Some([0, 0])));
         let ImageData::Color(theirs) = &first.image;
-        assert!(theirs.pixels.iter().all(|pixel| *pixel == Color32::BLACK));
+        assert!(theirs.pixels().iter().all(|pixel| *pixel == Color32::BLACK));
     }
 
     #[test]

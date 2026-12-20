@@ -77,7 +77,12 @@ pub fn drawn(icon: BrandIcon, side: u32) -> Option<Vec<u8>> {
     // (The pack draws in "the colour of the text around": white here,
     // coloured when it is shown.)
     let drawing = icon.drawing().replace("currentColor", "#ffffff");
-    let tree = usvg::Tree::from_str(&drawing, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_str(
+        &drawing,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let mut picture = tiny_skia::Pixmap::new(side, side)?;
     let from = tree.size();
     let scale = side as f32 / from.width().max(from.height()).max(1.0);

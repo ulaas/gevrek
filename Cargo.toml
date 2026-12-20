@@ -14,19 +14,19 @@ homepage = "https://ulaas.github.io/gevrek/"
 
 [workspace.dependencies]
 # The configuration's JSON Schema, derived from the model (crates/schema).
-schemars = { version = "1", features = ["preserve_order"] }
+schemars = { version = "1.2.3", features = ["preserve_order"] }
 # gRPC and Protobuf
-tonic = "0.12"
-prost = "0.13"
-tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
-tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.14.11"
+prost = "0.14.6"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
 
 # CLI
-clap = { version = "4.5", features = ["derive"] }
-ctrlc = "3.4"
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
 
 # Windows API
-windows = { version = "0.58", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_UI_WindowsAndMessaging",
@@ -63,23 +63,22 @@ windows = { version = "0.58", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_System_Shutdown",
     "Win32_System_Power",
-    "implement",
 ] }
 
 # Serialization
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 # Error Handling
-anyhow = "1.0"
+anyhow = "1.0.105"
 
 # Utilities
-log = "0.4"
-env_logger = "0.11"
-dirs = "5.0"
+log = "0.4.35"
+env_logger = "0.11.13"
+dirs = "7.0.0"
 # The time of the day and the date, by the machine's clock and zone.
-jiff = "0.2"
-regex = "1.10"
+jiff = "1.1.1"
+regex = "1.13.2"
 
 [package]
 name = "gevrek"
@@ -144,7 +143,7 @@ gevrek-macos = { path = "crates/backend-macos" }
 ctrlc = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = "0.2.192"
 
 # The settings program's session logic, against a real server
 # (tests/grpc_integration_tests.rs).
@@ -159,7 +158,7 @@ gevrek-engine = { path = "crates/engine", features = ["test-support"] }
 
 # The programs' icon on Windows (build.rs).
 [build-dependencies]
-embed-resource = "3"
+embed-resource = "3.0.12"
 
 [profile.release]
 opt-level = 3

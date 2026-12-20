@@ -215,8 +215,8 @@ fn ask_windows(call: Call) -> Result<(), String> {
                 .name("gevrek-sleep".to_string())
                 .spawn(|| {
                     // SAFETY: three flags; see `Call::Suspend`.
-                    let slept = unsafe { SetSuspendState(false, false, false) };
-                    if !slept.as_bool() {
+                    let slept = unsafe { SetSuspendState(0, 0, 0) };
+                    if slept == 0 {
                         log::warn!("the machine did not go to sleep");
                     }
                 })
@@ -237,7 +237,7 @@ fn ask_windows(call: Call) -> Result<(), String> {
                 // SAFETY: a message of three numbers, to no window of ours.
                 let posted = unsafe {
                     PostMessageW(
-                        HWND_BROADCAST,
+                        Some(HWND_BROADCAST),
                         WM_SYSCOMMAND,
                         WPARAM(SC_MONITORPOWER as usize),
                         LPARAM(state),

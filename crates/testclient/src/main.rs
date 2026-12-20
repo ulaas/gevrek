@@ -44,15 +44,13 @@ mod client {
     use smithay_client_toolkit::reexports::calloop::EventLoop;
     use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
     use smithay_client_toolkit::{
-        compositor::{CompositorHandler, CompositorState},
-        delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer,
-        delegate_registry, delegate_seat, delegate_shm, delegate_xdg_popup, delegate_xdg_shell,
-        delegate_xdg_window,
+        compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+        delegate_dispatch2, delegate_registry,
         output::{OutputHandler, OutputState},
         registry::{ProvidesRegistryState, RegistryState},
         registry_handlers,
         seat::{
-            keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers},
+            keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
             pointer::{PointerEvent, PointerEventKind, PointerHandler},
             touch::TouchHandler,
             Capability, SeatHandler, SeatState,
@@ -566,7 +564,7 @@ mod client {
                 fifo.wait_barrier();
                 fifo.set_barrier();
             }
-            surface.frame(&self.queue, surface.clone());
+            surface.frame(&self.queue, FrameCallbackData(surface.clone()));
             let (width, height, colour) = (self.width, self.height, self.colour);
             self.fill(&surface, width, height, colour);
         }
@@ -958,6 +956,17 @@ mod client {
                 ],
             );
         }
+        // A key the compositor repeats (wl_keyboard 10) is pressed again.
+        fn repeat_key(
+            &mut self,
+            connection: &Connection,
+            queue: &QueueHandle<Self>,
+            keyboard: &wl_keyboard::WlKeyboard,
+            serial: u32,
+            event: KeyEvent,
+        ) {
+            self.press_key(connection, queue, keyboard, serial, event);
+        }
         fn release_key(
             &mut self,
             _: &Connection,
@@ -981,6 +990,7 @@ mod client {
             _: &wl_keyboard::WlKeyboard,
             _: u32,
             _: Modifiers,
+            _: RawModifiers,
             _: u32,
         ) {
         }
@@ -1299,18 +1309,8 @@ mod client {
             say("touch_cancel", &[]);
         }
     }
-    smithay_client_toolkit::delegate_touch!(Client);
-
-    delegate_compositor!(Client);
-    delegate_output!(Client);
-    delegate_shm!(Client);
-    delegate_seat!(Client);
-    delegate_keyboard!(Client);
-    delegate_pointer!(Client);
-    delegate_xdg_shell!(Client);
-    delegate_xdg_window!(Client);
-    delegate_xdg_popup!(Client);
-    smithay_client_toolkit::delegate_session_lock!(Client);
+    // Everything the toolkit made is answered by the toolkit.
+    delegate_dispatch2!(Client);
     delegate_registry!(Client);
 
     impl ProvidesRegistryState for Client {

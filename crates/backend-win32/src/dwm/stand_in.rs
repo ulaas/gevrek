@@ -132,7 +132,7 @@ impl StandIns {
                 GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             ) else {
                 return false;
@@ -177,7 +177,7 @@ impl StandIns {
             };
             let _ = SetWindowPos(
                 hwnd,
-                after,
+                Some(after),
                 0,
                 0,
                 0,
@@ -216,7 +216,7 @@ impl StandIns {
             unsafe {
                 let _ = SetWindowPos(
                     stand_in.hwnd,
-                    HWND_TOP,
+                    Some(HWND_TOP),
                     0,
                     0,
                     0,

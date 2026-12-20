@@ -475,9 +475,9 @@ mod linux {
                     // (said so by whoever started this: the login).
                     if state.accent_of_wallpaper {
                         let pixels = picture
-                            .pixels
+                            .pixels()
                             .iter()
-                            .step_by((picture.pixels.len() / 40_000).max(1))
+                            .step_by((picture.pixels().len() / 40_000).max(1))
                             .map(|pixel| (pixel.r(), pixel.g(), pixel.b()));
                         if let Some((red, green, blue)) =
                             gevrek_model::theme::accent_of_pixels(pixels)
@@ -776,7 +776,7 @@ mod linux {
         let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
         theme::apply(&context, &palette, &state.settings);
         let accent = state.accent;
-        let now = jiff::Zoned::now();
+        let now = jiff::ZonedDateTime::now();
         // The clock moves on.
         context.request_repaint_after(Duration::from_secs(1));
         let mut submit = false;
@@ -821,7 +821,7 @@ mod linux {
                 // The wallpaper, covering the display, under a veil of
                 // the background's colour so that the words stay readable.
                 if let Some(texture) = &wallpaper {
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let (from, to) = covering((size.x, size.y), (area.width(), area.height()));
                     // (It was read beside the lock and comes a moment
                     // after the first frame: in over a third of a second.)

@@ -399,6 +399,6 @@ fn mark_every_output<H: WmHost + ?Sized>(host: &mut H) {
 
 /// The minutes of the day now, by the machine's clock and zone.
 fn minutes_now() -> u32 {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     now.hour() as u32 * 60 + now.minute() as u32
 }

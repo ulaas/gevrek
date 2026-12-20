@@ -809,6 +809,3 @@ impl ShmHandler for Host {
             .expect("asked only by what the shared memory itself sends")
     }
 }
-
-smithay_client_toolkit::delegate_data_device!(Host);
-smithay_client_toolkit::delegate_shm!(Host);

@@ -332,7 +332,7 @@ impl Desk for TheDesk {
         let hwnd = hwnd(window);
         // SAFETY: plain questions about a window that may be gone.
         unsafe {
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Err("no such window".to_string());
             }
             if GetAncestor(hwnd, GA_ROOT) != hwnd {
@@ -361,7 +361,7 @@ impl Desk for TheDesk {
         unsafe {
             SetWindowPos(
                 hwnd(window),
-                after.hwnd(),
+                Some(after.hwnd()),
                 x,
                 y,
                 width,
@@ -404,7 +404,7 @@ impl Desk for TheDesk {
 
     fn close(&mut self, window: isize) -> Result<(), String> {
         // SAFETY: posted, never sent: a program that hangs is not waited for.
-        unsafe { PostMessageW(hwnd(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+        unsafe { PostMessageW(Some(hwnd(window)), WM_CLOSE, WPARAM(0), LPARAM(0)) }
             .map_err(|error| error.to_string())
     }
 
@@ -451,7 +451,7 @@ impl Desk for TheDesk {
 
     fn is_there(&mut self, window: isize) -> bool {
         // SAFETY: a plain question about a window that may be gone.
-        unsafe { IsWindow(hwnd(window)).as_bool() }
+        unsafe { IsWindow(Some(hwnd(window))).as_bool() }
     }
 
     fn hears(&self) -> bool {
@@ -745,7 +745,7 @@ pub mod server {
             let mut text = PWSTR::null();
             ConvertSidToStringSidW(user.User.Sid, &mut text)?;
             let written = text.to_string();
-            let _ = LocalFree(HLOCAL(text.0.cast()));
+            let _ = LocalFree(Some(HLOCAL(text.0.cast())));
             Ok(written?)
         }
     }
@@ -838,7 +838,7 @@ pub mod server {
                 0,
                 Some(&attributes),
             );
-            let _ = LocalFree(HLOCAL(descriptor.0));
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
             if handle.is_invalid() {
                 anyhow::bail!(
                     "the pipe {pipe} could not be made: {}",

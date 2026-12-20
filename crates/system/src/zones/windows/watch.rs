@@ -369,7 +369,7 @@ impl Window {
                 // SAFETY: the plain loop of a window's thread. It sleeps
                 // in `GetMessageW` until there is a message.
                 unsafe {
-                    while GetMessageW(&mut message, HWND::default(), 0, 0).as_bool() {
+                    while GetMessageW(&mut message, Some(HWND::default()), 0, 0).as_bool() {
                         let _ = TranslateMessage(&message);
                         DispatchMessageW(&message);
                     }
@@ -396,7 +396,15 @@ impl Window {
     fn post(&self, message: u32) -> bool {
         // SAFETY: a message to a window of this process, with nothing
         // in it.
-        unsafe { PostMessageW(HWND(self.handle as *mut _), message, WPARAM(0), LPARAM(0)) }.is_ok()
+        unsafe {
+            PostMessageW(
+                Some(HWND(self.handle as *mut _)),
+                message,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        }
+        .is_ok()
     }
 
     /// Have the shell tell of the desktop from now on, measured against
@@ -471,9 +479,9 @@ unsafe fn make_window() -> Option<HWND> {
         0,
         0,
         0,
-        HWND::default(),
-        HMENU::default(),
-        module,
+        Some(HWND::default()),
+        Some(HMENU::default()),
+        Some(module),
         None,
     )
     .ok()

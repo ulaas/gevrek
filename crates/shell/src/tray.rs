@@ -364,8 +364,9 @@ mod bus {
     use std::collections::HashMap;
     use std::sync::mpsc::{channel, Sender};
     use std::sync::Mutex;
-    use zbus::blocking::Connection;
-    use zbus::zvariant::{OwnedValue, Value};
+    // (zbus is async only: each call is waited for in `zbus::block_on`.)
+    use zbus::Connection;
+    use zbus::{OwnedVariant, Variant};
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -475,38 +476,38 @@ mod bus {
     pub fn serve(tell: impl Fn(FromTray) + Send + 'static) -> anyhow::Result<Tray> {
         let (work, todo) = channel::<Work>();
         let listed = Arc::new(Mutex::new(Vec::new()));
-        let connection = zbus::blocking::connection::Builder::session()?
-            .name(WATCHER)?
-            .serve_at(
-                WATCHER_PATH,
-                Watcher {
-                    work: Mutex::new(work.clone()),
-                    items: Arc::clone(&listed),
-                },
-            )?
-            .build()
-            .map_err(|error| {
-                anyhow::anyhow!("the tray could not take its name on the bus: {error}")
-            })?;
+        let connection = zbus::block_on(
+            zbus::connection::Builder::session()
+                .name(WATCHER)
+                .serve_at(
+                    WATCHER_PATH,
+                    Watcher {
+                        work: Mutex::new(work.clone()),
+                        items: Arc::clone(&listed),
+                    },
+                )
+                .build(),
+        )
+        .map_err(|error| anyhow::anyhow!("the tray could not take its name on the bus: {error}"))?;
         // Programs that looked for a host before now find one.
-        if let Err(error) = connection.emit_signal(
+        if let Err(error) = zbus::block_on(connection.emit_signal(
             Option::<&str>::None,
             WATCHER_PATH,
             WATCHER,
             "StatusNotifierHostRegistered",
             &(),
-        ) {
+        )) {
             log::debug!("tray: programs were not told that there is a host: {error}");
         }
 
         // What icons say of themselves, and who leaves the bus.
-        let changes = zbus::blocking::MessageIterator::for_match_rule(
+        let changes = crate::bus::Messages::for_match_rule(
             zbus::MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
-                .interface(ITEM)?
+                .interface(ITEM)
                 .build(),
             &connection,
-            Some(64),
+            64,
         )?;
         let news = work.clone();
         std::thread::Builder::new()
@@ -526,15 +527,15 @@ mod bus {
                     }
                 }
             })?;
-        let leaving = zbus::blocking::MessageIterator::for_match_rule(
+        let leaving = crate::bus::Messages::for_match_rule(
             zbus::MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
-                .sender("org.freedesktop.DBus")?
-                .interface("org.freedesktop.DBus")?
-                .member("NameOwnerChanged")?
+                .sender("org.freedesktop.DBus")
+                .interface("org.freedesktop.DBus")
+                .member("NameOwnerChanged")
                 .build(),
             &connection,
-            Some(256),
+            256,
         )?;
         let news = work.clone();
         std::thread::Builder::new()
@@ -587,13 +588,13 @@ mod bus {
                                 None => {
                                     log::debug!("tray: {key} is added");
                                     known.push(icon);
-                                    let _ = connection.emit_signal(
+                                    let _ = zbus::block_on(connection.emit_signal(
                                         Option::<&str>::None,
                                         WATCHER_PATH,
                                         WATCHER,
                                         "StatusNotifierItemRegistered",
                                         &(key.as_str(),),
-                                    );
+                                    ));
                                 }
                             }
                         }
@@ -632,13 +633,13 @@ mod bus {
                                     "tray: {} is removed: its program left the bus",
                                     icon.item.key
                                 );
-                                let _ = connection.emit_signal(
+                                let _ = zbus::block_on(connection.emit_signal(
                                     Option::<&str>::None,
                                     WATCHER_PATH,
                                     WATCHER,
                                     "StatusNotifierItemUnregistered",
                                     &(icon.item.key.as_str(),),
-                                );
+                                ));
                             }
                         }
                         Work::Ask(ask) => {
@@ -663,33 +664,31 @@ mod bus {
     /// each with the connection it belongs to.
     fn already_there(connection: &Connection) -> Vec<(String, String)> {
         const BUS: &str = "org.freedesktop.DBus";
-        let names: Vec<String> = connection
-            .call_method(
-                Some(BUS),
-                "/org/freedesktop/DBus",
-                Some(BUS),
-                "ListNames",
-                &(),
-            )
-            .ok()
-            .and_then(|reply| reply.body().deserialize().ok())
-            .unwrap_or_default();
+        let names: Vec<String> = zbus::block_on(connection.call_method(
+            Some(BUS),
+            "/org/freedesktop/DBus",
+            Some(BUS),
+            "ListNames",
+            &(),
+        ))
+        .ok()
+        .and_then(|reply| reply.body().deserialize().ok())
+        .unwrap_or_default();
         names
             .into_iter()
             .filter(|name| name.starts_with("org.kde.StatusNotifierItem-"))
             .filter_map(|name| {
-                let owner: String = connection
-                    .call_method(
-                        Some(BUS),
-                        "/org/freedesktop/DBus",
-                        Some(BUS),
-                        "GetNameOwner",
-                        &(name.as_str(),),
-                    )
-                    .ok()?
-                    .body()
-                    .deserialize()
-                    .ok()?;
+                let owner: String = zbus::block_on(connection.call_method(
+                    Some(BUS),
+                    "/org/freedesktop/DBus",
+                    Some(BUS),
+                    "GetNameOwner",
+                    &(name.as_str(),),
+                ))
+                .ok()?
+                .body()
+                .deserialize()
+                .ok()?;
                 Some((name, owner))
             })
             .collect()
@@ -704,13 +703,18 @@ mod bus {
         key: &str,
         stamp: u64,
     ) -> Option<Known> {
-        let mut said: HashMap<String, OwnedValue> = connection
-            .call_method(Some(service), path, Some(PROPERTIES), "GetAll", &(ITEM,))
-            .map_err(|error| log::debug!("tray: {service}{path} is not an icon: {error}"))
-            .ok()?
-            .body()
-            .deserialize()
-            .ok()?;
+        let mut said: HashMap<String, OwnedVariant> = zbus::block_on(connection.call_method(
+            Some(service),
+            path,
+            Some(PROPERTIES),
+            "GetAll",
+            &(ITEM,),
+        ))
+        .map_err(|error| log::debug!("tray: {service}{path} is not an icon: {error}"))
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
         let mut words = |name: &str| {
             said.remove(name)
                 .and_then(|value| String::try_from(value).ok())
@@ -737,7 +741,7 @@ mod bus {
         let menu = said
             .remove("Menu")
             .and_then(|value| {
-                zbus::zvariant::OwnedObjectPath::try_from(value.try_clone().ok()?)
+                zbus::OwnedObjectPath::try_from(value.try_clone().ok()?)
                     .map(|path| path.to_string())
                     .ok()
                     .or_else(|| String::try_from(value).ok())
@@ -835,13 +839,13 @@ mod bus {
         match ask {
             Ask::Activate { key } => {
                 let icon = of(&key)?;
-                if let Err(error) = connection.call_method(
+                if let Err(error) = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.path.as_str(),
                     Some(ITEM),
                     "Activate",
                     &place,
-                ) {
+                )) {
                     log::debug!("tray: {key} did not take the press: {error}");
                 }
                 None
@@ -850,34 +854,33 @@ mod bus {
                 let icon = of(&key)?;
                 if icon.menu.is_empty() {
                     // No menu to show here: the program may show its own.
-                    let _ = connection.call_method(
+                    let _ = zbus::block_on(connection.call_method(
                         Some(icon.service.as_str()),
                         icon.path.as_str(),
                         Some(ITEM),
                         "ContextMenu",
                         &place,
-                    );
+                    ));
                     return None;
                 }
                 // Some programs fill the menu only when told it is about
                 // to be shown.
-                let _ = connection.call_method(
+                let _ = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.menu.as_str(),
                     Some(MENU),
                     "AboutToShow",
                     &(0i32,),
-                );
-                let reply = connection
-                    .call_method(
-                        Some(icon.service.as_str()),
-                        icon.menu.as_str(),
-                        Some(MENU),
-                        "GetLayout",
-                        &(0i32, -1i32, Vec::<&str>::new()),
-                    )
-                    .map_err(|error| log::warn!("tray: {key} gave no menu: {error}"))
-                    .ok()?;
+                ));
+                let reply = zbus::block_on(connection.call_method(
+                    Some(icon.service.as_str()),
+                    icon.menu.as_str(),
+                    Some(MENU),
+                    "GetLayout",
+                    &(0i32, -1i32, Vec::<&str>::new()),
+                ))
+                .map_err(|error| log::warn!("tray: {key} gave no menu: {error}"))
+                .ok()?;
                 let (_, (id, said, children)): (u32, Layout) = reply
                     .body()
                     .deserialize()
@@ -893,29 +896,28 @@ mod bus {
                 }
                 // The program is told that the submenu opens (some fill
                 // it only then), and the menu is read once more.
-                let _ = connection.call_method(
+                let _ = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.menu.as_str(),
                     Some(MENU),
                     "AboutToShow",
                     &(id,),
-                );
-                let _ = connection.call_method(
+                ));
+                let _ = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.menu.as_str(),
                     Some(MENU),
                     "Event",
-                    &(id, "opened", Value::I32(0), 0u32),
-                );
-                let reply = connection
-                    .call_method(
-                        Some(icon.service.as_str()),
-                        icon.menu.as_str(),
-                        Some(MENU),
-                        "GetLayout",
-                        &(0i32, -1i32, Vec::<&str>::new()),
-                    )
-                    .ok()?;
+                    &(id, "opened", Variant::I32(0), 0u32),
+                ));
+                let reply = zbus::block_on(connection.call_method(
+                    Some(icon.service.as_str()),
+                    icon.menu.as_str(),
+                    Some(MENU),
+                    "GetLayout",
+                    &(0i32, -1i32, Vec::<&str>::new()),
+                ))
+                .ok()?;
                 let (_, (id, said, children)): (u32, Layout) = reply.body().deserialize().ok()?;
                 let menu = node(id, &said, children.iter().map(|child| &**child));
                 Some(FromTray::Menu { key, menu })
@@ -927,39 +929,39 @@ mod bus {
             } => {
                 let icon = of(&key)?;
                 let way = if sideways { "horizontal" } else { "vertical" };
-                if let Err(error) = connection.call_method(
+                if let Err(error) = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.path.as_str(),
                     Some(ITEM),
                     "Scroll",
                     &(wheel_units(notches), way),
-                ) {
+                )) {
                     log::debug!("tray: {key} did not take the wheel: {error}");
                 }
                 None
             }
             Ask::Middle { key } => {
                 let icon = of(&key)?;
-                if let Err(error) = connection.call_method(
+                if let Err(error) = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.path.as_str(),
                     Some(ITEM),
                     "SecondaryActivate",
                     &place,
-                ) {
+                )) {
                     log::debug!("tray: {key} did not take the middle button: {error}");
                 }
                 None
             }
             Ask::Press { key, id } => {
                 let icon = of(&key)?;
-                if let Err(error) = connection.call_method(
+                if let Err(error) = zbus::block_on(connection.call_method(
                     Some(icon.service.as_str()),
                     icon.menu.as_str(),
                     Some(MENU),
                     "Event",
-                    &(id, "clicked", Value::I32(0), 0u32),
-                ) {
+                    &(id, "clicked", Variant::I32(0), 0u32),
+                )) {
                     log::warn!("tray: {key} did not take the choice: {error}");
                 }
                 None
@@ -969,12 +971,12 @@ mod bus {
 
     /// A line of a menu as it comes over the bus: its number, what is
     /// said of it, the lines under it.
-    type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+    type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
     fn node<'a>(
         id: i32,
-        said: &HashMap<String, OwnedValue>,
-        children: impl Iterator<Item = &'a Value<'a>>,
+        said: &HashMap<String, OwnedVariant>,
+        children: impl Iterator<Item = &'a Variant<'a>>,
     ) -> Node {
         let words = |name: &str| {
             said.get(name)
@@ -1019,7 +1021,7 @@ mod bus {
     /// The picture of a menu's line: the one it sends (a PNG file's
     /// bytes), else the one it names, as the launcher finds such.
     fn picture_of(
-        said: &HashMap<String, OwnedValue>,
+        said: &HashMap<String, OwnedVariant>,
         named: &str,
     ) -> Option<gevrek_system::icons::Picture> {
         let sent = said
@@ -1044,19 +1046,20 @@ mod bus {
 
     /// A line under another: sent as a value of any kind, to be read as
     /// a line again.
-    fn child(value: &Value<'_>) -> Option<Node> {
+    fn child(value: &Variant<'_>) -> Option<Node> {
         // (Wrapped once, or by some programs more than once.)
         let mut value = value;
-        while let Value::Value(inner) = value {
+        while let Variant::Variant(inner) = value {
             value = inner;
         }
-        let Value::Structure(line) = value else {
+        let Variant::Structure(line) = value else {
             return None;
         };
-        let [Value::I32(id), Value::Dict(said), Value::Array(children)] = line.fields() else {
+        let [Variant::I32(id), Variant::Dict(said), Variant::Array(children)] = line.fields()
+        else {
             return None;
         };
-        let said: HashMap<String, OwnedValue> = said.try_clone().ok()?.try_into().ok()?;
+        let said: HashMap<String, OwnedVariant> = said.try_clone().ok()?.try_into().ok()?;
         Some(node(*id, &said, children.iter()))
     }
 }

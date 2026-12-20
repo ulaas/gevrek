@@ -454,9 +454,10 @@ mod real {
     use crate::com::Com;
     use crate::zones::windows::shell::{taken, Pidl};
     use gevrek_zones::backend::BackendError;
-    use windows::core::{Interface, VARIANT};
+    use windows::core::Interface;
     use windows::Win32::Foundation::POINT;
     use windows::Win32::System::Com::{CoCreateInstance, IServiceProvider, CLSCTX_ALL};
+    use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
         IEnumIDList, IFolderView2, IShellBrowser, IShellWindows, SHGetNameFromIDList,
@@ -500,6 +501,19 @@ mod real {
         }
     }
 
+    /// A number, as the shell's calls are given one (`VT_I4`).
+    fn number(value: i32) -> VARIANT {
+        VARIANT {
+            Anonymous: VARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+                    vt: VT_I4,
+                    Anonymous: VARIANT_0_0_0 { lVal: value },
+                    ..Default::default()
+                }),
+            },
+        }
+    }
+
     /// The view Explorer shows the desktop in. Explorer registers the
     /// desktop among its windows; from the window the way goes to its
     /// browser, from there to the view that is shown in it. All of it are
@@ -515,7 +529,7 @@ mod real {
             // (The desktop is asked for by its number among the special
             // folders, 0, and no root.)
             let desktop = windows.FindWindowSW(
-                &VARIANT::from(0i32),
+                &number(0),
                 &VARIANT::default(),
                 SWC_DESKTOP,
                 &mut window,

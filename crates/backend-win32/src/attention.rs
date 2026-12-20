@@ -155,7 +155,7 @@ fn serve() {
             0,
             None,
             None,
-            module,
+            Some(module.into()),
             None,
         ) {
             Ok(window) => window,

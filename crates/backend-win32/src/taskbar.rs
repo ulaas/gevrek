@@ -18,7 +18,8 @@
 //! state while the taskbar is hidden: the next start that finds it shows
 //! the taskbar first.
 
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowRect, IsWindowVisible, ShowWindowAsync, SW_HIDE,
     SW_SHOWNOACTIVATE,

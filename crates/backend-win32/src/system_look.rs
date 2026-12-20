@@ -51,7 +51,7 @@ fn appearance_with(profile: &AppearanceProfile, system_contrast: bool) -> Appear
 /// The system's two settings now: movement is to be kept down, and a
 /// contrast theme is in use. Where the system does not answer, neither.
 fn read() -> (bool, bool) {
-    use windows::Win32::Foundation::BOOL;
+    use windows::core::BOOL;
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,

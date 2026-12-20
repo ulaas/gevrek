@@ -239,7 +239,7 @@ fn put(object: &IDataObject, kind: u16, bytes: &[u8]) -> windows::core::Result<(
         let memory: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))?;
         let start = GlobalLock(memory) as *mut u8;
         if start.is_null() {
-            return Err(windows::core::Error::from_win32());
+            return Err(windows::core::Error::from_thread());
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len());
         let _ = GlobalUnlock(memory);

@@ -310,7 +310,7 @@ impl Drop for NightLight {
 
 /// Minutes since midnight, by the machine's clock.
 pub fn minutes_now() -> u32 {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     now.hour() as u32 * 60 + now.minute() as u32
 }
 
@@ -339,8 +339,10 @@ mod system {
             if !unsafe { EnumDisplayDevicesW(PCWSTR::null(), index, &mut device, 0) }.as_bool() {
                 break;
             }
-            if device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == 0
-                || device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER != 0
+            if !device
+                .StateFlags
+                .contains(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+                || device.StateFlags.contains(DISPLAY_DEVICE_MIRRORING_DRIVER)
             {
                 continue;
             }

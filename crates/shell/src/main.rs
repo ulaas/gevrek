@@ -87,6 +87,9 @@ mod lively;
 // What the panel's later modules show, looked at beside the shell.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod extras;
+// The session's and the system's bus, waited on from the shell's threads.
+#[cfg(target_os = "linux")]
+mod bus;
 #[cfg(target_os = "linux")]
 mod record;
 #[cfg(target_os = "linux")]
@@ -504,7 +507,7 @@ mod linux {
         auth: Option<Auth>,
         auth_waiting: Vec<crate::polkit::Ask>,
         /// The agent's connection to the system's bus, kept while it serves.
-        _agent: Option<zbus::blocking::Connection>,
+        _agent: Option<zbus::Connection>,
         /// To hand a verdict from the checking thread back to the shell.
         verdicts: Option<gevrek_shellkit::layer::Sender<Message>>,
         /// A picture of a display that a part is being chosen of: its

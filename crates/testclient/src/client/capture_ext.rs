@@ -738,4 +738,4 @@ impl ShmHandler for Taking {
     }
 }
 
-smithay_client_toolkit::delegate_shm!(Taking);
+smithay_client_toolkit::delegate_dispatch2!(Taking);

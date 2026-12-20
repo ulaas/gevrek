@@ -100,23 +100,22 @@ impl Choice {
 pub fn ask_machine(choice: Choice) -> Result<(), String> {
     let call = choice.call().ok_or("that is not the machine's to do")?;
     log::debug!("logind is asked to {call}");
-    let connection = zbus::blocking::Connection::system()
+    let connection = zbus::block_on(zbus::Connection::system())
         .map_err(|error| format!("the system's bus does not answer: {error}"))?;
-    connection
-        .call_method(
-            Some("org.freedesktop.login1"),
-            "/org/freedesktop/login1",
-            Some("org.freedesktop.login1.Manager"),
-            call,
-            // `true`: the login service may ask for a password where its
-            // rules want one.
-            &(true,),
-        )
-        .map(|_| log::debug!("logind took {call}"))
-        .map_err(|error| {
-            log::debug!("logind did not take {call}: {error}");
-            format!("{}: {error}", choice.words())
-        })
+    zbus::block_on(connection.call_method(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        call,
+        // `true`: the login service may ask for a password where its
+        // rules want one.
+        &(true,),
+    ))
+    .map(|_| log::debug!("logind took {call}"))
+    .map_err(|error| {
+        log::debug!("logind did not take {call}: {error}");
+        format!("{}: {error}", choice.words())
+    })
 }
 
 /// The size of the power menu's surface, in logical pixels.

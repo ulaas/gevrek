@@ -16,7 +16,7 @@ log = { workspace = true }
 gevrek-logging = { path = "../logging" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-egui = "0.37"
+egui = "0.38.1"
 gevrek-ui = { path = "../ui" }
 gevrek-shellkit = { path = "../shellkit" }
 gevrek-model = { path = "../model" }
@@ -25,12 +25,12 @@ gevrek-dm = { path = "../dm" }
 serde_json = { workspace = true }
 jiff = { workspace = true }
 # The wallpaper behind the clock.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # The system's own way of checking a password (needs the PAM development
 # files to build: pam-devel on Fedora, libpam0g-dev on Debian and Ubuntu).
-pam = "0.8"
+pam = "0.8.0"
 # The signal that asks the login's compositor for the next keyboard layout.
-libc = "0.2"
+libc = "0.2.192"
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
 # Not used by this crate itself. PAM's bindings are made at build time by a
@@ -38,5 +38,6 @@ libc = "0.2"
 # shell's screen sharing) by one that does and switches that way on in the
 # loader the two share: built together, PAM's then stopped with "a libclang
 # shared library is not loaded on this thread". Named here with that way
-# switched on, both load it.
-bindgen = { version = "0.69", features = ["runtime"] }
+# switched on, both load it. (Features join only within one version: this
+# must stay on the bindgen pam-sys uses, 0.69, not the newest.)
+bindgen = { version = "0.69.5", features = ["runtime"] }

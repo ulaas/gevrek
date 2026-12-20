@@ -316,7 +316,7 @@ fn pipe_rights() -> usize {
                 let mut text = PWSTR::null();
                 ConvertSidToStringSidW(user.User.Sid, &mut text)?;
                 let person = text.to_string().unwrap_or_default();
-                let _ = LocalFree(HLOCAL(text.0.cast()));
+                let _ = LocalFree(Some(HLOCAL(text.0.cast())));
                 let words =
                     HSTRING::from(format!("D:P(A;;GA;;;SY)(A;;GA;;;{person})S:(ML;;NW;;;ME)"));
                 let mut descriptor = PSECURITY_DESCRIPTOR::default();

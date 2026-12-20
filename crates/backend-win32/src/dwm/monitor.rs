@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 use std::collections::HashMap;
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 
@@ -451,7 +452,7 @@ unsafe extern "system" fn enum_monitors_proc(
             const DISPLAY_DEVICE_ATTACHED: u32 = 0x00000002;
             const DISPLAY_DEVICE_MIRRORING_DRIVER: u32 = 0x00000008;
 
-            let state_flags = display_device.StateFlags;
+            let state_flags = display_device.StateFlags.0;
 
             // Skip inactive, detached, or mirroring pseudo monitors
             if (state_flags & DISPLAY_DEVICE_ACTIVE) == 0 {

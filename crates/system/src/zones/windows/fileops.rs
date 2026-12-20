@@ -19,15 +19,15 @@ use crate::com::Com;
 use crate::zones::operations::Watched;
 use gevrek_zones::backend::{BackendError, FileOperation};
 use gevrek_zones::paths;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use windows::core::{implement, Interface, Result as ComResult, GUID, HRESULT, HSTRING, PCWSTR};
+use windows::core::{
+    implement, Interface, Ref, Result as ComResult, GUID, HRESULT, HSTRING, PCWSTR,
+};
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Foundation::{FILETIME, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_RecycleBinFolder, FileOperation as ShellFileOperation,
     IEnumShellItems, IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl,
@@ -65,7 +65,7 @@ const CALLED_OFF: HRESULT = HRESULT(0x8007_04C7_u32 as i32);
 /// and, for an operation that ends later, to say how far it is and to
 /// stop it when it was called off.
 #[implement(IFileOperationProgressSink)]
-struct Listener(Rc<RefCell<Outcome>>, Option<Arc<Watched>>);
+struct Listener(Arc<Mutex<Outcome>>, Option<Arc<Watched>>);
 
 impl Listener_Impl {
     /// Whether the shell is to go on: not when the operation was called
@@ -80,7 +80,7 @@ impl Listener_Impl {
     }
 
     fn heard(&self, result: HRESULT, made: Option<&IShellItem>) -> ComResult<()> {
-        let mut outcome = self.0.borrow_mut();
+        let mut outcome = self.0.lock().unwrap_or_else(|error| error.into_inner());
         if result.is_err() {
             outcome.failed = Some(result);
         } else if let Some(made) = made {
@@ -101,24 +101,24 @@ impl IFileOperationProgressSink_Impl for Listener_Impl {
     fn FinishOperations(&self, _: HRESULT) -> ComResult<()> {
         Ok(())
     }
-    fn PreRenameItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR) -> ComResult<()> {
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> ComResult<()> {
         self.go_on()
     }
     fn PostRenameItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
         result: HRESULT,
-        made: Option<&IShellItem>,
+        made: Ref<IShellItem>,
     ) -> ComResult<()> {
-        self.heard(result, made)
+        self.heard(result, made.as_ref())
     }
     fn PreMoveItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
     ) -> ComResult<()> {
         self.go_on()
@@ -126,19 +126,19 @@ impl IFileOperationProgressSink_Impl for Listener_Impl {
     fn PostMoveItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
         result: HRESULT,
-        made: Option<&IShellItem>,
+        made: Ref<IShellItem>,
     ) -> ComResult<()> {
-        self.heard(result, made)
+        self.heard(result, made.as_ref())
     }
     fn PreCopyItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
     ) -> ComResult<()> {
         self.go_on()
@@ -146,40 +146,40 @@ impl IFileOperationProgressSink_Impl for Listener_Impl {
     fn PostCopyItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
         result: HRESULT,
-        made: Option<&IShellItem>,
+        made: Ref<IShellItem>,
     ) -> ComResult<()> {
-        self.heard(result, made)
+        self.heard(result, made.as_ref())
     }
-    fn PreDeleteItem(&self, _: u32, _: Option<&IShellItem>) -> ComResult<()> {
+    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> ComResult<()> {
         Ok(())
     }
     fn PostDeleteItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
         result: HRESULT,
-        made: Option<&IShellItem>,
+        made: Ref<IShellItem>,
     ) -> ComResult<()> {
-        self.heard(result, made)
+        self.heard(result, made.as_ref())
     }
-    fn PreNewItem(&self, _: u32, _: Option<&IShellItem>, _: &PCWSTR) -> ComResult<()> {
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> ComResult<()> {
         Ok(())
     }
     fn PostNewItem(
         &self,
         _: u32,
-        _: Option<&IShellItem>,
+        _: Ref<IShellItem>,
         _: &PCWSTR,
         _: &PCWSTR,
         _: u32,
         result: HRESULT,
-        made: Option<&IShellItem>,
+        made: Ref<IShellItem>,
     ) -> ComResult<()> {
-        self.heard(result, made)
+        self.heard(result, made.as_ref())
     }
     fn UpdateProgress(&self, total: u32, so_far: u32) -> ComResult<()> {
         // (In the shell's own count of work, which is no count of bytes.)
@@ -403,9 +403,9 @@ impl FileOperations {
         how: FILEOPERATION_FLAGS,
         queue: impl FnOnce(&IFileOperation, &IFileOperationProgressSink) -> ComResult<()>,
     ) -> Result<String, BackendError> {
-        let outcome = Rc::new(RefCell::new(Outcome::default()));
+        let outcome = Arc::new(Mutex::new(Outcome::default()));
         let listener: IFileOperationProgressSink =
-            Listener(Rc::clone(&outcome), self.watched.clone()).into();
+            Listener(Arc::clone(&outcome), self.watched.clone()).into();
         // No questions and no messages of the shell's: what goes wrong is
         // answered to who asked. It ends at the first thing that fails.
         let mut flags =
@@ -428,7 +428,8 @@ impl FileOperations {
                 Ok::<bool, windows::core::Error>(shell.GetAnyOperationsAborted()?.as_bool())
             })()
         };
-        let outcome = outcome.take();
+        let outcome =
+            std::mem::take(&mut *outcome.lock().unwrap_or_else(|error| error.into_inner()));
         if let Some(failed) = outcome.failed {
             return Err(error_of(failed, what));
         }
@@ -493,10 +494,10 @@ fn recycle_bin() -> Vec<Recycled> {
     let mut found = Vec::new();
     // SAFETY: the shell's objects are used on this thread alone.
     unsafe {
-        let Ok(bin) = SHGetKnownFolderItem::<_, IShellItem>(
+        let Ok(bin) = SHGetKnownFolderItem::<IShellItem>(
             &FOLDERID_RecycleBinFolder,
             KF_FLAG_DEFAULT,
-            HANDLE::default(),
+            Some(HANDLE::default()),
         ) else {
             return found;
         };

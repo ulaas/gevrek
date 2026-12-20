@@ -75,7 +75,9 @@ pub fn top_of(folder: &Path) -> std::io::Result<PathBuf> {
 
 /// The local time now, as a note says it (`2026-11-19T14:03:27`).
 fn now() -> String {
-    jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string()
+    jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%dT%H:%M:%S")
+        .to_string()
 }
 
 impl Trash {

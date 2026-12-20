@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -492,9 +493,9 @@ pub(super) unsafe fn give_region(hwnd: HWND, region: HRGN) -> bool {
     if region.is_invalid() {
         return false;
     }
-    let taken = SetWindowRgn(hwnd, region, true) != 0;
+    let taken = SetWindowRgn(hwnd, Some(region), true) != 0;
     if !taken {
-        let _ = DeleteObject(region);
+        let _ = DeleteObject(region.into());
     }
     taken
 }
@@ -515,8 +516,8 @@ unsafe fn rect_ring_region(x: i32, y: i32, width: i32, height: i32, thickness: i
         x + width - thickness,
         y + height - thickness,
     );
-    let _ = CombineRgn(outer, outer, inner, RGN_DIFF);
-    let _ = DeleteObject(inner);
+    let _ = CombineRgn(Some(outer), Some(outer), Some(inner), RGN_DIFF);
+    let _ = DeleteObject(inner.into());
     outer
 }
 
@@ -555,8 +556,8 @@ unsafe fn apply_border_window_region(
                 inner_radius,
                 inner_radius,
             );
-            let _ = CombineRgn(outer, outer, inner, RGN_DIFF);
-            let _ = DeleteObject(inner);
+            let _ = CombineRgn(Some(outer), Some(outer), Some(inner), RGN_DIFF);
+            let _ = DeleteObject(inner.into());
             let _ = give_region(border_hwnd, outer);
         }
         BorderStyle::Double => {
@@ -573,8 +574,8 @@ unsafe fn apply_border_window_region(
                     height - inner_start * 2,
                     ring_thickness,
                 );
-                let _ = CombineRgn(region, region, inner_ring, RGN_OR);
-                let _ = DeleteObject(inner_ring);
+                let _ = CombineRgn(Some(region), Some(region), Some(inner_ring), RGN_OR);
+                let _ = DeleteObject(inner_ring.into());
             }
             let _ = give_region(border_hwnd, region);
         }
@@ -589,8 +590,8 @@ unsafe fn apply_border_window_region(
                 let end = (x + dash_len).min(width);
                 for band_y in [0, height - inset] {
                     let segment = CreateRectRgn(x, band_y, end, band_y + inset);
-                    let _ = CombineRgn(region, region, segment, RGN_OR);
-                    let _ = DeleteObject(segment);
+                    let _ = CombineRgn(Some(region), Some(region), Some(segment), RGN_OR);
+                    let _ = DeleteObject(segment.into());
                 }
                 x += dash_len + gap_len;
             }
@@ -600,8 +601,8 @@ unsafe fn apply_border_window_region(
                 let end = (y + dash_len).min(height);
                 for band_x in [0, width - inset] {
                     let segment = CreateRectRgn(band_x, y, band_x + inset, end);
-                    let _ = CombineRgn(region, region, segment, RGN_OR);
-                    let _ = DeleteObject(segment);
+                    let _ = CombineRgn(Some(region), Some(region), Some(segment), RGN_OR);
+                    let _ = DeleteObject(segment.into());
                 }
                 y += dash_len + gap_len;
             }
@@ -943,10 +944,10 @@ unsafe fn stackbar_create_font(bar_height: i32, family: &str) -> HFONT {
         0,
         0,
         0,
-        DEFAULT_CHARSET.0 as u32,
-        OUT_DEFAULT_PRECIS.0 as u32,
-        CLIP_DEFAULT_PRECIS.0 as u32,
-        CLEARTYPE_QUALITY.0 as u32,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
         (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
         windows::core::PCWSTR(face.as_ptr()),
     )
@@ -1304,7 +1305,7 @@ impl WindowManager {
         self.identities
             .borrow_mut()
             // SAFETY: a plain question about a window that may be gone.
-            .retain(|handle, _| unsafe { IsWindow(handle.to_hwnd()) }.as_bool());
+            .retain(|handle, _| unsafe { IsWindow(Some(handle.to_hwnd())) }.as_bool());
         dead.len()
     }
 
@@ -1315,7 +1316,7 @@ impl WindowManager {
         unsafe {
             let hwnd = handle.to_hwnd();
 
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 // Window no longer exists, remove it
                 self.windows.remove(&handle);
                 self.preferred_window_sizes.remove(&handle);
@@ -1423,7 +1424,7 @@ impl WindowManager {
         // SAFETY: plain questions about a window that may be gone: Windows
         // answers no for a handle that names none.
         unsafe {
-            IsWindow(handle.to_hwnd()).as_bool()
+            IsWindow(Some(handle.to_hwnd())).as_bool()
                 && IsWindowVisible(handle.to_hwnd()).as_bool()
                 && !IsIconic(handle.to_hwnd()).as_bool()
         }
@@ -1755,7 +1756,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let mut rect = RECT::default();
                 if let Err(e) = GetWindowRect(hwnd, &mut rect) {
                     log::warn!("Failed to get window rect for move: {}", e);
@@ -1882,7 +1883,8 @@ impl WindowManager {
         let hwnd = handle.to_hwnd();
         let mut outer = RECT::default();
         // SAFETY: plain questions about a window that may be gone.
-        let there = unsafe { IsWindow(hwnd).as_bool() && GetWindowRect(hwnd, &mut outer).is_ok() };
+        let there =
+            unsafe { IsWindow(Some(hwnd)).as_bool() && GetWindowRect(hwnd, &mut outer).is_ok() };
         if !there {
             return asked;
         }
@@ -1943,7 +1945,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // Get window frame offsets to account for invisible borders
                 let (left_offset, top_offset, right_offset, bottom_offset) =
                     self.get_window_frame_offsets(hwnd);
@@ -2068,7 +2070,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 super::reach::post_close(hwnd)?;
                 self.windows.remove(&handle);
                 self.preferred_window_sizes.remove(&handle);
@@ -2131,7 +2133,7 @@ impl WindowManager {
             // none makes the window whole. A window that is gone, or
             // takes no shape, is left as it is.
             unsafe {
-                if !IsWindow(hwnd).as_bool() {
+                if !IsWindow(Some(hwnd)).as_bool() {
                     return;
                 }
                 match part {
@@ -2139,7 +2141,7 @@ impl WindowManager {
                         let _ = give_region(hwnd, CreateRectRgn(left, top, right, bottom));
                     }
                     None => {
-                        let _ = SetWindowRgn(hwnd, HRGN::default(), true);
+                        let _ = SetWindowRgn(hwnd, Some(HRGN::default()), true);
                     }
                 }
             }
@@ -2164,7 +2166,7 @@ impl WindowManager {
                 let mut around = RECT::default();
                 let has = GetWindowRgn(hwnd, region) != RGN_ERROR
                     && GetRgnBox(region, &mut around) != RGN_ERROR;
-                let _ = DeleteObject(region);
+                let _ = DeleteObject(region.into());
                 has.then_some((around.left, around.top, around.right, around.bottom))
             }
         };
@@ -2281,7 +2283,7 @@ impl WindowManager {
         // window is not seen where it belongs before it is hidden.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return;
             }
             if hide {
@@ -2414,7 +2416,7 @@ impl WindowManager {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
         let placed = unsafe {
-            IsWindow(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool()
+            IsWindow(Some(hwnd)).as_bool() && !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool()
         };
         // (One that is on its way somewhere arrives there by itself, and
         // one that comes in as a picture is in its place already.)
@@ -2464,8 +2466,12 @@ impl WindowManager {
         for handle in waiting {
             let hwnd = handle.to_hwnd();
             // SAFETY: plain questions about a window that may be gone.
-            let (exists, shown) =
-                unsafe { (IsWindow(hwnd).as_bool(), IsWindowVisible(hwnd).as_bool()) };
+            let (exists, shown) = unsafe {
+                (
+                    IsWindow(Some(hwnd)).as_bool(),
+                    IsWindowVisible(hwnd).as_bool(),
+                )
+            };
             if exists && !shown {
                 continue;
             }
@@ -2510,7 +2516,7 @@ impl WindowManager {
             // SAFETY: plain questions about a window that may be gone; the
             // rectangle and the number are ours.
             let (exists, rect, drawn) = unsafe {
-                let exists = IsWindow(hwnd).as_bool();
+                let exists = IsWindow(Some(hwnd)).as_bool();
                 let mut window_rect = RECT::default();
                 let rect = (exists && GetWindowRect(hwnd, &mut window_rect).is_ok()).then_some((
                     window_rect.left,
@@ -2608,7 +2614,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // A workspace's window that may go out first stays shown
                 // for now (`workspace_gives_way`); all else about hiding
                 // it is done at once.
@@ -2674,7 +2680,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 if journaled.is_some_and(|entry| entry.cloaked) {
                     let uncloak: i32 = 0;
                     let _ = super::reach::dwm_set_window_attribute(
@@ -2758,7 +2764,7 @@ impl WindowManager {
     pub fn hide_late_arrival(&self, handle: WindowHandle) -> Option<WindowHandle> {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
-        let in_sight = unsafe { IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() };
+        let in_sight = unsafe { IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool() };
         if !in_sight {
             return None;
         }
@@ -2837,7 +2843,7 @@ impl WindowManager {
             let hwnd = handle.to_hwnd();
             // SAFETY: plain calls; a window that closed meanwhile is skipped.
             unsafe {
-                if IsWindow(hwnd).as_bool() {
+                if IsWindow(Some(hwnd)).as_bool() {
                     super::reach::show_window_async(hwnd, SW_SHOWNA);
                 }
             }
@@ -2860,7 +2866,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() && IsIconic(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
                 let mut placement = WINDOWPLACEMENT {
                     length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
                     ..Default::default()
@@ -2906,7 +2912,7 @@ impl WindowManager {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
         unsafe {
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 anyhow::bail!("Window {:?} no longer exists", handle);
             }
             if IsZoomed(hwnd).as_bool() && !self.is_window_fullscreen(handle) {
@@ -2924,7 +2930,7 @@ impl WindowManager {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
         unsafe {
-            if IsWindow(hwnd).as_bool() && IsZoomed(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() && IsZoomed(hwnd).as_bool() {
                 show_window_nonblocking(hwnd, SW_RESTORE);
                 log::debug!("Unmaximized window: {:?}", handle);
             }
@@ -2973,7 +2979,7 @@ impl WindowManager {
         // SAFETY: plain questions about a window that may be gone.
         let (there, waits) = unsafe {
             (
-                IsWindow(hwnd).as_bool(),
+                IsWindow(Some(hwnd)).as_bool(),
                 IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool(),
             )
         };
@@ -3107,7 +3113,7 @@ impl WindowManager {
     pub fn own_maximize_taken_back(&mut self, handle: WindowHandle) -> Option<bool> {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
-        let zoomed = unsafe { IsWindow(hwnd).as_bool() && IsZoomed(hwnd).as_bool() };
+        let zoomed = unsafe { IsWindow(Some(hwnd)).as_bool() && IsZoomed(hwnd).as_bool() };
         if !zoomed {
             self.unzooming.remove(&handle);
             return None;
@@ -3154,7 +3160,7 @@ impl WindowManager {
         unsafe {
             let hwnd = handle.to_hwnd();
             // A style change sends the window a message and waits for it.
-            if !IsWindow(hwnd).as_bool() || is_hung(hwnd) {
+            if !IsWindow(Some(hwnd)).as_bool() || is_hung(hwnd) {
                 return Ok(());
             }
 
@@ -3210,7 +3216,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() || is_hung(hwnd) {
+            if !IsWindow(Some(hwnd)).as_bool() || is_hung(hwnd) {
                 return Ok(());
             }
 
@@ -3250,7 +3256,7 @@ impl WindowManager {
         // that is gone is left.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
                 SetWindowTextW(hwnd, windows::core::PCWSTR(title_wide.as_ptr()))?;
             }
@@ -3280,7 +3286,7 @@ impl WindowManager {
             };
 
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
                 if (ex_style & WS_EX_LAYERED.0 as i32) != 0 {
                     super::reach::set_window_long(
@@ -3328,7 +3334,7 @@ impl WindowManager {
             // SAFETY: plain questions and one change of the order of a
             // window that may be gone (Windows refuses it then).
             unsafe {
-                if !IsWindow(hwnd).as_bool()
+                if !IsWindow(Some(hwnd)).as_bool()
                     || GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 == 0
                 {
                     continue;
@@ -3384,7 +3390,7 @@ impl WindowManager {
             // SAFETY: a plain question and one change of the order of a
             // window that may be gone (Windows refuses it then).
             unsafe {
-                if IsWindow(hwnd).as_bool()
+                if IsWindow(Some(hwnd)).as_bool()
                     && GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0
                 {
                     let _ = super::reach::set_window_pos(
@@ -3467,7 +3473,7 @@ impl WindowManager {
             };
 
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
 
                 let layered = (ex_style & WS_EX_LAYERED.0 as i32) != 0;
@@ -3526,7 +3532,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 self.window_shadows.remove(&handle);
                 return Ok(false);
             }
@@ -3574,7 +3580,7 @@ impl WindowManager {
         // SAFETY: plain queries of the windows' order, and one change of it.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
             // The windows from the top down, as far as the desktop.
@@ -3616,7 +3622,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // Use HWND_TOP to bring window to top of Z-order
                 super::reach::set_window_pos(
                     hwnd,
@@ -3639,7 +3645,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // A window that waits for a dialog of its own to be answered
                 // takes no input (Windows has it disabled): the keyboard
                 // goes to the dialog, as it does when the window's button
@@ -3670,7 +3676,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // Use HWND_BOTTOM to send window to bottom of Z-order
                 super::reach::set_window_pos(
                     hwnd,
@@ -3693,7 +3699,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 // Use HWND_TOPMOST to make window always on top, or HWND_NOTOPMOST to remove it
                 let z_order = if enabled {
                     HWND_TOPMOST
@@ -3735,7 +3741,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -3787,7 +3793,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -3829,7 +3835,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -3879,7 +3885,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -3929,7 +3935,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -3990,8 +3996,12 @@ impl WindowManager {
         self.end_stand_in(handle);
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
-        let (exists, ex_style) =
-            unsafe { (IsWindow(hwnd).as_bool(), GetWindowLongW(hwnd, GWL_EXSTYLE)) };
+        let (exists, ex_style) = unsafe {
+            (
+                IsWindow(Some(hwnd)).as_bool(),
+                GetWindowLongW(hwnd, GWL_EXSTYLE),
+            )
+        };
         if !exists || is_hung(hwnd) {
             return false;
         }
@@ -4089,8 +4099,12 @@ impl WindowManager {
         self.end_stand_in(handle);
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
-        let (exists, ex_style) =
-            unsafe { (IsWindow(hwnd).as_bool(), GetWindowLongW(hwnd, GWL_EXSTYLE)) };
+        let (exists, ex_style) = unsafe {
+            (
+                IsWindow(Some(hwnd)).as_bool(),
+                GetWindowLongW(hwnd, GWL_EXSTYLE),
+            )
+        };
         if !exists || is_hung(hwnd) || !self.animation_scheduler.moves(TransitionScope::Explicit) {
             return false;
         }
@@ -4174,7 +4188,7 @@ impl WindowManager {
             // with its workspace lost its picture at the first step, and
             // was there all at once instead of coming in.)
             let shown = unsafe {
-                IsWindow(hwnd).as_bool()
+                IsWindow(Some(hwnd)).as_bool()
                     && (IsWindowVisible(hwnd).as_bool() || self.coming_into_sight.contains(&handle))
                     && !IsIconic(hwnd).as_bool()
             };
@@ -4245,7 +4259,7 @@ impl WindowManager {
                 let hwnd = handle.to_hwnd();
                 // SAFETY: plain questions about a window that may be gone.
                 let shown = unsafe {
-                    IsWindow(hwnd).as_bool()
+                    IsWindow(Some(hwnd)).as_bool()
                         && IsWindowVisible(hwnd).as_bool()
                         && !IsIconic(hwnd).as_bool()
                 };
@@ -5130,7 +5144,7 @@ impl WindowManager {
                         let _ = unsafe {
                             SetWindowPos(
                                 *border,
-                                *target,
+                                Some(*target),
                                 *x,
                                 *y,
                                 0,
@@ -5231,7 +5245,7 @@ impl WindowManager {
             .filter_map(|(handle, rect)| {
                 let hwnd = handle.to_hwnd();
                 // SAFETY: a plain question about a window that may be gone.
-                if !unsafe { IsWindow(hwnd) }.as_bool() {
+                if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
                     return None;
                 }
                 // (A window gevrek maximized is moved into its room and
@@ -5372,7 +5386,7 @@ impl WindowManager {
                 match DeferWindowPos(
                     batch,
                     *border,
-                    *target,
+                    Some(*target),
                     *x,
                     *y,
                     0,
@@ -5452,7 +5466,7 @@ impl WindowManager {
         // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let mut rect = RECT::default();
                 GetWindowRect(hwnd, &mut rect)?;
                 let (left_offset, top_offset, _, _) = self.get_window_frame_offsets(hwnd);
@@ -5468,7 +5482,7 @@ impl WindowManager {
         // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let mut rect = RECT::default();
                 GetWindowRect(hwnd, &mut rect)?;
                 let (left_offset, top_offset, right_offset, bottom_offset) =
@@ -5488,7 +5502,7 @@ impl WindowManager {
         // answers no for a handle that names none.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 let mut rect = RECT::default();
                 GetWindowRect(hwnd, &mut rect)?;
                 let (left_offset, top_offset, right_offset, bottom_offset) =
@@ -5507,7 +5521,7 @@ impl WindowManager {
 
     pub fn window_exists(&self, handle: WindowHandle) -> bool {
         // SAFETY: a plain question about a window that may be gone.
-        unsafe { IsWindow(handle.to_hwnd()).as_bool() }
+        unsafe { IsWindow(Some(handle.to_hwnd())).as_bool() }
     }
 
     pub fn window_has_title(&self, handle: WindowHandle, title: &str) -> Result<bool> {
@@ -5728,7 +5742,7 @@ impl WindowManager {
         // (`apply_border_window_region`).
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -5741,7 +5755,7 @@ impl WindowManager {
                 // causing is_border_window() to incorrectly return true.
                 self.border_hwnd_set.remove(&old_border_info.border_hwnd);
                 let old_border_hwnd = old_border_info.border_hwnd.to_hwnd();
-                if IsWindow(old_border_hwnd).as_bool() {
+                if IsWindow(Some(old_border_hwnd)).as_bool() {
                     let _ = DestroyWindow(old_border_hwnd);
                     log::trace!("Removed old border before creating new one");
                 }
@@ -5828,7 +5842,7 @@ impl WindowManager {
                 border_height_total,
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )?;
 
@@ -5848,7 +5862,7 @@ impl WindowManager {
             // on creation to prevent flicker at wrong position
             if let Err(error) = SetWindowPos(
                 border_hwnd,
-                hwnd, // Place behind the target window
+                Some(hwnd), // Place behind the target window
                 border_x,
                 border_y,
                 border_width_total,
@@ -5881,7 +5895,7 @@ impl WindowManager {
             let _ = UpdateWindow(border_hwnd);
 
             // Verify window was created
-            if IsWindow(border_hwnd).as_bool() {
+            if IsWindow(Some(border_hwnd)).as_bool() {
                 log::trace!(
                     "Border created for window: {}x{} with {}px border",
                     border_width_total - (width * 2) - (offset * 2),
@@ -5992,7 +6006,7 @@ impl WindowManager {
         // (`apply_border_window_region`).
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -6002,7 +6016,7 @@ impl WindowManager {
                 // CRITICAL: Clean up border_hwnd_set to prevent stale HWND entries
                 self.border_hwnd_set.remove(&old_border_info.border_hwnd);
                 let old_border_hwnd = old_border_info.border_hwnd.to_hwnd();
-                if IsWindow(old_border_hwnd).as_bool() {
+                if IsWindow(Some(old_border_hwnd)).as_bool() {
                     let _ = DestroyWindow(old_border_hwnd);
                 }
             }
@@ -6083,7 +6097,7 @@ impl WindowManager {
                 border_height_total,
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )?;
 
@@ -6102,7 +6116,7 @@ impl WindowManager {
             // NOTE: No SWP_ASYNCWINDOWPOS - synchronous on creation to prevent flicker
             if let Err(error) = SetWindowPos(
                 border_hwnd,
-                hwnd,
+                Some(hwnd),
                 border_x,
                 border_y,
                 border_width_total,
@@ -6194,7 +6208,7 @@ impl WindowManager {
             let target_hwnd = target_handle.to_hwnd();
             let border_hwnd = border_hwnd_handle.to_hwnd();
 
-            if !IsWindow(target_hwnd).as_bool() || !IsWindow(border_hwnd).as_bool() {
+            if !IsWindow(Some(target_hwnd)).as_bool() || !IsWindow(Some(border_hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -6247,7 +6261,7 @@ impl WindowManager {
             // This is faster and avoids full-window black flash during resize.
             SetWindowPos(
                 border_hwnd,
-                target_hwnd, // Place immediately behind the target window in z-order
+                Some(target_hwnd), // Place immediately behind the target window in z-order
                 border_x,
                 border_y,
                 border_width_total,
@@ -6266,7 +6280,7 @@ impl WindowManager {
 
             // Invalidate + force synchronous repaint so new area is filled
             // before DWM composites the next frame (prevents black flash).
-            let _ = InvalidateRect(border_hwnd, None, true); // true = trigger WM_ERASEBKGND
+            let _ = InvalidateRect(Some(border_hwnd), None, true); // true = trigger WM_ERASEBKGND
             let _ = UpdateWindow(border_hwnd); // Synchronous: sends WM_PAINT now
         }
 
@@ -6307,7 +6321,7 @@ impl WindowManager {
                 let border_hwnd = border_hwnd_handle.to_hwnd();
                 let target_hwnd = target_handle.to_hwnd();
 
-                if !IsWindow(border_hwnd).as_bool() {
+                if !IsWindow(Some(border_hwnd)).as_bool() {
                     return Ok(());
                 }
 
@@ -6359,7 +6373,7 @@ impl WindowManager {
                 // Move and resize border window
                 SetWindowPos(
                     border_hwnd,
-                    target_hwnd, // Keep border behind target
+                    Some(target_hwnd), // Keep border behind target
                     border_x,
                     border_y,
                     border_width_total,
@@ -6382,7 +6396,7 @@ impl WindowManager {
                     );
 
                     // Invalidate border window to trigger repaint
-                    let _ = InvalidateRect(border_hwnd, None, false);
+                    let _ = InvalidateRect(Some(border_hwnd), None, false);
                 }
             }
 
@@ -6484,7 +6498,7 @@ impl WindowManager {
         // border keeps is a colour (a number), never an address.
         unsafe {
             let border_hwnd = border_hwnd_handle.to_hwnd();
-            if !IsWindow(border_hwnd).as_bool() {
+            if !IsWindow(Some(border_hwnd)).as_bool() {
                 return Ok(());
             }
 
@@ -6507,7 +6521,7 @@ impl WindowManager {
             // Windows to optimize away the SetWindowPos (no geometry change detected),
             // so DWM never recomposites the layered window surface with the new color.
             let target_hwnd = target_handle.to_hwnd();
-            if IsWindow(target_hwnd).as_bool() {
+            if IsWindow(Some(target_hwnd)).as_bool() {
                 // Refresh frame insets (see update_border_position); fall back
                 // to the last known good value on transient DWM failure.
                 let frame_insets = match self.query_frame_insets(target_hwnd) {
@@ -6534,7 +6548,7 @@ impl WindowManager {
 
                 let _ = SetWindowPos(
                     border_hwnd,
-                    target_hwnd,
+                    Some(target_hwnd),
                     border_x,
                     border_y,
                     border_w,
@@ -6559,7 +6573,7 @@ impl WindowManager {
 
             // Force synchronous full repaint with new color
             let _ = RedrawWindow(
-                border_hwnd,
+                Some(border_hwnd),
                 None,
                 None,
                 RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW,
@@ -6596,7 +6610,7 @@ impl WindowManager {
         unsafe {
             if let Some(border_info) = self.border_windows.get(&target_handle) {
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     let _ = ShowWindow(border_hwnd, SW_HIDE);
                     log::trace!("Hid border for window");
                 }
@@ -6616,7 +6630,7 @@ impl WindowManager {
         unsafe {
             if let Some(border_info) = self.border_windows.get(&target_handle) {
                 let target_hwnd = target_handle.to_hwnd();
-                if !IsWindow(target_hwnd).as_bool()
+                if !IsWindow(Some(target_hwnd)).as_bool()
                     || IsIconic(target_hwnd).as_bool()
                     || !IsWindowVisible(target_hwnd).as_bool()
                     || self.kept_out_of_sight(target_handle)
@@ -6625,7 +6639,7 @@ impl WindowManager {
                 }
 
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     // Refresh frame insets (see update_border_position); fall
                     // back to the last known good value on transient failure.
                     let frame_insets = self
@@ -6646,7 +6660,7 @@ impl WindowManager {
 
                     SetWindowPos(
                         border_hwnd,
-                        target_hwnd,
+                        Some(target_hwnd),
                         border_x,
                         border_y,
                         border_w,
@@ -6663,7 +6677,7 @@ impl WindowManager {
                     );
                     let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
                     let _ = RedrawWindow(
-                        border_hwnd,
+                        Some(border_hwnd),
                         None,
                         None,
                         RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW,
@@ -6684,7 +6698,7 @@ impl WindowManager {
         unsafe {
             for border_info in self.border_windows.values() {
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     let _ = ShowWindow(border_hwnd, SW_HIDE);
                 }
             }
@@ -6700,7 +6714,7 @@ impl WindowManager {
         unsafe {
             for (target_handle, border_info) in &self.border_windows {
                 let target_hwnd = target_handle.to_hwnd();
-                if !IsWindow(target_hwnd).as_bool()
+                if !IsWindow(Some(target_hwnd)).as_bool()
                     || IsIconic(target_hwnd).as_bool()
                     || !IsWindowVisible(target_hwnd).as_bool()
                     || self.kept_out_of_sight(*target_handle)
@@ -6709,7 +6723,7 @@ impl WindowManager {
                 }
 
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     let _ = ShowWindow(border_hwnd, SW_SHOWNOACTIVATE);
                 }
             }
@@ -6732,7 +6746,7 @@ impl WindowManager {
                 self.border_hwnd_set.remove(&border_info.border_hwnd);
 
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     DestroyWindow(border_hwnd)?;
                     log::debug!("Removed border for destroyed window");
                 }
@@ -6782,7 +6796,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 show_window_nonblocking(hwnd, SW_MINIMIZE);
             }
         }
@@ -6881,7 +6895,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 self.fullscreen_windows.remove(&handle);
                 anyhow::bail!("Window {:?} no longer exists", handle);
             }
@@ -6992,7 +7006,7 @@ impl WindowManager {
         // read or written through the handle here.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 self.title_bar_hidden.remove(&handle);
                 anyhow::bail!("Window {:?} no longer exists", handle);
             }
@@ -7052,8 +7066,8 @@ impl WindowManager {
             // SAFETY: plain questions about a window that may be gone:
             // Windows answers no for a handle that names none.
             .filter_map(|(target, border_info)| unsafe {
-                let target_valid = IsWindow(target.to_hwnd()).as_bool();
-                let border_valid = IsWindow(border_info.border_hwnd.to_hwnd()).as_bool();
+                let target_valid = IsWindow(Some(target.to_hwnd())).as_bool();
+                let border_valid = IsWindow(Some(border_info.border_hwnd.to_hwnd())).as_bool();
                 // (And a border around what is no program's own window:
                 // one that became a menu's or a palette's after it was
                 // given its border, or was given one before it was known
@@ -7073,7 +7087,7 @@ impl WindowManager {
                 if let Some(border_info) = self.border_windows.remove(&target) {
                     self.border_hwnd_set.remove(&border_info.border_hwnd);
                     let border_hwnd = border_info.border_hwnd.to_hwnd();
-                    if IsWindow(border_hwnd).as_bool() {
+                    if IsWindow(Some(border_hwnd)).as_bool() {
                         DestroyWindow(border_hwnd)?;
                     }
                     removed += 1;
@@ -7115,7 +7129,7 @@ impl WindowManager {
             for (_, border_info) in borders {
                 self.border_hwnd_set.remove(&border_info.border_hwnd);
                 let border_hwnd = border_info.border_hwnd.to_hwnd();
-                if IsWindow(border_hwnd).as_bool() {
+                if IsWindow(Some(border_hwnd)).as_bool() {
                     DestroyWindow(border_hwnd)?;
                     destroyed += 1;
                 }
@@ -7237,7 +7251,7 @@ impl WindowManager {
             .get(&key)
             .map(|border| border.border_hwnd.to_hwnd())
             // SAFETY: a plain query.
-            .filter(|border| unsafe { IsWindow(*border).as_bool() })
+            .filter(|border| unsafe { IsWindow(Some(*border)).as_bool() })
             .unwrap_or_else(|| key.to_hwnd())
     }
 
@@ -7257,7 +7271,7 @@ impl WindowManager {
         // (`WM_DESTROY`); the font goes with it there.
         unsafe {
             let key_hwnd = state.key.to_hwnd();
-            if !IsWindow(key_hwnd).as_bool() {
+            if !IsWindow(Some(key_hwnd)).as_bool() {
                 return Ok(());
             }
             let (x, y, width, _) = state.rect;
@@ -7288,7 +7302,7 @@ impl WindowManager {
                 config.height + overlap,
                 None,
                 None,
-                HINSTANCE(std::ptr::null_mut()),
+                Some(HINSTANCE(std::ptr::null_mut())),
                 None,
             )?;
             Self::round_stackbar(stackbar_hwnd, width, config.height + overlap, overlap);
@@ -7314,7 +7328,7 @@ impl WindowManager {
             // behind the window.
             if let Err(error) = SetWindowPos(
                 stackbar_hwnd,
-                self.stackbar_goes_behind(state.key),
+                Some(self.stackbar_goes_behind(state.key)),
                 x,
                 y,
                 width,
@@ -7377,7 +7391,7 @@ impl WindowManager {
                 return Ok(());
             };
             let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-            if !IsWindow(stackbar_hwnd).as_bool() {
+            if !IsWindow(Some(stackbar_hwnd)).as_bool() {
                 return Ok(());
             }
             let Some(data_ptr) = stackbar_data_of(stackbar_hwnd) else {
@@ -7405,14 +7419,14 @@ impl WindowManager {
             if data.font_height != config.height || data.font_family != config.font {
                 let new_font = stackbar_create_font(config.height, &config.font);
                 if !new_font.is_invalid() {
-                    let _ = DeleteObject(data.font);
+                    let _ = DeleteObject(data.font.into());
                     data.font = new_font;
                     data.font_height = config.height;
                     data.font_family = config.font.clone();
                 }
             }
             if changed {
-                let _ = InvalidateRect(stackbar_hwnd, None, true);
+                let _ = InvalidateRect(Some(stackbar_hwnd), None, true);
             }
         }
         Ok(())
@@ -7436,7 +7450,7 @@ impl WindowManager {
                 return Ok(());
             };
             let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-            if !IsWindow(stackbar_hwnd).as_bool() {
+            if !IsWindow(Some(stackbar_hwnd)).as_bool() {
                 return Ok(());
             }
             let key_hwnd = key.to_hwnd();
@@ -7445,7 +7459,7 @@ impl WindowManager {
             let height = height + overlap;
             let mut current = RECT::default();
             GetWindowRect(stackbar_hwnd, &mut current)?;
-            if IsWindow(key_hwnd).as_bool()
+            if IsWindow(Some(key_hwnd)).as_bool()
                 && (current.left != x
                     || current.top != y
                     || current.right - current.left != width
@@ -7453,7 +7467,7 @@ impl WindowManager {
             {
                 SetWindowPos(
                     stackbar_hwnd,
-                    self.stackbar_goes_behind(key),
+                    Some(self.stackbar_goes_behind(key)),
                     x,
                     y,
                     width,
@@ -7482,7 +7496,7 @@ impl WindowManager {
             if let Some(info) = self.stackbar_windows.remove(&key) {
                 self.stackbar_hwnd_set.remove(&info.stackbar_hwnd);
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-                if IsWindow(stackbar_hwnd).as_bool() {
+                if IsWindow(Some(stackbar_hwnd)).as_bool() {
                     DestroyWindow(stackbar_hwnd)?;
                 }
                 // (The window's frame is around the window alone again.)
@@ -7511,7 +7525,7 @@ impl WindowManager {
         unsafe {
             if let Some(info) = self.stackbar_windows.get(&key) {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-                if IsWindow(stackbar_hwnd).as_bool() {
+                if IsWindow(Some(stackbar_hwnd)).as_bool() {
                     let _ = ShowWindow(stackbar_hwnd, SW_HIDE);
                 }
             }
@@ -7526,7 +7540,7 @@ impl WindowManager {
         unsafe {
             if let Some(info) = self.stackbar_windows.get(&key) {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-                if IsWindow(stackbar_hwnd).as_bool() {
+                if IsWindow(Some(stackbar_hwnd)).as_bool() {
                     let _ = ShowWindow(stackbar_hwnd, SW_SHOWNOACTIVATE);
                 }
             }
@@ -7541,7 +7555,7 @@ impl WindowManager {
         unsafe {
             for info in self.stackbar_windows.values() {
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-                if IsWindow(stackbar_hwnd).as_bool() {
+                if IsWindow(Some(stackbar_hwnd)).as_bool() {
                     let _ = ShowWindow(stackbar_hwnd, SW_HIDE);
                 }
             }
@@ -7559,7 +7573,7 @@ impl WindowManager {
                     continue;
                 }
                 let stackbar_hwnd = info.stackbar_hwnd.to_hwnd();
-                if IsWindow(stackbar_hwnd).as_bool() {
+                if IsWindow(Some(stackbar_hwnd)).as_bool() {
                     let _ = ShowWindow(stackbar_hwnd, SW_SHOWNOACTIVATE);
                 }
             }
@@ -7575,8 +7589,8 @@ impl WindowManager {
             // SAFETY: plain questions about a window that may be gone:
             // Windows answers no for a handle that names none.
             .filter_map(|(key, info)| unsafe {
-                let key_valid = IsWindow(key.to_hwnd()).as_bool();
-                let bar_valid = IsWindow(info.stackbar_hwnd.to_hwnd()).as_bool();
+                let key_valid = IsWindow(Some(key.to_hwnd())).as_bool();
+                let bar_valid = IsWindow(Some(info.stackbar_hwnd.to_hwnd())).as_bool();
                 (!key_valid || !bar_valid).then_some(*key)
             })
             .collect::<Vec<_>>();
@@ -7630,7 +7644,7 @@ impl WindowManager {
         // local of the size the call is told.
         unsafe {
             let hwnd = handle.to_hwnd();
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(false);
             }
 
@@ -7696,7 +7710,7 @@ fn is_hung(hwnd: HWND) -> bool {
     // SAFETY: plain questions about a window that may be gone: Windows
     // answers no for a handle that names none.
     unsafe {
-        if !IsWindow(hwnd).as_bool() {
+        if !IsWindow(Some(hwnd)).as_bool() {
             return false;
         }
         if IsHungAppWindow(hwnd).as_bool() {
@@ -7736,7 +7750,7 @@ fn is_hung(hwnd: HWND) -> bool {
     }
     .0 != 0;
     // SAFETY: a plain question about a window that may be gone.
-    let unresponsive = !answered && unsafe { IsWindow(hwnd) }.as_bool();
+    let unresponsive = !answered && unsafe { IsWindow(Some(hwnd)) }.as_bool();
     RESPONSIVENESS.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.retain(|_, (at, _)| now.duration_since(*at) < RESPONSIVE_PROBE_TTL);
@@ -7820,7 +7834,7 @@ fn move_must_be_posted(hwnd: HWND) -> bool {
     let mut rect = RECT::default();
     // SAFETY: plain questions about a window that may be gone.
     let now = unsafe {
-        (IsWindow(hwnd).as_bool() && GetWindowRect(hwnd, &mut rect).is_ok()).then(|| {
+        (IsWindow(Some(hwnd)).as_bool() && GetWindowRect(hwnd, &mut rect).is_ok()).then(|| {
             (
                 rect.left,
                 rect.top,
@@ -7875,7 +7889,7 @@ fn window_to_activate(hwnd: HWND) -> HWND {
             return hwnd;
         }
         let popup = GetLastActivePopup(hwnd);
-        if popup.is_invalid() || popup == hwnd || !IsWindow(popup).as_bool() {
+        if popup.is_invalid() || popup == hwnd || !IsWindow(Some(popup)).as_bool() {
             return hwnd;
         }
         popup
@@ -7946,7 +7960,7 @@ fn owned_windows_on_screen(owner: HWND) -> Vec<HWND> {
     // SAFETY: the callback runs before the call returns and gets a pointer
     // to `search`, which outlives it.
     unsafe {
-        if !IsWindow(owner).as_bool() {
+        if !IsWindow(Some(owner)).as_bool() {
             return Vec::new();
         }
         let _ = EnumWindows(Some(each), LPARAM(&mut search as *mut Search as isize));
@@ -8253,7 +8267,7 @@ fn companions_on_screen(window: HWND, in_sight: impl Fn(HWND) -> bool) -> Vec<HW
     // to `search`, which outlives it; the rest are plain questions about
     // windows that may be gone.
     unsafe {
-        if !IsWindow(window).as_bool() {
+        if !IsWindow(Some(window)).as_bool() {
             return Vec::new();
         }
         let thread = GetWindowThreadProcessId(window, None);
@@ -8314,9 +8328,12 @@ pub fn shell_panel_is_shown() -> bool {
     unsafe {
         let mut after = HWND::default();
         // One for each display; any that is shown counts.
-        while let Ok(found) =
-            FindWindowExW(None, after, windows::core::PCWSTR(class.as_ptr()), None)
-        {
+        while let Ok(found) = FindWindowExW(
+            None,
+            Some(after),
+            windows::core::PCWSTR(class.as_ptr()),
+            None,
+        ) {
             if found.is_invalid() {
                 break;
             }
@@ -8338,7 +8355,7 @@ fn uwp_app_pid(frame: HWND) -> Option<u32> {
     // SAFETY: plain calls on a window this test made.
     let core = unsafe {
         FindWindowExW(
-            frame,
+            Some(frame),
             None,
             windows::core::w!("Windows.UI.Core.CoreWindow"),
             None,
@@ -8416,7 +8433,7 @@ impl WindowManager {
     pub fn rule_window_info(&self, handle: WindowHandle) -> Option<RuleWindowInfo> {
         let hwnd = handle.to_hwnd();
         // SAFETY: a plain question.
-        if !unsafe { IsWindow(hwnd) }.as_bool() {
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return None;
         }
         let identity = self.window_identity(handle);
@@ -8608,7 +8625,7 @@ unsafe extern "system" fn border_window_proc(
             // Get window dimensions
             let mut rect = RECT::default();
             if GetClientRect(hwnd, &mut rect).is_err() {
-                let _ = ValidateRect(hwnd, None);
+                let _ = ValidateRect(Some(hwnd), None);
                 return LRESULT(0);
             }
 
@@ -8631,7 +8648,7 @@ unsafe extern "system" fn border_window_proc(
                 // color (not black), which is much less jarring.
                 let brush = CreateSolidBrush(color);
                 FillRect(hdc, &rect, brush);
-                let _ = DeleteObject(brush);
+                let _ = DeleteObject(brush.into());
 
                 let _ = EndPaint(hwnd, &ps);
             }
@@ -8649,7 +8666,7 @@ unsafe extern "system" fn border_window_proc(
                 if GetClientRect(hwnd, &mut rect).is_ok() {
                     let brush = CreateSolidBrush(color);
                     FillRect(hdc, &rect, brush);
-                    let _ = DeleteObject(brush);
+                    let _ = DeleteObject(brush.into());
                 }
             }
             LRESULT(1)
@@ -8707,14 +8724,14 @@ unsafe extern "system" fn stackbar_window_proc(
         WM_PAINT => {
             let data_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut StackbarWndData;
             if data_ptr.is_null() {
-                let _ = ValidateRect(hwnd, None);
+                let _ = ValidateRect(Some(hwnd), None);
                 return LRESULT(0);
             }
             let data = &*data_ptr;
 
             let mut client = RECT::default();
             if GetClientRect(hwnd, &mut client).is_err() {
-                let _ = ValidateRect(hwnd, None);
+                let _ = ValidateRect(Some(hwnd), None);
                 return LRESULT(0);
             }
 
@@ -8724,7 +8741,7 @@ unsafe extern "system" fn stackbar_window_proc(
                 // Bar background.
                 let brush = CreateSolidBrush(data.background);
                 FillRect(hdc, &client, brush);
-                let _ = DeleteObject(brush);
+                let _ = DeleteObject(brush.into());
 
                 let width = client.right - client.left;
                 // (The tabs are as high as the strip above the window; what
@@ -8736,7 +8753,7 @@ unsafe extern "system" fn stackbar_window_proc(
                 let old_font = if data.font.is_invalid() {
                     HGDIOBJ::default()
                 } else {
-                    SelectObject(hdc, data.font)
+                    SelectObject(hdc, data.font.into())
                 };
                 SetBkMode(hdc, TRANSPARENT);
 
@@ -8777,7 +8794,7 @@ unsafe extern "system" fn stackbar_window_proc(
                             bottom: height,
                         };
                         FillRect(hdc, &underline, accent);
-                        let _ = DeleteObject(accent);
+                        let _ = DeleteObject(accent.into());
                     }
                 }
 
@@ -8797,7 +8814,7 @@ unsafe extern "system" fn stackbar_window_proc(
                     if GetClientRect(hwnd, &mut rect).is_ok() {
                         let brush = CreateSolidBrush((*data_ptr).background);
                         FillRect(hdc, &rect, brush);
-                        let _ = DeleteObject(brush);
+                        let _ = DeleteObject(brush.into());
                     }
                 }
             }
@@ -8832,7 +8849,7 @@ unsafe extern "system" fn stackbar_window_proc(
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let data = Box::from_raw(data_ptr);
                 if !data.font.is_invalid() {
-                    let _ = DeleteObject(data.font);
+                    let _ = DeleteObject(data.font.into());
                 }
             }
             LRESULT(0)
@@ -10539,8 +10556,8 @@ mod exit_animation_tests {
         // or let go of here.
         unsafe {
             // Asked to close, as any program may ask: still there.
-            SendMessageW(border_hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-            assert!(IsWindow(border_hwnd).as_bool(), "a border was closed");
+            SendMessageW(border_hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert!(IsWindow(Some(border_hwnd)).as_bool(), "a border was closed");
 
             // The border keeps a number that is no address: nothing takes
             // it for a strip's data, though it is this thread's window.
@@ -10554,11 +10571,11 @@ mod exit_animation_tests {
             assert!(give_region(plain, CreateRectRgn(0, 0, 10, 10)));
             let probe = CreateRectRgn(0, 0, 0, 0);
             assert!(GetWindowRgn(plain, probe) != RGN_ERROR);
-            let _ = DeleteObject(probe);
+            let _ = DeleteObject(probe.into());
 
             // Gevrek's own way takes the border away, once.
             window_manager.remove_border(window).unwrap();
-            assert!(!IsWindow(border_hwnd).as_bool());
+            assert!(!IsWindow(Some(border_hwnd)).as_bool());
             assert!(!window_manager.border_windows.contains_key(&window));
 
             // One made for a window that is gone is not taken, and so
