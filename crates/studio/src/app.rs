@@ -3829,17 +3829,17 @@ mod tests {
         studio.default_apps =
             crate::default_apps_page::DefaultAppsPage::showing(made_up_defaults(&made_up));
         let mut other = Vec::new();
+        let mut time = 10.0;
         for page in Page::ALL {
             studio.page = page;
-            // (A few frames, a tenth of a second apart: what a page sets
-            // up in its first frame it uses in the next, and what moves
-            // has come to rest.)
+            // (A few frames, half a second apart, with time moving forward
+            // across pages so egui animations never see negative elapsed time:
+            // what a page sets up in its first frame it uses in the next, and
+            // what moves has come to rest.)
             let mut pixels = Vec::new();
-            for step in 0..5 {
-                pixels =
-                    painter.frame_of(&context, 10.0 + f64::from(step) * 0.5, Vec::new(), |ui| {
-                        studio.frame(ui)
-                    });
+            for _step in 0..5 {
+                pixels = painter.frame_of(&context, time, Vec::new(), |ui| studio.frame(ui));
+                time += 0.5;
             }
             let name = format!("{page:?}").to_lowercase();
             let file = folder.join(format!("{name}.png"));
