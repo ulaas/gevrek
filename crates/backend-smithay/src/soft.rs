@@ -8,8 +8,10 @@
 //! without those things themselves and without the pointer; that small
 //! picture is softened and kept, and a part of it is drawn behind each of
 //! them the next time the display is drawn. It is made again only when
-//! what it shows has changed (the small drawing says whether anything in
-//! it is another), so a desktop that stands still costs nothing.
+//! what it shows has changed (the small drawing says what in it is
+//! another) near enough to one of them to be seen there, so a desktop
+//! that stands still costs nothing, and a program that draws away from
+//! a see-through panel does not have the panel drawn with it.
 //!
 //! The picture is one frame behind what it lies under. Until there is
 //! one (the first frame a see-through thing is shown) the wallpaper's
@@ -37,8 +39,8 @@ use smithay::backend::renderer::{
     Bind, ExportMem, Frame as _, ImportAll, ImportMem, Offscreen, Renderer,
 };
 use smithay::reexports::pixman;
-use smithay::utils::{Rectangle, Transform};
-use std::collections::{HashMap, HashSet};
+use smithay::utils::{Logical, Physical, Rectangle, Transform};
+use std::collections::HashMap;
 
 // (Asked for again at the next frame where it fails: said once.)
 static SOFT_DISPLAY: crate::failing::Failing =
@@ -72,6 +74,43 @@ struct Small<T> {
     size: (i32, i32),
     /// Drawn into at least once (its picture can be built on).
     drawn: bool,
+    /// Where it changed since the soft picture was last made of it.
+    stale: Vec<Rectangle<i32, Physical>>,
+}
+
+/// The most places a small picture remembers to have changed in; with
+/// more they are taken together as one.
+const MOST_STALE: usize = 32;
+
+/// How far the softening carries a pixel of the small picture, with this
+/// spread: twice along each line by a little more than three steps of a
+/// third of the spread each (`soften`), and what the card mixes in between
+/// two pixels, there and where the picture is drawn larger.
+fn reach(spread: f32) -> f64 {
+    f64::from((spread / 3.0).max(0.5)) * 3.230769 * 2.0 + 3.0
+}
+
+/// Whether a change in one of these places of the small picture is seen in
+/// one of these parts of the display (`by`: the small picture's pixels to
+/// one of the display's points), softened over `reach`.
+fn seen_in(
+    changed: &[Rectangle<i32, Physical>],
+    parts: &[Rectangle<i32, Logical>],
+    by: f64,
+    reach: f64,
+) -> bool {
+    parts.iter().any(|part| {
+        let left = f64::from(part.loc.x) * by - reach;
+        let top = f64::from(part.loc.y) * by - reach;
+        let right = f64::from(part.loc.x + part.size.w) * by + reach;
+        let bottom = f64::from(part.loc.y + part.size.h) * by + reach;
+        changed.iter().any(|place| {
+            f64::from(place.loc.x) < right
+                && f64::from(place.loc.y) < bottom
+                && f64::from(place.loc.x + place.size.w) > left
+                && f64::from(place.loc.y + place.size.h) > top
+        })
+    })
 }
 
 /// The soft pictures of the displays, and which of them are asked for.
@@ -79,8 +118,8 @@ struct Small<T> {
 pub struct Soft {
     scenes: HashMap<MonitorHandle, Scene>,
     /// The displays on which something drawn since the last refresh
-    /// showed what is behind it.
-    wanted: HashSet<MonitorHandle>,
+    /// showed what is behind it, and where on the display that was.
+    wanted: HashMap<MonitorHandle, Vec<Rectangle<i32, Logical>>>,
     /// What the small pictures are drawn into (of the renderer's kind).
     small: HashMap<MonitorHandle, Box<dyn std::any::Any>>,
 }
@@ -284,11 +323,19 @@ impl Soften<GlesTexture> for GlesRenderer {
 impl State {
     /// What stands behind a see-through thing on this display, soft: the
     /// picture of what is there where one was made, else the wallpaper's
-    /// own soft copy; with the picture's size. Asking marks the display:
-    /// its picture is made (again) after this drawing.
-    pub(crate) fn soft_behind(&self, output: MonitorHandle) -> Option<(Picture, (i32, i32))> {
+    /// own soft copy; with the picture's size. Asking marks the display
+    /// and the part of it the thing covers: the picture is made (again)
+    /// after this drawing, where something behind that part changed.
+    pub(crate) fn soft_behind(
+        &self,
+        output: MonitorHandle,
+        part: Rectangle<i32, Logical>,
+    ) -> Option<(Picture, (i32, i32))> {
         let mut soft = self.soft.borrow_mut();
-        soft.wanted.insert(output);
+        let parts = soft.wanted.entry(output).or_default();
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
         soft.scenes
             .get(&output)
             .map(|scene| (scene.soft.clone(), scene.size))
@@ -328,9 +375,9 @@ impl State {
         {
             let mut soft = self.soft.borrow_mut();
             soft.scenes
-                .retain(|output, _| wanted.contains(output) || !drawn(output));
+                .retain(|output, _| wanted.contains_key(output) || !drawn(output));
             soft.small
-                .retain(|output, _| wanted.contains(output) || !drawn(output));
+                .retain(|output, _| wanted.contains_key(output) || !drawn(output));
         }
         if wanted.is_empty() {
             return;
@@ -341,13 +388,13 @@ impl State {
         if self.locked && self.lock_look().is_none_or(|look| look.covered) {
             return;
         }
-        for output in wanted {
+        for (output, parts) in wanted {
             if !drawn(&output) {
                 // (Asked for again when it is drawn.)
-                self.soft.borrow_mut().wanted.insert(output);
+                self.soft.borrow_mut().wanted.insert(output, parts);
                 continue;
             }
-            match self.draw_small::<R, T>(renderer, format, output) {
+            match self.draw_small::<R, T>(renderer, format, output, &parts) {
                 Ok(Some((soft, size))) => {
                     SOFT_DISPLAY.worked();
                     self.soft
@@ -365,12 +412,14 @@ impl State {
 
     /// Draw a display small, without what is see-through on it and
     /// without the pointer, and soften it: the picture and its size.
-    /// `None`: nothing in it is another than the last time.
+    /// `None`: nothing that is seen in these parts of the display is
+    /// another than the last time.
     fn draw_small<R, T>(
         &mut self,
         renderer: &mut R,
         format: Fourcc,
         output: MonitorHandle,
+        parts: &[Rectangle<i32, Logical>],
     ) -> anyhow::Result<Option<(Picture, (i32, i32))>>
     where
         R: Renderer
@@ -412,6 +461,7 @@ impl State {
                     tracker: OutputDamageTracker::new(size, 1.0, Transform::Normal),
                     size,
                     drawn: false,
+                    stale: Vec::new(),
                 })
             });
         let (pointer, pass) = (self.hide_pointer, self.backdrop_pass);
@@ -426,7 +476,7 @@ impl State {
         self.backdrop_pass = pass;
         let made = (|| {
             let image = small.target.image_of(renderer, format, size)?;
-            let another = {
+            {
                 let mut framebuffer = renderer
                     .bind(image)
                     .map_err(|error| anyhow::anyhow!("bind: {error:?}"))?;
@@ -443,14 +493,23 @@ impl State {
                         crate::render::BACKGROUND,
                     )
                     .map_err(|error| anyhow::anyhow!("render: {error:?}"))?;
-                result.damage.is_some()
-            };
+                small.stale.extend(result.damage.into_iter().flatten());
+            }
             small.drawn = true;
-            if !another {
+            if small.stale.len() > MOST_STALE {
+                let all = small.stale.drain(..).reduce(|one, other| one.merge(other));
+                small.stale.extend(all);
+            }
+            // (What changed elsewhere is kept: something see-through may
+            // come to lie over it.)
+            let spread = (SPREAD * scale * by) as f32;
+            let known = self.soft.borrow().scenes.contains_key(&output);
+            if known && !seen_in(&small.stale, parts, scale * by, reach(spread)) {
                 return Ok(None);
             }
             let image = small.target.image_of(renderer, format, size)?;
-            let soft = renderer.soften(image, size, (SPREAD * scale * by) as f32)?;
+            let soft = renderer.soften(image, size, spread)?;
+            small.stale.clear();
             Ok(Some((soft, size)))
         })();
         self.soft.borrow_mut().small.insert(output, small);
@@ -469,6 +528,26 @@ mod tests {
         // A display smaller than that is drawn at its own size.
         assert_eq!(small_size((320, 200)), ((320, 200), 1.0));
         assert_eq!(small_size((0, 0)).0, (1, 1));
+    }
+
+    #[test]
+    fn a_change_is_seen_only_near_a_see_through_part() {
+        // A panel along the top of a display drawn at 3/16.
+        let panel = [Rectangle::<i32, Logical>::from_size((2560, 38).into())];
+        let place = |x, y, w, h| Rectangle::<i32, Physical>::new((x, y).into(), (w, h).into());
+        let seen = |changed: &[_]| seen_in(changed, &panel, 0.1875, reach(4.5));
+        assert!(seen(&[place(100, 2, 10, 3)]), "behind it");
+        assert!(
+            seen(&[place(100, 15, 10, 3)]),
+            "beside it, softened into it"
+        );
+        assert!(!seen(&[place(100, 60, 200, 100)]), "far from it");
+        assert!(
+            seen(&[place(100, 60, 200, 100), place(0, 0, 1, 1)]),
+            "one of two"
+        );
+        assert!(!seen(&[]), "no change at all");
+        assert!(!seen_in(&[place(0, 0, 480, 270)], &[], 0.1875, 9.0));
     }
 
     #[test]

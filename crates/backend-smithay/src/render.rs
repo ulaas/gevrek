@@ -334,7 +334,10 @@ impl State {
         }
         // (What is behind it, soft: the desktop as it was drawn, else
         // the wallpaper; unless a plain veil is asked for.)
-        let soft = wanted.blur.then(|| self.soft_behind(output)).flatten();
+        let soft = wanted
+            .blur
+            .then(|| self.soft_behind(output, Rectangle::from_size(points.into())))
+            .flatten();
         // Over the blurred wallpaper as dark as the lock screen has it;
         // alone, all of the background's colour.
         let dark = look.veil * if soft.is_some() { 0.62 } else { 1.0 };
@@ -1274,7 +1277,11 @@ impl State {
             elements.append(&mut aura_elements);
             // Under all of it: the part of what lies behind, soft.
             if soft_behind && screen.width > 0 && screen.height > 0 {
-                if let Some((soft, soft_size)) = self.soft_behind(output) {
+                let place = Rectangle::new(
+                    (framed.x - screen.x, framed.y - screen.y).into(),
+                    (framed.width.max(1), framed.height.max(1)).into(),
+                );
+                if let Some((soft, soft_size)) = self.soft_behind(output, place) {
                     let across = f64::from(soft_size.0) / f64::from(screen.width);
                     let down = f64::from(soft_size.1) / f64::from(screen.height);
                     let part = Rectangle::new(
@@ -1816,14 +1823,14 @@ impl State {
                         })
                         .collect()
                 };
-                if !behind.is_empty() {
-                    let soft = self.soft_behind(display);
-                    if let (Some((soft, soft_size)), Some(points)) = (soft, points) {
-                        // The same part of the small picture as the
-                        // rectangle is of the display.
-                        let across = f64::from(soft_size.0) / f64::from(points.0);
-                        let down = f64::from(soft_size.1) / f64::from(points.1);
-                        for (x, y, width, height) in behind {
+                if let Some(points) = points {
+                    for (x, y, width, height) in behind {
+                        let place = Rectangle::new((x, y).into(), (width, height).into());
+                        if let Some((soft, soft_size)) = self.soft_behind(display, place) {
+                            // The same part of the small picture as the
+                            // rectangle is of the display.
+                            let across = f64::from(soft_size.0) / f64::from(points.0);
+                            let down = f64::from(soft_size.1) / f64::from(points.1);
                             let part = Rectangle::new(
                                 (f64::from(x) * across, f64::from(y) * down).into(),
                                 (f64::from(width) * across, f64::from(height) * down).into(),

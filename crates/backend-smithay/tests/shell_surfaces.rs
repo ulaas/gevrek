@@ -908,6 +908,96 @@ fn the_desktop_is_soft_behind_the_parts_a_surface_names() {
     assert!(client.connection.protocol_error().is_none());
 }
 
+/// Draw the display and look after its soft picture, as a backend does;
+/// whether that was made anew.
+fn soft_made_anew(harness: &mut Harness, renderer: &mut PixmanRenderer) -> bool {
+    let _ = soft_pieces(harness, renderer);
+    harness.state.desktop.needs_redraw = false;
+    harness
+        .state
+        .refresh_soft::<_, pixman::Image<'static, 'static>>(renderer, Fourcc::Argb8888, None);
+    harness.state.desktop.needs_redraw
+}
+
+#[test]
+fn the_soft_picture_is_made_anew_only_for_what_is_seen_in_it() {
+    let mut harness = Harness::new(Config::new());
+    let mut renderer = PixmanRenderer::new().expect("a renderer in memory");
+    let mut client = connect(&mut harness);
+    let handle = client.queue.handle();
+    let glass = client.app.sheet(
+        &handle,
+        "test-glass",
+        Layer::Top,
+        everywhere(),
+        (0, 0),
+        [40, 40, 40, 120],
+    );
+    pump(&mut harness, &mut client);
+    let effect = client
+        .app
+        .effects
+        .as_ref()
+        .expect("the protocol")
+        .get_background_effect(&client.app.sheets[glass].surface, &handle, ());
+    let soft_at = |client: &Client, x, y, width, height| {
+        let region = client
+            .app
+            .compositor
+            .as_ref()
+            .expect("compositor")
+            .create_region(&handle, ());
+        region.add(x, y, width, height);
+        effect.set_blur_region(Some(&region));
+        region.destroy();
+        client.app.sheets[glass].surface.commit();
+    };
+    // A program far below the panel, which is soft along the top.
+    let size = (100, 100);
+    let far = client.app.sheet(
+        &handle,
+        "test-far",
+        Layer::Bottom,
+        Anchor::Bottom | Anchor::Right,
+        size,
+        [255; 4],
+    );
+    soft_at(&client, 0, 0, 1920, 40);
+    pump(&mut harness, &mut client);
+    assert!(soft_made_anew(&mut harness, &mut renderer), "the first");
+    assert!(!soft_made_anew(&mut harness, &mut renderer), "all is still");
+    let draws = |client: &mut Client, colour: u8| {
+        let (buffer, _) = client.app.buffer(
+            &handle,
+            (size.0 as i32, size.1 as i32),
+            wl_shm::Format::Argb8888,
+            [colour; 4],
+        );
+        let surface = &client.app.sheets[far].surface;
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, size.0 as i32, size.1 as i32);
+        surface.commit();
+    };
+
+    // It draws: nothing of that is seen behind the panel.
+    for colour in [200, 150, 100] {
+        draws(&mut client, colour);
+        pump(&mut harness, &mut client);
+        assert!(!soft_made_anew(&mut harness, &mut renderer), "far away");
+    }
+
+    // The soft part moves over it: what changed there is not forgotten.
+    soft_at(&client, 1700, 900, 220, 180);
+    pump(&mut harness, &mut client);
+    assert!(soft_made_anew(&mut harness, &mut renderer), "seen now");
+    assert!(!soft_made_anew(&mut harness, &mut renderer), "and still");
+
+    // It draws right behind the soft part.
+    draws(&mut client, 50);
+    pump(&mut harness, &mut client);
+    assert!(soft_made_anew(&mut harness, &mut renderer), "behind it");
+}
+
 /// Take a picture of the display as a screenshot tool does, and give
 /// back the pixel in its middle: blue, green, red.
 fn picture_of_the_display(
