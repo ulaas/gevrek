@@ -433,6 +433,10 @@ pub struct State {
     /// The input backend delivers touchpad swipes (libinput does; the
     /// nested window does not).
     pub gestures_available: bool,
+    /// The scale a display gets when the configuration names none for it
+    /// and leaves `output_scale` at 1: what the hardware backend found
+    /// the machine wants (1.5 on Apple's, see `udev::machine_scale`).
+    pub machine_scale: Option<f64>,
     /// The globals of the outputs, to withdraw them when one goes.
     pub output_globals: std::collections::HashMap<
         MonitorHandle,
@@ -914,6 +918,7 @@ impl State {
             injected_time: 0,
             gesture_progress: None,
             gestures_available: false,
+            machine_scale: None,
             output_globals: Default::default(),
             started: false,
             drag: None,
@@ -942,8 +947,6 @@ impl State {
         self.add_scaled_output(name, rect, 1.0)
     }
 
-    /// The scale the configuration asks for the output with this name
-    /// (`platform.wayland.output_scales`, else `output_scale`).
     /// How the configuration turns the picture of an output.
     pub fn configured_transform(&self, output: &str) -> gevrek_model::outputs::OutputTransform {
         gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
@@ -951,12 +954,27 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// The scale the configuration asks for the output with this name:
+    /// the output's own profile, else `platform.wayland.output_scales`,
+    /// else `output_scale`. Where none of them names one (`output_scale`
+    /// left at 1), the machine's own default (`machine_scale`).
     pub fn configured_scale(&self, output: &str) -> f64 {
         // The output's own entry first, then the older per-system setting.
-        gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
+        if let Some(scale) = gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
             .and_then(|profile| profile.scale)
             .filter(|scale| (0.5..=4.0).contains(scale))
-            .unwrap_or_else(|| self.config.desktop.platform.wayland.scale_of(output))
+        {
+            return scale;
+        }
+        let wayland = &self.config.desktop.platform.wayland;
+        match self.machine_scale {
+            Some(scale)
+                if !wayland.output_scales.contains_key(output) && wayland.output_scale == 1.0 =>
+            {
+                scale
+            }
+            _ => wayland.scale_of(output),
+        }
     }
 
     /// Tell each window's surfaces which output they are on and at what

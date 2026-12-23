@@ -168,6 +168,12 @@ pub fn run(
     state.live_outputs = true;
     // libinput reports touchpad swipes.
     state.gestures_available = true;
+    state.machine_scale = machine_scale();
+    if let Some(scale) = state.machine_scale {
+        log::info!(
+            "An Apple machine: displays the configuration names no scale for are at {scale}"
+        );
+    }
 
     // The seat: it lends us the display and input devices while we are on
     // the foreground virtual terminal.
@@ -516,6 +522,34 @@ pub fn run(
 /// (`MonitorInfo::stable_id`): of the EDID the kernel read from it, which
 /// it gives as the connector's property `EDID`. A display that gives none
 /// (or one that cannot be read) is known by its connector.
+/// The scale displays start at on this machine. Apple's (a Mac under
+/// Asahi or another Apple silicon port, or an Intel Mac) have panels
+/// made for it to be more than 1: 1.5 there. Elsewhere none (1).
+/// `GEVREK_MACHINE_SCALE` sets another, or `0` none.
+fn machine_scale() -> Option<f64> {
+    if let Some(value) = std::env::var_os("GEVREK_MACHINE_SCALE") {
+        return value
+            .to_str()
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|scale| (0.5..=4.0).contains(scale));
+    }
+    is_apple_machine().then_some(1.5)
+}
+
+/// Whether the machine is one of Apple's: the device tree says `apple,`
+/// (Apple silicon), or the firmware's vendor is Apple (an Intel Mac).
+fn is_apple_machine() -> bool {
+    let tree = std::fs::read("/sys/firmware/devicetree/base/compatible").unwrap_or_default();
+    if tree
+        .split(|byte| *byte == 0)
+        .any(|entry| entry.starts_with(b"apple,"))
+    {
+        return true;
+    }
+    std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+        .is_ok_and(|vendor| vendor.trim().starts_with("Apple"))
+}
+
 /// The card the displays hang on. On most machines that is the GPU the
 /// seat calls primary; on some (Apple silicon, many ARM boards) the GPU
 /// only renders and the displays are on a card of their own, which Mesa
