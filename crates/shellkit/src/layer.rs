@@ -514,7 +514,7 @@ impl<M: 'static> Shell<M> {
             spares: Default::default(),
             gpu: None,
             gpu_coming: None,
-            instance: wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+            instance: wgpu::Instance::new(instance_descriptor()),
             compositor,
             layer_shell,
             xdg_shell: XdgShell::bind(&globals, &handle).ok(),
@@ -690,6 +690,17 @@ pub fn run(
     let mut shell: Shell<()> = Shell::new()?;
     shell.open(place, move |root, _| ui(root));
     shell.run(true, |(), _| {})
+}
+
+/// How the shell asks for graphics devices. A Vulkan driver that does not
+/// claim conformance (Mesa's for Apple silicon, among others) is hidden by
+/// wgpu otherwise, and GL cannot draw on a surface of an instance made
+/// without the display: the shell then had nothing to draw with at all.
+/// The `WGPU_*` variables still have the last word.
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+    descriptor.with_env()
 }
 
 /// The graphics device every surface draws with.

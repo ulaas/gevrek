@@ -21,7 +21,11 @@ impl Painter {
     pub fn sized(size: (u32, u32)) -> Option<Self> {
         let picture = size;
         use egui_wgpu::wgpu;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        // (A Vulkan driver without conformance, as on Apple silicon, is
+        // hidden by wgpu otherwise.)
+        descriptor.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+        let instance = wgpu::Instance::new(descriptor.with_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             force_fallback_adapter: true,
             ..Default::default()
