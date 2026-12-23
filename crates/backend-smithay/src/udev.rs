@@ -177,14 +177,7 @@ pub fn run(
     let seat_name = session.seat();
 
     // The display device.
-    let gpu = primary_gpu(&seat_name)
-        .ok()
-        .flatten()
-        .or_else(|| {
-            all_gpus(&seat_name)
-                .ok()
-                .and_then(|gpus| gpus.into_iter().next())
-        })
+    let gpu = display_device(&seat_name)
         .ok_or_else(|| anyhow::anyhow!("no display device on seat {seat_name}"))?;
     log::info!("Using display device {}", gpu.display());
     let fd = session
@@ -523,6 +516,66 @@ pub fn run(
 /// (`MonitorInfo::stable_id`): of the EDID the kernel read from it, which
 /// it gives as the connector's property `EDID`. A display that gives none
 /// (or one that cannot be read) is known by its connector.
+/// The card the displays hang on. On most machines that is the GPU the
+/// seat calls primary; on some (Apple silicon, many ARM boards) the GPU
+/// only renders and the displays are on a card of their own, which Mesa
+/// renders for through the GPU (kmsro). So a card with connectors is
+/// preferred, the primary first; `GEVREK_DRM_DEVICE` names one outright.
+fn display_device(seat: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("GEVREK_DRM_DEVICE").filter(|path| !path.is_empty()) {
+        return Some(path.into());
+    }
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(Some(primary)) = primary_gpu(seat) {
+        candidates.push(primary);
+    }
+    for gpu in all_gpus(seat).unwrap_or_default() {
+        if !candidates.contains(&gpu) {
+            candidates.push(gpu);
+        }
+    }
+    let chosen = candidates
+        .iter()
+        .find(|card| has_connectors(card))
+        .or_else(|| candidates.first())
+        .cloned();
+    if candidates.len() > 1 {
+        log::info!(
+            "Display devices on seat {seat}: {}",
+            candidates
+                .iter()
+                .map(|card| format!(
+                    "{}{}",
+                    card.display(),
+                    if has_connectors(card) {
+                        " (with connectors)"
+                    } else {
+                        " (renders only)"
+                    }
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    chosen
+}
+
+/// Whether the kernel lists connectors for the card (`/sys/class/drm/cardN-*`).
+fn has_connectors(card: &std::path::Path) -> bool {
+    let Some(name) = card.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let prefix = format!("{name}-");
+    std::fs::read_dir("/sys/class/drm").is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|other| other.starts_with(&prefix))
+        })
+    })
+}
+
 fn stable_id_of(drm: &DrmDevice, connector: connector::Handle, name: &str) -> String {
     use gevrek_engine::outputs::edid::{stable_id_of_place, Edid};
     let edid = drm.get_properties(connector).ok().and_then(|properties| {
