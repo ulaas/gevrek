@@ -157,11 +157,30 @@ fn started_by_the_keeper(command: Command) -> std::io::Result<Child> {
     answered.recv().map_err(|_| gone())?
 }
 
+/// This program once more, for a worker. By the kernel's own way to it
+/// and not by its path: when the package was upgraded while the service
+/// ran, the file it was started from is gone (its path is then
+/// "/usr/bin/gevrek-dm (deleted)"), and no session could be started
+/// until the service was. This way leads to the program that runs, so
+/// the worker is also of the service's own build, and the two agree on
+/// what they say to each other.
+fn this_program() -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new("/proc/self/exe");
+    // (Under the name the service has, for `ps` and the journal.)
+    command.arg0(
+        std::env::args_os()
+            .next()
+            .unwrap_or_else(|| "gevrek-dm".into()),
+    );
+    command
+}
+
 /// Start a worker with its order; its first line says whether the
 /// session was opened. (What is written to it afterwards is the word
 /// that the session may start.)
 fn start_worker(order: &Order) -> anyhow::Result<(Child, Answer, std::process::ChildStdin)> {
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = this_program();
     command
         .arg("--worker")
         .stdin(Stdio::piped())
@@ -752,6 +771,47 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::sync::Mutex;
+
+    #[test]
+    fn a_service_whose_file_was_replaced_starts_its_worker_all_the_same() {
+        // A copy of these checks stands for the service: it takes its own
+        // file away, as an upgrade does, and starts itself once more.
+        const COPY: &str = "GEVREK_DM_TEST_COPY";
+        const NAME: &str =
+            "service::tests::a_service_whose_file_was_replaced_starts_its_worker_all_the_same";
+        if let Some(own) = std::env::var_os(COPY) {
+            std::fs::remove_file(&own).expect("the copy's own file");
+            assert!(!std::env::current_exe().expect("its path").exists());
+            let mut worker = this_program();
+            worker.arg("--list").stdout(Stdio::null());
+            let mut worker = started_by_the_keeper(worker).expect("a worker is started");
+            assert!(worker.wait().expect("the worker ends").success());
+            return;
+        }
+        let folder =
+            std::env::temp_dir().join(format!("gevrek-dm-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let copy = folder.join("gevrek-dm");
+        // (Copied by another program: a file this one had open to write
+        // could still be open in a child of another check's, and is then
+        // not started: "text file busy".)
+        let copied = Command::new("cp")
+            .arg(std::env::current_exe().expect("these checks"))
+            .arg(&copy)
+            .status();
+        assert!(copied.expect("cp").success());
+        let done = Command::new(&copy)
+            .args(["--exact", NAME])
+            .env(COPY, &copy)
+            .output()
+            .expect("the copy is started");
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stdout)
+        );
+    }
 
     #[test]
     fn a_program_started_for_a_thread_that_ends_is_not_ended_with_it() {
