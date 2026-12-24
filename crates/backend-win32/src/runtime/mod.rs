@@ -97,6 +97,7 @@ pub struct Runtime {
     wallpaper_looked: Option<std::time::Instant>,
     /// The night light as it is on the displays.
     night_light: crate::night_light::NightLight,
+    pointer: crate::pointer::Pointer,
     /// The wallpaper of the configuration, as it was given to the system.
     wallpaper: crate::wallpaper::Wallpaper,
     /// New display settings wait to be kept (`outputs_changed`).
@@ -450,6 +451,7 @@ impl Runtime {
             wallpaper_colour: Default::default(),
             wallpaper_looked: None,
             night_light: Default::default(),
+            pointer: Default::default(),
             wallpaper: Default::default(),
             display_trial: None,
             taskbar: Default::default(),
@@ -800,6 +802,8 @@ impl Runtime {
                     self.refresh_notices();
                 }
                 pass_times.looked(Look::NightLight, std::time::Instant::now());
+                // And the pointer, whose size goes with the display's scale.
+                self.pointer.follow(&self.config.desktop.cursor);
                 // And the wallpaper the configuration names, which the
                 // system draws (a slideshow's next picture comes so too).
                 self.follow_wallpaper();
@@ -1588,6 +1592,8 @@ impl Runtime {
         self.gave_back = true;
         // The displays have their own colours again.
         self.night_light.restore();
+        // And the system its own pointer.
+        self.pointer.restore();
         // And the desktop the wallpaper it had.
         let mut wallpaper_desktop = if self.wallpaper.has_given() {
             crate::wallpaper::system::Desktop::open()

@@ -1,0 +1,16 @@
+[package]
+name = "gevrek-cursors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "gevrek's own sets of pictures for the pointer, drawn at any size, and written in the form each system reads."
+
+[dependencies]
+gevrek-model = { path = "../model" }
+# The pictures are drawings (SVG), made into pixels where they are needed.
+resvg = { version = "0.51.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# What the themes written here are read with (the compositor reads them so).
+xcursor = "0.3.12"

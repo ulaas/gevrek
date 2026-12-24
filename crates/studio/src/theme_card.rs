@@ -6,7 +6,8 @@
 //! their sixteen colours, and the accent is one of the chosen palette's
 //! colours, pressed where it is. The wallpaper's own colour is the one
 //! accent that is no palette's, and the wallpaper's colours a palette of
-//! their own (Material You's, of the kind chosen).
+//! their own (Material You's, of the kind chosen). Or the accent is any
+//! colour at all, from a few that go well or from the colour field.
 //!
 //! Other programs are given the palette too: which of them, by a tick
 //! each, and how it went the last time (`state_dir/theme/applied.json`).
@@ -16,8 +17,8 @@ use egui::{Color32, RichText, Sense, Ui};
 use gevrek_model::app_colours::{colours_of, Colour};
 use gevrek_model::settings::{ThemeProfile, WallpaperScheme};
 use gevrek_model::theme::{
-    accent_index, find_palette, palette_follows_wallpaper, Base16Palette, BASE16_PALETTES,
-    DEFAULT_ACCENT_INDEX, WALLPAPER_ACCENT,
+    accent_colour, accent_index, accent_of, find_palette, palette_follows_wallpaper, Base16Palette,
+    BASE16_PALETTES, DEFAULT_ACCENT_INDEX, WALLPAPER_ACCENT,
 };
 use gevrek_ui::theme;
 use gevrek_ui::widgets;
@@ -73,6 +74,74 @@ fn choose(document: &mut Document, change: Option<(&str, Value)>, given: &[&str]
 
 fn colour((red, green, blue): (u8, u8, u8)) -> Color32 {
     Color32::from_rgb(red, green, blue)
+}
+
+/// Accents to start from, around the wheel; the field has every other.
+const READY: [(Colour, &str); 12] = [
+    ((0xd9, 0x70, 0x1f), "Crust"),
+    ((0xe5, 0xa5, 0x0a), "Amber"),
+    ((0x7f, 0xb0, 0x3b), "Leaf"),
+    ((0x2e, 0xa0, 0x5f), "Green"),
+    ((0x1a, 0xa3, 0x9a), "Teal"),
+    ((0x2b, 0x9f, 0xd9), "Sky"),
+    ((0x3b, 0x78, 0xe7), "Blue"),
+    ((0x6b, 0x5c, 0xe0), "Indigo"),
+    ((0x9d, 0x57, 0xd8), "Violet"),
+    ((0xd6, 0x4f, 0x9e), "Pink"),
+    ((0xd8, 0x3b, 0x4b), "Red"),
+    ((0x8a, 0x8f, 0x98), "Grey"),
+];
+
+/// The accent becomes this colour. A colour field that is dragged says
+/// another at every frame: those are one step back, as with any setting.
+fn choose_own(document: &mut Document, own: Colour) {
+    let value = Value::String(gevrek_model::app_colours::hex(own));
+    if set_by_hand(document, OF_THE_ACCENT) {
+        choose(document, Some(("accent", value)), OF_THE_ACCENT);
+    } else {
+        document.set(&format!("{PLACE}/accent"), value);
+    }
+}
+
+/// The colours to choose an accent of one's own from.
+fn own_accent(ui: &mut Ui, document: &mut Document, now: Colour) {
+    let p = theme::pal(ui.ctx());
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (ready, name) in READY {
+            let is = ready == now;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
+            let painter = ui.painter();
+            painter.circle_filled(rect.center(), 10.0, colour(ready));
+            if is || response.hovered() || response.has_focus() {
+                let stroke = if is {
+                    egui::Stroke::new(2.0, p.text)
+                } else {
+                    egui::Stroke::new(1.0, p.border_strong())
+                };
+                painter.circle_stroke(rect.center(), 12.5, stroke);
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), is, name)
+            });
+            if response.on_hover_text(name).clicked() && !is {
+                choose_own(document, ready);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let shown = gevrek_model::app_colours::hex(now);
+        let id = ui.scope_id().with("own accent");
+        if let Some(text) = widgets::color_field(ui, id, Some(&shown)) {
+            // (An accent is solid: how see-through it is, is let go of.)
+            if let Some(picked) = gevrek_ui::color::parse(&text) {
+                choose_own(document, gevrek_ui::color::to_rgb(picked.to_opaque()));
+            }
+        }
+        ui.label(RichText::new("Press the colour to choose any other.").color(p.muted));
+    });
 }
 
 /// The slot's name as the configuration has it: `base0D`.
@@ -333,6 +402,7 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
     widgets::caption(ui, "Accent");
     let from_wallpaper = accent.as_deref() == Some(WALLPAPER_ACCENT);
     let slot = accent.as_deref().and_then(accent_index);
+    let own = accent.as_deref().and_then(accent_colour);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         if let Some(sixteen) = &sixteen {
@@ -340,7 +410,10 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
             // (its usual one faintly, while none is named).
             for (index, colours) in sixteen.iter().enumerate() {
                 let is = slot == Some(index);
-                let usual = slot.is_none() && !from_wallpaper && index == DEFAULT_ACCENT_INDEX;
+                let usual = slot.is_none()
+                    && own.is_none()
+                    && !from_wallpaper
+                    && index == DEFAULT_ACCENT_INDEX;
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
                 let painter = ui.painter();
@@ -389,8 +462,10 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
             1
         } else if accent.is_none() {
             0
-        } else {
+        } else if own.is_some() {
             2
+        } else {
+            3
         };
         let options = [
             (
@@ -402,9 +477,10 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
                 },
             ),
             (1, "The wallpaper's colour"),
+            (2, "A colour of your own"),
         ];
-        // (A colour of the palette is chosen above: neither of these two.)
-        let selected = (chosen < 2).then_some(chosen);
+        // (A colour of the palette is chosen above: none of these.)
+        let selected = (chosen < 3).then_some(chosen);
         if let Some(picked) = widgets::segmented(
             ui,
             ui.scope_id().with("theme accent"),
@@ -412,6 +488,23 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
             &options,
             false,
         ) {
+            if picked == 2 {
+                // It begins as the accent there is.
+                if own.is_none() {
+                    let now = document.config().map_or(READY[0].0, |config| {
+                        let appearance = &config.desktop.appearance;
+                        let accent = accent_of(appearance, wallpaper);
+                        // (No theme and nothing set by hand: gevrek's.)
+                        if appearance.high_contrast {
+                            READY[0].0
+                        } else {
+                            accent
+                        }
+                    });
+                    choose_own(document, now);
+                }
+                return;
+            }
             let new = if picked == 1 {
                 Value::String(WALLPAPER_ACCENT.to_string())
             } else {
@@ -427,11 +520,14 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
             );
         }
     });
+    if let Some(own) = own {
+        own_accent(ui, document, own);
+    }
     // Colours set by hand hold over the theme: said here, where a theme
     // that changes nothing would be looked at.
     let given = if palette.is_some() || follows {
         OF_THE_PALETTE
-    } else if from_wallpaper {
+    } else if from_wallpaper || own.is_some() {
         OF_THE_ACCENT
     } else {
         &[]
@@ -452,13 +548,13 @@ pub fn show(ui: &mut Ui, document: &mut Document, wallpaper: Option<Colour>, sim
         });
     }
     // An accent the file names that is no slot.
-    if let Some(name) = accent
-        .as_deref()
-        .filter(|name| *name != WALLPAPER_ACCENT && accent_index(name).is_none())
-    {
+    if let Some(name) = accent.as_deref().filter(|name| {
+        *name != WALLPAPER_ACCENT && accent_index(name).is_none() && accent_colour(name).is_none()
+    }) {
         ui.label(
             RichText::new(format!(
-                "The file names the accent \"{name}\", which is no colour of a palette."
+                "The file names the accent \"{name}\", which is neither a colour of a palette nor \
+                 one like #d9701f."
             ))
             .color(p.warn),
         );
@@ -641,6 +737,29 @@ mod tests {
         let appearance = document.config().expect("read").desktop.appearance.clone();
         assert_eq!(appearance.active_border_color, (181, 0, 125));
         assert_eq!(appearance.theme.palette, None);
+    }
+
+    #[test]
+    fn a_colour_of_ones_own_is_the_accent_and_dragging_it_is_one_step() {
+        let mut config = gevrek_model::Config::default();
+        config.desktop.appearance.active_border_color = (181, 0, 125);
+        let mut document = Document::new(&config);
+        let accent = |document: &Document| {
+            accent_of(
+                &document.config().expect("read").desktop.appearance,
+                Some((1, 2, 3)),
+            )
+        };
+        for step in 0..20 {
+            choose_own(&mut document, (200, step, 40));
+            assert_eq!(accent(&document), (200, step, 40));
+            assert!(document.issues().is_empty(), "{:?}", document.issues());
+        }
+        // The first let go of the colour set by hand; the rest is one step.
+        assert!(document.undo());
+        assert_eq!(accent(&document), (200, 0, 40));
+        assert!(document.undo());
+        assert_eq!(accent(&document), (181, 0, 125));
     }
 
     #[test]

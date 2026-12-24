@@ -214,30 +214,6 @@ impl State {
         if was.output_scale != now.output_scale || was.output_scales != now.output_scales {
             self.apply_output_config();
         }
-        // The pointer's theme and size: gevrek's own pointer at once, and
-        // the programs started from now on are told.
-        if was.cursor_theme != now.cursor_theme || was.cursor_size != now.cursor_size {
-            self.cursors = crate::cursor::Cursors::new(&now.cursor_theme, now.cursor_size);
-            if now.cursor_theme.is_empty() {
-                std::env::remove_var("XCURSOR_THEME");
-            } else {
-                std::env::set_var("XCURSOR_THEME", &now.cursor_theme);
-            }
-            if now.cursor_size == 0 {
-                std::env::remove_var("XCURSOR_SIZE");
-            } else {
-                std::env::set_var("XCURSOR_SIZE", now.cursor_size.to_string());
-            }
-            if self.session_mode {
-                crate::session_env::export(&self.config.desktop.session);
-            }
-            self.desktop.needs_redraw = true;
-            log::info!(
-                "The pointer's theme is '{}' at {} pixels (programs that run already keep theirs)",
-                now.cursor_theme,
-                now.cursor_size
-            );
-        }
         // The session's variables: for every program started from now
         // on (one that runs already keeps what it was started with).
         if old.desktop.session.environment != self.config.desktop.session.environment {
@@ -251,6 +227,21 @@ impl State {
                 crate::session_env::export(&self.config.desktop.session);
             }
             log::info!("The session's variables are as the configuration says now");
+        }
+        // The pointer's theme and size: gevrek's own pointer at once, and
+        // the programs started from now on are told. (After the session's
+        // variables, which may name them.)
+        let pointer = self.config.desktop.wayland_pointer();
+        if old.desktop.wayland_pointer() != pointer {
+            self.cursors = crate::cursor::put_on(&self.config.desktop);
+            if self.session_mode {
+                crate::session_env::export(&self.config.desktop.session);
+            }
+            self.desktop.needs_redraw = true;
+            log::info!(
+                "The pointer's theme is '{}' (programs that run already keep theirs)",
+                pointer.theme.as_deref().unwrap_or("the system's")
+            );
         }
         // X11 programs: one of the few settings that wait for the next
         // start of the session (ending Xwayland would end every X11

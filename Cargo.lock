@@ -1905,6 +1905,15 @@ name = "gevrek-build"
 version = "0.8.4"
 
 [[package]]
+name = "gevrek-cursors"
+version = "0.8.4"
+dependencies = [
+ "gevrek-model",
+ "resvg",
+ "xcursor",
+]
+
+[[package]]
 name = "gevrek-dm"
 version = "0.8.4"
 dependencies = [
@@ -1998,6 +2007,7 @@ name = "gevrek-macos"
 version = "0.8.4"
 dependencies = [
  "anyhow",
+ "gevrek-cursors",
  "gevrek-engine",
  "gevrek-host",
  "gevrek-model",
@@ -2149,6 +2159,7 @@ dependencies = [
  "anyhow",
  "ctrlc",
  "font8x8",
+ "gevrek-cursors",
  "gevrek-engine",
  "gevrek-host",
  "gevrek-logging",
@@ -2182,6 +2193,7 @@ dependencies = [
  "egui",
  "embed-resource",
  "gevrek-build",
+ "gevrek-cursors",
  "gevrek-engine",
  "gevrek-link",
  "gevrek-logging",
@@ -2285,6 +2297,7 @@ version = "0.8.4"
 dependencies = [
  "anyhow",
  "dirs",
+ "gevrek-cursors",
  "gevrek-engine",
  "gevrek-host",
  "gevrek-model",

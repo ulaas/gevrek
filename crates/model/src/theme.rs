@@ -175,6 +175,29 @@ pub fn accent_index(name: &str) -> Option<usize> {
     (index < 16).then_some(index)
 }
 
+/// An accent that is a colour of the person's own (`#rrggbb` or `#rgb`),
+/// with or without a palette.
+pub fn accent_colour(name: &str) -> Option<(u8, u8, u8)> {
+    let digits = name.trim().strip_prefix('#')?;
+    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let part = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    match digits.len() {
+        6 => Some((part(0)?, part(2)?, part(4)?)),
+        3 => {
+            let one = |at: usize| u8::from_str_radix(&digits[at..=at], 16).ok();
+            Some((one(0)? * 17, one(1)? * 17, one(2)? * 17))
+        }
+        _ => None,
+    }
+}
+
+/// The theme's accent where it is a colour of the person's own.
+pub fn own_accent(theme: &ThemeProfile) -> Option<(u8, u8, u8)> {
+    theme.accent.as_deref().and_then(accent_colour)
+}
+
 /// The word that, as a theme's accent, means: the colour that stands out
 /// in the wallpaper.
 pub const WALLPAPER_ACCENT: &str = "wallpaper";
@@ -297,15 +320,14 @@ pub struct ThemeColors {
 /// validation reports those loudly).
 pub fn resolve_theme_colors(theme: &ThemeProfile) -> Option<ThemeColors> {
     let palette = find_palette(theme.palette.as_deref()?)?;
-    let accent = theme
-        .accent
-        .as_deref()
-        .and_then(accent_index)
-        .unwrap_or(DEFAULT_ACCENT_INDEX);
+    let accent = own_accent(theme).unwrap_or_else(|| {
+        let slot = theme.accent.as_deref().and_then(accent_index);
+        palette.colors[slot.unwrap_or(DEFAULT_ACCENT_INDEX)]
+    });
     Some(ThemeColors {
-        active_border: palette.colors[accent],
+        active_border: accent,
         inactive_border: palette.colors[INACTIVE_BORDER_INDEX],
-        stackbar_accent: palette.colors[accent],
+        stackbar_accent: accent,
     })
 }
 
@@ -382,7 +404,9 @@ pub fn apply_theme_with_wallpaper(
     // (A palette made from the wallpaper has its own accent, made from
     // the wallpaper's colour.)
     let from_wallpaper = from_wallpaper.filter(|_| !palette_follows_wallpaper(&appearance.theme));
-    let colors = match (palette, from_wallpaper) {
+    // (A colour of the person's own is there with or without a palette.)
+    let named = from_wallpaper.or_else(|| own_accent(&appearance.theme));
+    let colors = match (palette, named) {
         (Some(colors), Some(accent)) => ThemeColors {
             active_border: accent,
             stackbar_accent: accent,
@@ -568,6 +592,40 @@ mod tests {
         assert_eq!(find_palette("monokai").unwrap().name, "Monokai");
         assert!(find_palette("dracula").is_none());
         assert!(find_palette("").is_none());
+    }
+
+    #[test]
+    fn an_accent_can_be_a_colour_of_ones_own() {
+        assert_eq!(accent_colour("#D9701f"), Some((0xd9, 0x70, 0x1f)));
+        assert_eq!(accent_colour(" #0af "), Some((0, 0xaa, 0xff)));
+        for wrong in ["d9701f", "#d9701", "#ggg", "#ü1234", "base0D", ""] {
+            assert_eq!(accent_colour(wrong), None, "{wrong}");
+        }
+        // Without a palette, with one, and with the wallpaper's: it is
+        // the accent, and the rest stays the palette's.
+        let mut appearance = AppearanceProfile::default();
+        appearance.theme.accent = Some("#112233".to_string());
+        assert_eq!(accent_of(&appearance, Some((9, 9, 9))), (0x11, 0x22, 0x33));
+        appearance.theme.palette = Some("Ocean".to_string());
+        let ocean = find_palette("Ocean").expect("Ocean");
+        let dressed = dressed(&appearance, None);
+        assert_eq!(dressed.active_border_color, (0x11, 0x22, 0x33));
+        assert_eq!(
+            dressed.inactive_border_color,
+            ocean.colors[INACTIVE_BORDER_INDEX]
+        );
+        let given = crate::app_colours::colours_of(&appearance.theme, None).expect("colours");
+        assert_eq!(given.accent, (0x11, 0x22, 0x33));
+        assert_eq!(given.on_accent, crate::app_colours::text_on(given.accent));
+        appearance.theme.palette = Some(WALLPAPER_ACCENT.to_string());
+        assert_eq!(
+            accent_of(&appearance, Some((230, 40, 40))),
+            (0x11, 0x22, 0x33)
+        );
+        assert_eq!(
+            crate::app_colours::accent_for_wallpaper(&appearance.theme, (230, 40, 40)),
+            (0x11, 0x22, 0x33)
+        );
     }
 
     #[test]

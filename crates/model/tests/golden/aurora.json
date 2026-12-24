@@ -3462,6 +3462,10 @@
       "from": "20:00",
       "to": "07:00"
     },
+    "cursor": {
+      "set": "molasses",
+      "size": 0
+    },
     "layer_rules": []
   },
   "node_graph": {

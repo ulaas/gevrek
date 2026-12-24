@@ -10,6 +10,8 @@ description = "The Wayland backend of gevrek: a Smithay compositor that implemen
 # workspace still builds and tests as a whole.
 [dependencies]
 gevrek-model = { path = "../model" }
+# The pointer's own sets, written as cursor themes.
+gevrek-cursors = { path = "../cursors" }
 # The time of the day, for the night light.
 jiff = { workspace = true }
 gevrek-engine = { path = "../engine" }

@@ -30,6 +30,7 @@ macro_rules! tolerant_enum {
 pub mod app_colours;
 pub mod command;
 pub mod config;
+pub mod cursor;
 pub mod examples;
 pub mod files;
 pub mod focus;

@@ -21,6 +21,8 @@ serde_json = { workspace = true }
 # uses); AppKit, for the screens, through the objc2 crates egui already
 # brings on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The pointer's own sets.
+gevrek-cursors = { path = "../cursors" }
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDate", "NSEnumerator", "NSString", "NSGeometry", "NSRunLoop", "NSURL", "NSValue"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "objc2-quartz-core"] }

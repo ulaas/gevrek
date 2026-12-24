@@ -506,6 +506,19 @@ pub fn run(
             }
             _ => {}
         }
+        // A pointer that moves (a program is busy): a frame when its next
+        // picture is due.
+        if !state.pointer_wake {
+            if let Some(wait) = state.pointer_wait() {
+                state.pointer_wake = paced_handle
+                    .insert_source(Timer::from_duration(wait), |_, _, state| {
+                        state.pointer_wake = false;
+                        state.desktop.needs_redraw = true;
+                        TimeoutAction::Drop
+                    })
+                    .is_ok();
+            }
+        }
         if state.desktop.needs_redraw || state.output_rescan {
             if let Ok(mut hardware) = asked_hardware.try_borrow_mut() {
                 if hardware.active && std::mem::take(&mut state.output_rescan) {

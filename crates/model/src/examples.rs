@@ -28,7 +28,7 @@ pub struct BuiltInExample {
 /// machine's kept — the keyboard, the mouse and the touchpad
 /// (`desktop.input`: a layout is not a look), the displays
 /// (`desktop.outputs`), the session's own settings, the night light, the
-/// wallpaper, and the person's window and layer rules (after the
+/// wallpaper, the pointer, and the person's window and layer rules (after the
 /// example's own, so that they are the ones that hold).
 ///
 /// (Loading an example used to replace all of it; a person who tried a
@@ -41,6 +41,7 @@ pub fn put_on(example: &Config, own: &Config) -> Config {
     to.session = from.session.clone();
     to.night_light = from.night_light.clone();
     to.wallpaper = from.wallpaper.clone();
+    to.cursor = from.cursor.clone();
     for rule in &from.window_rules {
         // (By its name: a rule the example also has is the example's.)
         if !to.window_rules.iter().any(|known| known.name == rule.name) {

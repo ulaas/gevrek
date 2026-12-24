@@ -136,6 +136,8 @@ pub struct DesktopConfig {
     pub wallpaper: crate::wallpaper::WallpaperConfig,
     /// Warmer colours in the evening.
     pub night_light: crate::night_light::NightLightConfig,
+    /// The pointer's pictures: one of gevrek's own sets, on every system.
+    pub cursor: crate::cursor::CursorConfig,
     /// Rules for the surfaces of shells (panels, launchers,
     /// notifications), by the name each says it has. Where gevrek draws
     /// the desktop (Linux).
@@ -182,6 +184,7 @@ impl Default for DesktopConfig {
             session: Default::default(),
             wallpaper: Default::default(),
             night_light: Default::default(),
+            cursor: Default::default(),
             layer_rules: Vec::new(),
         }
     }
@@ -2583,6 +2586,7 @@ impl DesktopConfig {
             .into_iter()
             .chain(self.session.problems())
             .chain(self.night_light.problems())
+            .chain(self.cursor.problems())
             .chain(crate::outputs::problems(&self.outputs))
             .chain(self.zones.problems())
             .chain(self.shell.problems())
@@ -2694,12 +2698,13 @@ impl DesktopConfig {
         }
         if let Some(accent) = &self.appearance.theme.accent {
             if crate::theme::accent_index(accent).is_none()
+                && crate::theme::accent_colour(accent).is_none()
                 && !crate::theme::follows_wallpaper(&self.appearance.theme)
             {
                 issues.push(ConfigIssue::error(
                     "desktop.appearance.theme.accent",
                     format!(
-                        "Unknown Base16 accent '{accent}'. Use a slot name like base0d (base00..base0f), or 'wallpaper' for the colour of the wallpaper"
+                        "Unknown Base16 accent '{accent}'. Use a slot name like base0d (base00..base0f), 'wallpaper' for the colour of the wallpaper, or a colour of your own as #rrggbb"
                     ),
                 ));
             }
@@ -3913,7 +3918,8 @@ pub struct ThemeProfile {
     pub palette: Option<String>,
     /// Base16 accent slot (`base00`..`base0F`); defaults to `base0D` when a
     /// palette is configured. `wallpaper`: the colour that stands out in
-    /// the wallpaper, with or without a palette.
+    /// the wallpaper, with or without a palette. `#rrggbb`: a colour of
+    /// your own, with or without a palette.
     pub accent: Option<String>,
     /// The kind of palette made from the wallpaper (`palette: wallpaper`).
     pub scheme: WallpaperScheme,

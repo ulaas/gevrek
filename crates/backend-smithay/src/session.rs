@@ -163,16 +163,12 @@ pub(crate) fn open(
     // Programs started from here on are clients of gevrek, also those the
     // startup of the configuration starts at once.
     std::env::set_var("WAYLAND_DISPLAY", &socket_name);
+    // (With their pointer, which they are told of as they start.)
+    state.cursors = crate::cursor::put_on(&state.config.desktop);
     state.start()?;
     // X11 programs run through Xwayland unless that is turned off.
     // (`desktop.platform.wayland.xwayland`, or `--no-xwayland`.)
     let wayland = state.config.desktop.platform.wayland.clone();
-    if !wayland.cursor_theme.is_empty() {
-        std::env::set_var("XCURSOR_THEME", &wayland.cursor_theme);
-    }
-    if wayland.cursor_size > 0 {
-        std::env::set_var("XCURSOR_SIZE", wayland.cursor_size.to_string());
-    }
     if wayland.xwayland && std::env::var_os("GEVREK_NO_XWAYLAND").is_none() {
         match state.start_xwayland(handle.clone()) {
             Ok(()) => state.xwayland_wanted = true,

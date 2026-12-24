@@ -74,6 +74,7 @@ const PLACES: &[(&str, Hint)] = &[
     ),
     // (Percent, not the parts of one a pointer's speed is given in.)
     ("/desktop/animations/speed", of(25.0, 400.0, 5.0, "%")),
+    ("/desktop/cursor/size", of(16.0, 96.0, 1.0, "px")),
     (
         "/desktop/platform/wayland/cursor_size",
         of(0.0, 96.0, 1.0, "px"),

@@ -294,6 +294,7 @@ impl Page {
         use Show::{AllBut, Only};
         const LOOK: &[Card] = &[
             card("Theme", "/desktop/appearance/theme", AllBut(&[])),
+            card("Pointer", "/desktop/cursor", AllBut(&[])),
             card(
                 "Window borders",
                 "/desktop/appearance",
@@ -378,6 +379,7 @@ impl Page {
         // borders that are room and nothing else.)
         const APPEARANCE: &[Card] = &[
             card("Theme", "/desktop/appearance/theme", Show::AllBut(&[])),
+            card("Pointer", "/desktop/cursor", Show::AllBut(&[])),
             card(
                 "Borders",
                 "/desktop/appearance",

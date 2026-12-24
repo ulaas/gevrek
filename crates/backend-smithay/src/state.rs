@@ -389,6 +389,8 @@ pub struct State {
     /// A timer is set that wakes the loop when a picture a program holds
     /// back for a time of its own is due (the hardware backend).
     pub(crate) paced_wake: bool,
+    /// Something wakes the loop when the pointer is to look different.
+    pub(crate) pointer_wake: bool,
     /// The overview of every workspace, while it is up (`overview.rs`).
     pub workspace_overview: Option<crate::overview::WorkspaceOverview>,
     /// What stands around the pictures of the overview of one workspace's
@@ -662,10 +664,9 @@ impl State {
             .animations
             .set_profile(config.desktop.animations.clone());
 
-        let cursors = crate::cursor::Cursors::new(
-            &config.desktop.platform.wayland.cursor_theme,
-            config.desktop.platform.wayland.cursor_size,
-        );
+        // (The environment's, until the session puts on what the
+        // configuration says: `cursor::put_on`.)
+        let cursors = crate::cursor::Cursors::new("", 0);
         let primary_selection_state =
             smithay::wayland::selection::primary_selection::PrimarySelectionState::new::<Self>(
                 &display,
@@ -906,6 +907,7 @@ impl State {
             xwayland_restarts: Vec::new(),
             swipe_pull: None,
             paced_wake: false,
+            pointer_wake: false,
             frames_told: std::time::Instant::now(),
             frames_owed: false,
             workspace_overview: None,

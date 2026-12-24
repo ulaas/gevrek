@@ -968,6 +968,49 @@ program follows them:
   browser. macOS keeps no list of every type, so the page lists the common
   ones, and any other is typed (`public.html`, `https`).
 
+## The pointer
+
+`desktop.cursor` chooses the pictures of the pointer, the same on every
+system; in the studio they are on the Appearance page, under **Pointer**:
+
+```json
+{ "cursor": { "set": "molasses", "size": 0 } }
+```
+
+| `set` | |
+|---|---|
+| `molasses` | Dark with a light line around it. The one a new gevrek has. |
+| `sesame` | Light with a dark line around it. |
+| `ember` | An arrow without a tail, in the colour of the crust. |
+| `pixel` | Drawn in large square pixels. |
+| `beacon` | Larger, yellow between black and white lines: easy to find. |
+| `system` | None of gevrek's: the pointer the system has. |
+
+`size` is in logical pixels, from 16 to 96; 0 is the usual size, 24. The
+pictures are drawings, so they are sharp at every size and scale.
+
+- **Linux**: the set is written as a cursor theme (`gevrek-molasses` and so
+  on) into `~/.local/share/icons`, and the programs gevrek starts are told of
+  it (`XCURSOR_THEME`). gevrek's own pointer changes at once; a program that
+  draws the pointer itself takes it as it next starts. GTK 3 programs go by
+  GNOME's setting instead (`org.gnome.desktop.interface cursor-theme`), which
+  gevrek leaves alone. A theme named in `platform.wayland.cursor_theme`, or
+  as `XCURSOR_THEME` in the session's variables, counts for more than the set.
+- **Windows**: the set stands in for the system's pointers while gevrek
+  runs. Your own scheme is not changed, and is back when gevrek stops.
+- **macOS**: as on Windows, by calls of the window server that Apple does
+  not document. Where a macOS refuses them the pointer stays the system's,
+  and the log says so.
+
+## An accent of your own
+
+`desktop.appearance.theme.accent` is one of the palette's colours (`base0D`),
+`wallpaper`, or any colour as `#rrggbb`, with or without a palette. The
+studio has it on the Appearance page, under **Theme**: **A colour of your
+own** shows a few to start from and a field for every other. The borders, the
+panel and the other surfaces take it, and with a palette so do the programs
+the theme's colours are given to.
+
 ## Settings for one system only
 
 What only one backend can apply lives under `desktop.platform`, so one
