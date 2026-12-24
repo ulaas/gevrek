@@ -12,12 +12,15 @@ use gevrek_model::settings::{AppearanceProfile, DesktopConfig, MonitorSelector, 
 use gevrek_model::tile_swap::{DragKey, TileSwap};
 
 /// The rule engine for a configuration: the built-in float and system
-/// rules, the configured window rules, and Gevrek's own windows floating.
+/// rules, those for Omarchy's windows, the configured window rules, and Gevrek's own windows floating.
 pub fn build_rule_engine(config: &DesktopConfig) -> RuleEngine {
     let mut engine = RuleEngine::new();
     engine.add_common_float_rules();
     if config.apply_system_rules {
         engine.add_system_ignore_rules();
+    }
+    if config.float_omarchy_windows {
+        engine.add_omarchy_float_rules();
     }
     engine.set_declarative_rules(config.window_rules.clone());
     engine.add_float_rule(
@@ -540,6 +543,8 @@ impl WmCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::WindowInfo;
+    use gevrek_model::settings::{RuleEffect, WindowRuleProfile};
 
     fn monitor(handle: isize, name: &str, primary: bool) -> MonitorInfo {
         MonitorInfo {
@@ -558,6 +563,62 @@ mod tests {
             work_height: 1040,
             dpi_scale: 1.0,
         }
+    }
+
+    #[test]
+    fn omarchys_passing_terminals_float_unless_told_otherwise() {
+        let window = |app_id: &str| WindowInfo {
+            handle: crate::WindowHandle(1),
+            title: "Omarchy".to_string(),
+            class: app_id.to_string(),
+            exe: "beacon".to_string(),
+            path: String::new(),
+            app_id: app_id.to_string(),
+            has_parent: false,
+            is_visible: true,
+            is_tool_window: false,
+            is_noactivate: false,
+            has_owner: false,
+            is_cloaked: false,
+            is_layered: false,
+            tags: Default::default(),
+            workspace: None,
+            workspace_index: None,
+        };
+        // A file from before the setting was there has it on.
+        let mut config: DesktopConfig = serde_json::from_str("{}").unwrap();
+        let floats =
+            |config: &DesktopConfig, id: &str| build_rule_engine(config).should_float(&window(id));
+        for id in ["org.omarchy.terminal", "org.omarchy.btop", "TUI.float"] {
+            assert!(floats(&config, id), "{id}");
+        }
+        // What is there to stay is a tile, and so is a plain terminal.
+        for id in [
+            "org.omarchy.claude",
+            "org.omarchy.nvim",
+            "TUI.tile",
+            "beacon",
+        ] {
+            assert!(!floats(&config, id), "{id}");
+        }
+        // A rule of the person's own counts for more.
+        config.window_rules =
+            vec![
+                serde_json::from_value::<WindowRuleProfile>(serde_json::json!({
+                    "name": "tiled",
+                    "predicates": [{"kind": "AppId", "strategy": "Equals",
+                                    "value": "org.omarchy.terminal",
+                                    "negate": false, "case_sensitive": false}],
+                    "effects": ["Tile"],
+                }))
+                .unwrap(),
+            ];
+        assert_eq!(config.window_rules[0].effects, [RuleEffect::Tile]);
+        assert!(!floats(&config, "org.omarchy.terminal"));
+        assert!(floats(&config, "TUI.float"));
+        // Switched off, none of them does.
+        config.float_omarchy_windows = false;
+        assert!(!floats(&config, "TUI.float"));
     }
 
     #[test]

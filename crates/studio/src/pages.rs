@@ -528,6 +528,11 @@ impl Page {
                 "/desktop",
                 Show::Only(&["apply_system_rules"]),
             ),
+            card(
+                "Omarchy",
+                "/desktop",
+                Show::Only(&["float_omarchy_windows"]),
+            ),
         ];
         const SCRATCHPADS: &[Card] = &[card("Scratchpads", "/desktop/scratchpads", Show::Place)];
         const TILE_SWAP: &[Card] = &[card("Swapping tiles", "/desktop/tile_swap", Show::Place)];

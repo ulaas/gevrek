@@ -12,6 +12,7 @@
       "focus_next_on_close": true
     },
     "apply_system_rules": true,
+    "float_omarchy_windows": true,
     "watch_configuration": true,
     "manage_existing_on_startup": true,
     "restore_session_on_startup": false,

@@ -225,6 +225,9 @@ manageable window becomes managed by default: windows that already exist when
 the WM starts are adopted into their monitor's active workspace (set
 `desktop.manage_existing_on_startup: false` to leave them in place instead),
 and newly created windows are tiled unless a rule floats or routes them.
+On Omarchy, the terminals its tools open for a moment float without a rule
+(set `desktop.float_omarchy_windows: false`, or in the studio Rules, under
+Advanced, to have them tiled).
 The automation graph remains the customization
 layer — a graph is not required for basic tiling.
 

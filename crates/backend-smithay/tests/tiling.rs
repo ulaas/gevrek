@@ -545,6 +545,38 @@ fn a_rule_on_the_application_id_applies_to_a_wayland_window() {
     assert_eq!(harness.rect(editor), alone);
 }
 
+/// On by default, and the tiles stay as they are under it.
+#[test]
+fn a_terminal_of_omarchys_tools_floats_near_the_middle() {
+    for on in [true, false] {
+        let mut config = Config::new();
+        if !on {
+            config.desktop.float_omarchy_windows = false;
+        }
+        let mut harness = Harness::new(config);
+        let client = harness.connect();
+        let (_, editor) = harness.open(client, "editor", "org.test.editor");
+        let alone = harness.rect(editor);
+        let (_, tool) = harness.open(client, "Omarchy", "org.omarchy.terminal");
+        assert_eq!(
+            harness.state.core.monitor_manager.is_window_floating(tool),
+            on
+        );
+        assert_eq!(harness.rect(editor) == alone, on);
+        assert_eq!(harness.state.desktop.focused, Some(tool));
+        if on {
+            let rect = harness.rect(tool);
+            assert_eq!((rect.width, rect.height), (640, 480), "its own size");
+            // (A step off it, as each window that floats is from the last.)
+            assert!(
+                (rect.x + rect.width / 2 - (alone.x + alone.width / 2)).abs() <= 64
+                    && (rect.y + rect.height / 2 - (alone.y + alone.height / 2)).abs() <= 64,
+                "{rect:?} near the middle of {alone:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_closed_window_leaves_with_its_transition_and_borders_change_colour_gradually() {
     use gevrek_engine::Desktop;

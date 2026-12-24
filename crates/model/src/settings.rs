@@ -75,6 +75,11 @@ pub struct DesktopConfig {
     pub schema_version: u32,
     pub focus: FocusConfig,
     pub apply_system_rules: bool,
+    /// The terminals Omarchy's tools open for a moment (its menus,
+    /// installers and updates, btop, the "about" window) float, as they
+    /// do in its own Hyprland session. A window rule of your own that
+    /// tiles one of them counts for more.
+    pub float_omarchy_windows: bool,
     /// Watch the configuration file for external changes and hot-reload on
     /// modification. On by default.
     pub watch_configuration: bool,
@@ -148,6 +153,7 @@ impl Default for DesktopConfig {
             schema_version: DESKTOP_CONFIG_SCHEMA_VERSION,
             focus: FocusConfig::default(),
             apply_system_rules: true,
+            float_omarchy_windows: true,
             // (A change of the file is a change of the desktop: the
             // plan's principle 7. Off, a file edited by hand or by
             // another program waited for the next login without a word.)

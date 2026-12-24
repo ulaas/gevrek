@@ -1100,6 +1100,26 @@ impl RuleEngine {
         }
     }
 
+    /// Float the terminals Omarchy's tools open, by the application ids
+    /// they are given: the ones its Hyprland rules float. (What else it
+    /// opens in a terminal, an agent or an editor, is there to stay and is
+    /// tiled there too: `org.omarchy.` alone says too little.)
+    pub fn add_omarchy_float_rules(&mut self) {
+        for id in [
+            "org.omarchy.terminal",
+            "org.omarchy.bash",
+            "org.omarchy.btop",
+            "org.omarchy.about",
+            "TUI.float",
+        ] {
+            let rule = WindowRule::new(id.to_string(), MatchKind::AppId, MatchStrategy::Equals);
+            self.add_float_rule(
+                FloatRule::new(rule)
+                    .with_comment("A terminal one of Omarchy's tools opens".to_string()),
+            );
+        }
+    }
+
     /// Create system ignore rules for windows that should never be managed
     /// These are filters that were previously hardcoded in window_monitor and window_manager
     pub fn add_system_ignore_rules(&mut self) {

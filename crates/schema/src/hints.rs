@@ -314,6 +314,11 @@ const ONLY: &[(&str, System, &str)] = &[
         "On Windows alone, where gevrek moves the windows step by step. On Linux every frame          of the display is drawn, at the display's own rate.",
     ),
     (
+        "/desktop/float_omarchy_windows",
+        System::Linux,
+        "On Linux alone, where Omarchy is.",
+    ),
+    (
         "/desktop/manage_existing_on_startup",
         System::Windows,
         "On Windows alone: on Linux gevrek is the session, and no window is there before it.",
