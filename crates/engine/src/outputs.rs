@@ -299,6 +299,19 @@ pub struct OutputDetail {
     /// In thousandths of a hertz; 0 when not known.
     pub refresh_millihertz: i32,
     pub modes: Vec<OutputMode>,
+    /// The camera housing in the picture of the mode it is in.
+    pub notch: Option<Notch>,
+}
+
+/// The housing of a camera at the top of a display, in the pixels of the
+/// display's mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Notch {
+    /// How many rows at the top are the ones beside it.
+    pub height: i32,
+    /// Where it begins, from the display's left.
+    pub left: i32,
+    pub width: i32,
 }
 
 pub struct Outputs {

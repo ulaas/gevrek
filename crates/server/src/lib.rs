@@ -336,6 +336,11 @@ pub fn overlay_response(
                 .collect(),
             scale: m.scale,
             refresh_millihertz: m.detail.refresh_millihertz,
+            notch: m.detail.notch.map(|notch| gevrek_protocol::proto::Notch {
+                height: notch.height,
+                left: notch.left,
+                width: notch.width,
+            }),
             modes: m
                 .detail
                 .modes

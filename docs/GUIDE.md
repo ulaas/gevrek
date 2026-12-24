@@ -410,6 +410,14 @@ many more as you add. Each panel has:
   edge of the display) or `covered` (out of sight while a window lies
   where it stands). A panel that hides stands at the display's very edge
   and keeps no room;
+- `apple_notch` (on unless it is switched off): on a display with a
+  camera housing at its top (the notch of Apple's laptops, on Linux) the
+  first panel at the top is as high as the notch and reaches from side to
+  side, whatever its `height`, `margin`, `width` and `fit` say, and
+  nothing on it is under the camera: its middle stands after it. Switched
+  off, the panel stands below the notch as it is set. Windows never lie
+  beside the notch, and over a fullscreen one it is black there. The
+  studio shows the setting where a display has a notch;
 - `side_text`, for a panel down a side: `rotated` (words turned a
   quarter and read from the top down, each as long as it is), `stacked`
   (upright and short under each sign) or `signs` (no words).

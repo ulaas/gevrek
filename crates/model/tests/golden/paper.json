@@ -3296,6 +3296,7 @@
           },
           "presses_through": false,
           "side_text": "rotated",
+          "apple_notch": true,
           "height": 38,
           "margin": 10,
           "corner_radius": 14,

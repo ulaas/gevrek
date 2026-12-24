@@ -339,6 +339,7 @@ impl State {
             gevrek_engine::outputs::OutputDetail {
                 refresh_millihertz: 60_000,
                 modes,
+                notch: None,
             },
         );
     }

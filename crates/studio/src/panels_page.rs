@@ -21,6 +21,19 @@ pub const PANELS: &str = "/desktop/shell/panels";
 /// in the card above the form.
 const BY_DRAGGING: &[&str] = &["left", "centre", "right"];
 
+/// The same, where no display has a notch: what is only of use beside one
+/// is not shown.
+const WITHOUT_NOTCH: &[&str] = &["left", "centre", "right", "apple_notch"];
+
+/// Whether a display of the window manager's state has a notch.
+pub fn has_notch(state: Option<&Value>) -> bool {
+    state
+        .and_then(|state| state["monitors"].as_array())
+        .into_iter()
+        .flatten()
+        .any(|monitor| monitor["notch"]["height"].as_i64().unwrap_or(0) > 0)
+}
+
 /// What a new panel can be made as: the model's own.
 pub use gevrek_model::settings::PanelModel as Model;
 
@@ -126,6 +139,7 @@ impl PanelsPage {
         document: &mut Document,
         highlight: Option<&str>,
         simple: bool,
+        notch: bool,
     ) -> Vec<String> {
         let palette = theme::pal(ui.ctx());
         let panels = document
@@ -198,11 +212,11 @@ impl PanelsPage {
                 crate::simple::panel_position(ui, document, &pointer, &palette)
             });
             widgets::card(ui, "Panel appearance", |ui| {
-                Form::new(document).only(
-                    ui,
-                    &pointer,
-                    &["enabled", "height", "style", "floating", "opacity"],
-                );
+                let mut names = vec!["enabled", "height", "style", "floating", "opacity"];
+                if notch {
+                    names.insert(1, "apple_notch");
+                }
+                Form::new(document).only(ui, &pointer, &names);
             });
         } else {
             widgets::card(ui, "Panel contents", |ui| {
@@ -221,7 +235,8 @@ impl PanelsPage {
         widgets::card(ui, "This panel", |ui| {
             let mut form = Form::new(document);
             form.highlight = highlight;
-            form.fields(ui, &pointer, BY_DRAGGING);
+            let skip = if notch { BY_DRAGGING } else { WITHOUT_NOTCH };
+            form.fields(ui, &pointer, skip);
         });
         asked
     }
@@ -242,6 +257,19 @@ mod tests {
             .iter()
             .map(|panel| panel["id"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn the_notch_is_asked_about_where_a_display_has_one() {
+        assert!(!has_notch(None));
+        let state =
+            |notch: Value| serde_json::json!({"monitors": [{"name": "A"}, {"notch": notch}]});
+        assert!(!has_notch(Some(&state(Value::Null))));
+        assert!(has_notch(Some(&state(serde_json::json!({"height": 74})))));
+        // (The names the form leaves out are the model's own.)
+        for name in WITHOUT_NOTCH {
+            assert!(panels()[0].get(name).is_some(), "{name}");
+        }
     }
 
     #[test]

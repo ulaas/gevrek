@@ -28,6 +28,7 @@ pub mod keys;
 pub mod launch;
 pub mod lock;
 pub mod more_protocols;
+pub mod notch;
 pub mod notices;
 mod output_management;
 pub mod output_trial;

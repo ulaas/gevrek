@@ -259,6 +259,9 @@ pub struct WlOutput {
     /// What a maximized window fills: `work` less what the configuration
     /// and gevrek's own bar keep free (kept current by `State::settle`).
     pub usable: Rect,
+    /// How many logical rows at its top lie beside a camera housing (0:
+    /// it has none). Windows stay below them, fullscreen ones too.
+    pub notch: i32,
     /// How many device pixels one logical pixel is (`rect` is logical).
     pub scale: f64,
     /// The display's mode in its own pixels, as the display lies: `rect`
@@ -267,6 +270,30 @@ pub struct WlOutput {
     /// How the picture is turned for a display that stands on its side or
     /// on its head (`desktop.outputs`, `transform`).
     pub transform: gevrek_model::outputs::OutputTransform,
+}
+
+impl WlOutput {
+    /// All of it but the rows beside its notch.
+    pub fn below_notch(&self) -> Rect {
+        Rect::new(
+            self.rect.x,
+            self.rect.y + self.notch,
+            self.rect.width,
+            (self.rect.height - self.notch).max(1),
+        )
+    }
+
+    /// Where windows go when the bars leave `free` of it, which is told
+    /// from its corner: that, and nothing beside its notch.
+    pub(crate) fn work_of(&self, free: Rect) -> Rect {
+        let top = free.y.max(self.notch);
+        Rect::new(
+            self.rect.x + free.x,
+            self.rect.y + top,
+            free.width,
+            (free.y + free.height - top).max(1),
+        )
+    }
 }
 
 /// The size of a picture that is upright for someone looking at a display
@@ -842,7 +869,7 @@ impl WlDesktop {
         let output = self
             .output_at(centre.0, centre.1)
             .and_then(|id| self.outputs.iter().find(|output| output.id == id))
-            .map(|output| (output.rect, output.usable));
+            .map(|output| (output.below_notch(), output.usable));
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -875,6 +902,51 @@ impl WlDesktop {
             },
         }
         self.needs_redraw = true;
+    }
+
+    /// Fullscreen windows fill what their display has below its notch now
+    /// (its mode changed, or its notch is shown or left out).
+    pub(crate) fn refit_fullscreen(&mut self) {
+        for window in self.windows.values_mut().filter(|one| one.fullscreen) {
+            let centre = (
+                window.rect.x + window.rect.width / 2,
+                window.rect.y + window.rect.height / 2,
+            );
+            let Some(whole) = self
+                .outputs
+                .iter()
+                .find(|output| {
+                    let rect = output.rect;
+                    (rect.x..rect.x + rect.width).contains(&centre.0)
+                        && (rect.y..rect.y + rect.height).contains(&centre.1)
+                })
+                .map(WlOutput::below_notch)
+            else {
+                continue;
+            };
+            if window.rect != whole {
+                window.rect = whole;
+                window.drawn = None;
+                window.requested = Some((whole.width, whole.height));
+                window.surface.request_rect(whole);
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    /// Whether a fullscreen window is shown on a display (not as its
+    /// picture in an overview).
+    pub(crate) fn fullscreen_on(&self, output: &WlOutput) -> bool {
+        let rect = output.rect;
+        self.windows.iter().any(|(id, window)| {
+            let x = window.rect.x + window.rect.width / 2;
+            let y = window.rect.y + window.rect.height / 2;
+            window.fullscreen
+                && window.overview.is_none()
+                && (rect.x..rect.x + rect.width).contains(&x)
+                && (rect.y..rect.y + rect.height).contains(&y)
+                && self.shown(*id)
+        })
     }
 
     fn output_rect(&self, id: MonitorHandle) -> Option<Rect> {

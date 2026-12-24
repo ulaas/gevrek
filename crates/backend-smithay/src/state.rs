@@ -323,6 +323,8 @@ pub struct State {
     /// The dark at the edges of that change (small; drawn large).
     pub(crate) vignette: smithay::backend::renderer::element::memory::MemoryRenderBuffer,
     pub(crate) lock_warning: u8,
+    /// The black beside a notch over a fullscreen window.
+    pub(crate) notch_id: smithay::backend::renderer::element::Id,
     pub(crate) lock_warning_id: smithay::backend::renderer::element::Id,
     pub(crate) lock_warning_commit: smithay::backend::renderer::utils::CommitCounter,
     /// `desktop.outputs` changed: the backend has modes to bring in line.
@@ -886,6 +888,7 @@ impl State {
             pointer_used: None,
             vignette: crate::render::vignette(),
             lock_warning: 0,
+            notch_id: smithay::backend::renderer::element::Id::new(),
             lock_warning_id: smithay::backend::renderer::element::Id::new(),
             lock_warning_commit: Default::default(),
             output_rescan: false,
@@ -1136,6 +1139,7 @@ impl State {
             rect,
             work: rect,
             usable: rect,
+            notch: 0,
             scale,
             mode: (mode.size.w, mode.size.h),
             transform: gevrek_model::outputs::OutputTransform::Normal,
@@ -1311,7 +1315,43 @@ impl State {
         detail: gevrek_engine::outputs::OutputDetail,
     ) {
         self.core.monitor_manager.set_detail(id, detail);
+        if self.measure_notch(id) {
+            let output = self.outputs.iter().find(|(other, _)| *other == id);
+            if let Some((_, output)) = output.cloned() {
+                self.update_work_area(id, &output);
+            }
+        }
+        self.desktop.refit_fullscreen();
         self.publish_outputs();
+    }
+
+    /// How many logical rows of a display lie beside its notch, from what
+    /// is known of it, its scale and how it is turned (turned, the notch
+    /// is at another edge, and nothing is kept from it). Whether that is
+    /// another number than before.
+    fn measure_notch(&mut self, id: MonitorHandle) -> bool {
+        let notch = self
+            .core
+            .monitor_manager
+            .detail(id)
+            .and_then(|detail| detail.notch);
+        let Some(record) = self
+            .desktop
+            .outputs
+            .iter_mut()
+            .find(|record| record.id == id)
+        else {
+            return false;
+        };
+        let rows = match notch {
+            Some(notch) if record.transform == Default::default() => {
+                (f64::from(notch.height) / record.scale).ceil() as i32
+            }
+            _ => 0,
+        };
+        let news = record.notch != rows;
+        record.notch = rows;
+        news
     }
 
     pub fn describe_output(
@@ -1378,6 +1418,7 @@ impl State {
             output.rect.height = logical.1;
             output.work = output.rect;
         }
+        self.measure_notch(id);
         // Bars are arranged for the new size; that sets the work area.
         if let Some((_, output)) = self.outputs.iter().find(|(other, _)| *other == id) {
             let free = {
@@ -1391,12 +1432,8 @@ impl State {
                 .iter_mut()
                 .find(|record| record.id == id)
             {
-                record.work = Rect::new(
-                    record.rect.x + free.loc.x,
-                    record.rect.y + free.loc.y,
-                    free.size.w,
-                    free.size.h,
-                );
+                record.work =
+                    record.work_of(Rect::new(free.loc.x, free.loc.y, free.size.w, free.size.h));
             }
         }
         self.publish_outputs();

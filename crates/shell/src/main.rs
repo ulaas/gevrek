@@ -372,6 +372,9 @@ mod linux {
         /// The surfaces of each display's rounded corners, by its name,
         /// and how round they were made.
         screen_corners: std::collections::HashMap<String, (u32, Vec<SurfaceId>)>,
+        /// What keeps the rows beside a display's notch free where no
+        /// panel stands there, by its name, and how high it was made.
+        notch_strips: std::collections::HashMap<String, (u32, SurfaceId)>,
         panel_made: std::collections::HashMap<
             String,
             (gevrek_model::settings::PanelEdge, u32, u32, bool, u32),
@@ -647,6 +650,7 @@ mod linux {
             panels: Default::default(),
             panel_made: Default::default(),
             screen_corners: Default::default(),
+            notch_strips: Default::default(),
             menu: None,
             menu_from: None,
             asked_from: Default::default(),
@@ -1746,6 +1750,23 @@ mod linux {
         display
     }
 
+    /// The notch of the display of this name, as the window manager tells.
+    fn notch_on(state: &State, name: &str) -> Option<crate::panel::Notch> {
+        let (_, monitor) = crate::panel::monitor_of(state.wm.as_ref()?, name)?;
+        crate::panel::notch_of(monitor)
+    }
+
+    /// The panel that stands beside that notch, if one is to.
+    fn beside_notch<'a>(
+        state: &'a State,
+        name: &str,
+    ) -> Option<&'a gevrek_model::settings::PanelProfile> {
+        let display = display_of(state, name);
+        gevrek_model::settings::PanelProfile::beside_notch(
+            state.bars.iter().filter(|bar| bar.is_on(&display)),
+        )
+    }
+
     /// Bring the panels in line with the displays and the configuration:
     /// each panel that is switched on, on each display it is on, at the
     /// place the configuration gives it.
@@ -1755,14 +1776,27 @@ mod linux {
         // What is wanted: the key of each panel on each display, and how
         // its surface is made.
         let mut wanted: Vec<(String, String, gevrek_model::settings::PanelProfile)> = Vec::new();
+        // The displays whose rows beside the notch no panel is to stand in,
+        // and how many those are: every surface stays below them.
+        let mut strips: std::collections::HashMap<String, u32> = Default::default();
         if shared.with_panel {
             for output in &shared.outputs {
                 let display = display_of(shared, output);
+                let notch = notch_on(shared, output);
+                let beside = beside_notch(shared, output).map(|bar| bar.id.clone());
+                if let (Some(notch), None) = (notch, &beside) {
+                    strips.insert(output.clone(), notch.height);
+                }
                 for bar in shared.bars.iter().filter(|bar| bar.is_on(&display)) {
                     wanted.push((
                         crate::panel::key(output, &bar.id),
                         output.clone(),
-                        bar.clone(),
+                        match notch {
+                            Some(notch) if beside.as_ref() == Some(&bar.id) => {
+                                bar.at_notch(notch.height)
+                            }
+                            _ => bar.clone(),
+                        },
                     ));
                 }
             }
@@ -1778,6 +1812,28 @@ mod linux {
                     sender.send(Message::Sounding(sounds));
                 });
             }
+        }
+        // The strips beside the notches. (The compositor places what keeps
+        // room in the order it came: where a strip comes or goes, the
+        // panels of that display are made anew after it.)
+        let names: std::collections::HashSet<String> = strips
+            .keys()
+            .chain(shared.notch_strips.keys())
+            .cloned()
+            .collect();
+        let mut fresh_strips: Vec<(String, u32)> = Vec::new();
+        for name in names {
+            let height = strips.get(&name).copied();
+            if shared.notch_strips.get(&name).map(|(made, _)| *made) == height {
+                continue;
+            }
+            if let Some((_, id)) = shared.notch_strips.remove(&name) {
+                control.close(id);
+            }
+            shared
+                .panel_made
+                .retain(|key, _| crate::panel::key_display(key) != name);
+            fresh_strips.extend(height.map(|height| (name, height)));
         }
         // What is open and not wanted any more, or wanted at another
         // place (another edge, another height): its surface goes. (One
@@ -1812,6 +1868,14 @@ mod linux {
                 shared.panel_keys = None;
             }
             shared.panel_made.remove(&key);
+        }
+        for (name, height) in fresh_strips {
+            let place =
+                Place::reserved_strip("gevrek-notch", Edge::Top, height, Some(name.clone()));
+            let id = control.open(place, |_, _| Flow::Continue);
+            control.reach(id, Vec::new());
+            log::debug!("no panel stands beside the notch of {name}: {height} rows are kept free");
+            shared.notch_strips.insert(name, (height, id));
         }
         for (key, name, bar) in wanted {
             if shared.panels.contains_key(&key) {
@@ -1949,6 +2013,20 @@ mod linux {
         .cloned() else {
             return Flow::Continue;
         };
+        // Beside the display's notch: as high as that, and nothing of it
+        // under the camera.
+        let notch = notch_on(&state, output)
+            .filter(|_| beside_notch(&state, output).is_some_and(|beside| beside.id == bar.id));
+        let camera = notch.map(|notch| {
+            let display = display_of(&state, output);
+            let on_it = state.bars.iter().filter(|bar| bar.is_on(&display));
+            let begins = crate::panel::begins_at(on_it, &bar.id);
+            (notch.from - begins, notch.to - begins)
+        });
+        let bar = match notch {
+            Some(notch) => bar.at_notch(notch.height),
+            None => bar,
+        };
         let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
         theme::apply(&context, &palette, &state.settings);
         // A panel that is out of sight at times: in sight while the
@@ -2004,6 +2082,7 @@ mod linux {
             .as_ref()
             .and_then(|wm| crate::panel::view(wm, output))
             .unwrap_or_default();
+        view.camera = camera;
         // The programs pinned to this panel, its windows' programs, and
         // the order the person put the taskbar's buttons in. (Pins
         // another wrote meanwhile: every panel is drawn again.)

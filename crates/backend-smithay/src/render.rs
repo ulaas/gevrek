@@ -1310,6 +1310,23 @@ impl State {
             }
         }
         elements.append(&mut fullscreen);
+        // Over a fullscreen window's display it is black beside the notch:
+        // the panel there is covered as any other is.
+        let beside = self
+            .desktop
+            .outputs
+            .iter()
+            .find(|record| record.id == output)
+            .filter(|record| record.notch > 0 && self.desktop.fullscreen_on(record));
+        if let Some(record) = beside {
+            elements.push(OutputElement::Solid(SolidColorRenderElement::new(
+                self.notch_id.clone(),
+                Rectangle::new((0, 0).into(), (screen.width.max(1), record.notch).into()),
+                smithay::backend::renderer::utils::CommitCounter::default(),
+                Color32F::new(0.0, 0.0, 0.0, 1.0),
+                Kind::Unspecified,
+            )));
+        }
         elements.append(&mut top);
         elements.append(&mut menus);
         elements.append(&mut windows);

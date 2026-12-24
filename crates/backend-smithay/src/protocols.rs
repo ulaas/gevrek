@@ -205,7 +205,7 @@ impl State {
     }
 
     /// The space of an output that no bar reserves is where windows go.
-    fn update_work_area(&mut self, id: MonitorHandle, output: &Output) {
+    pub(crate) fn update_work_area(&mut self, id: MonitorHandle, output: &Output) {
         let free = layer_map_for_output(output).non_exclusive_zone();
         let Some(record) = self
             .desktop
@@ -215,12 +215,7 @@ impl State {
         else {
             return;
         };
-        let work = Rect::new(
-            record.rect.x + free.loc.x,
-            record.rect.y + free.loc.y,
-            free.size.w,
-            free.size.h,
-        );
+        let work = record.work_of(Rect::new(free.loc.x, free.loc.y, free.size.w, free.size.h));
         self.desktop.needs_redraw = true;
         if record.work == work {
             return;

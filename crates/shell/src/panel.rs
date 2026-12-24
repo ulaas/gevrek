@@ -264,6 +264,48 @@ pub struct View {
     /// The windows of every workspace of the display, workspace by
     /// workspace (the taskbar's buttons where it is set to show all).
     pub all_tasks: Vec<Task>,
+    /// The panel stands beside the display's notch: where the camera's
+    /// housing begins and ends along it, in points. Nothing stands there.
+    pub camera: Option<(f32, f32)>,
+}
+
+/// The notch of a display (its camera's housing), in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Notch {
+    /// How high the room beside it is.
+    pub height: u32,
+    /// Where it begins and ends, from the display's left.
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The notch of this display of the state (none: it has none, or its
+/// picture begins below it).
+pub fn notch_of(monitor: &Value) -> Option<Notch> {
+    let notch = &monitor["notch"];
+    let scale = monitor["scale"]
+        .as_f64()
+        .filter(|scale| scale.is_finite() && *scale >= 0.5)
+        .unwrap_or(1.0);
+    let points = |key: &str| Some(notch[key].as_f64()? / scale);
+    let (height, left) = (points("height")?, points("left").unwrap_or(0.0));
+    let width = points("width").unwrap_or(0.0);
+    (height > 0.0).then(|| Notch {
+        height: height.ceil() as u32,
+        from: left as f32,
+        to: (left + width) as f32,
+    })
+}
+
+/// How far from a display's left the panel `id` begins: the panels down
+/// that side which come before it keep their room.
+pub fn begins_at<'a>(panels: impl IntoIterator<Item = &'a PanelProfile>, id: &str) -> f32 {
+    panels
+        .into_iter()
+        .take_while(|panel| panel.id != id)
+        .filter(|panel| panel.edge == PanelEdge::Left)
+        .map(|panel| panel.reserved() as f32)
+        .sum()
 }
 
 /// Something the window manager has to tell its user.
@@ -3440,8 +3482,24 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     spacing
                 };
                 let kept = |long: f32| if long > 0.0 { long + gap } else { 0.0 };
+                // (Beside a notch: where the first group ends at the
+                // latest, and where the middle one begins, which stands
+                // after the camera there.)
+                let camera = shown
+                    .view
+                    .camera
+                    .filter(|_| bar.edge == PanelEdge::Top)
+                    .map(|(from, to)| (whole.left() + from - gap, whole.left() + to + gap));
                 // The room a group may take, by how long the others are.
                 let most_of = |slot: usize, lengths: &[f32; 3]| -> f32 {
+                    if let Some((before, after)) = camera {
+                        return match slot {
+                            0 => before - first,
+                            2 => last - after - kept(lengths[1]),
+                            _ => last - after - kept(lengths[2]),
+                        }
+                        .max(0.0);
+                    }
                     let half = kept(lengths[1] / 2.0);
                     match slot {
                         0 => (last - kept(lengths[2]) - first).min(if half > 0.0 {
@@ -3526,10 +3584,13 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     } else {
                         strip.height()
                     };
-                    let place = egui::Rect::from_center_size(
-                        strip.center(),
-                        along(centre_long.max(1.0), across),
-                    );
+                    let size = along(centre_long.max(1.0), across);
+                    let place = match camera {
+                        Some((_, after)) => {
+                            egui::Rect::from_min_size(egui::pos2(after, strip.top()), size)
+                        }
+                        None => egui::Rect::from_center_size(strip.center(), size),
+                    };
                     let builder = egui::UiBuilder::new().max_rect(place).layout(forward);
                     ui.scope_builder(builder, |ui| {
                         groups[1] = group(ui, &bar.centre, false, false, &centre_ink, &mut asked);
@@ -15035,6 +15096,19 @@ mod tests {
             Some("signs") => gevrek_model::settings::SideText::Signs,
             _ => gevrek_model::settings::SideText::Rotated,
         };
+        // (`GEVREK_LOOK_NOTCH=50,885,1131`: beside a notch so high, from
+        // there to there.)
+        let mut camera = None;
+        if let Some(notch) = said("GEVREK_LOOK_NOTCH") {
+            let numbers: Vec<f32> = notch
+                .split(',')
+                .filter_map(|one| one.parse().ok())
+                .collect();
+            if let &[height, from, to] = numbers.as_slice() {
+                bar = bar.at_notch(height as u32);
+                camera = Some((from, to));
+            }
+        }
         let thick = bar.height.clamp(16, 200);
         let size = if edge.is_upright() {
             (thick, display.1)
@@ -15093,6 +15167,7 @@ mod tests {
                 ],
             },
             all_tasks: Vec::new(),
+            camera,
         };
         let system = SystemView {
             volume: Some((62, false)),
@@ -15159,5 +15234,109 @@ mod tests {
         }
         painter.save(&pixels, &out).expect("the picture is written");
         println!("drawn: {}", out.display());
+    }
+
+    #[test]
+    fn beside_a_notch_nothing_stands_under_the_camera() {
+        // A MacBook Pro 14" at one and a half: the state's own words.
+        let monitor = serde_json::json!({
+            "scale": 1.5, "notch": {"height": 74, "left": 1328, "width": 368}
+        });
+        let notch = notch_of(&monitor).expect("a notch");
+        assert_eq!(notch.height, 50);
+        assert!((notch.from - 885.33).abs() < 0.1 && (notch.to - 1130.67).abs() < 0.1);
+        assert_eq!(notch_of(&serde_json::json!({"scale": 1.5})), None);
+        assert_eq!(notch_of(&serde_json::json!({"notch": null})), None);
+
+        let bar = PanelProfile {
+            left: vec![PanelModule::Launcher, PanelModule::Workspaces],
+            centre: vec![PanelModule::Clock],
+            right: vec![PanelModule::Power, PanelModule::ControlCentre],
+            ..PanelProfile::default()
+        }
+        .at_notch(notch.height);
+        let pieces = |camera: Option<(f32, f32)>| {
+            let view = View {
+                camera,
+                ..View::default()
+            };
+            let context = egui::Context::default();
+            let mut asked = Asked::default();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(2016.0, 50.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    asked = draw(
+                        ui,
+                        &Shown {
+                            bar: &bar,
+                            shadow: None,
+                            icon_tint: None,
+                            view: &view,
+                            accent: egui::Color32::WHITE,
+                            quiet: false,
+                            notices: 0,
+                            mode: "",
+                            recording: false,
+                            sharing: false,
+                            privacy: None,
+                            output: "eDP-1",
+                            tray: &[],
+                            system: &SystemView::default(),
+                            keyboard: None,
+                            extras: &Extras::default(),
+                            slide: 0.0,
+                            editing: true,
+                            pins: &[],
+                            order: &[],
+                            pins_locked: false,
+                            drop_over: None,
+                            numbers: false,
+                            keys: false,
+                            lively: &Lively::default(),
+                        },
+                        None,
+                    );
+                });
+                output.textures_delta.clear();
+            }
+            asked.pieces
+        };
+        let under = |stood: &egui::Rect| stood.right() > notch.from && stood.left() < notch.to;
+        // Without one the clock is in the middle, where the camera is.
+        assert!(pieces(None).iter().any(|(_, _, stood)| under(stood)));
+        // With one it stands after it, and before what is at the end.
+        let placed = pieces(Some((notch.from, notch.to)));
+        assert!(placed.len() >= 4, "{placed:?}");
+        assert!(
+            !placed.iter().any(|(_, _, stood)| under(stood)),
+            "{placed:?}"
+        );
+        let clock = placed.iter().find(|(side, _, _)| *side == 1).unwrap().2;
+        assert!(clock.left() >= notch.to && clock.left() < notch.to + 40.0);
+        assert!(placed
+            .iter()
+            .filter(|(side, _, _)| *side == 2)
+            .all(|(_, _, stood)| stood.left() > clock.right()));
+    }
+
+    #[test]
+    fn a_panel_begins_after_those_down_the_left_that_come_before_it() {
+        let panel = |id: &str, edge: PanelEdge| PanelProfile {
+            id: id.to_string(),
+            edge,
+            height: 40,
+            margin: 0,
+            ..PanelProfile::default()
+        };
+        let rail = panel("rail", PanelEdge::Left);
+        let main = panel("main", PanelEdge::Top);
+        assert_eq!(begins_at([&rail, &main], "main"), 40.0);
+        assert_eq!(begins_at([&main, &rail], "main"), 0.0);
     }
 }

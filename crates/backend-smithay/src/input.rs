@@ -1694,6 +1694,14 @@ impl State {
             .window_at(location.x as i32, location.y as i32)
             .is_some_and(|id| {
                 self.desktop.windows[&id].fullscreen || self.desktop.over_fullscreen(id)
+            })
+            // (Beside the notch it is black then: the panel there is not
+            // seen, and not reached.)
+            || self.desktop.outputs.iter().any(|output| {
+                let (x, y) = (location.x as i32, location.y as i32);
+                (output.rect.x..output.rect.x + output.rect.width).contains(&x)
+                    && (output.rect.y..output.rect.y + output.notch).contains(&y)
+                    && self.desktop.fullscreen_on(output)
             });
         if !fullscreen_here {
             if let Some(found) = self.layer_surface_under(location, &[Layer::Top]) {

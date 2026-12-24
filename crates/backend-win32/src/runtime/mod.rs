@@ -2177,6 +2177,7 @@ impl Runtime {
                 gevrek_engine::outputs::OutputDetail {
                     refresh_millihertz: now.hertz as i32 * 1000,
                     modes,
+                    notch: None,
                 },
             );
         }

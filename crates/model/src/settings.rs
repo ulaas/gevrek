@@ -1468,6 +1468,13 @@ pub struct PanelProfile {
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
+    /// On a display with a camera housing at its top (the notch of Apple's
+    /// laptops), a panel at the top is as high as the notch and reaches
+    /// from side to side, with nothing under the camera; its `height`,
+    /// `margin`, `width` and `fit` count elsewhere. Off: it stands below
+    /// the notch, as it is set. (The first panel at the top; without a
+    /// notch this changes nothing.)
+    pub apple_notch: bool,
     /// Height of the panel in pixels.
     pub height: u32,
     /// Room between the panel and the edges of the screen, in pixels (0:
@@ -1593,6 +1600,7 @@ impl Default for PanelProfile {
             width: 0,
             align: PanelAlign::Centre,
             floating: false,
+            apple_notch: true,
             height: 36,
             margin: 6,
             corner_radius: 10,
@@ -1776,6 +1784,32 @@ impl PanelProfile {
     /// windows, nor for one that is out of sight at times.
     pub fn keeps_room(&self) -> bool {
         self.enabled && !self.floating && self.hide == PanelHide::Never
+    }
+
+    /// Which of the panels of a display, in their order, stands beside
+    /// its notch: the first at the top, where it is to (`apple_notch`).
+    pub fn beside_notch<'a>(
+        panels: impl IntoIterator<Item = &'a PanelProfile>,
+    ) -> Option<&'a PanelProfile> {
+        panels
+            .into_iter()
+            .find(|panel| panel.enabled && panel.edge == PanelEdge::Top)
+            .filter(|panel| panel.apple_notch)
+    }
+
+    /// This panel as it is beside a notch `height` pixels high: as high
+    /// as that, at the display's edge from side to side (the corners there
+    /// are the display's own).
+    pub fn at_notch(&self, height: u32) -> PanelProfile {
+        let [_, _, right, left] = self.corners.unwrap_or([self.corner_radius; 4]);
+        PanelProfile {
+            height,
+            margin: 0,
+            width: 0,
+            fit: PanelFit::Full,
+            corners: Some([0, 0, right, left]),
+            ..self.clone()
+        }
     }
 
     /// How much of the monitor's edge is kept free of windows.
@@ -7217,5 +7251,32 @@ mod module_copy_tests {
                 .any(|place| place.ends_with("copies.sound#2.clock_format")),
             "{places:?}"
         );
+    }
+
+    #[test]
+    fn the_first_panel_at_the_top_stands_beside_the_notch() {
+        let panel = |id: &str, edge: PanelEdge| PanelProfile {
+            id: id.to_string(),
+            edge,
+            fit: PanelFit::Content,
+            ..PanelProfile::default()
+        };
+        let mut panels = vec![
+            panel("dock", PanelEdge::Bottom),
+            panel("main", PanelEdge::Top),
+            panel("second", PanelEdge::Top),
+        ];
+        let found = PanelProfile::beside_notch(&panels).expect("on by default");
+        assert_eq!(found.id, "main");
+        let there = found.at_notch(50);
+        assert_eq!((there.thickness(), there.gap()), (50, 0));
+        assert_eq!(there.fit, PanelFit::Full);
+        assert_eq!(there.corners, Some([0, 0, 10, 10]));
+        // Not wanted: the second does not take its place.
+        panels[1].apple_notch = false;
+        assert!(PanelProfile::beside_notch(&panels).is_none());
+        // A file from before it was there has it on.
+        let old: PanelProfile = serde_json::from_str(r#"{"id": "main"}"#).unwrap();
+        assert!(old.apple_notch);
     }
 }

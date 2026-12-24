@@ -44,7 +44,9 @@ use smithay::backend::udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent};
 use smithay::output::OutputModeSource;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::EventLoop;
-use smithay::reexports::drm::control::{connector, crtc, Device as ControlDevice, ModeTypeFlags};
+use smithay::reexports::drm::control::{
+    connector, crtc, Device as ControlDevice, ModeTypeFlags, ResourceHandles,
+};
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
@@ -309,7 +311,10 @@ pub fn run(
                         );
                         let mut hardware = hotplug_hardware.borrow_mut();
                         if hardware.active {
-                            scan_outputs(&mut hardware, state);
+                            // (Also the modes of the displays that stay: a
+                            // panel offers others when its notch is shown
+                            // or hidden.)
+                            apply_output_changes(&mut hardware, state);
                         }
                     }
                 })
@@ -637,18 +642,21 @@ fn stable_id_of(drm: &DrmDevice, connector: connector::Handle, name: &str) -> St
     }
 }
 
-/// Bring the outputs in line with the displays that are connected now: a
-/// display that appeared gets an output to the right of the others, at its
-/// preferred mode; one that is gone loses its output, and the engine moves
-/// its workspaces and windows to an output that is left.
-fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
+/// The connectors with a display, and the modes each offers now.
+///
+/// The kernel is made to look at them anew. What it remembers may be from
+/// before the device was ours: a text console is only offered the part of a
+/// panel below its notch, and that list stays until somebody asks again.
+fn probe_connectors(
+    hardware: &Hardware,
+) -> Option<(ResourceHandles, Vec<(connector::Handle, connector::Info)>)> {
     let Ok(resources) = hardware.drm.resource_handles() else {
         log::warn!("Could not read the display device's connectors");
-        return;
+        return None;
     };
     let mut connected = Vec::new();
     for handle in resources.connectors() {
-        match hardware.drm.get_connector(*handle, false) {
+        match hardware.drm.get_connector(*handle, true) {
             Ok(info) if info.state() == connector::State::Connected => {
                 connected.push((*handle, info))
             }
@@ -661,7 +669,26 @@ fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
         resources.connectors().len(),
         connected.len()
     );
+    Some((resources, connected))
+}
 
+/// Bring the outputs in line with the displays that are connected now: a
+/// display that appeared gets an output to the right of the others, at its
+/// preferred mode; one that is gone loses its output, and the engine moves
+/// its workspaces and windows to an output that is left.
+fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
+    if let Some((resources, connected)) = probe_connectors(hardware) {
+        match_outputs(hardware, state, &resources, connected);
+    }
+}
+
+/// [`scan_outputs`], with the connectors looked at already.
+fn match_outputs(
+    hardware: &mut Hardware,
+    state: &mut State,
+    resources: &ResourceHandles,
+    connected: Vec<(connector::Handle, connector::Info)>,
+) {
     // Displays that went away.
     let gone: Vec<usize> = hardware
         .surfaces
@@ -765,7 +792,7 @@ fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
             (mode.vrefresh() as i32) * 1000,
             (width_mm as i32, height_mm as i32),
         );
-        tell_modes(state, output, &info, &mode);
+        tell_modes(state, output, &name, &info, &mode);
         let wl_output = state
             .outputs
             .iter()
@@ -1011,6 +1038,7 @@ fn follow_refresh(surface: &mut Surface, state: &mut State, name: &str) {
 fn tell_modes(
     state: &mut State,
     output: MonitorHandle,
+    name: &str,
     info: &connector::Info,
     current: &smithay::reexports::drm::control::Mode,
 ) {
@@ -1042,6 +1070,10 @@ fn tell_modes(
         gevrek_engine::outputs::OutputDetail {
             refresh_millihertz: current.vrefresh() as i32 * 1000,
             modes,
+            notch: crate::notch::of(
+                name,
+                (i32::from(current.size().0), i32::from(current.size().1)),
+            ),
         },
     );
 }
@@ -1086,10 +1118,13 @@ fn pick_mode(
     })
 }
 
-/// `desktop.outputs` changed while gevrek runs: a display that is switched
+/// `desktop.outputs`, or what the displays offer, changed while gevrek
+/// runs: a display that is switched
 /// off now loses its output, one whose mode changed gets the new mode in
 /// place (its windows stay), and one that is switched on is set up.
 fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
+    let probed = probe_connectors(hardware);
+    let connected = probed.as_ref().map_or(&[][..], |(_, connected)| connected);
     let mut switched_off = Vec::new();
     for index in 0..hardware.surfaces.len() {
         let surface = &hardware.surfaces[index];
@@ -1108,10 +1143,13 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
             switched_off.push(index);
             continue;
         }
-        let Ok(info) = hardware.drm.get_connector(surface.connector, false) else {
+        let Some((_, info)) = connected
+            .iter()
+            .find(|(handle, _)| *handle == surface.connector)
+        else {
             continue;
         };
-        let Some(mode) = pick_mode(&info, profile.as_ref(), &name) else {
+        let Some(mode) = pick_mode(info, profile.as_ref(), &name) else {
             continue;
         };
         follow_refresh(&mut hardware.surfaces[index], state, &name);
@@ -1164,7 +1202,7 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
             (mode.vrefresh() as i32) * 1000,
             (width_mm as i32, height_mm as i32),
         );
-        tell_modes(state, output, &info, &mode);
+        tell_modes(state, output, &name, info, &mode);
     }
     for index in switched_off.into_iter().rev() {
         let surface = hardware.surfaces.remove(index);
@@ -1175,7 +1213,9 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
         state.remove_output(surface.output);
     }
     // Displays that are switched on now, and the places of all of them.
-    scan_outputs(hardware, state);
+    if let Some((resources, connected)) = probed {
+        match_outputs(hardware, state, &resources, connected);
+    }
     state.apply_output_config();
     state.desktop.needs_redraw = true;
 }

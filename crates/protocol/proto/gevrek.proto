@@ -921,6 +921,19 @@ message MonitorOverlayData {
   // first of them is `bar_position` and `bar_size` too, for whoever knows
   // of one panel only.
   repeated PanelPlace panels = 25;
+  // The camera housing at the top of the display, where the picture
+  // reaches beside it. Absent: none.
+  Notch notch = 26;
+}
+
+// The housing of a camera, in the pixels of the display's mode (`scale` of
+// them are a logical one).
+message Notch {
+  // How many rows at the top are the ones beside it.
+  int32 height = 1;
+  // Where it begins, from the display's left.
+  int32 left = 2;
+  int32 width = 3;
 }
 
 // Where one panel belongs on a monitor.

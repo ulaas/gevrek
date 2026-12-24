@@ -1874,6 +1874,7 @@ impl Studio {
                         &mut self.document,
                         highlight.as_deref(),
                         self.simple,
+                        crate::panels_page::has_notch(self.state.as_ref()),
                     );
                     for command in asked {
                         self.link.send(Request::Dispatch(command));

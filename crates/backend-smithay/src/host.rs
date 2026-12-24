@@ -481,6 +481,48 @@ impl gevrek_host::wm::WmHost for State {
     fn adjust_published_monitors(&self, monitors: &mut [gevrek_engine::overlay_data::MonitorData]) {
         for monitor in monitors {
             monitor.zones_room = self.zones_room(monitor.handle);
+            // The panel beside a notch is where the engine keeps no place
+            // for one; and a notch no picture is beside is none.
+            let record = self
+                .desktop
+                .outputs
+                .iter()
+                .find(|record| record.id == monitor.handle && record.notch > 0);
+            let Some(record) = record else {
+                monitor.detail.notch = None;
+                continue;
+            };
+            let Some(display) = self
+                .core
+                .monitor_manager
+                .get_monitor(monitor.handle)
+                .map(gevrek_engine::outputs::MonitorInfo::display_ref)
+            else {
+                continue;
+            };
+            let on_it = self
+                .config
+                .desktop
+                .shell
+                .panels
+                .iter()
+                .filter(|panel| panel.is_on(&display));
+            if let Some(panel) = gevrek_model::settings::PanelProfile::beside_notch(on_it) {
+                let place = (
+                    record.rect.x,
+                    record.rect.y,
+                    record.rect.width,
+                    record.notch,
+                );
+                for (index, (id, at)) in monitor.panels.iter_mut().enumerate() {
+                    if *id == panel.id {
+                        *at = place;
+                        if index == 0 {
+                            monitor.bar = Some(place);
+                        }
+                    }
+                }
+            }
         }
     }
 

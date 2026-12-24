@@ -938,3 +938,70 @@ fn a_window_given_a_new_size_is_waited_for_until_its_program_has_drawn_it() {
     assert!(!window(&harness).2);
     assert_eq!(window(&harness).0, rect, "its place stays");
 }
+
+#[test]
+fn windows_stay_below_a_notch_and_the_panel_is_beside_it() {
+    use gevrek_engine::outputs::{Notch, OutputDetail};
+    let mut harness = Harness::new(Config::new());
+    let output = harness.output;
+    let client = harness.connect();
+    let (_, window) = harness.open(client, "one", "app");
+    harness.finish_transitions();
+    let whole = harness.state.desktop.output_rectangle(output).unwrap();
+    let before = harness.rect(window);
+    let tell = |harness: &mut Harness, notch: Option<Notch>| {
+        harness.state.set_output_modes(
+            output,
+            OutputDetail {
+                notch,
+                ..OutputDetail::default()
+            },
+        );
+        harness.pump();
+        harness.finish_transitions();
+    };
+    let notch = Notch {
+        height: 50,
+        left: 400,
+        width: 100,
+    };
+    tell(&mut harness, Some(notch));
+    let tiled = harness.rect(window);
+    assert!(tiled.y >= whole.y + 50, "{tiled:?}");
+    assert_eq!(tiled.y - before.y, 50);
+    // Fullscreen: all of the display below the notch.
+    let fill = |harness: &mut Harness, on: bool| {
+        use gevrek_engine::contract::StateChange;
+        use gevrek_engine::Desktop as _;
+        let change = StateChange::Fullscreen(on);
+        harness
+            .state
+            .desktop
+            .apply(&gevrek_engine::Effect::State { id: window, change })
+            .unwrap();
+        harness.pump();
+    };
+    fill(&mut harness, true);
+    let below = Rect::new(whole.x, whole.y + 50, whole.width, whole.height - 50);
+    assert_eq!(harness.rect(window), below);
+    // The notch's rows are left out of the picture: the window follows.
+    tell(&mut harness, None);
+    assert_eq!(harness.rect(window), whole);
+    tell(&mut harness, Some(notch));
+    assert_eq!(harness.rect(window), below);
+    fill(&mut harness, false);
+    // The shell is told of the notch, and the panel's place is beside it.
+    {
+        use gevrek_host::wm::WmHost as _;
+        let state = &harness.state;
+        let (mut monitors, _) = state
+            .core
+            .monitor_data(&state.desktop, &state.config.desktop);
+        state.adjust_published_monitors(&mut monitors);
+        assert_eq!(monitors[0].detail.notch, Some(notch));
+        let place = Some((whole.x, whole.y, whole.width, 50));
+        assert_eq!(monitors[0].bar, place);
+    }
+    tell(&mut harness, None);
+    assert_eq!(harness.rect(window), before);
+}
