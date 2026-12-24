@@ -109,6 +109,11 @@ fn name_of(layout: &xkb::State, code: Keycode) -> Option<String> {
 }
 
 impl State {
+    /// The modifiers held on each made-up keyboard.
+    pub(crate) fn virtual_modifiers(&self) -> impl Iterator<Item = &ModifiersState> {
+        self.virtual_keys.values().map(|keys| &keys.modifiers)
+    }
+
     fn virtual_layout(&mut self, id: ObjectId, layout: xkb::State) {
         if let Some(keys) = self.virtual_keys.get_mut(&id) {
             // (The modifiers stay until the program says others, as the
@@ -191,6 +196,8 @@ impl State {
             self.pick_escape.take_if(|held| *held == code);
             self.overview_escape.take_if(|held| *held == code);
         }
+        self.drag_keys_changed();
+        self.keys_held_changed();
     }
 }
 
@@ -229,7 +236,8 @@ impl Dispatch<ZwpVirtualKeyboardV1, Data> for State {
                 mods_latched,
                 mods_locked,
                 group,
-            } => {
+            } if !seen_already => {
+                // (An input method's are the real keyboard's, handed back.)
                 if let Some(keys) = state.virtual_keys.get_mut(&keyboard.id()) {
                     keys.layout.update_mask(
                         *mods_depressed,
@@ -241,6 +249,9 @@ impl Dispatch<ZwpVirtualKeyboardV1, Data> for State {
                     );
                     keys.modifiers.update_with(&keys.layout);
                 }
+                // (They come after the key that changed them.)
+                state.drag_keys_changed();
+                state.keys_held_changed();
             }
             zwp_virtual_keyboard_v1::Request::Key {
                 key, state: down, ..

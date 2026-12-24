@@ -5,6 +5,7 @@
 mod common;
 
 use common::Harness;
+use gevrek_host::wm::commands::Commands as _;
 use gevrek_model::command::DispatchCommand;
 use gevrek_model::config::Config;
 use gevrek_model::settings::{BindingProfile, BindingTrigger};
@@ -266,4 +267,84 @@ fn an_input_methods_keys_are_not_looked_at_a_second_time() {
         harness.clients[client].app.keys,
         [(KEY_LEFTALT, true), (KEY_Q, true), (KEY_Q, false)]
     );
+}
+
+/// Super on a made-up keyboard and the buttons of a made-up pointer, as a
+/// remote desktop (wayvnc) sends them, move and resize a window as those of
+/// real devices do; and a Super whose connection broke is not held.
+#[test]
+fn a_window_is_dragged_with_a_made_up_super_and_pointer() {
+    const KEY_LEFTMETA: u32 = 125;
+    /// Super, as the layouts here count modifiers (Mod4).
+    const SUPER: u32 = 1 << 6;
+    const LEFT: u32 = 0x110;
+    const RIGHT: u32 = 0x111;
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    let (_, window) = harness.open(client, "note", "org.test.note");
+    harness
+        .state
+        .run_command(DispatchCommand::ToggleFloating)
+        .expect("float");
+    harness.pump();
+    harness.finish_transitions();
+    let keyboard = made_up_keyboard(&harness, client);
+    send_layout(&keyboard, "us");
+    let handle = harness.clients[client].queue.handle();
+    let pointer = harness.clients[client]
+        .app
+        .virtual_pointers
+        .as_ref()
+        .expect("virtual pointers")
+        .create_virtual_pointer(None, &handle, ());
+    harness.pump();
+    let before = harness.rect(window);
+
+    // Without Super the button is the program's.
+    let grab = (f64::from(before.x + 30), f64::from(before.y + 30));
+    harness.state.pointer_moved(grab.into(), 0);
+    pointer.button(0, LEFT, Pressed);
+    harness.pump();
+    assert!(harness.state.drag.is_none());
+    pointer.button(0, LEFT, Released);
+    harness.pump();
+
+    keyboard.key(0, KEY_LEFTMETA, 1);
+    keyboard.modifiers(SUPER, 0, 0, 0);
+    pointer.button(0, LEFT, Pressed);
+    harness.pump();
+    assert!(harness.state.drag.is_some(), "Super and the left button");
+    pointer.motion(0, 100.0, 50.0);
+    pointer.button(0, LEFT, Released);
+    harness.pump();
+    assert!(harness.state.drag.is_none());
+    let moved = harness.rect(window);
+    assert_eq!((moved.x, moved.y), (before.x + 100, before.y + 50));
+    assert_eq!((moved.width, moved.height), (before.width, before.height));
+
+    // The right button resizes from the nearest corner, here the top left:
+    // the bottom right stays.
+    let corner = (f64::from(moved.x + 20), f64::from(moved.y + 20));
+    harness.state.pointer_moved(corner.into(), 0);
+    pointer.button(0, RIGHT, Pressed);
+    pointer.motion(0, 60.0, 40.0);
+    pointer.button(0, RIGHT, Released);
+    harness.pump();
+    let resized = harness.rect(window);
+    assert_eq!((resized.x, resized.y), (moved.x + 60, moved.y + 40));
+    assert_eq!(
+        (resized.width, resized.height),
+        (moved.width - 60, moved.height - 40)
+    );
+
+    // The keyboard goes with Super down: a click is a click again.
+    keyboard.destroy();
+    harness.pump();
+    pointer.button(0, LEFT, Pressed);
+    harness.pump();
+    assert!(harness.state.drag.is_none(), "nothing holds Super any more");
+    pointer.button(0, LEFT, Released);
+    harness.pump();
 }

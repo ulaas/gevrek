@@ -485,10 +485,7 @@ impl State {
             self.settle();
             return;
         }
-        let logo = self
-            .seat
-            .get_keyboard()
-            .is_some_and(|keyboard| drag_modifier_held(&keyboard.modifier_state()));
+        let logo = drag_modifier_held(&self.modifiers_held());
         if pressed
             && logo
             && (button == BUTTON_LEFT || button == BUTTON_RIGHT)
@@ -645,14 +642,12 @@ impl State {
     /// resizing windows with its buttons, moving a strip's view with its
     /// wheel) is held.
     pub fn strip_modifier_held(&self) -> bool {
-        self.seat.get_keyboard().is_some_and(|keyboard| {
-            // (Shift may be held with it: where the wheel with the
-            // modifier alone is bound, as to the workspaces, the wheel
-            // with Shift too is the strip's.)
-            let mut state = keyboard.modifier_state();
-            state.shift = false;
-            drag_modifier_held(&state)
-        })
+        // (Shift may be held with it: where the wheel with the
+        // modifier alone is bound, as to the workspaces, the wheel
+        // with Shift too is the strip's.)
+        let mut state = self.modifiers_held();
+        state.shift = false;
+        drag_modifier_held(&state)
     }
 
     pub fn pointer_wheel(&mut self, up: bool) -> bool {
@@ -677,13 +672,28 @@ impl State {
         }
     }
 
-    fn modifiers(&self) -> (bool, bool, bool, bool) {
-        self.seat
+    /// The modifiers held on any keyboard: the seat's, and those programs
+    /// make up (virtual_keyboard.rs), which the seat does not know of. What
+    /// the mouse does goes by it: a remote desktop's Super and its button
+    /// come from two devices that know nothing of each other.
+    pub(crate) fn modifiers_held(&self) -> ModifiersState {
+        let mut held = self
+            .seat
             .get_keyboard()
-            .map_or((false, false, false, false), |keyboard| {
-                let state = keyboard.modifier_state();
-                (state.ctrl, state.alt, state.shift, state.logo)
-            })
+            .map(|keyboard| keyboard.modifier_state())
+            .unwrap_or_default();
+        for made_up in self.virtual_modifiers() {
+            held.ctrl |= made_up.ctrl;
+            held.alt |= made_up.alt;
+            held.shift |= made_up.shift;
+            held.logo |= made_up.logo;
+        }
+        held
+    }
+
+    fn modifiers(&self) -> (bool, bool, bool, bool) {
+        let held = self.modifiers_held();
+        (held.ctrl, held.alt, held.shift, held.logo)
     }
 
     /// Run the bindings on a mouse button or wheel step. Returns whether
@@ -965,7 +975,7 @@ impl State {
 
     /// The modifiers held, told to the event stream where they are others
     /// than were last told (`keys.held`).
-    fn keys_held_changed(&mut self) {
+    pub(crate) fn keys_held_changed(&mut self) {
         let now = self.modifiers();
         if now == self.keys_held {
             return;
