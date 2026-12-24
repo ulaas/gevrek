@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gevrek_dm::GREETER_USER;
-/// The console the greeter is on, and the one a person's session is on.
+/// The console the greeter is on, and the one a person's session is on
+/// where it is free (else the first that is: `Machine::session_console`).
 const GREETER_CONSOLE: u32 = 1;
 const SESSION_CONSOLE: u32 = 2;
 /// Where the service's own things are while it runs.
@@ -340,6 +341,10 @@ trait Machine: Send + Sync + 'static {
     fn show(&self, console: u32);
     /// Let go of a console.
     fn release(&self, console: u32);
+    /// The console a person's session is to be on.
+    fn session_console(&self) -> u32 {
+        SESSION_CONSOLE
+    }
     /// The session's console is shown: the session may start.
     fn go(&self, session: &mut Self::Session);
     /// Wait until the session is over.
@@ -383,6 +388,24 @@ impl Machine for TheMachine {
 
     fn release(&self, console: u32) {
         crate::console::release(console);
+    }
+
+    fn session_console(&self) -> u32 {
+        // The second console, unless it is taken (a text login of the
+        // person's own there, which logind would not let the session
+        // share: VirtualTerminalAlreadyTaken); then the first free one.
+        if crate::console::is_free(SESSION_CONSOLE) {
+            return SESSION_CONSOLE;
+        }
+        match crate::console::free() {
+            Ok(free) if free > GREETER_CONSOLE => {
+                log::info!(
+                    "console {SESSION_CONSOLE} is taken: the session goes on console {free}"
+                );
+                free
+            }
+            Ok(_) | Err(_) => SESSION_CONSOLE,
+        }
     }
 
     fn go(&self, session: &mut Self::Session) {
@@ -432,11 +455,12 @@ fn login<M: Machine>(
         return Answer::no("A session is running already.");
     }
     log::debug!("the greeter asks for a session of {user}");
+    let console = machine.session_console();
     let order = Order {
         kind: Kind::User,
         user: user.clone(),
         password,
-        console: SESSION_CONSOLE,
+        console,
         command: session_command(),
         environment: Vec::new(),
     };
@@ -453,13 +477,13 @@ fn login<M: Machine>(
         running.store(false, Ordering::SeqCst);
         return answer;
     }
-    log::info!("a session of {user} on console {SESSION_CONSOLE}");
+    log::info!("a session of {user} on console {console}");
     // (The worker holds the session's console, so that what the greeter
     // showed last stays until the desktop's first frame.)
     // The login goes under its veil, and the desktop comes out from
     // under its own: the change of consoles is not seen as a cut.
     machine.veil();
-    machine.show(SESSION_CONSOLE);
+    machine.show(console);
     // Its console is shown: the session may start.
     machine.go(&mut session);
     let running = Arc::clone(running);
@@ -468,7 +492,7 @@ fn login<M: Machine>(
         machine.wait(session, &user);
         log::debug!("back to the greeter on console {GREETER_CONSOLE}");
         machine.show(GREETER_CONSOLE);
-        machine.release(SESSION_CONSOLE);
+        machine.release(console);
         running.store(false, Ordering::SeqCst);
     });
     answer
