@@ -15,7 +15,7 @@ use smithay::backend::input::{
 };
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::WindowSurfaceType;
-use smithay::input::keyboard::{FilterResult, Keycode};
+use smithay::input::keyboard::{FilterResult, Keycode, ModifiersState};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent as GesturePinchUpdateEventOut,
@@ -117,6 +117,9 @@ fn drag_modifier_held(state: &smithay::input::keyboard::ModifiersState) -> bool 
             _ => held == (false, false, true),
         })
 }
+
+/// The bindings a key hits, its name, the modifiers held, and the trigger.
+pub(crate) type KeyHit = (Vec<i32>, String, ModifiersState, BindingTrigger);
 
 /// What is under a point: a surface, and where that surface is.
 pub type Under = (WlSurface, Point<f64, Logical>);
@@ -528,7 +531,8 @@ impl State {
                 on_release_now,
             );
             if pressed {
-                self.hold(button, BindingDevice::Mouse, name);
+                let modifiers = self.modifiers();
+                self.hold(button, BindingDevice::Mouse, name, modifiers);
                 let (ids, consume) = self.matching_bindings(
                     BindingDevice::Mouse,
                     name,
@@ -717,8 +721,7 @@ impl State {
 
     /// Remember a key or button that went down, if a repeat or long-press
     /// binding is waiting on it.
-    fn hold(&mut self, code: u32, device: BindingDevice, name: &str) {
-        let modifiers = self.modifiers();
+    fn hold(&mut self, code: u32, device: BindingDevice, name: &str, modifiers: Chord) {
         let waits = self.bindings.iter().any(|(_, hotkey)| {
             hotkey.device == device
                 && crate::keys::canonical(&hotkey.key) == name
@@ -748,7 +751,7 @@ impl State {
         }
     }
 
-    fn release_held(&mut self, code: u32) {
+    pub(crate) fn release_held(&mut self, code: u32) {
         self.held.retain(|held| held.code != code);
     }
 
@@ -989,297 +992,299 @@ impl State {
     /// A key went down or up: bindings see it first, then the focused
     /// client. `code` is the xkb keycode (the evdev code plus 8).
     pub fn key_event(&mut self, code: Keycode, key_state: KeyState, time: u32) {
-        {
-            {
-                let serial = SERIAL_COUNTER.next_serial();
-                let Some(keyboard) = self.seat.get_keyboard() else {
-                    return;
-                };
-                let pressed = key_state == KeyState::Pressed;
-                // A program that asked for every key (a virtual machine, a
-                // nested gevrek) gets them: bindings rest while it has the
-                // keyboard. Asked before the keyboard is used below.
-                // (The key before this one may have been the layout's
-                // own switch: Alt+Shift. Its release is the next key.)
-                self.refresh_keyboard_layout();
-                let inhibited = self.shortcuts_inhibited();
-                let asked_for_keys = self.shortcuts_inhibit_requested();
-                let mut toggle_inhibit = false;
-                let hit = keyboard.input(
-                    self,
-                    code,
-                    key_state,
-                    serial,
-                    time,
-                    |state, modifiers, keysym| {
-                        // Ctrl+Alt+F<n> is the key for another virtual
-                        // terminal (XF86Switch_VT_1 to _12), where gevrek
-                        // owns one. Nested in a window it is an ordinary
-                        // chord that a binding may use.
-                        let switch = keysym.modified_sym().raw();
-                        if state.vt_switching
-                            && pressed
-                            && (0x1008_fe01..=0x1008_fe0c).contains(&switch)
-                        {
-                            state.vt_request = Some((switch - 0x1008_fe00) as i32);
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        // The key without modifiers applied: Shift+1 is "1".
-                        // By its place on the keyboard, not by the layout
-                        // that is active: where a layout has no Latin
-                        // letter on a key (Turkish, Greek, Cyrillic), the
-                        // one another layout has there is taken, so
-                        // Super+T is the same key whatever is typed with it.
-                        let name = keysym
-                            .raw_latin_sym_or_raw_current_sym()
-                            .or_else(|| keysym.raw_syms().first().copied())
-                            .and_then(|keysym| crate::keys::key_name(keysym.raw()));
-                        let Some(name) = name else {
-                            return FilterResult::Forward;
-                        };
-                        let chord = (
-                            modifiers.ctrl,
-                            modifiers.alt,
-                            modifiers.shift,
-                            modifiers.logo,
-                        );
-                        // Ctrl+Alt+Backspace twice within two seconds ends
-                        // the session. It is not a binding and cannot be
-                        // taken away: the way out when the configuration,
-                        // or a program holding every key, leaves no other.
-                        if name == "BACKSPACE" && chord == (true, true, false, false) {
-                            if pressed {
-                                let now = std::time::Instant::now();
-                                let again = state.rescue_pressed.is_some_and(|before| {
-                                    now.duration_since(before) < std::time::Duration::from_secs(2)
-                                });
-                                if again {
-                                    log::warn!("Ctrl+Alt+Backspace twice: the session ends");
-                                    state.running = false;
-                                }
-                                state.rescue_pressed = Some(now);
-                            }
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        // Super+Escape is the way out of (and back into)
-                        // handing every key to a program. It always works.
-                        if asked_for_keys
-                            && name == "ESCAPE"
-                            && chord == (false, false, false, true)
-                        {
-                            if pressed {
-                                toggle_inhibit = true;
-                                state.suppressed_keys.insert(code.raw());
-                            } else {
-                                state.suppressed_keys.remove(&code.raw());
-                            }
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        if inhibited || state.locked {
-                            // A key let go here was let go: one whose
-                            // press gevrek kept (the key that locked the
-                            // session, let go after the lock came) is not
-                            // remembered as held or kept. (It was, and the
-                            // next press of it after unlocking reached its
-                            // program without its release.)
-                            if !pressed {
-                                state.release_held(code.raw());
-                                state.suppressed_keys.remove(&code.raw());
-                            } else if state.locked {
-                                state.revive_locker();
-                            }
-                            return FilterResult::Forward;
-                        }
-                        // A window is being picked: Escape ends that, and
-                        // is nobody else's (nor is its release).
-                        if name == "ESCAPE"
-                            && chord == (false, false, false, false)
-                            && (state.picking.is_some()
-                                || (!pressed && state.pick_escape == Some(code.raw())))
-                        {
-                            if pressed {
-                                state.pick_cancel_asked = true;
-                                state.pick_escape = Some(code.raw());
-                            } else {
-                                state.pick_escape = None;
-                            }
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        // The overview of one workspace's windows is up:
-                        // its keys are its own (Escape, the arrows, Tab,
-                        // Enter), and so is their release, though the
-                        // overview may be gone by then.
-                        if chord == (false, false, false, false)
-                            && ((pressed
-                                && crate::window_overview::is_its_key(&name)
-                                && state.window_overview_is_up())
-                                || (!pressed && state.window_overview.held.contains(&code.raw())))
-                        {
-                            if pressed {
-                                state.window_overview.held.insert(code.raw());
-                                state.window_overview.asked = Some(name.to_string());
-                            } else {
-                                state.window_overview.held.remove(&code.raw());
-                            }
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        // The overview of every workspace is up: Escape
-                        // puts it away, and is nobody else's (nor is its
-                        // release, when the overview is gone by then).
-                        if name == "ESCAPE"
-                            && chord == (false, false, false, false)
-                            && (state.workspace_overview.is_some()
-                                || (!pressed && state.overview_escape == Some(code.raw())))
-                        {
-                            if pressed {
-                                state.overview_leave_asked = true;
-                                state.overview_escape = Some(code.raw());
-                            } else {
-                                state.overview_escape = None;
-                            }
-                            return FilterResult::Intercept((
-                                Vec::new(),
-                                String::new(),
-                                *modifiers,
-                                BindingTrigger::Press,
-                            ));
-                        }
-                        if pressed {
-                            state.pending_holds.push((code.raw(), name.clone()));
-                        } else {
-                            state.release_held(code.raw());
-                        }
-                        // A key that comes up is the stroke it was when it
-                        // went down: its release is looked for with the
-                        // modifiers held then, whichever of them were let
-                        // go first (as on Windows, `hotkey.rs`). What runs
-                        // is told those modifiers too.
-                        // And with the bindings that were live then: a
-                        // press that goes into another set of bindings
-                        // (a submap) is let go in the one it was pressed
-                        // in.
-                        let (on_release_now, _) = state.matching_bindings(
-                            BindingDevice::Keyboard,
-                            &name,
-                            chord,
-                            BindingTrigger::Release,
-                        );
-                        let (chord, on_release) = stroke(
-                            &mut state.pressed_with,
-                            code.raw(),
-                            pressed,
-                            chord,
-                            on_release_now,
-                        );
-                        let mut told = *modifiers;
-                        (told.ctrl, told.alt, told.shift, told.logo) = chord;
-                        let modifiers = &told;
-                        if !pressed {
-                            // (Bindings rest while gevrek is paused.)
-                            let ids = if state.paused { Vec::new() } else { on_release };
-                            // The release of a key whose press was kept
-                            // is kept too; one whose press the program
-                            // saw is seen by it.
-                            if state.suppressed_keys.remove(&code.raw()) {
-                                return FilterResult::Intercept((
-                                    ids,
-                                    name,
-                                    *modifiers,
-                                    BindingTrigger::Release,
-                                ));
-                            }
-                            if !ids.is_empty() {
-                                state.pending_bindings.push((
-                                    ids,
-                                    name,
-                                    *modifiers,
-                                    BindingTrigger::Release,
-                                ));
-                            }
-                            return FilterResult::Forward;
-                        }
-                        let trigger = BindingTrigger::Press;
-                        let (ids, consume) =
-                            state.matching_bindings(BindingDevice::Keyboard, &name, chord, trigger);
-                        if consume {
-                            state.suppressed_keys.insert(code.raw());
-                            FilterResult::Intercept((ids, name, *modifiers, trigger))
-                        } else {
-                            // A binding that lets the key through runs, and
-                            // the client gets the key as well.
-                            if !ids.is_empty() {
-                                state
-                                    .pending_bindings
-                                    .push((ids, name, *modifiers, trigger));
-                            }
-                            FilterResult::Forward
-                        }
-                    },
-                );
-                // (Ctrl or Shift, while something is dragged: what the
-                // drag does is another thing now.)
-                self.drag_keys_changed();
-                self.keys_held_changed();
-                if std::mem::take(&mut self.pick_cancel_asked) {
-                    self.end_pick(None);
+        let serial = SERIAL_COUNTER.next_serial();
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let pressed = key_state == KeyState::Pressed;
+        // (The key before this one may have been the layout's own switch:
+        // Alt+Shift. Its release is the next key.)
+        self.refresh_keyboard_layout();
+        // Asked before the keyboard is used below.
+        let rest = self.bindings_rest();
+        let hit = keyboard.input(
+            self,
+            code,
+            key_state,
+            serial,
+            time,
+            |state, modifiers, keysym| {
+                let switch = keysym.modified_sym().raw();
+                // The key without modifiers applied: Shift+1 is "1".
+                // By its place on the keyboard, not by the layout
+                // that is active: where a layout has no Latin
+                // letter on a key (Turkish, Greek, Cyrillic), the
+                // one another layout has there is taken, so
+                // Super+T is the same key whatever is typed with it.
+                let name = keysym
+                    .raw_latin_sym_or_raw_current_sym()
+                    .or_else(|| keysym.raw_syms().first().copied())
+                    .and_then(|keysym| crate::keys::key_name(keysym.raw()));
+                state.key_decided(code.raw(), pressed, switch, name, modifiers, rest)
+            },
+        );
+        self.key_followed(hit);
+    }
+
+    /// Whether bindings rest because a program that asked for every key (a
+    /// virtual machine, a nested gevrek) has the keyboard and gets them,
+    /// and whether one has asked.
+    pub(crate) fn bindings_rest(&self) -> (bool, bool) {
+        (
+            self.shortcuts_inhibited(),
+            self.shortcuts_inhibit_requested(),
+        )
+    }
+
+    /// Whether a key is gevrek's or the focused client's: the same for a
+    /// real keyboard and one a program makes up (virtual_keyboard.rs).
+    /// `code` tells the key from every other one that may be down, `switch`
+    /// is its keysym with the modifiers applied, `name` what bindings call
+    /// it, and `rest` is `bindings_rest`. What it asks for is done by
+    /// `key_followed`, which is to be called next.
+    pub(crate) fn key_decided(
+        &mut self,
+        code: u32,
+        pressed: bool,
+        switch: u32,
+        name: Option<String>,
+        modifiers: &ModifiersState,
+        (inhibited, asked_for_keys): (bool, bool),
+    ) -> FilterResult<KeyHit> {
+        // Ctrl+Alt+F<n> is the key for another virtual
+        // terminal (XF86Switch_VT_1 to _12), where gevrek
+        // owns one. Nested in a window it is an ordinary
+        // chord that a binding may use.
+        if self.vt_switching && pressed && (0x1008_fe01..=0x1008_fe0c).contains(&switch) {
+            self.vt_request = Some((switch - 0x1008_fe00) as i32);
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        let Some(name) = name else {
+            return FilterResult::Forward;
+        };
+        let chord = (
+            modifiers.ctrl,
+            modifiers.alt,
+            modifiers.shift,
+            modifiers.logo,
+        );
+        // Ctrl+Alt+Backspace twice within two seconds ends
+        // the session. It is not a binding and cannot be
+        // taken away: the way out when the configuration,
+        // or a program holding every key, leaves no other.
+        if name == "BACKSPACE" && chord == (true, true, false, false) {
+            if pressed {
+                let now = std::time::Instant::now();
+                let again = self.rescue_pressed.is_some_and(|before| {
+                    now.duration_since(before) < std::time::Duration::from_secs(2)
+                });
+                if again {
+                    log::warn!("Ctrl+Alt+Backspace twice: the session ends");
+                    self.running = false;
                 }
-                if std::mem::take(&mut self.overview_leave_asked) {
-                    self.leave_workspace_overview(None);
-                }
-                if let Some(key) = self.window_overview.asked.take() {
-                    self.window_overview_key(&key);
-                    self.sync_window_overview();
-                }
-                if toggle_inhibit && !self.toggle_shortcuts_inhibit() {
-                    log::debug!("Super+Escape: no program has asked for every key");
-                }
-                for (code, name) in std::mem::take(&mut self.pending_holds) {
-                    self.hold(code, BindingDevice::Keyboard, &name);
-                }
-                let mut triggered = std::mem::take(&mut self.pending_bindings);
-                triggered.extend(hit);
-                for (ids, key, modifiers, trigger) in triggered {
-                    if ids.is_empty() {
-                        continue;
-                    }
-                    self.bindings_triggered(&HotkeyEvent {
-                        registration_ids: ids,
-                        key,
-                        ctrl: modifiers.ctrl,
-                        alt: modifiers.alt,
-                        shift: modifiers.shift,
-                        win: modifiers.logo,
-                        device: BindingDevice::Keyboard,
-                        trigger,
-                        held_ms: 0,
-                    });
-                }
+                self.rescue_pressed = Some(now);
             }
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        // Super+Escape is the way out of (and back into)
+        // handing every key to a program. It always works.
+        if asked_for_keys && name == "ESCAPE" && chord == (false, false, false, true) {
+            if pressed {
+                self.inhibit_toggle_asked = true;
+                self.suppressed_keys.insert(code);
+            } else {
+                self.suppressed_keys.remove(&code);
+            }
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        if inhibited || self.locked {
+            // A key let go here was let go: one whose
+            // press gevrek kept (the key that locked the
+            // session, let go after the lock came) is not
+            // remembered as held or kept. (It was, and the
+            // next press of it after unlocking reached its
+            // program without its release.)
+            if !pressed {
+                self.release_held(code);
+                self.suppressed_keys.remove(&code);
+            } else if self.locked {
+                self.revive_locker();
+            }
+            return FilterResult::Forward;
+        }
+        // A window is being picked: Escape ends that, and
+        // is nobody else's (nor is its release).
+        if name == "ESCAPE"
+            && chord == (false, false, false, false)
+            && (self.picking.is_some() || (!pressed && self.pick_escape == Some(code)))
+        {
+            if pressed {
+                self.pick_cancel_asked = true;
+                self.pick_escape = Some(code);
+            } else {
+                self.pick_escape = None;
+            }
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        // The overview of one workspace's windows is up:
+        // its keys are its own (Escape, the arrows, Tab,
+        // Enter), and so is their release, though the
+        // overview may be gone by then.
+        if chord == (false, false, false, false)
+            && ((pressed
+                && crate::window_overview::is_its_key(&name)
+                && self.window_overview_is_up())
+                || (!pressed && self.window_overview.held.contains(&code)))
+        {
+            if pressed {
+                self.window_overview.held.insert(code);
+                self.window_overview.asked = Some(name.to_string());
+            } else {
+                self.window_overview.held.remove(&code);
+            }
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        // The overview of every workspace is up: Escape
+        // puts it away, and is nobody else's (nor is its
+        // release, when the overview is gone by then).
+        if name == "ESCAPE"
+            && chord == (false, false, false, false)
+            && (self.workspace_overview.is_some()
+                || (!pressed && self.overview_escape == Some(code)))
+        {
+            if pressed {
+                self.overview_leave_asked = true;
+                self.overview_escape = Some(code);
+            } else {
+                self.overview_escape = None;
+            }
+            return FilterResult::Intercept((
+                Vec::new(),
+                String::new(),
+                *modifiers,
+                BindingTrigger::Press,
+            ));
+        }
+        if pressed {
+            self.pending_holds.push((code, name.clone(), chord));
+        } else {
+            self.release_held(code);
+        }
+        // A key that comes up is the stroke it was when it
+        // went down: its release is looked for with the
+        // modifiers held then, whichever of them were let
+        // go first (as on Windows, `hotkey.rs`). What runs
+        // is told those modifiers too.
+        // And with the bindings that were live then: a
+        // press that goes into another set of bindings
+        // (a submap) is let go in the one it was pressed
+        // in.
+        let (on_release_now, _) = self.matching_bindings(
+            BindingDevice::Keyboard,
+            &name,
+            chord,
+            BindingTrigger::Release,
+        );
+        let (chord, on_release) =
+            stroke(&mut self.pressed_with, code, pressed, chord, on_release_now);
+        let mut told = *modifiers;
+        (told.ctrl, told.alt, told.shift, told.logo) = chord;
+        let modifiers = &told;
+        if !pressed {
+            // (Bindings rest while gevrek is paused.)
+            let ids = if self.paused { Vec::new() } else { on_release };
+            // The release of a key whose press was kept
+            // is kept too; one whose press the program
+            // saw is seen by it.
+            if self.suppressed_keys.remove(&code) {
+                return FilterResult::Intercept((ids, name, *modifiers, BindingTrigger::Release));
+            }
+            if !ids.is_empty() {
+                self.pending_bindings
+                    .push((ids, name, *modifiers, BindingTrigger::Release));
+            }
+            return FilterResult::Forward;
+        }
+        let trigger = BindingTrigger::Press;
+        let (ids, consume) = self.matching_bindings(BindingDevice::Keyboard, &name, chord, trigger);
+        if consume {
+            self.suppressed_keys.insert(code);
+            FilterResult::Intercept((ids, name, *modifiers, trigger))
+        } else {
+            // A binding that lets the key through runs, and
+            // the client gets the key as well.
+            if !ids.is_empty() {
+                self.pending_bindings.push((ids, name, *modifiers, trigger));
+            }
+            FilterResult::Forward
+        }
+    }
+
+    /// Do what `key_decided` found a key to ask for, once the key has gone
+    /// where it goes.
+    pub(crate) fn key_followed(&mut self, hit: Option<KeyHit>) {
+        // (Ctrl or Shift, while something is dragged: what the
+        // drag does is another thing now.)
+        self.drag_keys_changed();
+        self.keys_held_changed();
+        if std::mem::take(&mut self.pick_cancel_asked) {
+            self.end_pick(None);
+        }
+        if std::mem::take(&mut self.overview_leave_asked) {
+            self.leave_workspace_overview(None);
+        }
+        if let Some(key) = self.window_overview.asked.take() {
+            self.window_overview_key(&key);
+            self.sync_window_overview();
+        }
+        if std::mem::take(&mut self.inhibit_toggle_asked) && !self.toggle_shortcuts_inhibit() {
+            log::debug!("Super+Escape: no program has asked for every key");
+        }
+        for (code, name, chord) in std::mem::take(&mut self.pending_holds) {
+            self.hold(code, BindingDevice::Keyboard, &name, chord);
+        }
+        let mut triggered = std::mem::take(&mut self.pending_bindings);
+        triggered.extend(hit);
+        for (ids, key, modifiers, trigger) in triggered {
+            if ids.is_empty() {
+                continue;
+            }
+            self.bindings_triggered(&HotkeyEvent {
+                registration_ids: ids,
+                key,
+                ctrl: modifiers.ctrl,
+                alt: modifiers.alt,
+                shift: modifiers.shift,
+                win: modifiers.logo,
+                device: BindingDevice::Keyboard,
+                trigger,
+                held_ms: 0,
+            });
         }
     }
 

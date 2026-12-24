@@ -22,6 +22,9 @@ use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2, zwp_input_method_v2,
+};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -292,6 +295,7 @@ pub struct ClientApp {
     pub seat: Option<wl_seat::WlSeat>,
     pub virtual_pointers: Option<zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1>,
     pub virtual_keyboards: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
+    pub input_methods: Option<zwp_input_method_manager_v2::ZwpInputMethodManagerV2>,
     pub layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     pub lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     /// The lock this client asked for, and what it was told of it:
@@ -519,6 +523,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientApp {
                 }
                 "zwp_virtual_keyboard_manager_v1" => {
                     state.virtual_keyboards = Some(registry.bind(name, 1, handle, ()));
+                }
+                "zwp_input_method_manager_v2" => {
+                    state.input_methods = Some(registry.bind(name, 1, handle, ()));
                 }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, handle, ())),
                 "xdg_wm_base" => {
@@ -764,6 +771,8 @@ ignore_events!(
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
     zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+    zwp_input_method_v2::ZwpInputMethodV2,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
 );

@@ -453,7 +453,12 @@ pub struct State {
     /// (`desktop.hot_corners`).
     pub hot_corners: gevrek_engine::hot_corners::Watch,
     /// Keys that went down in the key event being handled.
-    pub pending_holds: Vec<(u32, String)>,
+    pub pending_holds: Vec<(u32, String, crate::input::Chord)>,
+    /// The key being handled asked to hand every key to a program, or to
+    /// take them back (Super+Escape).
+    pub(crate) inhibit_toggle_asked: bool,
+    /// The keyboards programs made up, and what is held on them.
+    pub(crate) virtual_keys: crate::virtual_keyboard::VirtualKeyboards,
     /// Mouse buttons whose press a binding kept from the client.
     pub suppressed_buttons: std::collections::HashSet<u32>,
     /// The menu that is open with a grab, if one is (`XdgShellHandler::grab`).
@@ -926,6 +931,8 @@ impl State {
             hot_corners: Default::default(),
             window_overview: Default::default(),
             pending_holds: Vec::new(),
+            inhibit_toggle_asked: false,
+            virtual_keys: Default::default(),
             suppressed_buttons: Default::default(),
             popup_grab: None,
             surface_outputs: Default::default(),
