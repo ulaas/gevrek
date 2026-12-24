@@ -880,6 +880,16 @@ fn night_light(hardware: &mut Hardware, state: &mut State) {
             .map(|crtc| crtc.gamma_length() as usize)
             .unwrap_or(0);
         if size == 0 {
+            // No ramp (Apple's display controller, among others): the
+            // colour matrix of the display, where it has one.
+            match colour_matrix(&hardware.drm, surface.crtc, kelvin, (red, green, blue)) {
+                Some(Ok(())) => {
+                    COLOUR_RAMP.worked();
+                    given += 1
+                }
+                Some(Err(error)) => COLOUR_RAMP.failed(error),
+                None => {}
+            }
             continue;
         }
         let ramp = |factor: f32| gevrek_model::night_light::ramp(size, factor);
@@ -918,6 +928,43 @@ fn night_light(hardware: &mut Hardware, state: &mut State) {
         _ => {}
     }
     hardware.night = Some((wanted, displays));
+}
+
+/// Gives a display's CRTC the night light as its colour matrix (`CTM`):
+/// red, green and blue each multiplied by its factor, and no matrix at all
+/// at the displays' own colour. `None` where the CRTC has no matrix.
+fn colour_matrix(
+    drm: &DrmDevice,
+    crtc: smithay::reexports::drm::control::crtc::Handle,
+    kelvin: u32,
+    (red, green, blue): (f32, f32, f32),
+) -> Option<std::io::Result<()>> {
+    use smithay::reexports::drm::control::Device as _;
+    let properties = drm.get_properties(crtc).ok()?;
+    let (handles, _) = properties.as_props_and_values();
+    let property = handles.iter().copied().find(|handle| {
+        drm.get_property(*handle)
+            .is_ok_and(|info| info.name().to_bytes() == b"CTM")
+    })?;
+    if kelvin == gevrek_model::night_light::NEUTRAL {
+        return Some(drm.set_property(crtc, property, 0));
+    }
+    /// The kernel's `drm_color_ctm`: nine S31.32 numbers (sign and
+    /// magnitude), row by row.
+    #[repr(C)]
+    struct Ctm([u64; 9]);
+    let fixed = |factor: f32| (f64::from(factor.clamp(0.0, 1.0)) * (1u64 << 32) as f64) as u64;
+    let matrix = Ctm([fixed(red), 0, 0, 0, fixed(green), 0, 0, 0, fixed(blue)]);
+    Some((|| {
+        let blob = drm.create_property_blob(&matrix)?;
+        let smithay::reexports::drm::control::property::Value::Blob(id) = blob else {
+            return Err(std::io::Error::other("the matrix was not made a blob"));
+        };
+        let set = drm.set_property(crtc, property, id);
+        // (The CRTC keeps its own reference to the blob it was given.)
+        let _ = drm.destroy_property_blob(id);
+        set
+    })())
 }
 
 /// A refresh rate that follows the program (`variable_refresh`): switched
