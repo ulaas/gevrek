@@ -14,12 +14,29 @@ use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use users::os::unix::UserExt;
 
-/// The PAM service a session of this kind goes through.
-fn service_of(kind: Kind) -> &'static str {
-    match kind {
+/// The PAM service a session of this order goes through.
+fn service_of(order: &Order) -> &'static str {
+    match order.kind {
         Kind::Greeter => "gevrek-greeter",
+        Kind::User if order.fingerprint => FINGERPRINT_SERVICE,
         Kind::User => "gevrek-dm",
     }
+}
+
+/// The PAM service of a login by a finger: `pam_fprintd` in place of the
+/// password, the rest as a password login has it.
+const FINGERPRINT_SERVICE: &str = "gevrek-dm-fingerprint";
+
+/// What PAM answers where a finger cannot be asked for at all: no
+/// reader, no finger taken for the person (pam_fprintd's
+/// AUTHINFO_UNAVAIL), no pam_fprintd (MODULE_UNKNOWN, OPEN_ERR), and
+/// not what a finger that was not recognised comes to.
+fn no_fingerprint_here(code: pam::PamReturnCode) -> bool {
+    use pam::PamReturnCode as Code;
+    matches!(
+        code,
+        Code::Authinfo_Unavail | Code::Module_Unknown | Code::Open_Err | Code::Symbol_Err
+    )
 }
 
 /// What a session is told of itself: logind reads these when PAM opens
@@ -131,17 +148,31 @@ pub fn run() -> anyhow::Result<()> {
     for (name, value) in &environment {
         std::env::set_var(name, value);
     }
+    // A system with no service for fingers has no fingerprint login.
+    // (PAM would go to its service `other` then, which says no as a
+    // finger that was not recognised does.)
+    if order.fingerprint
+        && !std::path::Path::new("/etc/pam.d")
+            .join(FINGERPRINT_SERVICE)
+            .is_file()
+    {
+        log::debug!("there is no PAM service {FINGERPRINT_SERVICE}: no fingerprint login");
+        say(&Answer::no_fingerprint());
+        std::process::exit(1);
+    }
     let mut client =
-        crate::pam_session::Session::start(service_of(order.kind), &order.user, &order.password)
+        crate::pam_session::Session::start(service_of(&order), &order.user, &order.password)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
-    log::debug!(
-        "PAM checks {} through {}",
-        order.user,
-        service_of(order.kind)
-    );
+    log::debug!("PAM checks {} through {}", order.user, service_of(&order));
     if let Err(error) = client.authenticate() {
         log::info!("{} was not let in: {error:?}", order.user);
-        say(&Answer::no("The name or the password is not right."));
+        if order.fingerprint && no_fingerprint_here(error) {
+            say(&Answer::no_fingerprint());
+        } else if order.fingerprint {
+            say(&Answer::no(gevrek_dm::wire::NOT_RECOGNISED));
+        } else {
+            say(&Answer::no("The name or the password is not right."));
+        }
         std::process::exit(1);
     }
     log::debug!("PAM let {} in: the session is opened", order.user);
@@ -335,6 +366,7 @@ mod tests {
             console: 2,
             command: "gevrek-session".to_string(),
             environment: vec![("GEVREK_X".to_string(), "1".to_string())],
+            fingerprint: false,
         };
         let environment = session_environment(&order, 1000);
         let of = |name: &str| {
@@ -356,8 +388,29 @@ mod tests {
         };
         let environment = session_environment(&greeter, 970);
         assert!(environment.contains(&("XDG_SESSION_CLASS".to_string(), "greeter".to_string())));
-        assert_eq!(service_of(Kind::Greeter), "gevrek-greeter");
-        assert_eq!(service_of(Kind::User), "gevrek-dm");
+        assert_eq!(service_of(&greeter), "gevrek-greeter");
+        let by_finger = Order {
+            fingerprint: true,
+            ..greeter.clone()
+        };
+        // (The greeter's own session never goes by a finger.)
+        assert_eq!(service_of(&by_finger), "gevrek-greeter");
+        let person = Order {
+            kind: Kind::User,
+            ..by_finger
+        };
+        assert_eq!(service_of(&person), FINGERPRINT_SERVICE);
+        assert_eq!(
+            service_of(&Order {
+                fingerprint: false,
+                ..person
+            }),
+            "gevrek-dm"
+        );
+        assert!(no_fingerprint_here(pam::PamReturnCode::Authinfo_Unavail));
+        assert!(no_fingerprint_here(pam::PamReturnCode::Module_Unknown));
+        assert!(!no_fingerprint_here(pam::PamReturnCode::Auth_Err));
+        assert!(!no_fingerprint_here(pam::PamReturnCode::MaxTries));
         assert_eq!(
             session_of("0::/user.slice/user-1000.slice/session-12.scope\n").as_deref(),
             Some("12")

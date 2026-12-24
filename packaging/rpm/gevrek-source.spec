@@ -97,10 +97,17 @@ cat > %{buildroot}%{_sysconfdir}/pam.d/gevrek-lock <<'PAM'
 auth       include      system-auth
 account    include      system-auth
 PAM
+# And by a finger, where fprintd has a reader (not offered where there is none).
+cat > %{buildroot}%{_sysconfdir}/pam.d/gevrek-lock-fingerprint <<'PAM'
+#%PAM-1.0
+auth       required     pam_fprintd.so
+account    include      system-auth
+PAM
 # gevrek's own display manager (resources/dm/README.md). Installed, not
 # enabled: `systemctl enable gevrek-dm` in place of the one the machine has.
 install -D -m 0644 resources/dm/gevrek-dm.service %{buildroot}%{_unitdir}/gevrek-dm.service
 install -D -m 0644 resources/dm/pam-gevrek-dm %{buildroot}%{_sysconfdir}/pam.d/gevrek-dm
+install -D -m 0644 resources/dm/pam-gevrek-dm-fingerprint %{buildroot}%{_sysconfdir}/pam.d/gevrek-dm-fingerprint
 install -D -m 0644 resources/dm/pam-gevrek-greeter %{buildroot}%{_sysconfdir}/pam.d/gevrek-greeter
 install -D -m 0644 resources/dm/sysusers.conf %{buildroot}%{_sysusersdir}/gevrek-dm.conf
 install -D -m 0644 resources/dm/tmpfiles.conf %{buildroot}%{_tmpfilesdir}/gevrek-dm.conf
@@ -146,12 +153,14 @@ fi
 %{_datadir}/xdg-desktop-portal/gevrek-portals.conf
 %{_datadir}/xdg-desktop-portal/portals/gevrek.portal
 %config(noreplace) %{_sysconfdir}/pam.d/gevrek-lock
+%config(noreplace) %{_sysconfdir}/pam.d/gevrek-lock-fingerprint
 %{_bindir}/gevrek-dm
 %{_unitdir}/gevrek-dm.service
 %{_sysusersdir}/gevrek-dm.conf
 %{_tmpfilesdir}/gevrek-dm.conf
 %{_datadir}/selinux/packages/gevrek-dm.cil
 %config(noreplace) %{_sysconfdir}/pam.d/gevrek-dm
+%config(noreplace) %{_sysconfdir}/pam.d/gevrek-dm-fingerprint
 %dir %{_datadir}/plymouth
 %dir %{_datadir}/plymouth/themes
 %{_datadir}/plymouth/themes/gevrek

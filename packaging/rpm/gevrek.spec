@@ -57,6 +57,12 @@ cat > %{buildroot}%{_sysconfdir}/pam.d/gevrek-lock <<'PAM'
 auth       include      system-auth
 account    include      system-auth
 PAM
+# And by a finger, where fprintd has a reader (not offered where there is none).
+cat > %{buildroot}%{_sysconfdir}/pam.d/gevrek-lock-fingerprint <<'PAM'
+#%PAM-1.0
+auth       required     pam_fprintd.so
+account    include      system-auth
+PAM
 install -D -m 0644 %{gevrek_root}/LICENSE %{buildroot}%{_licensedir}/gevrek/LICENSE
 install -D -m 0644 %{gevrek_root}/docs/LINUX.md %{buildroot}%{_docdir}/gevrek/LINUX.md
 
@@ -80,3 +86,4 @@ install -D -m 0644 %{gevrek_root}/docs/LINUX.md %{buildroot}%{_docdir}/gevrek/LI
 %{_datadir}/xdg-desktop-portal/gevrek-portals.conf
 %{_datadir}/xdg-desktop-portal/portals/gevrek.portal
 %config(noreplace) %{_sysconfdir}/pam.d/gevrek-lock
+%config(noreplace) %{_sysconfdir}/pam.d/gevrek-lock-fingerprint

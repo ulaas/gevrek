@@ -1,0 +1,13 @@
+#%PAM-1.0
+# A person logging in through gevrek's display manager by a finger, on
+# Arch (pam-gevrek-dm-fingerprint says what it is): the account and the
+# session through system-local-login, as pam-gevrek-dm.arch has them.
+auth       required     pam_shells.so
+auth       requisite    pam_nologin.so
+auth       required     pam_fprintd.so
+account    include      system-local-login
+password   required     pam_deny.so
+session    include      system-local-login
+-session   optional     pam_gnome_keyring.so auto_start
+-session   optional     pam_kwallet6.so auto_start
+-session   optional     pam_kwallet5.so auto_start

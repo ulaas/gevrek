@@ -12,6 +12,7 @@ What is here, and where a package puts it:
 | `gevrek-dm.service` | `/usr/lib/systemd/system/gevrek-dm.service` |
 | `pam-gevrek-dm` | `/etc/pam.d/gevrek-dm` |
 | `pam-gevrek-dm.arch` | `/etc/pam.d/gevrek-dm` on Arch (its logins go through `system-local-login`) |
+| `pam-gevrek-dm-fingerprint` (`.arch`, `.debian`) | `/etc/pam.d/gevrek-dm-fingerprint`: the login by a finger, offered where fprintd has a reader |
 | `pam-gevrek-greeter` | `/etc/pam.d/gevrek-greeter` |
 | `sysusers.conf` | `/usr/lib/sysusers.d/gevrek-dm.conf` |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/gevrek-dm.conf` |

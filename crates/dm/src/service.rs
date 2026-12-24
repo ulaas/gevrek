@@ -175,8 +175,18 @@ fn start_worker(order: &Order) -> anyhow::Result<(Child, Answer, std::process::C
     );
     let mut to = child.stdin.take().expect("a pipe to the worker");
     writeln!(to, "{}", serde_json::to_string(order)?)?;
+    // (A worker that waits for a finger may be told to give way to a
+    // password: `Machine::cancel_fingerprint`.)
+    if order.fingerprint {
+        FINGER_WORKER.store(child.id() as i32, Ordering::SeqCst);
+    }
     let mut line = String::new();
-    BufReader::new(child.stdout.take().expect("a pipe from the worker")).read_line(&mut line)?;
+    let read =
+        BufReader::new(child.stdout.take().expect("a pipe from the worker")).read_line(&mut line);
+    if order.fingerprint {
+        FINGER_WORKER.store(0, Ordering::SeqCst);
+    }
+    read?;
     let answer: Answer = serde_json::from_str(&line).unwrap_or_else(|error| {
         log::debug!("the worker's answer was not understood: {error}");
         Answer::no("The session could not be opened.")
@@ -193,6 +203,14 @@ fn start_worker(order: &Order) -> anyhow::Result<(Child, Answer, std::process::C
     }
     Ok((child, answer, to))
 }
+
+/// The worker that waits for a finger, while there is one.
+static FINGER_WORKER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// A login by a finger is under way (from the greeter's asking until
+/// its worker has answered).
+static FINGERING: AtomicBool = AtomicBool::new(false);
+/// How long a password login waits for a login by a finger to give way.
+const FOR_THE_FINGER: Duration = Duration::from_secs(3);
 
 /// The greeter's worker, while there is one (to ask the login's gevrek
 /// to go under its veil).
@@ -251,6 +269,7 @@ fn keep_greeter(socket: PathBuf) {
             console: GREETER_CONSOLE,
             command: greeter_command(),
             environment,
+            fingerprint: false,
         };
         let started = Instant::now();
         match start_worker(&order) {
@@ -345,6 +364,14 @@ trait Machine: Send + Sync + 'static {
     fn session_console(&self) -> u32 {
         SESSION_CONSOLE
     }
+    /// The login by a finger that is waited for ends: a password goes
+    /// first.
+    fn cancel_fingerprint(&self) {}
+    /// A session that was opened and is not to start (a finger taken
+    /// while a password login won): closed again.
+    fn abandon(&self, session: Self::Session) {
+        drop(session);
+    }
     /// The session's console is shown: the session may start.
     fn go(&self, session: &mut Self::Session);
     /// Wait until the session is over.
@@ -408,6 +435,26 @@ impl Machine for TheMachine {
         }
     }
 
+    fn cancel_fingerprint(&self) {
+        let worker = FINGER_WORKER.load(Ordering::SeqCst);
+        if worker > 0 {
+            log::debug!("the worker that waits for a finger (process {worker}) is ended");
+            // SAFETY: a signal to the service's own child.
+            unsafe {
+                libc::kill(worker, libc::SIGTERM);
+            }
+        }
+    }
+
+    fn abandon(&self, mut session: Self::Session) {
+        // A worker that is not told to begin closes its session and ends.
+        session.1 = None;
+        match session.0.wait() {
+            Ok(status) => log::debug!("the session that was let go is closed: {status}"),
+            Err(error) => log::debug!("the session that was let go was not waited for: {error}"),
+        }
+    }
+
     fn go(&self, session: &mut Self::Session) {
         if let Some(mut go) = session.1.take() {
             match writeln!(go, "go") {
@@ -450,6 +497,15 @@ fn login<M: Machine>(
     password: String,
     running: &Arc<AtomicBool>,
 ) -> Answer {
+    // A finger that is waited for gives way to a password that is typed.
+    if FINGERING.load(Ordering::SeqCst) {
+        log::debug!("the login by a finger gives way to the password");
+        machine.cancel_fingerprint();
+        let since = Instant::now();
+        while FINGERING.load(Ordering::SeqCst) && since.elapsed() < FOR_THE_FINGER {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     if running.swap(true, Ordering::SeqCst) {
         log::debug!("no login for {user}: a session is running already");
         return Answer::no("A session is running already.");
@@ -463,8 +519,9 @@ fn login<M: Machine>(
         console,
         command: session_command(),
         environment: Vec::new(),
+        fingerprint: false,
     };
-    let (mut session, answer) = match machine.open(&order) {
+    let (session, answer) = match machine.open(&order) {
         Ok(started) => started,
         Err(error) => {
             log::error!("no worker for the session: {error}");
@@ -477,6 +534,66 @@ fn login<M: Machine>(
         running.store(false, Ordering::SeqCst);
         return answer;
     }
+    begin(machine, session, console, user, running);
+    answer
+}
+
+/// Log a person in by a finger: as `login`, but the worker waits for a
+/// finger on the reader, which can take a while, and the service is not
+/// held for it: a password login that comes meanwhile ends it.
+fn fingerprint<M: Machine>(machine: &Arc<M>, user: String, running: &Arc<AtomicBool>) -> Answer {
+    if running.load(Ordering::SeqCst) {
+        log::debug!("no login by a finger for {user}: a session is running already");
+        return Answer::no("A session is running already.");
+    }
+    if FINGERING.swap(true, Ordering::SeqCst) {
+        log::debug!("no login by a finger for {user}: a finger is waited for already");
+        return Answer::no("A finger is waited for already.");
+    }
+    log::debug!("the greeter asks for a session of {user} by a finger");
+    let console = machine.session_console();
+    let order = Order {
+        kind: Kind::User,
+        user: user.clone(),
+        password: String::new(),
+        console,
+        command: session_command(),
+        environment: Vec::new(),
+        fingerprint: true,
+    };
+    let opened = machine.open(&order);
+    FINGERING.store(false, Ordering::SeqCst);
+    let (session, answer) = match opened {
+        Ok(started) => started,
+        Err(error) => {
+            log::error!("no worker for the login by a finger: {error}");
+            return Answer::no("The login by a finger could not be started.");
+        }
+    };
+    if !answer.ok {
+        log::debug!("no session of {user} by a finger: {}", answer.why);
+        return answer;
+    }
+    // The finger was taken: the session is this one, unless a password
+    // login started one meanwhile.
+    if running.swap(true, Ordering::SeqCst) {
+        log::debug!("a session was started meanwhile: the one by a finger is let go");
+        machine.abandon(session);
+        return Answer::no("A session is running already.");
+    }
+    begin(machine, session, console, user, running);
+    answer
+}
+
+/// A session that was opened begins: its console is shown, and when it
+/// is over the greeter's again.
+fn begin<M: Machine>(
+    machine: &Arc<M>,
+    mut session: M::Session,
+    console: u32,
+    user: String,
+    running: &Arc<AtomicBool>,
+) {
     log::info!("a session of {user} on console {console}");
     // (The worker holds the session's console, so that what the greeter
     // showed last stays until the desktop's first frame.)
@@ -495,7 +612,6 @@ fn login<M: Machine>(
         machine.release(console);
         running.store(false, Ordering::SeqCst);
     });
-    answer
 }
 
 fn power(machine: &impl Machine, restart: bool, running: &AtomicBool) -> Answer {
@@ -528,6 +644,7 @@ fn line_of(reader: impl std::io::Read) -> Option<String> {
 fn answer_to<M: Machine>(machine: &Arc<M>, line: &str, running: &Arc<AtomicBool>) -> Answer {
     match serde_json::from_str::<Ask>(line) {
         Ok(Ask::Login { user, password }) => login(machine, user, password, running),
+        Ok(Ask::Fingerprint { user }) => fingerprint(machine, user, running),
         Ok(Ask::Power { restart }) => power(&**machine, restart, running),
         Ok(Ask::Shown) => {
             log::debug!("the greeter has drawn its first picture");
@@ -774,6 +891,7 @@ mod tests {
             console: SESSION_CONSOLE,
             command: session_command(),
             environment: Vec::new(),
+            fingerprint: false,
         };
         let first = [
             Did::Open(order),
@@ -801,6 +919,44 @@ mod tests {
         );
         assert!(answer_to(&machine, r#"{"ask": "power", "restart": true}"#, &running).ok);
         assert_eq!(machine.did().last(), Some(&Did::Power(true)));
+    }
+
+    #[test]
+    fn a_finger_opens_the_same_session_without_a_password() {
+        const FINGER: &str = r#"{"ask": "fingerprint", "user": "ada"}"#;
+        let (machine, end) = Written::new(true);
+        let running = Arc::new(AtomicBool::new(false));
+        assert_eq!(answer_to(&machine, FINGER, &running), Answer::yes());
+        let order = Order {
+            kind: Kind::User,
+            user: "ada".to_string(),
+            password: String::new(),
+            console: SESSION_CONSOLE,
+            command: session_command(),
+            environment: Vec::new(),
+            fingerprint: true,
+        };
+        let first = [
+            Did::Open(order),
+            Did::Veil,
+            Did::Show(SESSION_CONSOLE),
+            Did::Go,
+        ];
+        assert_eq!(machine.did(), first);
+        // While it runs, neither a finger nor a password opens another.
+        assert!(!answer_to(&machine, FINGER, &running).ok);
+        assert!(!answer_to(&machine, LOGIN, &running).ok);
+        assert_eq!(machine.did(), first);
+        end.send(()).unwrap();
+        until_over(&running);
+        assert_eq!(
+            machine.did()[first.len()..],
+            [
+                Did::Over,
+                Did::Show(GREETER_CONSOLE),
+                Did::Release(SESSION_CONSOLE)
+            ]
+        );
     }
 
     #[test]

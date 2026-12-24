@@ -26,7 +26,8 @@ if [ "${1:-}" = "--remove" ]; then
         exit 1
     fi
     sudo systemctl stop gevrek-dm 2>/dev/null || true
-    for file in /etc/systemd/system/gevrek-dm.service /etc/pam.d/gevrek-dm /etc/pam.d/gevrek-greeter \
+    for file in /etc/systemd/system/gevrek-dm.service /etc/pam.d/gevrek-dm /etc/pam.d/gevrek-dm-fingerprint \
+                /etc/pam.d/gevrek-greeter \
                 /etc/sysusers.d/gevrek-dm.conf /etc/tmpfiles.d/gevrek-dm.conf "$BIN/gevrek-dm"; do
         [ ! -e "$file" ] || sudo rm -f "$file"
     done
@@ -43,10 +44,13 @@ fi
 # system-login, by way of system-local-login, and not in system-auth.
 if [ -f /etc/pam.d/system-local-login ]; then
     PAM_FILE="$REPO/resources/dm/pam-gevrek-dm.arch"
+    FINGER_FILE="$REPO/resources/dm/pam-gevrek-dm-fingerprint.arch"
 elif [ -f /etc/pam.d/system-auth ]; then
     PAM_FILE="$REPO/resources/dm/pam-gevrek-dm"
+    FINGER_FILE="$REPO/resources/dm/pam-gevrek-dm-fingerprint"
 elif [ -f /etc/pam.d/common-auth ]; then
     PAM_FILE="$REPO/resources/dm/pam-gevrek-dm.debian"
+    FINGER_FILE="$REPO/resources/dm/pam-gevrek-dm-fingerprint.debian"
 else
     echo "This system has neither /etc/pam.d/system-auth nor /etc/pam.d/common-auth:" >&2
     echo "write resources/dm/pam-gevrek-dm with this system's own names first." >&2
@@ -73,6 +77,8 @@ if [ -e "$HOME/.local/bin/gevrek-session" ]; then
     echo "also brought up to date: $HOME/.local/bin/gevrek-session"
 fi
 sudo install -m 0644 "$PAM_FILE" /etc/pam.d/gevrek-dm
+# The login by a finger (offered only where fprintd has a reader).
+sudo install -m 0644 "$FINGER_FILE" /etc/pam.d/gevrek-dm-fingerprint
 sudo install -m 0644 "$REPO/resources/dm/pam-gevrek-greeter" /etc/pam.d/gevrek-greeter
 sudo install -Dm 0644 "$REPO/resources/dm/sysusers.conf" /etc/sysusers.d/gevrek-dm.conf
 sudo install -Dm 0644 "$REPO/resources/dm/tmpfiles.conf" /etc/tmpfiles.d/gevrek-dm.conf

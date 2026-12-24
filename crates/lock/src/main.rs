@@ -39,6 +39,8 @@ mod linux {
     /// What the check of a password came to.
     enum Message {
         Verdict(Result<(), String>),
+        /// What the reader of fingers is up to.
+        Finger(Finger),
         /// The wallpaper has been read.
         Wallpaper(egui::ColorImage),
     }
@@ -95,6 +97,186 @@ mod linux {
         )
     }
 
+    /// The reader of fingers (fprintd, through PAM), as the screen hears
+    /// of it.
+    enum Finger {
+        /// A finger is waited for: the screen says it may be used.
+        Offered,
+        /// A finger was not recognised (it is waited for again).
+        Missed,
+        /// No finger is to be had here (no reader, none taken, no
+        /// pam_fprintd), or no more: the screen stops saying so.
+        Gone,
+    }
+
+    /// The PAM service of the lock by a finger (pam_fprintd).
+    const FINGER_SERVICE: &str = "gevrek-lock-fingerprint";
+
+    /// PAM's answers where a finger cannot be asked for at all: no reader
+    /// or no finger taken (pam_fprintd's AUTHINFO_UNAVAIL), no
+    /// pam_fprintd (MODULE_UNKNOWN, OPEN_ERR). Not a finger that was
+    /// not recognised.
+    fn no_finger_here(code: pam::PamReturnCode) -> bool {
+        use pam::PamReturnCode as Code;
+        matches!(
+            code,
+            Code::Authinfo_Unavail | Code::Module_Unknown | Code::Open_Err | Code::Symbol_Err
+        )
+    }
+
+    /// PAM's questions while a finger is asked for: the name is the
+    /// person's, a password there is none (pam_fprintd asks for none),
+    /// and its words say that a finger is waited for.
+    struct FingerTalk {
+        user: String,
+        told: gevrek_shellkit::layer::Sender<Message>,
+        offered: bool,
+    }
+
+    impl pam::Conversation for FingerTalk {
+        fn prompt_echo(&mut self, _: &std::ffi::CStr) -> Result<std::ffi::CString, ()> {
+            std::ffi::CString::new(self.user.clone()).map_err(|_| ())
+        }
+        fn prompt_blind(&mut self, _: &std::ffi::CStr) -> Result<std::ffi::CString, ()> {
+            Err(())
+        }
+        fn info(&mut self, message: &std::ffi::CStr) {
+            log::debug!("the reader: {}", message.to_string_lossy());
+            if !self.offered {
+                self.offered = true;
+                self.told.send(Message::Finger(Finger::Offered));
+            }
+        }
+        fn error(&mut self, message: &std::ffi::CStr) {
+            log::debug!("the reader: {}", message.to_string_lossy());
+        }
+    }
+
+    /// The lock by a finger, beside the password, for as long as the
+    /// screen is locked: asked again after a finger that was not
+    /// recognised, given up where there is no finger to be had.
+    fn lock_by_finger(user: String, told: gevrek_shellkit::layer::Sender<Message>) {
+        if !std::path::Path::new("/etc/pam.d")
+            .join(FINGER_SERVICE)
+            .is_file()
+        {
+            log::debug!("there is no PAM service {FINGER_SERVICE}: no finger unlocks");
+            return;
+        }
+        loop {
+            let talk = FingerTalk {
+                user: user.clone(),
+                told: told.clone(),
+                offered: false,
+            };
+            let mut client = match pam::Client::with_conversation(FINGER_SERVICE, talk) {
+                Ok(client) => client,
+                Err(error) => {
+                    log::debug!("PAM did not start for a finger: {error}");
+                    told.send(Message::Finger(Finger::Gone));
+                    return;
+                }
+            };
+            match client.authenticate() {
+                Ok(()) => {
+                    log::debug!("a finger of {user} was recognised");
+                    told.send(Message::Verdict(Ok(())));
+                    return;
+                }
+                Err(pam::PamError(code)) if no_finger_here(code) => {
+                    log::debug!("no finger unlocks here: {code:?}");
+                    told.send(Message::Finger(Finger::Gone));
+                    return;
+                }
+                Err(pam::PamError(code)) => {
+                    log::debug!("the finger was not recognised: {code:?}");
+                    if !told.send(Message::Finger(Finger::Missed)) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+    }
+
+    /// The login by a finger for the name the login shows, through the
+    /// display manager (which opens the session as for a password):
+    /// asked again after a finger that was not recognised, and after a
+    /// session (the service says no while one runs); given up where
+    /// there is no finger to be had.
+    fn login_by_finger(
+        socket: std::path::PathBuf,
+        user: String,
+        told: gevrek_shellkit::layer::Sender<Message>,
+    ) {
+        loop {
+            let (heard, answer) = std::sync::mpsc::channel();
+            {
+                let socket = socket.clone();
+                let user = user.clone();
+                std::thread::spawn(move || {
+                    let _ = heard.send(answer_of(
+                        &socket,
+                        &gevrek_dm::wire::Ask::Fingerprint { user },
+                    ));
+                });
+            }
+            // (Said once the service is seen to wait for a finger: an
+            // answer of no reader comes at once, and nothing is shown.)
+            let answer = match answer.recv_timeout(Duration::from_secs(1)) {
+                Ok(answer) => answer,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    told.send(Message::Finger(Finger::Offered));
+                    match answer.recv() {
+                        Ok(answer) => answer,
+                        Err(_) => return,
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            };
+            let carry_on = match answer {
+                Ok(answer) if answer.ok => {
+                    log::debug!("{user} is let in by a finger");
+                    remember_last_user(&user);
+                    told.send(Message::Verdict(Ok(())))
+                }
+                Ok(answer) if answer.unavailable => {
+                    log::debug!("no login by a finger here");
+                    told.send(Message::Finger(Finger::Gone));
+                    return;
+                }
+                Ok(answer) if answer.why == gevrek_dm::wire::NOT_RECOGNISED => {
+                    told.send(Message::Finger(Finger::Missed))
+                }
+                // A session runs, or the service could not be asked:
+                // a while later again.
+                Ok(_) | Err(_) => {
+                    std::thread::sleep(Duration::from_secs(3));
+                    true
+                }
+            };
+            if !carry_on {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// The name that logged in, for the next time the login is shown.
+    fn remember_last_user(name: &str) {
+        if let Some(file) = last_user_file() {
+            if let Some(folder) = file.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            if let Err(error) = std::fs::write(&file, name) {
+                log::debug!(
+                    "who logged in last was not written to {}: {error}",
+                    file.display()
+                );
+            }
+        }
+    }
+
     #[derive(PartialEq)]
     enum Status {
         Waiting,
@@ -129,6 +311,8 @@ mod linux {
         /// The login, until its first picture is drawn: where the
         /// display manager is told so (a boot splash it kept ends then).
         tell_shown: Option<std::path::PathBuf>,
+        /// A finger is waited for on the reader: the screen says so.
+        finger: bool,
     }
 
     /// The PAM service the password is checked with: gevrek's own when it
@@ -172,8 +356,21 @@ mod linux {
         Some(state.join("gevrek").join("greeter-last-user"))
     }
 
-    /// Ask the display manager for something, and hear what it says.
+    /// Ask the display manager for something: yes, or why not.
     fn ask(socket: &std::path::Path, ask: &gevrek_dm::wire::Ask) -> Result<(), String> {
+        let answer = answer_of(socket, ask)?;
+        if answer.ok {
+            Ok(())
+        } else {
+            Err(answer.why)
+        }
+    }
+
+    /// Ask the display manager for something, and hear what it says.
+    fn answer_of(
+        socket: &std::path::Path,
+        ask: &gevrek_dm::wire::Ask,
+    ) -> Result<gevrek_dm::wire::Answer, String> {
         use std::io::{BufRead, Write};
         let gone = |error: std::io::Error| {
             log::debug!("the display manager does not answer: {error}");
@@ -182,6 +379,7 @@ mod linux {
         // (What is asked by its kind alone: a login carries the password.)
         let kind = match ask {
             gevrek_dm::wire::Ask::Login { user, .. } => format!("a login of {user}"),
+            gevrek_dm::wire::Ask::Fingerprint { user } => format!("a login of {user} by a finger"),
             gevrek_dm::wire::Ask::Power { restart: true } => "a restart".to_string(),
             gevrek_dm::wire::Ask::Power { restart: false } => "the machine off".to_string(),
             gevrek_dm::wire::Ask::Shown => "the end of the boot splash".to_string(),
@@ -203,11 +401,10 @@ mod linux {
         })?;
         if answer.ok {
             log::debug!("the display manager said yes to {kind}");
-            Ok(())
         } else {
             log::debug!("the display manager said no to {kind}: {}", answer.why);
-            Err(answer.why)
         }
+        Ok(answer)
     }
 
     /// The keyboard's layouts as they are named to the person (`TR`):
@@ -322,17 +519,7 @@ mod linux {
                                 };
                                 let verdict = ask(socket, &login);
                                 if verdict.is_ok() {
-                                    if let Some(file) = last_user_file() {
-                                        if let Some(folder) = file.parent() {
-                                            let _ = std::fs::create_dir_all(folder);
-                                        }
-                                        if let Err(error) = std::fs::write(&file, name) {
-                                            log::debug!(
-                                                "who logged in last was not written to {}: {error}",
-                                                file.display()
-                                            );
-                                        }
-                                    }
+                                    remember_last_user(name);
                                 }
                                 if let gevrek_dm::wire::Ask::Login { password, .. } = &mut login {
                                     forget(password);
@@ -349,6 +536,27 @@ mod linux {
                     }
                 }
             })?;
+
+        // A finger, beside the password, where the machine has a reader:
+        // the lock asks PAM itself, the login asks the display manager
+        // for the name it shows (none known: no finger).
+        {
+            let told = shell.sender();
+            let user = user.clone();
+            let socket = std::env::var_os(gevrek_dm::SOCKET_VARIABLE).map(std::path::PathBuf::from);
+            let by_finger: Option<Box<dyn FnOnce() + Send>> = match socket {
+                Some(socket) if greeter && !user.is_empty() => {
+                    Some(Box::new(move || login_by_finger(socket, user, told)))
+                }
+                _ if !greeter => Some(Box::new(move || lock_by_finger(user, told))),
+                _ => None,
+            };
+            if let Some(by_finger) = by_finger {
+                std::thread::Builder::new()
+                    .name("gevrek-lock-finger".to_string())
+                    .spawn(by_finger)?;
+            }
+        }
 
         let appearance = gevrek_model::paths::config_file()
             .parent()
@@ -421,6 +629,7 @@ mod linux {
                 .is_ok_and(|told| told.trim() == "wallpaper"),
             layouts: layouts_known(config.as_ref()),
             tell_shown: shown_socket,
+            finger: false,
         }));
 
         let shared = Rc::clone(&state);
@@ -469,6 +678,18 @@ mod linux {
                 Message::Verdict(Err(why)) => {
                     log::debug!("not let in: {why}");
                     state.status = Status::Wrong(Instant::now(), why)
+                }
+                Message::Finger(Finger::Offered) => state.finger = true,
+                Message::Finger(Finger::Gone) => state.finger = false,
+                Message::Finger(Finger::Missed) => {
+                    state.finger = true;
+                    // (A password that is being checked is not talked over.)
+                    if state.status != Status::Checking {
+                        state.status = Status::Wrong(
+                            Instant::now(),
+                            gevrek_dm::wire::NOT_RECOGNISED.to_string(),
+                        );
+                    }
                 }
                 Message::Wallpaper(picture) => {
                     // The accent is the picture's, where the desktop's is
@@ -1124,10 +1345,11 @@ mod linux {
             }
             Status::Waiting => {
                 ui.label(
-                    egui::RichText::new(if state.greeter {
-                        "Enter logs in"
-                    } else {
-                        "Enter unlocks"
+                    egui::RichText::new(match (state.greeter, state.finger) {
+                        (true, false) => "Enter logs in",
+                        (true, true) => "Enter logs in, or a finger on the reader",
+                        (false, false) => "Enter unlocks",
+                        (false, true) => "Enter unlocks, or a finger on the reader",
                     })
                     .color(palette.faint)
                     .size(12.5),
@@ -1242,6 +1464,9 @@ mod linux {
                 accent_of_wallpaper: false,
                 layouts: layouts.iter().map(|layout| layout.to_string()).collect(),
                 tell_shown: None,
+                // (The longer of the two last lines: the one that offers
+                // a finger too.)
+                finger: true,
             };
             let context = egui::Context::default();
             let mut fonts = false;

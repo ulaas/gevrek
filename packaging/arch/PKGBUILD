@@ -21,7 +21,8 @@ optdepends=('xdg-desktop-portal: what sandboxed programs ask the desktop'
             'foot: a terminal for the default shortcut')
 provides=('gevrek')
 conflicts=('gevrek')
-backup=('etc/pam.d/gevrek-lock' 'etc/pam.d/gevrek-dm' 'etc/pam.d/gevrek-greeter')
+backup=('etc/pam.d/gevrek-lock' 'etc/pam.d/gevrek-lock-fingerprint' 'etc/pam.d/gevrek-dm'
+        'etc/pam.d/gevrek-dm-fingerprint' 'etc/pam.d/gevrek-greeter')
 source=("gevrek::git+$url.git")
 sha256sums=('SKIP')
 
@@ -74,10 +75,18 @@ package() {
 auth       include      system-auth
 account    include      system-auth
 PAM
+    # And by a finger, where fprintd has a reader (it is not offered
+    # where there is none).
+    cat > "$pkgdir/etc/pam.d/gevrek-lock-fingerprint" <<'PAM'
+#%PAM-1.0
+auth       required     pam_fprintd.so
+account    include      system-auth
+PAM
     # gevrek's own display manager (resources/dm/README.md). Installed,
     # not enabled: `systemctl enable gevrek-dm` in place of another.
     install -Dm644 resources/dm/gevrek-dm.service "$pkgdir/usr/lib/systemd/system/gevrek-dm.service"
     install -Dm644 resources/dm/pam-gevrek-dm.arch "$pkgdir/etc/pam.d/gevrek-dm"
+    install -Dm644 resources/dm/pam-gevrek-dm-fingerprint.arch "$pkgdir/etc/pam.d/gevrek-dm-fingerprint"
     install -Dm644 resources/dm/pam-gevrek-greeter "$pkgdir/etc/pam.d/gevrek-greeter"
     install -Dm644 resources/dm/sysusers.conf "$pkgdir/usr/lib/sysusers.d/gevrek-dm.conf"
     install -Dm644 resources/dm/tmpfiles.conf "$pkgdir/usr/lib/tmpfiles.d/gevrek-dm.conf"

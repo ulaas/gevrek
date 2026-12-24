@@ -1,0 +1,16 @@
+#%PAM-1.0
+# A person logging in through gevrek's display manager by a finger, on a
+# system that names the shared parts as Debian and Ubuntu do
+# (pam-gevrek-dm-fingerprint says what it is).
+auth       requisite    pam_nologin.so
+auth       required     pam_fprintd.so
+@include common-account
+password   required     pam_deny.so
+-session   required     pam_selinux.so close
+session    required     pam_loginuid.so
+-session   required     pam_selinux.so open
+session    optional     pam_keyinit.so force revoke
+@include common-session
+-session   optional     pam_gnome_keyring.so auto_start
+-session   optional     pam_kwallet6.so auto_start
+-session   optional     pam_kwallet5.so auto_start
