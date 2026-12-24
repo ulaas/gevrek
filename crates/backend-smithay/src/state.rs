@@ -2248,7 +2248,8 @@ impl ShmHandler for State {
 
 impl State {
     /// A program asks for a state of its own window. It gets it, as when
-    /// the user asks with a key; a request before the window is shown is
+    /// the user asks with a key, but to be maximized where the window is
+    /// tiled or is not shown yet; a request before the window is shown is
     /// answered when it is.
     fn client_state_request(
         &mut self,
@@ -2263,7 +2264,19 @@ impl State {
         // fullscreen). The program is answered that it is not maximized.
         let manager = &self.core.monitor_manager;
         let tiled = manager.find_window(id).is_some() && !manager.is_window_floating(id);
-        let refused = tiled && change == gevrek_engine::contract::StateChange::Maximized(true);
+        // A window its program opens maximized (Chrome, which remembers
+        // that it was) is taken as any other window, in its tile or where
+        // it floats, as the engine takes one on Windows. Asked before the
+        // window is shown, the layout does not have it yet: honoured, it
+        // kept the size of the whole display in its tile, which it then
+        // overflowed. (Fullscreen asked so is still given.)
+        let unshown = !self
+            .desktop
+            .windows
+            .get(&id)
+            .is_some_and(|window| window.mapped);
+        let refused =
+            (tiled || unshown) && change == gevrek_engine::contract::StateChange::Maximized(true);
         if !refused {
             if let Err(error) = self
                 .desktop

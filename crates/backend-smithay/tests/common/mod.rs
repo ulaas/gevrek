@@ -306,6 +306,9 @@ pub struct ClientApp {
     pub workspaces: Vec<ClientWorkspace>,
     /// How often the compositor said it had told everything.
     pub workspaces_done: u32,
+    /// The windows this client opens ask to be maximized before they
+    /// are first shown (as Chrome does, which remembers that it was).
+    pub maximize_on_open: bool,
     buffers: usize,
 }
 
@@ -344,6 +347,9 @@ impl ClientApp {
         toplevel.set_app_id(app_id.to_string());
         if let Some(parent) = parent {
             toplevel.set_parent(Some(&self.windows[parent].toplevel));
+        }
+        if self.maximize_on_open {
+            toplevel.set_maximized();
         }
         surface.commit();
         self.windows.push(ClientWindow {

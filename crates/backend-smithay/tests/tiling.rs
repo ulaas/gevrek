@@ -79,6 +79,36 @@ fn two_windows_are_tiled_side_by_side_without_overlap() {
     assert!(app.windows[second_window].activated && !app.windows[first_window].activated);
 }
 
+/// A window whose program asks to be maximized before it is first shown
+/// (Chrome, which remembers that it was) opens in its tile as any other
+/// window does, and is told it is not maximized. (It used to keep the
+/// size of the whole display in its tile, and overflowed it.)
+#[test]
+fn a_window_that_opens_maximized_is_tiled_as_any_other() {
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    let (_, first) = harness.open(client, "editor", "org.test.editor");
+    harness.clients[client].app.maximize_on_open = true;
+    let (browser_window, browser) = harness.open(client, "browser", "org.test.browser");
+    harness.finish_transitions();
+
+    let (a, b) = (harness.rect(first), harness.rect(browser));
+    assert!(!harness.state.desktop.is_maximized(browser));
+    assert!(inside(a, SCREEN) && inside(b, SCREEN), "{a:?} {b:?}");
+    assert!(!overlap(a, b), "{a:?} {b:?}");
+    assert!(
+        b.width < SCREEN.width * 3 / 4,
+        "it has its tile, not the whole display: {b:?}"
+    );
+    assert_eq!(
+        harness.clients[client].app.windows[browser_window]
+            .committed
+            .last(),
+        Some(&(b.width, b.height)),
+        "it drew the size of its tile"
+    );
+}
+
 #[test]
 fn a_window_closed_by_its_client_gives_the_space_back() {
     let mut harness = Harness::new(Config::new());
