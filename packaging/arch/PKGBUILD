@@ -1,13 +1,14 @@
 # gevrek for Arch, built from the repository's newest commit
-# (`makepkg -si` in this folder). Not built on an Arch machine yet: the
-# names of the packages are the ones Arch has for what the Fedora build
-# links against.
+# (`makepkg -si` in this folder). Built and run on Arch Linux ARM
+# (aarch64, a MacBook Pro with Apple silicon); not yet on x86_64 Arch,
+# where the names of the packages are the ones Arch has for what the
+# Fedora build links against.
 
 pkgname=gevrek-git
 pkgver=0.8.4
 pkgrel=1
 pkgdesc="A tiling window manager and desktop for Wayland"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://github.com/ulaas/gevrek"
 license=('MIT')
 depends=('libinput' 'seatd' 'mesa' 'libdrm' 'libxkbcommon' 'pixman'
