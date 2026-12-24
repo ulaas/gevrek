@@ -18,7 +18,8 @@ optdepends=('xdg-desktop-portal: what sandboxed programs ask the desktop'
             'xdg-desktop-portal-gtk: file dialogs'
             'xorg-xwayland: programs that still speak X11'
             'pipewire: the sound module of the panel'
-            'foot: a terminal for the default shortcut')
+            'foot: a terminal'
+            'xdg-terminal-exec: programs for the terminal start in the one you chose')
 provides=('gevrek')
 conflicts=('gevrek')
 backup=('etc/pam.d/gevrek-lock' 'etc/pam.d/gevrek-lock-fingerprint' 'etc/pam.d/gevrek-dm'

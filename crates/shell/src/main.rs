@@ -753,7 +753,7 @@ mod linux {
             own_preset: gevrek_ui::Settings::load(&appearance).preset,
             wallpaper_accent: None,
             app_colours: Default::default(),
-            terminal: gevrek_model::examples::default_terminal().to_string(),
+            terminal: gevrek_system::apps::terminal(),
             zones: None,
         }));
         // The notification service; without the session's bus, or when

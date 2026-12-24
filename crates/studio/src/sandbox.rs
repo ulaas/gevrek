@@ -100,9 +100,7 @@ impl Sandbox {
                 command.env("GEVREK_STUDIO", studio);
             }
             Err(_) => {
-                command
-                    .arg("--")
-                    .arg(gevrek_model::examples::default_terminal());
+                command.arg("--").arg(gevrek_system::apps::terminal());
             }
         }
         let child = command

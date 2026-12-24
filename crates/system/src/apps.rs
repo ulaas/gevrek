@@ -739,6 +739,52 @@ impl Kept {
     }
 }
 
+/// The terminal to start a program in, which takes the program after
+/// `-e`. On Linux the one the person chose for the whole system, which
+/// `xdg-terminal-exec` knows and is asked anew each time; without it, the
+/// first of the terminals many have that is installed.
+pub fn terminal() -> String {
+    let usual = gevrek_model::examples::default_terminal();
+    if cfg!(any(windows, target_os = "macos")) {
+        return usual.to_string();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    terminal_in(&folders).unwrap_or(usual).to_string()
+}
+
+fn terminal_in(folders: &[PathBuf]) -> Option<&'static str> {
+    [
+        "xdg-terminal-exec",
+        "kitty",
+        "foot",
+        "alacritty",
+        "ghostty",
+        "konsole",
+        "xterm",
+    ]
+    .into_iter()
+    .find(|name| folders.iter().any(|folder| folder.join(name).is_file()))
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+
+    #[test]
+    fn the_systems_choice_comes_first_and_then_what_is_installed() {
+        let folder = std::env::temp_dir().join(format!("gevrek-terminal-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let folders = [PathBuf::from("/no/such/folder"), folder.clone()];
+        assert_eq!(terminal_in(&folders), None);
+        for name in ["foot", "kitty", "xdg-terminal-exec"] {
+            std::fs::write(folder.join(name), "").unwrap();
+            assert_eq!(terminal_in(&folders), Some(name));
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
 /// Start an application as the Start menu does (Windows; on Linux the
 /// window manager runs an application's `command`, in the session's
 /// environment). The answer is the number of the process, where the
