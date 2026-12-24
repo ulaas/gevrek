@@ -2176,6 +2176,8 @@ impl CompositorHandler for State {
         use smithay::wayland::compositor::{
             add_blocker, add_pre_commit_hook, BufferAssignment, SurfaceAttributes,
         };
+        // (Before any hook of Smithay's layer shell: see there.)
+        crate::protocols::keep_client_of_a_closed_layer(surface);
         add_pre_commit_hook::<Self, _>(surface, |state, _display, surface| {
             // A program that says itself when its picture is ready
             // (explicit sync) is waited for by that word, not by asking

@@ -1101,3 +1101,90 @@ fn the_room_the_zones_keep_is_told_apart_from_a_panels() {
     pump(&mut harness, &mut client);
     assert_eq!(harness.state.zones_room(output), Default::default());
 }
+
+/// A client with a sheet over the whole display that took its layer
+/// surface down and then committed the surface once more without a
+/// picture, as Qt does to hide a window.
+fn hidden_as_qt_does(harness: &mut Harness) -> (Client, wl_surface::WlSurface) {
+    let mut client = connect(harness);
+    let handle = client.queue.handle();
+    let sheet = client.app.sheet(
+        &handle,
+        "menu",
+        Layer::Overlay,
+        everywhere(),
+        (0, 0),
+        [0, 0, 0, 255],
+    );
+    pump(harness, &mut client);
+    assert!(client.app.sheets[sheet].size.is_some(), "it was shown");
+    client.app.sheets[sheet].layer.destroy();
+    let surface = client.app.sheets[sheet].surface.clone();
+    surface.attach(None, 0, 0);
+    surface.commit();
+    (client, surface)
+}
+
+/// The commit after the layer surface is gone does not throw the program
+/// out, and the surface can be given a layer again. (See
+/// `keep_client_of_a_closed_layer` in `protocols.rs`: this test is what
+/// tells whether a newer Smithay still needs it.)
+#[test]
+fn a_commit_after_its_layer_surface_is_gone_keeps_the_client() {
+    let mut harness = Harness::new(Config::default());
+    let (mut client, surface) = hidden_as_qt_does(&mut harness);
+    pump(&mut harness, &mut client);
+
+    let handle = client.queue.handle();
+    let layer_shell = client.app.layer_shell.clone().expect("layer shell");
+    let layer = layer_shell.get_layer_surface(
+        &surface,
+        None,
+        Layer::Overlay,
+        "menu".to_string(),
+        &handle,
+        0,
+    );
+    layer.set_anchor(everywhere());
+    client.app.sheets[0].layer = layer;
+    client.app.sheets[0].size = None;
+    surface.commit();
+    pump(&mut harness, &mut client);
+    assert_eq!(client.app.sheets[0].size, Some((1920, 1080)));
+}
+
+/// A surface given a layer again starts from nothing: one of no size that
+/// is not fixed to the edges is still the program's mistake.
+#[test]
+fn a_layer_surface_without_a_size_is_refused_on_a_used_surface_too() {
+    let mut harness = Harness::new(Config::default());
+    let (mut client, surface) = hidden_as_qt_does(&mut harness);
+    pump(&mut harness, &mut client);
+
+    let handle = client.queue.handle();
+    let layer_shell = client.app.layer_shell.clone().expect("layer shell");
+    let _layer = layer_shell.get_layer_surface(
+        &surface,
+        None,
+        Layer::Overlay,
+        "menu".to_string(),
+        &handle,
+        0,
+    );
+    surface.commit();
+    client.queue.flush().expect("client flush");
+    harness
+        .display
+        .dispatch_clients(&mut harness.state)
+        .expect("dispatch clients");
+    let _ = harness.display.flush_clients();
+    if let Some(guard) = client.connection.prepare_read() {
+        let _ = guard.read();
+    }
+    let _ = client.queue.dispatch_pending(&mut client.app);
+    let error = client.connection.protocol_error().expect("refused");
+    assert_eq!(
+        error.code,
+        u32::from(zwlr_layer_surface_v1::Error::InvalidSize)
+    );
+}

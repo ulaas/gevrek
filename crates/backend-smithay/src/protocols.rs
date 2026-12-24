@@ -11,7 +11,7 @@ use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point};
-use smithay::wayland::compositor::with_states;
+use smithay::wayland::compositor::{add_pre_commit_hook, with_states};
 use smithay::wayland::foreign_toplevel_list::{
     ForeignToplevelListHandler, ForeignToplevelListState,
 };
@@ -21,8 +21,8 @@ use smithay::wayland::selection::primary_selection::{
     PrimarySelectionHandler, PrimarySelectionState,
 };
 use smithay::wayland::shell::wlr_layer::{
-    KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData,
-    WlrLayerShellHandler, WlrLayerShellState,
+    Anchor, KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState,
+    LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
 };
 use smithay::wayland::tablet_manager::TabletSeatHandler;
 use smithay::wayland::xdg_activation::{
@@ -31,6 +31,48 @@ use smithay::wayland::xdg_activation::{
 
 /// An activation token older than this no longer gives the focus.
 const ACTIVATION_TOKEN_LIFETIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Keep a program that commits a surface after its layer surface is gone,
+/// as Qt does to hide a window (`destroy`, then a commit of no picture).
+///
+/// TODO(smithay): a workaround for a bug of Smithay 0.7.1. Remove it, or
+/// change it to what is then needed, once Smithay is updated here to a
+/// release with the fix: it is on Smithay's master since 2026-09-21
+/// (<https://github.com/Smithay/smithay/pull/2174>, commit ed563d9, for
+/// issue 1979), but not in 0.7.1. Smithay's own hook before a commit (`wlr_layer/handlers.rs`)
+/// still checks the size and the anchors of a layer surface that was
+/// destroyed. They were reset by then, so it finds "width 0 without
+/// anchors" and posts the error to the dead object, which disconnects the
+/// program without a word. To see whether it is still needed, take away
+/// the call in `new_surface` (state.rs) and the anchors' reset in
+/// `new_layer_surface` below, and run the tests
+/// `a_commit_after_its_layer_surface_is_gone_keeps_the_client` and
+/// `a_layer_surface_without_a_size_is_refused_on_a_used_surface_too`.
+///
+/// Hooks run in the order they were added. This one is added when the
+/// surface is made, so before Smithay's, which comes with the layer
+/// surface: it fixes the dead one to all edges, and the check passes.
+pub(crate) fn keep_client_of_a_closed_layer(surface: &WlSurface) {
+    add_pre_commit_hook::<State, _>(surface, |state, _display, surface| {
+        let was_layer = with_states(surface, |data| {
+            data.data_map.get::<LayerSurfaceData>().is_some()
+        });
+        if !was_layer
+            || state
+                .layer_shell_state
+                .layer_surfaces()
+                .any(|layer| layer.wl_surface() == surface)
+        {
+            return;
+        }
+        with_states(surface, |data| {
+            data.cached_state
+                .get::<LayerSurfaceCachedState>()
+                .pending()
+                .anchor = Anchor::all();
+        });
+    });
+}
 
 /// The layer a surface of a shell was on and how it took the keyboard
 /// when it was last committed.
@@ -349,6 +391,14 @@ impl WlrLayerShellHandler for State {
         layer: Layer,
         namespace: String,
     ) {
+        // A surface used for a layer before starts from nothing again, not
+        // from the anchors `keep_client_of_a_closed_layer` left (goes with it).
+        with_states(surface.wl_surface(), |data| {
+            data.cached_state
+                .get::<LayerSurfaceCachedState>()
+                .pending()
+                .anchor = Anchor::empty();
+        });
         let named = output.is_some();
         // On the output the client named, else the one the pointer is on.
         let output = output.as_ref().and_then(Output::from_resource).or_else(|| {
