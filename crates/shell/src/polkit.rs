@@ -408,6 +408,30 @@ pub fn converse(
     Verdict::No(told)
 }
 
+/// What was typed before the system asked for it, as the answer to its
+/// first question that is to be answered blindly; every other question
+/// goes to `ask`.
+///
+/// The system's check does one thing after another: while it waits for a
+/// finger (`pam_fprintd` before the password) it takes no password. One
+/// that is typed meanwhile is given to a second check of the same
+/// request: the reader is taken there, so that one asks for the password
+/// at once, and whichever of the two holds first is the answer.
+pub fn typed_before(
+    typed: String,
+    mut ask: impl FnMut(&str, bool) -> Option<String>,
+) -> impl FnMut(&str, bool) -> Option<String> {
+    let mut typed = Some(typed);
+    move |question, seen| {
+        if !seen {
+            if let Some(typed) = typed.take() {
+                return Some(typed);
+            }
+        }
+        ask(question, seen)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,6 +535,39 @@ mod tests {
         );
         assert_eq!(said, Verdict::Refused);
         assert_eq!(String::from_utf8(sent).expect("text"), "c\n");
+    }
+
+    #[test]
+    fn what_was_typed_before_answers_the_first_blind_question_alone() {
+        let script = "PAM_PROMPT_ECHO_ON Verification code: \n\
+                      PAM_PROMPT_ECHO_OFF Password: \n\
+                      PAM_PROMPT_ECHO_OFF Password: \n\
+                      SUCCESS\n";
+        let mut sent = Vec::new();
+        let mut questions = Vec::new();
+        let said = converse(
+            &mut sent,
+            script.as_bytes(),
+            None,
+            "c",
+            typed_before("secret".to_string(), |question, seen| {
+                questions.push((question.to_string(), seen));
+                Some("asked".to_string())
+            }),
+            |_| {},
+        );
+        assert_eq!(said, Verdict::Yes);
+        assert_eq!(
+            questions,
+            [
+                ("Verification code:".to_string(), true),
+                ("Password:".to_string(), false)
+            ]
+        );
+        assert_eq!(
+            String::from_utf8(sent).expect("text"),
+            "c\nasked\nsecret\nasked\n"
+        );
     }
 
     #[test]
