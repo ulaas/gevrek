@@ -12,7 +12,7 @@
 //!   gevrek's bindings use. Super+Escape gives the keys back to gevrek and
 //!   hands them over again.
 //! - **virtual-keyboard**: programs that type for the user (an on-screen
-//!   keyboard, `wtype`).
+//!   keyboard, `wtype`); in virtual_keyboard.rs.
 //! - **single-pixel-buffer**, **content-type**: small things toolkits use.
 
 use crate::state::State;
@@ -256,4 +256,3 @@ smithay::delegate_data_control!(State);
 smithay::delegate_ext_data_control!(State);
 smithay::delegate_single_pixel_buffer!(State);
 smithay::delegate_content_type!(State);
-smithay::delegate_virtual_keyboard_manager!(State);

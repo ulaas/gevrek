@@ -22,7 +22,13 @@ use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1,
+};
 
 pub const SCREEN: Rect = Rect {
     x: 0,
@@ -284,6 +290,8 @@ pub struct ClientApp {
     pub shm: Option<wl_shm::WlShm>,
     pub wm_base: Option<xdg_wm_base::XdgWmBase>,
     pub seat: Option<wl_seat::WlSeat>,
+    pub virtual_pointers: Option<zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1>,
+    pub virtual_keyboards: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
     pub layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     pub lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     /// The lock this client asked for, and what it was told of it:
@@ -505,6 +513,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientApp {
                 }
                 "ext_workspace_manager_v1" => {
                     state.workspace_global = Some((registry.clone(), name));
+                }
+                "zwlr_virtual_pointer_manager_v1" => {
+                    state.virtual_pointers = Some(registry.bind(name, 1, handle, ()));
+                }
+                "zwp_virtual_keyboard_manager_v1" => {
+                    state.virtual_keyboards = Some(registry.bind(name, 1, handle, ()));
                 }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, handle, ())),
                 "xdg_wm_base" => {
@@ -746,6 +760,10 @@ ignore_events!(
     wl_buffer::WlBuffer,
     wl_surface::WlSurface,
     wl_seat::WlSeat,
+    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
+    zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
 );

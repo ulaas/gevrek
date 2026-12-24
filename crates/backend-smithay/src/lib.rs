@@ -46,6 +46,7 @@ pub mod surface;
 pub mod toplevel_icon;
 mod toplevel_management;
 pub mod udev;
+mod virtual_keyboard;
 mod virtual_pointer;
 pub mod wallpaper;
 pub mod window_overview;
