@@ -39,7 +39,11 @@ fi
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself: it asks for sudo where it needs it." >&2; exit 1; }
 # The shared part of every login's PAM files has one name on Fedora and
 # Arch and others on Debian and Ubuntu: the file that names this system's.
-if [ -f /etc/pam.d/system-auth ]; then
+# Arch has its logins' session steps (pam_systemd among them) in
+# system-login, by way of system-local-login, and not in system-auth.
+if [ -f /etc/pam.d/system-local-login ]; then
+    PAM_FILE="$REPO/resources/dm/pam-gevrek-dm.arch"
+elif [ -f /etc/pam.d/system-auth ]; then
     PAM_FILE="$REPO/resources/dm/pam-gevrek-dm"
 elif [ -f /etc/pam.d/common-auth ]; then
     PAM_FILE="$REPO/resources/dm/pam-gevrek-dm.debian"

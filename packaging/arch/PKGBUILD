@@ -76,7 +76,7 @@ PAM
     # gevrek's own display manager (resources/dm/README.md). Installed,
     # not enabled: `systemctl enable gevrek-dm` in place of another.
     install -Dm644 resources/dm/gevrek-dm.service "$pkgdir/usr/lib/systemd/system/gevrek-dm.service"
-    install -Dm644 resources/dm/pam-gevrek-dm "$pkgdir/etc/pam.d/gevrek-dm"
+    install -Dm644 resources/dm/pam-gevrek-dm.arch "$pkgdir/etc/pam.d/gevrek-dm"
     install -Dm644 resources/dm/pam-gevrek-greeter "$pkgdir/etc/pam.d/gevrek-greeter"
     install -Dm644 resources/dm/sysusers.conf "$pkgdir/usr/lib/sysusers.d/gevrek-dm.conf"
     install -Dm644 resources/dm/tmpfiles.conf "$pkgdir/usr/lib/tmpfiles.d/gevrek-dm.conf"

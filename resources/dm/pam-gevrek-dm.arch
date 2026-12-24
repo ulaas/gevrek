@@ -1,0 +1,23 @@
+#%PAM-1.0
+# A person logging in through gevrek's display manager, on Arch: as every
+# local login there, through system-local-login. (Arch's system-auth has
+# only the password and the account: the session's own steps, among them
+# pam_systemd, which gives the person a logind session and its
+# /run/user, are in system-login, which system-local-login includes.
+# pam-gevrek-dm, written for Fedora, names system-auth and opened no
+# session here.)
+#
+# The lines that begin with a dash are for a keyring or a wallet: where
+# its module is installed, the password typed at the login opens it, and
+# nothing asks for it again once the desktop is up. Where the module is
+# not there, the line is passed over without a word.
+auth       include      system-local-login
+-auth      optional     pam_gnome_keyring.so
+-auth      optional     pam_kwallet6.so
+-auth      optional     pam_kwallet5.so
+account    include      system-local-login
+password   include      system-local-login
+session    include      system-local-login
+-session   optional     pam_gnome_keyring.so auto_start
+-session   optional     pam_kwallet6.so auto_start
+-session   optional     pam_kwallet5.so auto_start
