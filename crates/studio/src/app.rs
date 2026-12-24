@@ -1696,7 +1696,7 @@ impl Studio {
                 (true, Page::Displays) => "Arrange displays and adjust the night light. Advanced includes resolution and scale.",
             (true, Page::Appearance) => "Choose a palette, accent colour and window borders.",
             (true, Page::Wallpaper) => "Choose a background for the desktop. Advanced includes slideshows and per-display backgrounds.",
-            (true, Page::Session) => "Choose how gevrek starts and what it restores.",
+            (true, Page::Session) => "Choose how gevrek starts, what it restores and when the screen locks.",
             (true, Page::Workspaces) => "Choose how new workspaces arrange windows. Use Advanced to customise individual workspaces.",
                 _ => page.subtitle(),
             };

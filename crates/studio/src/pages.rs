@@ -198,7 +198,7 @@ impl Page {
             Page::Input => "Keyboard layouts, mouse and touchpad.",
             Page::Startup => "Programs started with the session.",
             Page::DefaultApps => "Which program opens web addresses, mail, pictures, and every other kind of file. The system's own choice, which every program follows.",
-            Page::Session => "The environment of the session's programs, and how gevrek starts.",
+            Page::Session => "How gevrek starts, when the screen locks, and the environment of the session's programs.",
             Page::System => "Settings that only one system applies.",
             Page::Graph => "What gevrek does by itself when something happens: nodes, wired from pin to pin.",
             Page::Commands => "Everything gevrek can be told to do. Run one now, or copy it for a key or a script.",
@@ -337,11 +337,18 @@ impl Page {
             "/desktop/wallpaper",
             Only(&["image", "fit", "color"]),
         )];
-        const SESSION: &[Card] = &[card(
-            "At startup",
-            "/desktop",
-            Only(&["manage_existing_on_startup", "restore_session_on_startup"]),
-        )];
+        const SESSION: &[Card] = &[
+            card(
+                "At startup",
+                "/desktop",
+                Only(&["manage_existing_on_startup", "restore_session_on_startup"]),
+            ),
+            card(
+                "Locking and idle",
+                "/desktop/session",
+                Only(&["lock_after_minutes", "displays_off_after_minutes"]),
+            ),
+        ];
         const LAYOUT: &[Card] = &[card(
             "Spacing",
             "/desktop/layouts",
@@ -592,7 +599,23 @@ impl Page {
                     "debug_log",
                 ]),
             ),
-            card("Environment", "/desktop/session", Show::AllBut(&[])),
+            card(
+                "Locking and idle",
+                "/desktop/session",
+                Show::Only(&[
+                    "lock_after_minutes",
+                    "dim_before_lock_seconds",
+                    "displays_off_after_minutes",
+                    "awake_while_fullscreen",
+                    "lock_before_sleep",
+                    "lock_shows_wallpaper",
+                ]),
+            ),
+            card(
+                "Environment",
+                "/desktop/session",
+                Show::Only(&["environment"]),
+            ),
         ];
         const LINUX: Card = card(
             "Linux (Wayland)",
