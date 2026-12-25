@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn the_arrow_points_with_its_tip() {
         for set in CursorSet::OWN {
-            for size in [24, 32, 48, 96] {
+            for size in [16, 24, 32, 48, 96] {
                 let picture = picture(set, Shape::Arrow, size, 0).expect("a picture");
                 let (x, y) = picture.hot;
                 // The hot spot is on the arrow, and the arrow is all to

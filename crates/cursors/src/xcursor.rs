@@ -13,7 +13,7 @@ const MARK: &str = "gevrek-cursors";
 const EDITION: u32 = 1;
 
 /// The sizes every theme has; what is asked for besides is added.
-const SIZES: [u32; 5] = [24, 32, 48, 64, 96];
+const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 96];
 
 /// The names a shape goes by: the first is its file, the others lead to
 /// it. CSS' names, X11's of old, and the few hashes programs still ask by.

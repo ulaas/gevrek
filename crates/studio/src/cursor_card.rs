@@ -74,6 +74,7 @@ impl CursorCard {
         ui.add_space(8.0);
 
         let sizes = [
+            (16, "Small"),
             (0, "Usual"),
             (32, "Large"),
             (48, "Larger"),
