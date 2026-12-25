@@ -689,6 +689,8 @@
           "outline": 0,
           "outline_colour": null,
           "capsule": null,
+          "font": "",
+          "text_size": 100,
           "looks": {},
           "workspaces": {
             "style": "tabs",
@@ -700,6 +702,7 @@
             "label_length": 0,
             "separator": null
           },
+          "layout_text": false,
           "groups": [],
           "presses": {
             "left": null,

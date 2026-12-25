@@ -18,12 +18,28 @@ use serde_json::Value;
 pub const PANELS: &str = "/desktop/shell/panels";
 
 /// What the form leaves out of a panel: its sides are placed by dragging,
-/// in the card above the form.
-const BY_DRAGGING: &[&str] = &["left", "centre", "right"];
+/// and its text is set for all modules and for each, in the cards above
+/// the form.
+const ABOVE: &[&str] = &[
+    "left",
+    "centre",
+    "right",
+    "font",
+    "text_size",
+    "layout_text",
+];
 
 /// The same, where no display has a notch: what is only of use beside one
 /// is not shown.
-const WITHOUT_NOTCH: &[&str] = &["left", "centre", "right", "apple_notch"];
+const WITHOUT_NOTCH: &[&str] = &[
+    "left",
+    "centre",
+    "right",
+    "font",
+    "text_size",
+    "layout_text",
+    "apple_notch",
+];
 
 /// Whether a display of the window manager's state has a notch.
 pub fn has_notch(state: Option<&Value>) -> bool {
@@ -123,6 +139,7 @@ pub fn line(panel: &Value) -> String {
 pub struct PanelsPage {
     shown: usize,
     pins: crate::pins_card::PinsCard,
+    text: crate::panel_text::PanelText,
 }
 
 impl PanelsPage {
@@ -223,6 +240,7 @@ impl PanelsPage {
                 crate::panel_modules::show(ui, document, &pointer);
             });
         }
+        widgets::card(ui, "Text", |ui| self.text.show(ui, document, &pointer));
         let asked = widgets::card(ui, "Pinned programs", |ui| {
             document
                 .get(&pointer)
@@ -235,7 +253,7 @@ impl PanelsPage {
         widgets::card(ui, "This panel", |ui| {
             let mut form = Form::new(document);
             form.highlight = highlight;
-            let skip = if notch { BY_DRAGGING } else { WITHOUT_NOTCH };
+            let skip = if notch { ABOVE } else { WITHOUT_NOTCH };
             form.fields(ui, &pointer, skip);
         });
         asked

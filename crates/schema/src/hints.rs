@@ -67,6 +67,10 @@ const PLACES: &[(&str, Hint)] = &[
         "/desktop/shell/panels/0/task_width",
         of(0.0, 400.0, 10.0, "px"),
     ),
+    (
+        "/desktop/shell/panels/0/text_size",
+        of(50.0, 200.0, 5.0, "%"),
+    ),
     ("/desktop/shell/panels/0/spacing", of(0.0, 32.0, 1.0, "px")),
     (
         "/desktop/shell/panels/0/corner_radius",

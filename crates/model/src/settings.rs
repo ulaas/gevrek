@@ -343,7 +343,7 @@ pub enum CapsuleFill {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceStyle {
-    /// A tab with its name on one ground, the shown one in the accent.
+    /// A tab with its name, the shown one in the accent.
     #[default]
     Tabs,
     /// A small pill each, no names; the shown one long, and it slides
@@ -416,6 +416,9 @@ pub struct PanelGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ModuleLook {
+    /// The font of its words, by the family's name (`Inter`); empty: the
+    /// panel's.
+    pub font: String,
     /// How large its words and signs are, in percent of the panel's
     /// (50-200).
     pub size: u32,
@@ -489,6 +492,7 @@ impl PressAction {
 impl Default for ModuleLook {
     fn default() -> Self {
         Self {
+            font: String::new(),
             size: 100,
             colour: None,
             icon_colour: None,
@@ -728,6 +732,12 @@ impl ShellConfig {
                         format!("{name} is no copy of `custom`"),
                     ));
                 }
+            }
+            if !(50..=200).contains(&panel.text_size) {
+                problems.push((
+                    format!("{path}.text_size"),
+                    "A panel's words are drawn at 50 to 200 percent".to_string(),
+                ));
             }
             for (name, look) in &panel.looks {
                 if !(50..=200).contains(&look.size) {
@@ -1457,11 +1467,20 @@ pub struct PanelProfile {
     /// A pill behind each module it shows (none: no pills). A module that
     /// shows nothing has none, and gaps and lines never do.
     pub capsule: Option<PanelCapsule>,
+    /// The font of its words, by the family's name (`Inter`); empty: the
+    /// one the appearance has for panels.
+    pub font: String,
+    /// How large the words and signs of its modules are, in percent
+    /// (50-200); a module's own `size` is in percent of this.
+    pub text_size: u32,
     /// A module's own look, by its name (`clock`, `workspaces`...): over
     /// the panel's.
     pub looks: BTreeMap<String, ModuleLook>,
     /// How its workspaces module shows the workspaces.
     pub workspaces: WorkspacesLook,
+    /// The layout module says the layout's name beside its sign (off: the
+    /// sign alone).
+    pub layout_text: bool,
     /// Modules that stand together on one pill, and may fold into the
     /// first of them.
     pub groups: Vec<PanelGroup>,
@@ -1595,8 +1614,11 @@ impl Default for PanelProfile {
             outline: 0,
             outline_colour: None,
             capsule: None,
+            font: String::new(),
+            text_size: 100,
             looks: BTreeMap::new(),
             workspaces: WorkspacesLook::default(),
+            layout_text: false,
             groups: Vec::new(),
             presses: Presses::default(),
             presses_through: false,

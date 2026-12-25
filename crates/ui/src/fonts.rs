@@ -247,7 +247,79 @@ pub fn install(ctx: &egui::Context, settings: &Settings, area: Option<Area>) {
                 .push("symbols".to_owned());
         }
     }
+    // (Families of their own are added over these again, by `with_families`.)
+    ctx.data_mut(|data| data.insert_temp(base_id(), Base(fonts.clone())));
     ctx.set_fonts(fonts);
+}
+
+/// The fonts [`install`] put into a context, before [`with_families`]
+/// added any.
+#[derive(Clone)]
+struct Base(egui::FontDefinitions);
+
+fn base_id() -> egui::Id {
+    egui::Id::unique("gevrek's installed fonts")
+}
+
+/// Makes these families of the system's fonts ready to be written in on
+/// `ctx`, each with the context's other fonts behind it for what it lacks.
+/// One that was not there yet may be ready only in the next frame, which is
+/// asked for; [`family`] says whether it is. One the system does not have
+/// is left out.
+pub fn with_families<'a>(ctx: &egui::Context, wanted: impl IntoIterator<Item = &'a str>) {
+    let fonts: Vec<(&'static Installed, &'static [u8])> = wanted
+        .into_iter()
+        .filter_map(find_family)
+        .filter_map(|font| Some((font, file(&font.path)?)))
+        .collect();
+    if fonts.iter().all(|(font, _)| is_ready(ctx, font)) {
+        return;
+    }
+    let base = ctx.data(|data| data.get_temp::<Base>(base_id()));
+    let mut all = match base {
+        Some(Base(fonts)) => fonts,
+        None => ctx.fonts(|fonts| fonts.definitions().clone()),
+    };
+    let behind = all
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    for (font, bytes) in fonts {
+        let name = format!("family-{}", font.family);
+        all.font_data
+            .insert(name.clone(), egui::FontData::from_static(bytes).into());
+        let mut chain = vec![name];
+        chain.extend(behind.iter().cloned());
+        all.families.insert(font.egui_family(), chain);
+    }
+    ctx.set_fonts(all);
+    ctx.request_repaint();
+}
+
+/// The font of this family, where the system has it and `ctx` can write in
+/// it by now (see [`with_families`]).
+pub fn family(ctx: &egui::Context, name: &str) -> Option<&'static Installed> {
+    find_family(name).filter(|font| is_ready(ctx, font))
+}
+
+fn find_family(name: &str) -> Option<&'static Installed> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    families()
+        .iter()
+        .find(|font| font.family.eq_ignore_ascii_case(name))
+}
+
+fn is_ready(ctx: &egui::Context, font: &Installed) -> bool {
+    ctx.fonts(|fonts| {
+        fonts
+            .definitions()
+            .families
+            .contains_key(&font.egui_family())
+    })
 }
 
 /// The desktop's font for `query`, where the system font is wanted.
@@ -360,6 +432,13 @@ pub struct Installed {
     /// "Regular", "Bold Italic", …
     pub style: String,
     pub path: PathBuf,
+}
+
+impl Installed {
+    /// What egui knows its family by, once [`with_families`] added it.
+    pub fn egui_family(&self) -> FontFamily {
+        FontFamily::Name(self.family.as_str().into())
+    }
 }
 
 /// The fonts the system has, by family and then style, looked for once:

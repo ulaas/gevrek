@@ -425,6 +425,20 @@ many more as you add. Each panel has:
   quarter and read from the top down, each as long as it is), `stacked`
   (upright and short under each sign) or `signs` (no words).
 
+**The layout.** The `layout` module is the layout's sign alone; with
+`layout_text: true` the layout's name stands beside it.
+
+**Text.** A panel's `font` (a font family's name, as `Inter`; empty: the
+font the appearance has for panels) and `text_size` (50 to 200 percent)
+are for all its modules. A module can have its own under `looks`: a
+`font`, and a `size` in percent of the panel's. In the studio both are on
+the panel's page, in the card "Text":
+
+  ```json
+  "text_size": 110,
+  "looks": { "workspaces": { "font": "JetBrains Mono", "size": 120 } }
+  ```
+
 **Copies of a module.** A module can stand on a panel more than once,
 each with settings of its own: the copy is written with `#` and a suffix
 of small letters, digits or `-` (`clock#2`, `custom#mail`). It has its own
