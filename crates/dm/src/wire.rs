@@ -24,6 +24,19 @@ pub enum Ask {
 /// (the greeter waits for another then).
 pub const NOT_RECOGNISED: &str = "The finger was not recognised.";
 
+/// What a login by a finger says when a finger was waited for and none
+/// came (the greeter asks again: the reader is there).
+pub const NOBODY_CAME: &str = "No finger came.";
+
+/// Whether PAM's "not available" to a finger means that nobody came, and
+/// not that there is no reader: pam_fprintd waits for 30 seconds and then
+/// answers AUTHINFO_UNAVAIL, as it does without a reader. The difference
+/// is that it had `asked` for the finger before, and that it `lasted`
+/// (a reader that fails as soon as it is asked is not asked for ever).
+pub fn nobody_came(asked: bool, lasted: std::time::Duration) -> bool {
+    asked && lasted >= std::time::Duration::from_secs(1)
+}
+
 /// What the service answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
@@ -110,6 +123,17 @@ pub fn is_a_user_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finger_that_did_not_come_is_not_a_reader_that_is_not_there() {
+        use std::time::Duration;
+        // pam_fprintd's half a minute is over.
+        assert!(super::nobody_came(true, Duration::from_secs(30)));
+        // It never asked for a finger, however long it took to say so.
+        assert!(!super::nobody_came(false, Duration::from_secs(30)));
+        // It asked, and the reader failed at once.
+        assert!(!super::nobody_came(true, Duration::from_millis(50)));
+    }
 
     #[test]
     fn what_the_greeter_asks_is_one_line_of_json() {

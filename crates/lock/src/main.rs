@@ -115,7 +115,8 @@ mod linux {
     /// PAM's answers where a finger cannot be asked for at all: no reader
     /// or no finger taken (pam_fprintd's AUTHINFO_UNAVAIL), no
     /// pam_fprintd (MODULE_UNKNOWN, OPEN_ERR). Not a finger that was
-    /// not recognised.
+    /// not recognised. (A finger that was waited for and did not come is
+    /// AUTHINFO_UNAVAIL too: `gevrek_dm::wire::nobody_came`.)
     fn no_finger_here(code: pam::PamReturnCode) -> bool {
         use pam::PamReturnCode as Code;
         matches!(
@@ -127,13 +128,13 @@ mod linux {
     /// PAM's questions while a finger is asked for: the name is the
     /// person's, a password there is none (pam_fprintd asks for none),
     /// and its words say that a finger is waited for.
-    struct FingerTalk {
+    struct FingerTalk<'a, Tell> {
         user: String,
-        told: gevrek_shellkit::layer::Sender<Message>,
+        tell: &'a Tell,
         offered: bool,
     }
 
-    impl pam::Conversation for FingerTalk {
+    impl<Tell: Fn(Message) -> bool> pam::Conversation for FingerTalk<'_, Tell> {
         fn prompt_echo(&mut self, _: &std::ffi::CStr) -> Result<std::ffi::CString, ()> {
             std::ffi::CString::new(self.user.clone()).map_err(|_| ())
         }
@@ -144,7 +145,7 @@ mod linux {
             log::debug!("the reader: {}", message.to_string_lossy());
             if !self.offered {
                 self.offered = true;
-                self.told.send(Message::Finger(Finger::Offered));
+                (self.tell)(Message::Finger(Finger::Offered));
             }
         }
         fn error(&mut self, message: &std::ffi::CStr) {
@@ -154,8 +155,10 @@ mod linux {
 
     /// The lock by a finger, beside the password, for as long as the
     /// screen is locked: asked again after a finger that was not
-    /// recognised, given up where there is no finger to be had.
-    fn lock_by_finger(user: String, told: gevrek_shellkit::layer::Sender<Message>) {
+    /// recognised, and after a while in which none came (pam_fprintd
+    /// waits for 30 seconds, and a screen that locked itself is come back
+    /// to later than that); given up where there is no finger to be had.
+    fn lock_by_finger(user: String, tell: impl Fn(Message) -> bool) {
         if !std::path::Path::new("/etc/pam.d")
             .join(FINGER_SERVICE)
             .is_file()
@@ -166,31 +169,43 @@ mod linux {
         loop {
             let talk = FingerTalk {
                 user: user.clone(),
-                told: told.clone(),
+                tell: &tell,
                 offered: false,
             };
             let mut client = match pam::Client::with_conversation(FINGER_SERVICE, talk) {
                 Ok(client) => client,
                 Err(error) => {
                     log::debug!("PAM did not start for a finger: {error}");
-                    told.send(Message::Finger(Finger::Gone));
+                    tell(Message::Finger(Finger::Gone));
                     return;
                 }
             };
+            let since = Instant::now();
             match client.authenticate() {
                 Ok(()) => {
                     log::debug!("a finger of {user} was recognised");
-                    told.send(Message::Verdict(Ok(())));
+                    tell(Message::Verdict(Ok(())));
                     return;
+                }
+                // (At once, and the screen goes on saying that a finger
+                // may be used.)
+                Err(pam::PamError(code))
+                    if no_finger_here(code)
+                        && gevrek_dm::wire::nobody_came(
+                            client.conversation_mut().offered,
+                            since.elapsed(),
+                        ) =>
+                {
+                    log::debug!("no finger came: it is waited for again");
                 }
                 Err(pam::PamError(code)) if no_finger_here(code) => {
                     log::debug!("no finger unlocks here: {code:?}");
-                    told.send(Message::Finger(Finger::Gone));
+                    tell(Message::Finger(Finger::Gone));
                     return;
                 }
                 Err(pam::PamError(code)) => {
                     log::debug!("the finger was not recognised: {code:?}");
-                    if !told.send(Message::Finger(Finger::Missed)) {
+                    if !tell(Message::Finger(Finger::Missed)) {
                         return;
                     }
                     std::thread::sleep(Duration::from_secs(1));
@@ -213,8 +228,9 @@ mod linux {
 
     /// The login by a finger for the name the login shows, through the
     /// display manager (which opens the session as for a password):
-    /// asked again after a finger that was not recognised, and after a
-    /// session (the service says no while one runs).
+    /// asked again after a finger that was not recognised, after a while
+    /// in which none came, and after a session (the service says no while
+    /// one runs).
     ///
     /// Where there is no finger to be had it is asked for a few times more
     /// (after each of `waits`: a reader can come up later than the login),
@@ -292,6 +308,9 @@ mod linux {
                 Ok(answer) if answer.why == gevrek_dm::wire::NOT_RECOGNISED => {
                     tell(Message::Finger(Finger::Missed))
                 }
+                // Nobody was there: the reader is, and the screen goes on
+                // saying so.
+                Ok(answer) if answer.why == gevrek_dm::wire::NOBODY_CAME => true,
                 // A session runs, or the service could not be asked:
                 // a while later again.
                 Ok(_) | Err(_) => {
@@ -599,7 +618,9 @@ mod linux {
                         told.send(message)
                     })
                 })),
-                _ if !greeter => Some(Box::new(move || lock_by_finger(user, told))),
+                _ if !greeter => Some(Box::new(move || {
+                    lock_by_finger(user, move |message| told.send(message))
+                })),
                 _ => None,
             };
             if let Some(by_finger) = by_finger {
@@ -1447,7 +1468,7 @@ mod linux {
 
         #[test]
         fn a_finger_that_was_not_to_be_had_is_asked_for_again_after_a_login() {
-            use gevrek_dm::wire::{Answer, Ask, NOT_RECOGNISED};
+            use gevrek_dm::wire::{Answer, Ask, NOBODY_CAME, NOT_RECOGNISED};
             use std::io::{BufRead, Write};
             // A display manager that has no reader at first, then a
             // session that runs, then a reader.
@@ -1462,6 +1483,7 @@ mod linux {
                     Answer::no_fingerprint(),
                     Answer::no_fingerprint(),
                     Answer::no("A session is running already."),
+                    Answer::no(NOBODY_CAME),
                     Answer::no(NOT_RECOGNISED),
                 ] {
                     let (stream, _) = service.accept().expect("the login asks");
@@ -1500,10 +1522,12 @@ mod linux {
             // Then let be for as long as nobody logs in.
             assert!(asks.recv_timeout(Duration::from_millis(2500)).is_err());
             // Somebody does, by a password: no while the session runs,
-            // and after it a finger is waited for, of who logged in.
+            // and after it a finger is waited for, of who logged in, and
+            // once more when none came.
             logged_in.send("grace".to_string()).expect("it waits");
-            assert_eq!(asks.recv_timeout(soon), Ok(finger_of("grace")));
-            assert_eq!(asks.recv_timeout(soon), Ok(finger_of("grace")));
+            for _ in 0..3 {
+                assert_eq!(asks.recv_timeout(soon), Ok(finger_of("grace")));
+            }
             assert!(matches!(
                 told.recv_timeout(soon),
                 Ok(Message::Finger(Finger::Missed))

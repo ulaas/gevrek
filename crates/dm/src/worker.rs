@@ -30,7 +30,9 @@ const FINGERPRINT_SERVICE: &str = "gevrek-dm-fingerprint";
 /// What PAM answers where a finger cannot be asked for at all: no
 /// reader, no finger taken for the person (pam_fprintd's
 /// AUTHINFO_UNAVAIL), no pam_fprintd (MODULE_UNKNOWN, OPEN_ERR), and
-/// not what a finger that was not recognised comes to.
+/// not what a finger that was not recognised comes to. (A finger that
+/// was waited for and did not come is AUTHINFO_UNAVAIL too:
+/// `wire::nobody_came`.)
 fn no_fingerprint_here(code: pam::PamReturnCode) -> bool {
     use pam::PamReturnCode as Code;
     matches!(
@@ -164,7 +166,17 @@ pub fn run() -> anyhow::Result<()> {
         crate::pam_session::Session::start(service_of(&order), &order.user, &order.password)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
     log::debug!("PAM checks {} through {}", order.user, service_of(&order));
+    let since = std::time::Instant::now();
     if let Err(error) = client.authenticate() {
+        // (Every half a minute at a login nobody is at: not worth a line.)
+        if order.fingerprint
+            && no_fingerprint_here(error)
+            && gevrek_dm::wire::nobody_came(client.has_told(), since.elapsed())
+        {
+            log::debug!("no finger of {} came: {error:?}", order.user);
+            say(&Answer::no(gevrek_dm::wire::NOBODY_CAME));
+            std::process::exit(1);
+        }
         log::info!("{} was not let in: {error:?}", order.user);
         if order.fingerprint && no_fingerprint_here(error) {
             say(&Answer::no_fingerprint());
