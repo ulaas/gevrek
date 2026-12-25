@@ -344,7 +344,13 @@ impl Control {
         id
     }
 
+    /// Close a surface, with what popped up from it. One that was asked
+    /// for and is not there yet never comes: closes are carried out before
+    /// what is to open, and it would come after its close and stay.
     pub fn close(&mut self, id: SurfaceId) {
+        self.open.retain(|(waiting, ..)| *waiting != id);
+        self.popups
+            .retain(|(waiting, parent, ..)| *waiting != id && *parent != id);
         self.close.push(id);
     }
 

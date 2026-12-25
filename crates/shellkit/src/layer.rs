@@ -262,7 +262,13 @@ impl Control {
         self.reach.push((id, parts));
     }
 
+    /// Close a surface, with what popped up from it. One that was asked
+    /// for and is not there yet never comes: closes are carried out before
+    /// what is to open, and it would come after its close and stay.
     pub fn close(&mut self, id: SurfaceId) {
+        self.open.retain(|(waiting, ..)| *waiting != id);
+        self.popups
+            .retain(|(waiting, parent, ..)| *waiting != id && *parent != id);
         self.close.push(id);
     }
 
@@ -3011,6 +3017,25 @@ impl ProvidesRegistryState for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_surface_closed_before_it_is_there_never_comes() {
+        let mut control = Control::default();
+        let place = Place::panel("test", 36);
+        let first = control.open(place.clone(), |_, _| Flow::Continue);
+        let anchor = egui::Rect::ZERO;
+        let size = egui::vec2(10.0, 10.0);
+        control.popup(first, anchor, size, |_, _| Flow::Continue);
+        // Asked for again before anything was carried out, as the panel is
+        // when a display's notch is heard of as the shell starts.
+        control.close(first);
+        let second = control.open(place, |_, _| Flow::Continue);
+        let menu = control.popup(second, anchor, size, |_, _| Flow::Continue);
+        let waiting: Vec<SurfaceId> = control.open.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(waiting, [second]);
+        let popups: Vec<SurfaceId> = control.popups.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(popups, [menu]);
+    }
 
     #[test]
     fn a_level_is_a_layer_of_the_layer_shell() {
