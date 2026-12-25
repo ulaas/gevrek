@@ -52,6 +52,21 @@ fn compositor() -> Option<PathBuf> {
     })
 }
 
+/// This program's file, for the sample windows. When the package was
+/// upgraded while the studio was open, the file it was started from is
+/// gone and another is in its place; the system then says
+/// "/usr/bin/gevrek-studio (deleted)", where there is nothing to start,
+/// and the sandbox came up empty. The file that took the place is meant.
+fn studio() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    if own.is_file() {
+        return Some(own);
+    }
+    let named = own.file_name()?.to_str()?;
+    let now = own.with_file_name(named.strip_suffix(" (deleted)")?);
+    now.is_file().then_some(now)
+}
+
 /// What the nested gevrek runs: the sample windows, one a little after
 /// the other so that they come in their order, and nothing after they
 /// are closed. The studio's program is named by the environment
@@ -94,12 +109,13 @@ impl Sandbox {
         // itself, as each of them), so that the draft's layout is seen at
         // once. Where this program cannot be found again, a terminal to
         // start programs from.
-        match std::env::current_exe() {
-            Ok(studio) => {
+        match studio() {
+            Some(studio) => {
                 command.arg("--").arg("sh").arg("-c").arg(samples_script());
                 command.env("GEVREK_STUDIO", studio);
             }
-            Err(_) => {
+            None => {
+                log::debug!("this program's file is not found: a terminal in place of samples");
                 command.arg("--").arg(gevrek_system::apps::terminal());
             }
         }
@@ -208,6 +224,47 @@ mod tests {
 
 #[cfg(test)]
 mod sample_tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_studio_whose_file_was_replaced_finds_the_one_in_its_place() {
+        // A copy of these checks stands for the studio: its own file is
+        // taken away while it runs, and then another put there, as an
+        // upgrade does.
+        const COPY: &str = "GEVREK_STUDIO_TEST_COPY";
+        const NAME: &str =
+            "sandbox::sample_tests::a_studio_whose_file_was_replaced_finds_the_one_in_its_place";
+        if let Some(own) = std::env::var_os(COPY).map(std::path::PathBuf::from) {
+            assert_eq!(super::studio().as_ref(), Some(&own));
+            std::fs::remove_file(&own).expect("the copy's own file");
+            assert_eq!(super::studio(), None);
+            std::fs::write(&own, "the new one").expect("another in its place");
+            assert_eq!(super::studio(), Some(own));
+            return;
+        }
+        let folder = std::env::temp_dir()
+            .canonicalize()
+            .expect("the folder for passing things")
+            .join(format!("gevrek-studio-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let copy = folder.join("gevrek-studio");
+        // (By another program: a file this one had open to write could
+        // still be open in a child of another check's, and is then not
+        // started: "text file busy".)
+        let copied = std::process::Command::new("cp")
+            .arg(std::env::current_exe().expect("these checks"))
+            .arg(&copy)
+            .status();
+        assert!(copied.expect("cp").success());
+        let done = std::process::Command::new(&copy)
+            .args(["--exact", NAME])
+            .env(COPY, &copy)
+            .output()
+            .expect("the copy is started");
+        let _ = std::fs::remove_dir_all(&folder);
+        let said = String::from_utf8_lossy(&done.stdout);
+        assert!(done.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     #[test]
     fn the_sandbox_opens_every_sample_by_the_studio_named_in_the_environment() {
         let script = super::samples_script();
