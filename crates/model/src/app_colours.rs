@@ -257,7 +257,7 @@ fn of_builtin(palette: &theme::Base16Palette, light: bool) -> [Colour; 16] {
 
 /// The theme's whole palette: the built-in one it names, or the one made
 /// from the wallpaper (where its colour is known); its accent the slot it
-/// names, or the wallpaper's colour. `None`: the theme names no palette
+/// names, the wallpaper's colour, or one of the person's own. `None`: the theme names no palette
 /// (or the wallpaper's is not known yet).
 pub fn colours_of(theme_profile: &ThemeProfile, wallpaper: Option<Colour>) -> Option<Colours> {
     let light = theme_profile.light;
@@ -274,7 +274,10 @@ pub fn colours_of(theme_profile: &ThemeProfile, wallpaper: Option<Colour>) -> Op
             light,
         }
     };
-    if let Some(index) = theme_profile
+    if let Some(own) = theme::own_accent(theme_profile) {
+        colours.accent = own;
+        colours.on_accent = text_on(own);
+    } else if let Some(index) = theme_profile
         .accent
         .as_deref()
         .and_then(theme::accent_index)

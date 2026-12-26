@@ -75,6 +75,11 @@ pub struct DesktopConfig {
     pub schema_version: u32,
     pub focus: FocusConfig,
     pub apply_system_rules: bool,
+    /// The terminals Omarchy's tools open for a moment (its menus,
+    /// installers and updates, btop, the "about" window) float, as they
+    /// do in its own Hyprland session. A window rule of your own that
+    /// tiles one of them counts for more.
+    pub float_omarchy_windows: bool,
     /// Watch the configuration file for external changes and hot-reload on
     /// modification. On by default.
     pub watch_configuration: bool,
@@ -131,6 +136,8 @@ pub struct DesktopConfig {
     pub wallpaper: crate::wallpaper::WallpaperConfig,
     /// Warmer colours in the evening.
     pub night_light: crate::night_light::NightLightConfig,
+    /// The pointer's pictures: one of gevrek's own sets, on every system.
+    pub cursor: crate::cursor::CursorConfig,
     /// Rules for the surfaces of shells (panels, launchers,
     /// notifications), by the name each says it has. Where gevrek draws
     /// the desktop (Linux).
@@ -148,6 +155,7 @@ impl Default for DesktopConfig {
             schema_version: DESKTOP_CONFIG_SCHEMA_VERSION,
             focus: FocusConfig::default(),
             apply_system_rules: true,
+            float_omarchy_windows: true,
             // (A change of the file is a change of the desktop: the
             // plan's principle 7. Off, a file edited by hand or by
             // another program waited for the next login without a word.)
@@ -176,6 +184,7 @@ impl Default for DesktopConfig {
             session: Default::default(),
             wallpaper: Default::default(),
             night_light: Default::default(),
+            cursor: Default::default(),
             layer_rules: Vec::new(),
         }
     }
@@ -334,7 +343,7 @@ pub enum CapsuleFill {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceStyle {
-    /// A tab with its name on one ground, the shown one in the accent.
+    /// A tab with its name, the shown one in the accent.
     #[default]
     Tabs,
     /// A small pill each, no names; the shown one long, and it slides
@@ -407,6 +416,9 @@ pub struct PanelGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ModuleLook {
+    /// The font of its words, by the family's name (`Inter`); empty: the
+    /// panel's.
+    pub font: String,
     /// How large its words and signs are, in percent of the panel's
     /// (50-200).
     pub size: u32,
@@ -480,6 +492,7 @@ impl PressAction {
 impl Default for ModuleLook {
     fn default() -> Self {
         Self {
+            font: String::new(),
             size: 100,
             colour: None,
             icon_colour: None,
@@ -719,6 +732,12 @@ impl ShellConfig {
                         format!("{name} is no copy of `custom`"),
                     ));
                 }
+            }
+            if !(50..=200).contains(&panel.text_size) {
+                problems.push((
+                    format!("{path}.text_size"),
+                    "A panel's words are drawn at 50 to 200 percent".to_string(),
+                ));
             }
             for (name, look) in &panel.looks {
                 if !(50..=200).contains(&look.size) {
@@ -1448,11 +1467,20 @@ pub struct PanelProfile {
     /// A pill behind each module it shows (none: no pills). A module that
     /// shows nothing has none, and gaps and lines never do.
     pub capsule: Option<PanelCapsule>,
+    /// The font of its words, by the family's name (`Inter`); empty: the
+    /// one the appearance has for panels.
+    pub font: String,
+    /// How large the words and signs of its modules are, in percent
+    /// (50-200); a module's own `size` is in percent of this.
+    pub text_size: u32,
     /// A module's own look, by its name (`clock`, `workspaces`...): over
     /// the panel's.
     pub looks: BTreeMap<String, ModuleLook>,
     /// How its workspaces module shows the workspaces.
     pub workspaces: WorkspacesLook,
+    /// The layout module says the layout's name beside its sign (off: the
+    /// sign alone).
+    pub layout_text: bool,
     /// Modules that stand together on one pill, and may fold into the
     /// first of them.
     pub groups: Vec<PanelGroup>,
@@ -1468,6 +1496,13 @@ pub struct PanelProfile {
     /// How words are written on it where it goes down a side: turned a
     /// quarter, upright and short, or not at all.
     pub side_text: SideText,
+    /// On a display with a camera housing at its top (the notch of Apple's
+    /// laptops), a panel at the top is as high as the notch and reaches
+    /// from side to side, with nothing under the camera; its `height`,
+    /// `margin`, `width` and `fit` count elsewhere. Off: it stands below
+    /// the notch, as it is set. (The first panel at the top; without a
+    /// notch this changes nothing.)
+    pub apple_notch: bool,
     /// Height of the panel in pixels.
     pub height: u32,
     /// Room between the panel and the edges of the screen, in pixels (0:
@@ -1579,8 +1614,11 @@ impl Default for PanelProfile {
             outline: 0,
             outline_colour: None,
             capsule: None,
+            font: String::new(),
+            text_size: 100,
             looks: BTreeMap::new(),
             workspaces: WorkspacesLook::default(),
+            layout_text: false,
             groups: Vec::new(),
             presses: Presses::default(),
             presses_through: false,
@@ -1593,6 +1631,7 @@ impl Default for PanelProfile {
             width: 0,
             align: PanelAlign::Centre,
             floating: false,
+            apple_notch: true,
             height: 36,
             margin: 6,
             corner_radius: 10,
@@ -1776,6 +1815,32 @@ impl PanelProfile {
     /// windows, nor for one that is out of sight at times.
     pub fn keeps_room(&self) -> bool {
         self.enabled && !self.floating && self.hide == PanelHide::Never
+    }
+
+    /// Which of the panels of a display, in their order, stands beside
+    /// its notch: the first at the top, where it is to (`apple_notch`).
+    pub fn beside_notch<'a>(
+        panels: impl IntoIterator<Item = &'a PanelProfile>,
+    ) -> Option<&'a PanelProfile> {
+        panels
+            .into_iter()
+            .find(|panel| panel.enabled && panel.edge == PanelEdge::Top)
+            .filter(|panel| panel.apple_notch)
+    }
+
+    /// This panel as it is beside a notch `height` pixels high: as high
+    /// as that, at the display's edge from side to side (the corners there
+    /// are the display's own).
+    pub fn at_notch(&self, height: u32) -> PanelProfile {
+        let [_, _, right, left] = self.corners.unwrap_or([self.corner_radius; 4]);
+        PanelProfile {
+            height,
+            margin: 0,
+            width: 0,
+            fit: PanelFit::Full,
+            corners: Some([0, 0, right, left]),
+            ..self.clone()
+        }
     }
 
     /// How much of the monitor's edge is kept free of windows.
@@ -2543,6 +2608,7 @@ impl DesktopConfig {
             .into_iter()
             .chain(self.session.problems())
             .chain(self.night_light.problems())
+            .chain(self.cursor.problems())
             .chain(crate::outputs::problems(&self.outputs))
             .chain(self.zones.problems())
             .chain(self.shell.problems())
@@ -2654,12 +2720,13 @@ impl DesktopConfig {
         }
         if let Some(accent) = &self.appearance.theme.accent {
             if crate::theme::accent_index(accent).is_none()
+                && crate::theme::accent_colour(accent).is_none()
                 && !crate::theme::follows_wallpaper(&self.appearance.theme)
             {
                 issues.push(ConfigIssue::error(
                     "desktop.appearance.theme.accent",
                     format!(
-                        "Unknown Base16 accent '{accent}'. Use a slot name like base0d (base00..base0f), or 'wallpaper' for the colour of the wallpaper"
+                        "Unknown Base16 accent '{accent}'. Use a slot name like base0d (base00..base0f), 'wallpaper' for the colour of the wallpaper, or a colour of your own as #rrggbb"
                     ),
                 ));
             }
@@ -3873,7 +3940,8 @@ pub struct ThemeProfile {
     pub palette: Option<String>,
     /// Base16 accent slot (`base00`..`base0F`); defaults to `base0D` when a
     /// palette is configured. `wallpaper`: the colour that stands out in
-    /// the wallpaper, with or without a palette.
+    /// the wallpaper, with or without a palette. `#rrggbb`: a colour of
+    /// your own, with or without a palette.
     pub accent: Option<String>,
     /// The kind of palette made from the wallpaper (`palette: wallpaper`).
     pub scheme: WallpaperScheme,
@@ -7217,5 +7285,32 @@ mod module_copy_tests {
                 .any(|place| place.ends_with("copies.sound#2.clock_format")),
             "{places:?}"
         );
+    }
+
+    #[test]
+    fn the_first_panel_at_the_top_stands_beside_the_notch() {
+        let panel = |id: &str, edge: PanelEdge| PanelProfile {
+            id: id.to_string(),
+            edge,
+            fit: PanelFit::Content,
+            ..PanelProfile::default()
+        };
+        let mut panels = vec![
+            panel("dock", PanelEdge::Bottom),
+            panel("main", PanelEdge::Top),
+            panel("second", PanelEdge::Top),
+        ];
+        let found = PanelProfile::beside_notch(&panels).expect("on by default");
+        assert_eq!(found.id, "main");
+        let there = found.at_notch(50);
+        assert_eq!((there.thickness(), there.gap()), (50, 0));
+        assert_eq!(there.fit, PanelFit::Full);
+        assert_eq!(there.corners, Some([0, 0, 10, 10]));
+        // Not wanted: the second does not take its place.
+        panels[1].apple_notch = false;
+        assert!(PanelProfile::beside_notch(&panels).is_none());
+        // A file from before it was there has it on.
+        let old: PanelProfile = serde_json::from_str(r#"{"id": "main"}"#).unwrap();
+        assert!(old.apple_notch);
     }
 }

@@ -10,6 +10,8 @@ description = "The Wayland backend of gevrek: a Smithay compositor that implemen
 # workspace still builds and tests as a whole.
 [dependencies]
 gevrek-model = { path = "../model" }
+# The pointer's own sets, written as cursor themes.
+gevrek-cursors = { path = "../cursors" }
 # The time of the day, for the night light.
 jiff = { workspace = true }
 gevrek-engine = { path = "../engine" }
@@ -70,3 +72,4 @@ x11rb = { version = "0.14.0", features = ["xfixes"] }
 libc = "0.2.192"
 wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }

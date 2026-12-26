@@ -301,6 +301,7 @@ pub struct Studio {
     picking: bool,
     arrangement: crate::displays::Arrangement,
     night_light: crate::night_light::Card,
+    cursor_card: crate::cursor_card::CursorCard,
     wallpaper_preview: crate::wallpaper_preview::WallpaperPreview,
     history: crate::history::HistoryPage,
     sandbox: Option<crate::sandbox::Sandbox>,
@@ -443,6 +444,7 @@ impl Studio {
             every_key_refused: false,
             appearance_preview: Default::default(),
             fonts_card: Default::default(),
+            cursor_card: Default::default(),
             layout_preview: Default::default(),
             workspaces: Default::default(),
             panels_page: Default::default(),
@@ -1696,7 +1698,7 @@ impl Studio {
                 (true, Page::Displays) => "Arrange displays and adjust the night light. Advanced includes resolution and scale.",
             (true, Page::Appearance) => "Choose a palette, accent colour and window borders.",
             (true, Page::Wallpaper) => "Choose a background for the desktop. Advanced includes slideshows and per-display backgrounds.",
-            (true, Page::Session) => "Choose how gevrek starts and what it restores.",
+            (true, Page::Session) => "Choose how gevrek starts, what it restores and when the screen locks.",
             (true, Page::Workspaces) => "Choose how new workspaces arrange windows. Use Advanced to customise individual workspaces.",
                 _ => page.subtitle(),
             };
@@ -1874,6 +1876,7 @@ impl Studio {
                         &mut self.document,
                         highlight.as_deref(),
                         self.simple,
+                        crate::panels_page::has_notch(self.state.as_ref()),
                     );
                     for command in asked {
                         self.link.send(Request::Dispatch(command));
@@ -2022,6 +2025,13 @@ impl Studio {
                         if let Some(command) = asked {
                             self.link.send(Request::Dispatch(command));
                         }
+                        continue;
+                    }
+                    // The pointer's sets are pictures: shown as those.
+                    if card.pointer == crate::cursor_card::PLACE {
+                        widgets::card(ui, card.title, |ui| {
+                            self.cursor_card.show(ui, &mut self.document);
+                        });
                         continue;
                     }
                     // The workspaces are each display's own: shown display

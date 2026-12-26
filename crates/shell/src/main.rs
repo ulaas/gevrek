@@ -184,8 +184,9 @@ mod linux {
         /// polkit asks for the user's word, or takes a request back.
         Agent(crate::polkit::FromAgent),
         /// The system's check of the user for a request (known by its
-        /// cookie) has ended: what polkit's helper said.
-        Verdict(String, crate::polkit::Verdict),
+        /// cookie) has ended: what polkit's helper said, and whether it
+        /// was the check beside the first (`Auth::beside`).
+        Verdict(String, bool, crate::polkit::Verdict),
         /// The system's check asks the user something for a request:
         /// its question, whether what is typed may be seen, and where
         /// the answer goes (`None`: the user took the request back).
@@ -297,6 +298,11 @@ mod linux {
         /// What the system's check asks now: its question, whether what
         /// is typed may be seen, and where the answer goes.
         asked: Option<(String, bool, std::sync::mpsc::Sender<Option<String>>)>,
+        /// The first check runs: the one that is begun with the dialog.
+        first: bool,
+        /// A second check runs, with a password that was typed while the
+        /// first waited for something else (a finger).
+        beside: bool,
         /// The system's check asked the user something since it was
         /// last begun (one that says no without asking is not begun
         /// again by itself: it would say no for ever).
@@ -306,6 +312,19 @@ mod linux {
         said: String,
         /// What went wrong with the last try.
         problem: String,
+    }
+
+    impl Auth {
+        /// The first check waits for something that is not typed (it
+        /// said so, and asked nothing yet): a password may be given
+        /// meanwhile, to a check beside it.
+        fn may_go_beside(&self) -> bool {
+            self.first
+                && !self.beside
+                && !self.was_asked
+                && self.asked.is_none()
+                && !self.said.is_empty()
+        }
     }
 
     /// What a panel can open below itself.
@@ -353,6 +372,9 @@ mod linux {
         /// The surfaces of each display's rounded corners, by its name,
         /// and how round they were made.
         screen_corners: std::collections::HashMap<String, (u32, Vec<SurfaceId>)>,
+        /// What keeps the rows beside a display's notch free where no
+        /// panel stands there, by its name, and how high it was made.
+        notch_strips: std::collections::HashMap<String, (u32, SurfaceId)>,
         panel_made: std::collections::HashMap<
             String,
             (gevrek_model::settings::PanelEdge, u32, u32, bool, u32),
@@ -628,6 +650,7 @@ mod linux {
             panels: Default::default(),
             panel_made: Default::default(),
             screen_corners: Default::default(),
+            notch_strips: Default::default(),
             menu: None,
             menu_from: None,
             asked_from: Default::default(),
@@ -730,7 +753,7 @@ mod linux {
             own_preset: gevrek_ui::Settings::load(&appearance).preset,
             wallpaper_accent: None,
             app_colours: Default::default(),
-            terminal: gevrek_model::examples::default_terminal().to_string(),
+            terminal: gevrek_system::apps::terminal(),
             zones: None,
         }));
         // The notification service; without the session's bus, or when
@@ -1069,8 +1092,8 @@ mod linux {
                             control.redraw(*id);
                         }
                     }
-                    Message::Verdict(cookie, verdict) => {
-                        auth_verdict(&listening, &cookie, verdict, control)
+                    Message::Verdict(cookie, beside, verdict) => {
+                        auth_verdict(&listening, &cookie, beside, verdict, control)
                     }
                     Message::AuthAsks {
                         cookie,
@@ -1084,7 +1107,12 @@ mod linux {
                                 auth.asked = Some((question, seen, answer));
                                 auth.was_asked = true;
                                 auth.checking = false;
-                                auth.password.clear();
+                                // (What is being typed blindly while a
+                                // finger was waited for is kept: the
+                                // wait may end in the middle of it.)
+                                if seen {
+                                    auth.password.clear();
+                                }
                                 control.redraw(auth.surface);
                             }
                             // (A request that is not on the screen any
@@ -1722,6 +1750,23 @@ mod linux {
         display
     }
 
+    /// The notch of the display of this name, as the window manager tells.
+    fn notch_on(state: &State, name: &str) -> Option<crate::panel::Notch> {
+        let (_, monitor) = crate::panel::monitor_of(state.wm.as_ref()?, name)?;
+        crate::panel::notch_of(monitor)
+    }
+
+    /// The panel that stands beside that notch, if one is to.
+    fn beside_notch<'a>(
+        state: &'a State,
+        name: &str,
+    ) -> Option<&'a gevrek_model::settings::PanelProfile> {
+        let display = display_of(state, name);
+        gevrek_model::settings::PanelProfile::beside_notch(
+            state.bars.iter().filter(|bar| bar.is_on(&display)),
+        )
+    }
+
     /// Bring the panels in line with the displays and the configuration:
     /// each panel that is switched on, on each display it is on, at the
     /// place the configuration gives it.
@@ -1731,14 +1776,27 @@ mod linux {
         // What is wanted: the key of each panel on each display, and how
         // its surface is made.
         let mut wanted: Vec<(String, String, gevrek_model::settings::PanelProfile)> = Vec::new();
+        // The displays whose rows beside the notch no panel is to stand in,
+        // and how many those are: every surface stays below them.
+        let mut strips: std::collections::HashMap<String, u32> = Default::default();
         if shared.with_panel {
             for output in &shared.outputs {
                 let display = display_of(shared, output);
+                let notch = notch_on(shared, output);
+                let beside = beside_notch(shared, output).map(|bar| bar.id.clone());
+                if let (Some(notch), None) = (notch, &beside) {
+                    strips.insert(output.clone(), notch.height);
+                }
                 for bar in shared.bars.iter().filter(|bar| bar.is_on(&display)) {
                     wanted.push((
                         crate::panel::key(output, &bar.id),
                         output.clone(),
-                        bar.clone(),
+                        match notch {
+                            Some(notch) if beside.as_ref() == Some(&bar.id) => {
+                                bar.at_notch(notch.height)
+                            }
+                            _ => bar.clone(),
+                        },
                     ));
                 }
             }
@@ -1754,6 +1812,28 @@ mod linux {
                     sender.send(Message::Sounding(sounds));
                 });
             }
+        }
+        // The strips beside the notches. (The compositor places what keeps
+        // room in the order it came: where a strip comes or goes, the
+        // panels of that display are made anew after it.)
+        let names: std::collections::HashSet<String> = strips
+            .keys()
+            .chain(shared.notch_strips.keys())
+            .cloned()
+            .collect();
+        let mut fresh_strips: Vec<(String, u32)> = Vec::new();
+        for name in names {
+            let height = strips.get(&name).copied();
+            if shared.notch_strips.get(&name).map(|(made, _)| *made) == height {
+                continue;
+            }
+            if let Some((_, id)) = shared.notch_strips.remove(&name) {
+                control.close(id);
+            }
+            shared
+                .panel_made
+                .retain(|key, _| crate::panel::key_display(key) != name);
+            fresh_strips.extend(height.map(|height| (name, height)));
         }
         // What is open and not wanted any more, or wanted at another
         // place (another edge, another height): its surface goes. (One
@@ -1788,6 +1868,14 @@ mod linux {
                 shared.panel_keys = None;
             }
             shared.panel_made.remove(&key);
+        }
+        for (name, height) in fresh_strips {
+            let place =
+                Place::reserved_strip("gevrek-notch", Edge::Top, height, Some(name.clone()));
+            let id = control.open(place, |_, _| Flow::Continue);
+            control.reach(id, Vec::new());
+            log::debug!("no panel stands beside the notch of {name}: {height} rows are kept free");
+            shared.notch_strips.insert(name, (height, id));
         }
         for (key, name, bar) in wanted {
             if shared.panels.contains_key(&key) {
@@ -1925,6 +2013,20 @@ mod linux {
         .cloned() else {
             return Flow::Continue;
         };
+        // Beside the display's notch: as high as that, and nothing of it
+        // under the camera.
+        let notch = notch_on(&state, output)
+            .filter(|_| beside_notch(&state, output).is_some_and(|beside| beside.id == bar.id));
+        let camera = notch.map(|notch| {
+            let display = display_of(&state, output);
+            let on_it = state.bars.iter().filter(|bar| bar.is_on(&display));
+            let begins = crate::panel::begins_at(on_it, &bar.id);
+            (notch.from - begins, notch.to - begins)
+        });
+        let bar = match notch {
+            Some(notch) => bar.at_notch(notch.height),
+            None => bar,
+        };
         let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
         theme::apply(&context, &palette, &state.settings);
         // A panel that is out of sight at times: in sight while the
@@ -1980,6 +2082,7 @@ mod linux {
             .as_ref()
             .and_then(|wm| crate::panel::view(wm, output))
             .unwrap_or_default();
+        view.camera = camera;
         // The programs pinned to this panel, its windows' programs, and
         // the order the person put the taskbar's buttons in. (Pins
         // another wrote meanwhile: every panel is drawn again.)
@@ -3783,56 +3886,69 @@ mod linux {
             password: String::new(),
             checking: true,
             asked: None,
+            first: true,
+            beside: false,
             was_asked: false,
             said: String::new(),
             problem: String::new(),
         });
         let sender = shared.verdicts.clone();
         drop(shared);
-        auth_check(state, user, cookie, sender);
+        auth_check(state, user, cookie, None, sender);
     }
 
     /// Have the system check the user for the request that is shown: on
     /// a thread of its own, which asks the dialog what the system asks
-    /// and tells it what the system says.
+    /// and tells it what the system says. With a password that was
+    /// `typed` already it is the check beside the first.
     fn auth_check(
         state: &Rc<RefCell<State>>,
         user: String,
         cookie: String,
+        typed: Option<String>,
         sender: Option<gevrek_shellkit::layer::Sender<Message>>,
     ) {
         let Some(sender) = sender else {
             return;
         };
+        let beside = typed.is_some();
         let (asks, says, ends) = (sender.clone(), sender.clone(), sender);
         let (asked_for, said_for, ended_for) = (cookie.clone(), cookie.clone(), cookie.clone());
         let spawned = std::thread::Builder::new()
             .name("gevrek-auth-check".to_string())
             .spawn(move || {
-                let verdict = crate::polkit::check(
-                    &user,
-                    &cookie,
-                    |question, seen| {
-                        let (answer, typed) = std::sync::mpsc::channel();
-                        asks.send(Message::AuthAsks {
-                            cookie: asked_for.clone(),
-                            question: question.to_string(),
-                            seen,
-                            answer,
-                        });
-                        typed.recv().ok().flatten()
-                    },
-                    |text| {
-                        says.send(Message::AuthSays {
-                            cookie: said_for.clone(),
-                            text: text.to_string(),
-                        });
-                    },
-                );
-                ends.send(Message::Verdict(ended_for, verdict));
+                let ask = |question: &str, seen: bool| {
+                    let (answer, typed) = std::sync::mpsc::channel();
+                    asks.send(Message::AuthAsks {
+                        cookie: asked_for.clone(),
+                        question: question.to_string(),
+                        seen,
+                        answer,
+                    });
+                    typed.recv().ok().flatten()
+                };
+                let say = |text: &str| {
+                    says.send(Message::AuthSays {
+                        cookie: said_for.clone(),
+                        text: text.to_string(),
+                    });
+                };
+                let verdict = match typed {
+                    Some(typed) => {
+                        let ask = crate::polkit::typed_before(typed, ask);
+                        crate::polkit::check(&user, &cookie, ask, say)
+                    }
+                    None => crate::polkit::check(&user, &cookie, ask, say),
+                };
+                ends.send(Message::Verdict(ended_for, beside, verdict));
             });
         if spawned.is_err() {
             if let Some(auth) = state.borrow_mut().auth.as_mut() {
+                if beside {
+                    auth.beside = false;
+                } else {
+                    auth.first = false;
+                }
                 auth.checking = false;
                 auth.problem = "The check could not be started.".to_string();
             }
@@ -3843,6 +3959,7 @@ mod linux {
     fn auth_verdict(
         state: &Rc<RefCell<State>>,
         cookie: &str,
+        beside: bool,
         verdict: crate::polkit::Verdict,
         control: &mut Control,
     ) {
@@ -3858,8 +3975,18 @@ mod linux {
             else {
                 return;
             };
-            auth.checking = false;
-            auth.asked = None;
+            if beside {
+                auth.beside = false;
+            } else {
+                auth.first = false;
+            }
+            // (The other check may still run, and what it asks stays
+            // asked: only the last to end leaves nothing asked.)
+            let other = auth.first || auth.beside;
+            if !other {
+                auth.checking = false;
+                auth.asked = None;
+            }
             match verdict {
                 crate::polkit::Verdict::Yes => {
                     log::debug!("the authentication of {} held", auth.ask.user);
@@ -3869,6 +3996,24 @@ mod linux {
                     control.close(surface);
                     None
                 }
+                // The password given beside was not right: the first
+                // check still waits (for its finger), and another
+                // password may be typed.
+                crate::polkit::Verdict::No(said) if beside && auth.first => {
+                    auth.problem = if said.is_empty() {
+                        "That was not right.".to_string()
+                    } else {
+                        said
+                    };
+                    if auth.asked.is_none() {
+                        auth.was_asked = false;
+                    }
+                    control.redraw(auth.surface);
+                    None
+                }
+                // The first check gave up while a password is checked
+                // beside it: that one's verdict is waited for.
+                crate::polkit::Verdict::No(_) if other => None,
                 // Not right: said, and the system asks once more.
                 crate::polkit::Verdict::No(said) => {
                     auth.problem = if said.is_empty() {
@@ -3878,8 +4023,10 @@ mod linux {
                     };
                     auth.said.clear();
                     control.redraw(auth.surface);
-                    if std::mem::take(&mut auth.was_asked) {
+                    // (A password given beside was an answer too.)
+                    if std::mem::take(&mut auth.was_asked) || beside {
                         auth.checking = true;
+                        auth.first = true;
                         Some((auth.ask.user.clone(), auth.ask.cookie.clone(), sender))
                     } else {
                         None
@@ -3894,7 +4041,7 @@ mod linux {
             }
         };
         if let Some((user, cookie, sender)) = again {
-            auth_check(state, user, cookie, sender);
+            auth_check(state, user, cookie, None, sender);
         }
         next_auth(state, control);
     }
@@ -3957,7 +4104,9 @@ mod linux {
                     ),
                     None => (format!("Password of {}", auth.ask.user), false),
                 };
-                let asking = auth.asked.is_some();
+                // (While a finger is waited for a password may be typed
+                // all the same.)
+                let asking = auth.asked.is_some() || auth.may_go_beside();
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(question).color(palette.muted));
                     let field_id = egui::Id::unique("gevrek authentication password");
@@ -3979,14 +4128,21 @@ mod linux {
                     submit = true;
                 }
                 ui.add_space(6.0);
-                if !auth.said.is_empty() {
-                    // (What the system says meanwhile: a finger to be
-                    // put on a reader.)
-                    ui.label(egui::RichText::new(&auth.said).color(palette.text));
-                } else if auth.checking && auth.problem.is_empty() {
+                if auth.beside && auth.asked.is_none() {
                     ui.label(egui::RichText::new("Checking…").color(palette.muted));
-                } else if !auth.problem.is_empty() {
-                    ui.label(egui::RichText::new(&auth.problem).color(palette.error));
+                } else if !auth.said.is_empty() || !auth.problem.is_empty() {
+                    // (What went wrong, and what the system says
+                    // meanwhile: a finger to be put on a reader.)
+                    ui.horizontal_wrapped(|ui| {
+                        if !auth.problem.is_empty() {
+                            ui.label(egui::RichText::new(&auth.problem).color(palette.error));
+                        }
+                        if !auth.said.is_empty() && auth.said != auth.problem {
+                            ui.label(egui::RichText::new(&auth.said).color(palette.text));
+                        }
+                    });
+                } else if auth.checking {
+                    ui.label(egui::RichText::new("Checking…").color(palette.muted));
                 } else {
                     ui.label(
                         egui::RichText::new("Enter gives it · Esc refuses")
@@ -4000,7 +4156,19 @@ mod linux {
                     }
                 });
             });
-        if submit {
+        // A password while the first check waits for a finger: to a check
+        // beside it, begun once the state is free again.
+        let mut beside = None;
+        if submit && auth.may_go_beside() {
+            log::debug!("a password is given while the system's check waits for something else");
+            auth.beside = true;
+            auth.problem.clear();
+            beside = Some((
+                auth.ask.user.clone(),
+                auth.ask.cookie.clone(),
+                std::mem::take(&mut auth.password),
+            ));
+        } else if submit {
             // The answer goes to the system's check, which goes on.
             if let Some((_, _, answer)) = auth.asked.take() {
                 auth.checking = true;
@@ -4024,6 +4192,11 @@ mod linux {
                 shell.send(Message::NextRequest);
             }
             return Flow::Close;
+        }
+        if let Some((user, cookie, typed)) = beside {
+            let sender = state.verdicts.clone();
+            drop(state);
+            auth_check(shared, user, cookie, Some(typed), sender);
         }
         Flow::Continue
     }

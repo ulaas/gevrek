@@ -428,7 +428,10 @@ impl State {
                     .map_or(1.0, |record| record.scale);
                 let themed = self.cursors.get(icon, scale);
                 let (buffer, hotspot) = match &themed {
-                    Some(cursor) => (&cursor.buffer, cursor.hotspot),
+                    Some(cursor) => {
+                        let frame = self.cursors.now(cursor);
+                        (&frame.buffer, frame.hotspot)
+                    }
                     None => (&self.arrow, (0, 0)),
                 };
                 match MemoryRenderBufferRenderElement::from_buffer(
@@ -452,6 +455,26 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    /// How long until the pointer gevrek draws looks different: one that
+    /// moves (a program is busy) asks for a frame of its own. `None` while
+    /// it stays as it is, or is not seen.
+    pub fn pointer_wait(&self) -> Option<std::time::Duration> {
+        let CursorImageStatus::Named(icon) = &self.cursor_status else {
+            return None;
+        };
+        if !self.draw_own_cursor || self.displays_off.is_some() || !self.pointer_is_there() {
+            return None;
+        }
+        let scale = self
+            .desktop
+            .outputs
+            .iter()
+            .map(|record| record.scale)
+            .fold(1.0, f64::max);
+        let cursor = self.cursors.get(*icon, scale)?;
+        self.cursors.next_change(&cursor)
     }
 
     /// Where in its picture the pointer's hot spot is, on this display.
@@ -485,7 +508,7 @@ impl State {
                     .map_or(1.0, |record| record.scale);
                 self.cursors
                     .get(icon, scale)
-                    .map_or((0, 0), |cursor| cursor.hotspot)
+                    .map_or((0, 0), |cursor| self.cursors.now(&cursor).hotspot)
             }
         }
     }
@@ -1317,6 +1340,23 @@ impl State {
             }
         }
         elements.append(&mut fullscreen);
+        // Over a fullscreen window's display it is black beside the notch:
+        // the panel there is covered as any other is.
+        let beside = self
+            .desktop
+            .outputs
+            .iter()
+            .find(|record| record.id == output)
+            .filter(|record| record.notch > 0 && self.desktop.fullscreen_on(record));
+        if let Some(record) = beside {
+            elements.push(OutputElement::Solid(SolidColorRenderElement::new(
+                self.notch_id.clone(),
+                Rectangle::new((0, 0).into(), (screen.width.max(1), record.notch).into()),
+                smithay::backend::renderer::utils::CommitCounter::default(),
+                Color32F::new(0.0, 0.0, 0.0, 1.0),
+                Kind::Unspecified,
+            )));
+        }
         elements.append(&mut top);
         elements.append(&mut menus);
         elements.append(&mut windows);

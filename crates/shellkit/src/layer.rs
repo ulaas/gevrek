@@ -262,7 +262,13 @@ impl Control {
         self.reach.push((id, parts));
     }
 
+    /// Close a surface, with what popped up from it. One that was asked
+    /// for and is not there yet never comes: closes are carried out before
+    /// what is to open, and it would come after its close and stay.
     pub fn close(&mut self, id: SurfaceId) {
+        self.open.retain(|(waiting, ..)| *waiting != id);
+        self.popups
+            .retain(|(waiting, parent, ..)| *waiting != id && *parent != id);
         self.close.push(id);
     }
 
@@ -514,7 +520,7 @@ impl<M: 'static> Shell<M> {
             spares: Default::default(),
             gpu: None,
             gpu_coming: None,
-            instance: wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+            instance: wgpu::Instance::new(instance_descriptor()),
             compositor,
             layer_shell,
             xdg_shell: XdgShell::bind(&globals, &handle).ok(),
@@ -690,6 +696,17 @@ pub fn run(
     let mut shell: Shell<()> = Shell::new()?;
     shell.open(place, move |root, _| ui(root));
     shell.run(true, |(), _| {})
+}
+
+/// How the shell asks for graphics devices. A Vulkan driver that does not
+/// claim conformance (Mesa's for Apple silicon, among others) is hidden by
+/// wgpu otherwise, and GL cannot draw on a surface of an instance made
+/// without the display: the shell then had nothing to draw with at all.
+/// The `WGPU_*` variables still have the last word.
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+    descriptor.with_env()
 }
 
 /// The graphics device every surface draws with.
@@ -3000,6 +3017,25 @@ impl ProvidesRegistryState for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_surface_closed_before_it_is_there_never_comes() {
+        let mut control = Control::default();
+        let place = Place::panel("test", 36);
+        let first = control.open(place.clone(), |_, _| Flow::Continue);
+        let anchor = egui::Rect::ZERO;
+        let size = egui::vec2(10.0, 10.0);
+        control.popup(first, anchor, size, |_, _| Flow::Continue);
+        // Asked for again before anything was carried out, as the panel is
+        // when a display's notch is heard of as the shell starts.
+        control.close(first);
+        let second = control.open(place, |_, _| Flow::Continue);
+        let menu = control.popup(second, anchor, size, |_, _| Flow::Continue);
+        let waiting: Vec<SurfaceId> = control.open.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(waiting, [second]);
+        let popups: Vec<SurfaceId> = control.popups.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(popups, [menu]);
+    }
 
     #[test]
     fn a_level_is_a_layer_of_the_layer_shell() {

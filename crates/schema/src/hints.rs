@@ -67,6 +67,10 @@ const PLACES: &[(&str, Hint)] = &[
         "/desktop/shell/panels/0/task_width",
         of(0.0, 400.0, 10.0, "px"),
     ),
+    (
+        "/desktop/shell/panels/0/text_size",
+        of(50.0, 200.0, 5.0, "%"),
+    ),
     ("/desktop/shell/panels/0/spacing", of(0.0, 32.0, 1.0, "px")),
     (
         "/desktop/shell/panels/0/corner_radius",
@@ -74,6 +78,7 @@ const PLACES: &[(&str, Hint)] = &[
     ),
     // (Percent, not the parts of one a pointer's speed is given in.)
     ("/desktop/animations/speed", of(25.0, 400.0, 5.0, "%")),
+    ("/desktop/cursor/size", of(16.0, 96.0, 1.0, "px")),
     (
         "/desktop/platform/wayland/cursor_size",
         of(0.0, 96.0, 1.0, "px"),
@@ -312,6 +317,11 @@ const ONLY: &[(&str, System, &str)] = &[
         "/desktop/animations/fps",
         System::Windows,
         "On Windows alone, where gevrek moves the windows step by step. On Linux every frame          of the display is drawn, at the display's own rate.",
+    ),
+    (
+        "/desktop/float_omarchy_windows",
+        System::Linux,
+        "On Linux alone, where Omarchy is.",
     ),
     (
         "/desktop/manage_existing_on_startup",

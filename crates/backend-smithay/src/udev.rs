@@ -44,7 +44,9 @@ use smithay::backend::udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent};
 use smithay::output::OutputModeSource;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::EventLoop;
-use smithay::reexports::drm::control::{connector, crtc, Device as ControlDevice, ModeTypeFlags};
+use smithay::reexports::drm::control::{
+    connector, crtc, Device as ControlDevice, ModeTypeFlags, ResourceHandles,
+};
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
@@ -168,6 +170,12 @@ pub fn run(
     state.live_outputs = true;
     // libinput reports touchpad swipes.
     state.gestures_available = true;
+    state.machine_scale = machine_scale();
+    if let Some(scale) = state.machine_scale {
+        log::info!(
+            "An Apple machine: displays the configuration names no scale for are at {scale}"
+        );
+    }
 
     // The seat: it lends us the display and input devices while we are on
     // the foreground virtual terminal.
@@ -177,14 +185,7 @@ pub fn run(
     let seat_name = session.seat();
 
     // The display device.
-    let gpu = primary_gpu(&seat_name)
-        .ok()
-        .flatten()
-        .or_else(|| {
-            all_gpus(&seat_name)
-                .ok()
-                .and_then(|gpus| gpus.into_iter().next())
-        })
+    let gpu = display_device(&seat_name)
         .ok_or_else(|| anyhow::anyhow!("no display device on seat {seat_name}"))?;
     log::info!("Using display device {}", gpu.display());
     let fd = session
@@ -310,7 +311,10 @@ pub fn run(
                         );
                         let mut hardware = hotplug_hardware.borrow_mut();
                         if hardware.active {
-                            scan_outputs(&mut hardware, state);
+                            // (Also the modes of the displays that stay: a
+                            // panel offers others when its notch is shown
+                            // or hidden.)
+                            apply_output_changes(&mut hardware, state);
                         }
                     }
                 })
@@ -502,6 +506,19 @@ pub fn run(
             }
             _ => {}
         }
+        // A pointer that moves (a program is busy): a frame when its next
+        // picture is due.
+        if !state.pointer_wake {
+            if let Some(wait) = state.pointer_wait() {
+                state.pointer_wake = paced_handle
+                    .insert_source(Timer::from_duration(wait), |_, _, state| {
+                        state.pointer_wake = false;
+                        state.desktop.needs_redraw = true;
+                        TimeoutAction::Drop
+                    })
+                    .is_ok();
+            }
+        }
         if state.desktop.needs_redraw || state.output_rescan {
             if let Ok(mut hardware) = asked_hardware.try_borrow_mut() {
                 if hardware.active && std::mem::take(&mut state.output_rescan) {
@@ -523,6 +540,94 @@ pub fn run(
 /// (`MonitorInfo::stable_id`): of the EDID the kernel read from it, which
 /// it gives as the connector's property `EDID`. A display that gives none
 /// (or one that cannot be read) is known by its connector.
+/// The scale displays start at on this machine. Apple's (a Mac under
+/// Asahi or another Apple silicon port, or an Intel Mac) have panels
+/// made for it to be more than 1: 1.5 there. Elsewhere none (1).
+/// `GEVREK_MACHINE_SCALE` sets another, or `0` none.
+fn machine_scale() -> Option<f64> {
+    if let Some(value) = std::env::var_os("GEVREK_MACHINE_SCALE") {
+        return value
+            .to_str()
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|scale| (0.5..=4.0).contains(scale));
+    }
+    is_apple_machine().then_some(1.5)
+}
+
+/// Whether the machine is one of Apple's: the device tree says `apple,`
+/// (Apple silicon), or the firmware's vendor is Apple (an Intel Mac).
+fn is_apple_machine() -> bool {
+    let tree = std::fs::read("/sys/firmware/devicetree/base/compatible").unwrap_or_default();
+    if tree
+        .split(|byte| *byte == 0)
+        .any(|entry| entry.starts_with(b"apple,"))
+    {
+        return true;
+    }
+    std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+        .is_ok_and(|vendor| vendor.trim().starts_with("Apple"))
+}
+
+/// The card the displays hang on. On most machines that is the GPU the
+/// seat calls primary; on some (Apple silicon, many ARM boards) the GPU
+/// only renders and the displays are on a card of their own, which Mesa
+/// renders for through the GPU (kmsro). So a card with connectors is
+/// preferred, the primary first; `GEVREK_DRM_DEVICE` names one outright.
+fn display_device(seat: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("GEVREK_DRM_DEVICE").filter(|path| !path.is_empty()) {
+        return Some(path.into());
+    }
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(Some(primary)) = primary_gpu(seat) {
+        candidates.push(primary);
+    }
+    for gpu in all_gpus(seat).unwrap_or_default() {
+        if !candidates.contains(&gpu) {
+            candidates.push(gpu);
+        }
+    }
+    let chosen = candidates
+        .iter()
+        .find(|card| has_connectors(card))
+        .or_else(|| candidates.first())
+        .cloned();
+    if candidates.len() > 1 {
+        log::info!(
+            "Display devices on seat {seat}: {}",
+            candidates
+                .iter()
+                .map(|card| format!(
+                    "{}{}",
+                    card.display(),
+                    if has_connectors(card) {
+                        " (with connectors)"
+                    } else {
+                        " (renders only)"
+                    }
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    chosen
+}
+
+/// Whether the kernel lists connectors for the card (`/sys/class/drm/cardN-*`).
+fn has_connectors(card: &std::path::Path) -> bool {
+    let Some(name) = card.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let prefix = format!("{name}-");
+    std::fs::read_dir("/sys/class/drm").is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|other| other.starts_with(&prefix))
+        })
+    })
+}
+
 fn stable_id_of(drm: &DrmDevice, connector: connector::Handle, name: &str) -> String {
     use gevrek_engine::outputs::edid::{stable_id_of_place, Edid};
     let edid = drm.get_properties(connector).ok().and_then(|properties| {
@@ -550,18 +655,21 @@ fn stable_id_of(drm: &DrmDevice, connector: connector::Handle, name: &str) -> St
     }
 }
 
-/// Bring the outputs in line with the displays that are connected now: a
-/// display that appeared gets an output to the right of the others, at its
-/// preferred mode; one that is gone loses its output, and the engine moves
-/// its workspaces and windows to an output that is left.
-fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
+/// The connectors with a display, and the modes each offers now.
+///
+/// The kernel is made to look at them anew. What it remembers may be from
+/// before the device was ours: a text console is only offered the part of a
+/// panel below its notch, and that list stays until somebody asks again.
+fn probe_connectors(
+    hardware: &Hardware,
+) -> Option<(ResourceHandles, Vec<(connector::Handle, connector::Info)>)> {
     let Ok(resources) = hardware.drm.resource_handles() else {
         log::warn!("Could not read the display device's connectors");
-        return;
+        return None;
     };
     let mut connected = Vec::new();
     for handle in resources.connectors() {
-        match hardware.drm.get_connector(*handle, false) {
+        match hardware.drm.get_connector(*handle, true) {
             Ok(info) if info.state() == connector::State::Connected => {
                 connected.push((*handle, info))
             }
@@ -574,7 +682,26 @@ fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
         resources.connectors().len(),
         connected.len()
     );
+    Some((resources, connected))
+}
 
+/// Bring the outputs in line with the displays that are connected now: a
+/// display that appeared gets an output to the right of the others, at its
+/// preferred mode; one that is gone loses its output, and the engine moves
+/// its workspaces and windows to an output that is left.
+fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
+    if let Some((resources, connected)) = probe_connectors(hardware) {
+        match_outputs(hardware, state, &resources, connected);
+    }
+}
+
+/// [`scan_outputs`], with the connectors looked at already.
+fn match_outputs(
+    hardware: &mut Hardware,
+    state: &mut State,
+    resources: &ResourceHandles,
+    connected: Vec<(connector::Handle, connector::Info)>,
+) {
     // Displays that went away.
     let gone: Vec<usize> = hardware
         .surfaces
@@ -678,7 +805,7 @@ fn scan_outputs(hardware: &mut Hardware, state: &mut State) {
             (mode.vrefresh() as i32) * 1000,
             (width_mm as i32, height_mm as i32),
         );
-        tell_modes(state, output, &info, &mode);
+        tell_modes(state, output, &name, &info, &mode);
         let wl_output = state
             .outputs
             .iter()
@@ -793,6 +920,16 @@ fn night_light(hardware: &mut Hardware, state: &mut State) {
             .map(|crtc| crtc.gamma_length() as usize)
             .unwrap_or(0);
         if size == 0 {
+            // No ramp (Apple's display controller, among others): the
+            // colour matrix of the display, where it has one.
+            match colour_matrix(&hardware.drm, surface.crtc, kelvin, (red, green, blue)) {
+                Some(Ok(())) => {
+                    COLOUR_RAMP.worked();
+                    given += 1
+                }
+                Some(Err(error)) => COLOUR_RAMP.failed(error),
+                None => {}
+            }
             continue;
         }
         let ramp = |factor: f32| gevrek_model::night_light::ramp(size, factor);
@@ -831,6 +968,43 @@ fn night_light(hardware: &mut Hardware, state: &mut State) {
         _ => {}
     }
     hardware.night = Some((wanted, displays));
+}
+
+/// Gives a display's CRTC the night light as its colour matrix (`CTM`):
+/// red, green and blue each multiplied by its factor, and no matrix at all
+/// at the displays' own colour. `None` where the CRTC has no matrix.
+fn colour_matrix(
+    drm: &DrmDevice,
+    crtc: smithay::reexports::drm::control::crtc::Handle,
+    kelvin: u32,
+    (red, green, blue): (f32, f32, f32),
+) -> Option<std::io::Result<()>> {
+    use smithay::reexports::drm::control::Device as _;
+    let properties = drm.get_properties(crtc).ok()?;
+    let (handles, _) = properties.as_props_and_values();
+    let property = handles.iter().copied().find(|handle| {
+        drm.get_property(*handle)
+            .is_ok_and(|info| info.name().to_bytes() == b"CTM")
+    })?;
+    if kelvin == gevrek_model::night_light::NEUTRAL {
+        return Some(drm.set_property(crtc, property, 0));
+    }
+    /// The kernel's `drm_color_ctm`: nine S31.32 numbers (sign and
+    /// magnitude), row by row.
+    #[repr(C)]
+    struct Ctm([u64; 9]);
+    let fixed = |factor: f32| (f64::from(factor.clamp(0.0, 1.0)) * (1u64 << 32) as f64) as u64;
+    let matrix = Ctm([fixed(red), 0, 0, 0, fixed(green), 0, 0, 0, fixed(blue)]);
+    Some((|| {
+        let blob = drm.create_property_blob(&matrix)?;
+        let smithay::reexports::drm::control::property::Value::Blob(id) = blob else {
+            return Err(std::io::Error::other("the matrix was not made a blob"));
+        };
+        let set = drm.set_property(crtc, property, id);
+        // (The CRTC keeps its own reference to the blob it was given.)
+        let _ = drm.destroy_property_blob(id);
+        set
+    })())
 }
 
 /// A refresh rate that follows the program (`variable_refresh`): switched
@@ -877,6 +1051,7 @@ fn follow_refresh(surface: &mut Surface, state: &mut State, name: &str) {
 fn tell_modes(
     state: &mut State,
     output: MonitorHandle,
+    name: &str,
     info: &connector::Info,
     current: &smithay::reexports::drm::control::Mode,
 ) {
@@ -908,6 +1083,10 @@ fn tell_modes(
         gevrek_engine::outputs::OutputDetail {
             refresh_millihertz: current.vrefresh() as i32 * 1000,
             modes,
+            notch: crate::notch::of(
+                name,
+                (i32::from(current.size().0), i32::from(current.size().1)),
+            ),
         },
     );
 }
@@ -952,10 +1131,13 @@ fn pick_mode(
     })
 }
 
-/// `desktop.outputs` changed while gevrek runs: a display that is switched
+/// `desktop.outputs`, or what the displays offer, changed while gevrek
+/// runs: a display that is switched
 /// off now loses its output, one whose mode changed gets the new mode in
 /// place (its windows stay), and one that is switched on is set up.
 fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
+    let probed = probe_connectors(hardware);
+    let connected = probed.as_ref().map_or(&[][..], |(_, connected)| connected);
     let mut switched_off = Vec::new();
     for index in 0..hardware.surfaces.len() {
         let surface = &hardware.surfaces[index];
@@ -974,10 +1156,13 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
             switched_off.push(index);
             continue;
         }
-        let Ok(info) = hardware.drm.get_connector(surface.connector, false) else {
+        let Some((_, info)) = connected
+            .iter()
+            .find(|(handle, _)| *handle == surface.connector)
+        else {
             continue;
         };
-        let Some(mode) = pick_mode(&info, profile.as_ref(), &name) else {
+        let Some(mode) = pick_mode(info, profile.as_ref(), &name) else {
             continue;
         };
         follow_refresh(&mut hardware.surfaces[index], state, &name);
@@ -1030,7 +1215,7 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
             (mode.vrefresh() as i32) * 1000,
             (width_mm as i32, height_mm as i32),
         );
-        tell_modes(state, output, &info, &mode);
+        tell_modes(state, output, &name, info, &mode);
     }
     for index in switched_off.into_iter().rev() {
         let surface = hardware.surfaces.remove(index);
@@ -1041,7 +1226,9 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
         state.remove_output(surface.output);
     }
     // Displays that are switched on now, and the places of all of them.
-    scan_outputs(hardware, state);
+    if let Some((resources, connected)) = probed {
+        match_outputs(hardware, state, &resources, connected);
+    }
     state.apply_output_config();
     state.desktop.needs_redraw = true;
 }

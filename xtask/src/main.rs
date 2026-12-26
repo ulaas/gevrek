@@ -1031,6 +1031,18 @@ const PAM_FEDORA: &str =
     "#%PAM-1.0\nauth       include      system-auth\naccount    include      system-auth\n";
 const PAM_DEBIAN: &str = "#%PAM-1.0\n@include common-auth\n@include common-account\n";
 
+/// How the lock screen takes a finger (`etc/pam.d/gevrek-lock-fingerprint`,
+/// offered only where fprintd has a reader): pam_fprintd, and the account
+/// as the password's file has it.
+fn finger_pam(pam: &str) -> String {
+    let account: String = pam
+        .lines()
+        .filter(|line| line.starts_with("account") || line.contains("common-account"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    format!("#%PAM-1.0\nauth       required     pam_fprintd.so\n{account}")
+}
+
 /// The files of gevrek as a package places them on a Linux system, under
 /// `tree` (`usr/bin`, `usr/lib/systemd/user`, `usr/share`, `etc/pam.d`):
 /// what `packaging/rpm/gevrek.spec` installs, for the packages that are
@@ -1105,7 +1117,10 @@ fn linux_tree(built: &Path, tree: &Path, pam: &str) -> Result<()> {
     let lock = tree.join("etc/pam.d/gevrek-lock");
     std::fs::create_dir_all(lock.parent().context("a file is in a folder")?)?;
     std::fs::write(&lock, pam)?;
-    mode(&lock, false)
+    mode(&lock, false)?;
+    let finger = tree.join("etc/pam.d/gevrek-lock-fingerprint");
+    std::fs::write(&finger, finger_pam(pam))?;
+    mode(&finger, false)
 }
 
 /// A program may be run by everybody, another file read by everybody.
@@ -1180,7 +1195,10 @@ fn deb(programs: &Path, work: &Path, out: &Path, name: &str, arch: &str) -> Resu
     std::fs::create_dir_all(tree.join("DEBIAN"))?;
     std::fs::write(tree.join("DEBIAN/control"), control)?;
     // Kept as the person changed it when the package is updated.
-    std::fs::write(tree.join("DEBIAN/conffiles"), "/etc/pam.d/gevrek-lock\n")?;
+    std::fs::write(
+        tree.join("DEBIAN/conffiles"),
+        "/etc/pam.d/gevrek-lock\n/etc/pam.d/gevrek-lock-fingerprint\n",
+    )?;
     let file = out.join(format!("{name}.deb"));
     run(
         "dpkg-deb",
@@ -1309,6 +1327,23 @@ fn main() -> Result<()> {
             println!("cargo xtask check | bench [--keep] | install [--prefix <dir>] [--debug] | uninstall [--prefix <dir>] | rpm [--debug] | package [--debug] | dist [zip|setup|tar|deb|rpm ...] [--debug]");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod pam_tests {
+    use super::*;
+
+    #[test]
+    fn the_finger_file_keeps_the_account_of_the_password_file() {
+        assert_eq!(
+            finger_pam(PAM_FEDORA),
+            "#%PAM-1.0\nauth       required     pam_fprintd.so\naccount    include      system-auth\n"
+        );
+        assert_eq!(
+            finger_pam(PAM_DEBIAN),
+            "#%PAM-1.0\nauth       required     pam_fprintd.so\n@include common-account\n"
+        );
     }
 }
 

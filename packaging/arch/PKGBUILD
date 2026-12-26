@@ -1,13 +1,14 @@
 # gevrek for Arch, built from the repository's newest commit
-# (`makepkg -si` in this folder). Not built on an Arch machine yet: the
-# names of the packages are the ones Arch has for what the Fedora build
-# links against.
+# (`makepkg -si` in this folder). Built and run on Arch Linux ARM
+# (aarch64, a MacBook Pro with Apple silicon); not yet on x86_64 Arch,
+# where the names of the packages are the ones Arch has for what the
+# Fedora build links against.
 
 pkgname=gevrek-git
-pkgver=0.8.4
+pkgver=0.8.6
 pkgrel=1
 pkgdesc="A tiling window manager and desktop for Wayland"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://github.com/ulaas/gevrek"
 license=('MIT')
 depends=('libinput' 'seatd' 'mesa' 'libdrm' 'libxkbcommon' 'pixman'
@@ -17,16 +18,18 @@ optdepends=('xdg-desktop-portal: what sandboxed programs ask the desktop'
             'xdg-desktop-portal-gtk: file dialogs'
             'xorg-xwayland: programs that still speak X11'
             'pipewire: the sound module of the panel'
-            'foot: a terminal for the default shortcut')
+            'foot: a terminal'
+            'xdg-terminal-exec: programs for the terminal start in the one you chose')
 provides=('gevrek')
 conflicts=('gevrek')
-backup=('etc/pam.d/gevrek-lock' 'etc/pam.d/gevrek-dm' 'etc/pam.d/gevrek-greeter')
+backup=('etc/pam.d/gevrek-lock' 'etc/pam.d/gevrek-lock-fingerprint' 'etc/pam.d/gevrek-dm'
+        'etc/pam.d/gevrek-dm-fingerprint' 'etc/pam.d/gevrek-greeter')
 source=("gevrek::git+$url.git")
 sha256sums=('SKIP')
 
 pkgver() {
     cd gevrek
-    printf '0.8.4.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=9 HEAD)"
+    printf '0.8.6.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=9 HEAD)"
 }
 
 prepare() {
@@ -73,10 +76,18 @@ package() {
 auth       include      system-auth
 account    include      system-auth
 PAM
+    # And by a finger, where fprintd has a reader (it is not offered
+    # where there is none).
+    cat > "$pkgdir/etc/pam.d/gevrek-lock-fingerprint" <<'PAM'
+#%PAM-1.0
+auth       required     pam_fprintd.so
+account    include      system-auth
+PAM
     # gevrek's own display manager (resources/dm/README.md). Installed,
     # not enabled: `systemctl enable gevrek-dm` in place of another.
     install -Dm644 resources/dm/gevrek-dm.service "$pkgdir/usr/lib/systemd/system/gevrek-dm.service"
-    install -Dm644 resources/dm/pam-gevrek-dm "$pkgdir/etc/pam.d/gevrek-dm"
+    install -Dm644 resources/dm/pam-gevrek-dm.arch "$pkgdir/etc/pam.d/gevrek-dm"
+    install -Dm644 resources/dm/pam-gevrek-dm-fingerprint.arch "$pkgdir/etc/pam.d/gevrek-dm-fingerprint"
     install -Dm644 resources/dm/pam-gevrek-greeter "$pkgdir/etc/pam.d/gevrek-greeter"
     install -Dm644 resources/dm/sysusers.conf "$pkgdir/usr/lib/sysusers.d/gevrek-dm.conf"
     install -Dm644 resources/dm/tmpfiles.conf "$pkgdir/usr/lib/tmpfiles.d/gevrek-dm.conf"

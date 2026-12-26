@@ -70,6 +70,8 @@ pub struct MacRuntime {
     touchpad: Option<crate::touchpad::Touchpad>,
     /// What the touchpads' fingers make: the configuration's gestures.
     gestures: gevrek_engine::gesture::GestureRecognizer,
+    /// The pointer's pictures.
+    pointer: crate::pointer::Pointer,
     looked_at_programs: Instant,
     looked_at_windows: Instant,
     /// Passes of the loop a second, measured.
@@ -145,6 +147,7 @@ impl MacRuntime {
             touchpad: None,
             overlays_due: Vec::new(),
             gestures: gevrek_engine::gesture::GestureRecognizer::default(),
+            pointer: Default::default(),
             looked_at_programs: Instant::now(),
             looked_at_windows: Instant::now(),
             passes_per_second: 0.0,
@@ -214,6 +217,7 @@ impl MacRuntime {
             None,
             [("config_version".to_string(), self.config.version.clone())],
         );
+        self.pointer.follow(&self.config.desktop.cursor);
         self.settle();
         self.publish_state(Some("started".to_string()));
         Ok(())
@@ -292,6 +296,7 @@ impl MacRuntime {
                 .desktop
                 .apply(&gevrek_engine::Effect::SetVisible { id, visible: true });
         }
+        self.pointer.restore();
         log::info!("gevrek stopped cleanly");
     }
 
@@ -822,6 +827,12 @@ impl WmHost for MacRuntime {
         }
         self.core
             .apply_focus_effects(&mut self.desktop, &self.config.desktop);
+    }
+
+    fn reload_system(&mut self, old: &Config) {
+        if old.desktop.cursor != self.config.desktop.cursor {
+            self.pointer.follow(&self.config.desktop.cursor);
+        }
     }
 
     fn stop_without_server(&mut self) {

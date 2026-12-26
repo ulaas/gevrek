@@ -79,6 +79,36 @@ fn two_windows_are_tiled_side_by_side_without_overlap() {
     assert!(app.windows[second_window].activated && !app.windows[first_window].activated);
 }
 
+/// A window whose program asks to be maximized before it is first shown
+/// (Chrome, which remembers that it was) opens in its tile as any other
+/// window does, and is told it is not maximized. (It used to keep the
+/// size of the whole display in its tile, and overflowed it.)
+#[test]
+fn a_window_that_opens_maximized_is_tiled_as_any_other() {
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    let (_, first) = harness.open(client, "editor", "org.test.editor");
+    harness.clients[client].app.maximize_on_open = true;
+    let (browser_window, browser) = harness.open(client, "browser", "org.test.browser");
+    harness.finish_transitions();
+
+    let (a, b) = (harness.rect(first), harness.rect(browser));
+    assert!(!harness.state.desktop.is_maximized(browser));
+    assert!(inside(a, SCREEN) && inside(b, SCREEN), "{a:?} {b:?}");
+    assert!(!overlap(a, b), "{a:?} {b:?}");
+    assert!(
+        b.width < SCREEN.width * 3 / 4,
+        "it has its tile, not the whole display: {b:?}"
+    );
+    assert_eq!(
+        harness.clients[client].app.windows[browser_window]
+            .committed
+            .last(),
+        Some(&(b.width, b.height)),
+        "it drew the size of its tile"
+    );
+}
+
 #[test]
 fn a_window_closed_by_its_client_gives_the_space_back() {
     let mut harness = Harness::new(Config::new());
@@ -515,6 +545,38 @@ fn a_rule_on_the_application_id_applies_to_a_wayland_window() {
     assert_eq!(harness.rect(editor), alone);
 }
 
+/// On by default, and the tiles stay as they are under it.
+#[test]
+fn a_terminal_of_omarchys_tools_floats_near_the_middle() {
+    for on in [true, false] {
+        let mut config = Config::new();
+        if !on {
+            config.desktop.float_omarchy_windows = false;
+        }
+        let mut harness = Harness::new(config);
+        let client = harness.connect();
+        let (_, editor) = harness.open(client, "editor", "org.test.editor");
+        let alone = harness.rect(editor);
+        let (_, tool) = harness.open(client, "Omarchy", "org.omarchy.terminal");
+        assert_eq!(
+            harness.state.core.monitor_manager.is_window_floating(tool),
+            on
+        );
+        assert_eq!(harness.rect(editor) == alone, on);
+        assert_eq!(harness.state.desktop.focused, Some(tool));
+        if on {
+            let rect = harness.rect(tool);
+            assert_eq!((rect.width, rect.height), (640, 480), "its own size");
+            // (A step off it, as each window that floats is from the last.)
+            assert!(
+                (rect.x + rect.width / 2 - (alone.x + alone.width / 2)).abs() <= 64
+                    && (rect.y + rect.height / 2 - (alone.y + alone.height / 2)).abs() <= 64,
+                "{rect:?} near the middle of {alone:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_closed_window_leaves_with_its_transition_and_borders_change_colour_gradually() {
     use gevrek_engine::Desktop;
@@ -907,4 +969,71 @@ fn a_window_given_a_new_size_is_waited_for_until_its_program_has_drawn_it() {
     harness.state.desktop.let_go_of_late_pictures(late);
     assert!(!window(&harness).2);
     assert_eq!(window(&harness).0, rect, "its place stays");
+}
+
+#[test]
+fn windows_stay_below_a_notch_and_the_panel_is_beside_it() {
+    use gevrek_engine::outputs::{Notch, OutputDetail};
+    let mut harness = Harness::new(Config::new());
+    let output = harness.output;
+    let client = harness.connect();
+    let (_, window) = harness.open(client, "one", "app");
+    harness.finish_transitions();
+    let whole = harness.state.desktop.output_rectangle(output).unwrap();
+    let before = harness.rect(window);
+    let tell = |harness: &mut Harness, notch: Option<Notch>| {
+        harness.state.set_output_modes(
+            output,
+            OutputDetail {
+                notch,
+                ..OutputDetail::default()
+            },
+        );
+        harness.pump();
+        harness.finish_transitions();
+    };
+    let notch = Notch {
+        height: 50,
+        left: 400,
+        width: 100,
+    };
+    tell(&mut harness, Some(notch));
+    let tiled = harness.rect(window);
+    assert!(tiled.y >= whole.y + 50, "{tiled:?}");
+    assert_eq!(tiled.y - before.y, 50);
+    // Fullscreen: all of the display below the notch.
+    let fill = |harness: &mut Harness, on: bool| {
+        use gevrek_engine::contract::StateChange;
+        use gevrek_engine::Desktop as _;
+        let change = StateChange::Fullscreen(on);
+        harness
+            .state
+            .desktop
+            .apply(&gevrek_engine::Effect::State { id: window, change })
+            .unwrap();
+        harness.pump();
+    };
+    fill(&mut harness, true);
+    let below = Rect::new(whole.x, whole.y + 50, whole.width, whole.height - 50);
+    assert_eq!(harness.rect(window), below);
+    // The notch's rows are left out of the picture: the window follows.
+    tell(&mut harness, None);
+    assert_eq!(harness.rect(window), whole);
+    tell(&mut harness, Some(notch));
+    assert_eq!(harness.rect(window), below);
+    fill(&mut harness, false);
+    // The shell is told of the notch, and the panel's place is beside it.
+    {
+        use gevrek_host::wm::WmHost as _;
+        let state = &harness.state;
+        let (mut monitors, _) = state
+            .core
+            .monitor_data(&state.desktop, &state.config.desktop);
+        state.adjust_published_monitors(&mut monitors);
+        assert_eq!(monitors[0].detail.notch, Some(notch));
+        let place = Some((whole.x, whole.y, whole.width, 50));
+        assert_eq!(monitors[0].bar, place);
+    }
+    tell(&mut harness, None);
+    assert_eq!(harness.rect(window), before);
 }

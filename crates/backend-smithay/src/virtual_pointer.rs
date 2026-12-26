@@ -7,6 +7,9 @@
 //! a mouse's would, the wheel runs a binding or scrolls. (As with the
 //! keyboard a program can make up, any program of the session may do
 //! this: a session's programs are trusted with its input.)
+//!
+//! It is input like a mouse's also for the idle lock: who works in the
+//! session from afar is using it (`State::activity`).
 
 use crate::state::State;
 use smithay::backend::input::{Axis, AxisSource};
@@ -116,6 +119,7 @@ impl State {
         if turn.is_empty() {
             return;
         }
+        self.activity();
         // A binding on the wheel runs instead of scrolling.
         let vertical = if turn.amount[1] != 0.0 {
             turn.amount[1]
@@ -237,6 +241,7 @@ impl Dispatch<ZwlrVirtualPointerV1, Made> for State {
         };
         match request {
             Request::Motion { time, dx, dy } => {
+                state.activity();
                 let by = (dx, dy).into();
                 state.pointer_moved_by(by, by, u64::from(time) * 1000);
             }
@@ -247,6 +252,7 @@ impl Dispatch<ZwlrVirtualPointerV1, Made> for State {
                 x_extent,
                 y_extent,
             } => {
+                state.activity();
                 let area = state.virtual_pointer_area(made.output.as_deref());
                 let place = place_in(area, (x, y), (x_extent, y_extent));
                 state.pointer_moved(place.into(), time);
@@ -256,6 +262,7 @@ impl Dispatch<ZwlrVirtualPointerV1, Made> for State {
                 button,
                 state: pressed,
             } => {
+                state.activity();
                 let pressed = pressed == WEnum::Value(wl_pointer::ButtonState::Pressed);
                 // Which buttons this pointer holds: let go of when it
                 // goes (`destroyed`).

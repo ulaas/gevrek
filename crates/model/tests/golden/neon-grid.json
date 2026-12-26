@@ -1,5 +1,5 @@
 {
-  "version": "0.8.4",
+  "version": "0.8.6",
   "desktop": {
     "schema_version": 30,
     "focus": {
@@ -12,6 +12,7 @@
       "focus_next_on_close": true
     },
     "apply_system_rules": true,
+    "float_omarchy_windows": true,
     "watch_configuration": true,
     "manage_existing_on_startup": true,
     "restore_session_on_startup": false,
@@ -3279,6 +3280,8 @@
           "outline": 0,
           "outline_colour": null,
           "capsule": null,
+          "font": "",
+          "text_size": 100,
           "looks": {},
           "workspaces": {
             "style": "tabs",
@@ -3290,6 +3293,7 @@
             "label_length": 0,
             "separator": null
           },
+          "layout_text": false,
           "groups": [],
           "presses": {
             "left": null,
@@ -3300,6 +3304,7 @@
           },
           "presses_through": false,
           "side_text": "rotated",
+          "apple_notch": true,
           "height": 36,
           "margin": 6,
           "corner_radius": 3,
@@ -3467,6 +3472,10 @@
       "temperature": 4000,
       "from": "20:00",
       "to": "07:00"
+    },
+    "cursor": {
+      "set": "molasses",
+      "size": 0
     },
     "layer_rules": []
   },

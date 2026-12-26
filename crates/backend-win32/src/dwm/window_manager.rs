@@ -662,6 +662,25 @@ type FrameInsets = (i32, i32, i32, i32);
 /// motion before Windows is asked again.
 const INSETS_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Whether the shell keeps a window from sight: a Store app's that was
+/// closed (its window stays, shown as far as `IsWindowVisible` knows), or
+/// one on another of Windows' own desktops. Not one cloaked by a program.
+fn cloaked_by_the_shell(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    // SAFETY: a plain question about a window that may be gone; the number
+    // is ours.
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+    }
+    .is_ok()
+        && cloaked & DWM_CLOAKED_SHELL != 0
+}
+
 /// The longest a window's first border waits for the window to be drawn
 /// (`borders_after_first_paint`): a program that is slow to draw, or
 /// never says it has, still gets its border.
@@ -2056,6 +2075,8 @@ impl WindowManager {
             if scheduled {
                 self.exit_restore
                     .insert(handle, ExitRestore { rect: start, alpha });
+                // (Its border does not stand around what fades away.)
+                let _ = self.hide_border(handle);
                 return Ok(());
             }
         }
@@ -2472,7 +2493,9 @@ impl WindowManager {
                     IsWindowVisible(hwnd).as_bool(),
                 )
             };
-            if exists && !shown {
+            // SAFETY: as above.
+            let iconic = unsafe { IsIconic(hwnd) }.as_bool();
+            if exists && (!shown || iconic || cloaked_by_the_shell(hwnd)) {
                 continue;
             }
             self.coming_into_sight.remove(&handle);
@@ -2563,6 +2586,11 @@ impl WindowManager {
                     handle.0
                 );
             }
+            // (Kept from sight by the shell: its border comes with it.)
+            if cloaked_by_the_shell(hwnd) {
+                self.coming_into_sight.insert(handle);
+                continue;
+            }
             let _ = self.show_border(handle);
         }
     }
@@ -2593,8 +2621,51 @@ impl WindowManager {
             && self.is_window_visible(handle)
     }
 
+    /// Whether a window is on its way out to be closed or minimised, or
+    /// has been asked to close and has not answered yet: it has faded to
+    /// nothing by then, and its program may take its time to end. One that
+    /// stays open after all is itself again (`undo_cancelled_exits`).
+    fn is_going_away(&self, handle: WindowHandle) -> bool {
+        self.animation_scheduler.is_close_pending(handle) || self.close_checks.contains_key(&handle)
+    }
+
+    /// The borders around nothing go: whatever took their window out of
+    /// sight, and whether or not it was told of. (A program hides its
+    /// window within a second of gevrek showing it, which is taken for
+    /// gevrek's own doing; the shell cloaks the window of a Store app that
+    /// closes, and hides nothing.) One whose window is still there comes
+    /// back with it (`borders_come_into_sight`).
+    fn borders_around_nothing_go(&mut self) {
+        let left: Vec<WindowHandle> = self
+            .border_windows
+            .iter()
+            .filter(|(target, border)| {
+                let hwnd = target.to_hwnd();
+                // SAFETY: plain questions about a border of this thread's
+                // own and a window that may be gone.
+                unsafe {
+                    IsWindowVisible(border.border_hwnd.to_hwnd()).as_bool()
+                        && (!IsWindowVisible(hwnd).as_bool()
+                            || IsIconic(hwnd).as_bool()
+                            || cloaked_by_the_shell(hwnd))
+                }
+            })
+            .map(|(target, _)| *target)
+            .collect();
+        for handle in left {
+            log::debug!("Window {} is out of sight; its border goes", handle.0);
+            let _ = self.hide_border(handle);
+            if self.window_exists(handle) {
+                self.coming_into_sight.insert(handle);
+            }
+        }
+    }
+
     fn kept_out_of_sight(&self, handle: WindowHandle) -> bool {
-        if self.first_paint.contains_key(&handle) {
+        if self.first_paint.contains_key(&handle)
+            || self.is_going_away(handle)
+            || cloaked_by_the_shell(handle.to_hwnd())
+        {
             return true;
         }
         super::hidden_journal::is_hidden(handle)
@@ -5115,7 +5186,10 @@ impl WindowManager {
                         *size == (wide, high)
                             && now.saturating_duration_since(*seen) < INSETS_KEPT_FOR
                     });
-                if known && !self.kept_out_of_sight(*handle) {
+                // (Its program may have hidden it since the last frame.)
+                // SAFETY: a plain question about a window that may be gone.
+                let there = unsafe { IsWindowVisible(handle.to_hwnd()) }.as_bool();
+                if known && there && !self.kept_out_of_sight(*handle) {
                     only_moved.push((*handle, border_hwnd, handle.to_hwnd(), x, y));
                     continue;
                 }
@@ -5190,6 +5264,7 @@ impl WindowManager {
         self.finish_going_out(now);
         self.settle_stand_ins();
         self.settle_resting_effects();
+        self.borders_around_nothing_go();
         self.borders_come_into_sight();
         self.borders_after_first_paint();
         self.tick_window_overview();
@@ -6553,8 +6628,14 @@ impl WindowManager {
                     border_y,
                     border_w,
                     border_h,
-                    // (A border that is kept out of sight stays so.)
-                    if self.kept_out_of_sight(target_handle) {
+                    // (A border that is kept out of sight stays so, and so
+                    // does one whose window its program has hidden: the
+                    // keyboard goes elsewhere as a window closes, and the
+                    // change of colour showed the border again.)
+                    if !IsWindowVisible(target_hwnd).as_bool()
+                        || IsIconic(target_hwnd).as_bool()
+                        || self.kept_out_of_sight(target_handle)
+                    {
                         SWP_NOACTIVATE | SWP_FRAMECHANGED
                     } else {
                         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED
@@ -6783,6 +6864,7 @@ impl WindowManager {
                         .insert(handle, ExitRestore { rect, alpha });
                 }
                 self.minimise_after_exit.insert(handle);
+                let _ = self.hide_border(handle);
                 return Ok(());
             }
         }
@@ -10485,6 +10567,123 @@ mod exit_animation_tests {
         window_manager.tick_runtime_animations().unwrap();
         assert!(!is_shown(border));
         assert!(window_manager.coming_into_sight.is_empty());
+
+        let _ = window_manager.remove_border(window);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// A window its program hides (one that closes, or goes to the tray)
+    /// takes its border along, whatever is still under way for the border:
+    /// the keyboard goes to another window at that moment, and the change
+    /// of colour that follows showed the border again, around nothing.
+    #[test]
+    fn a_border_is_not_shown_again_around_a_window_its_program_hid() {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(workspace_slide_profile(false, false));
+        let (window, _) = bordered_test_window(&mut window_manager);
+        let border = window_manager.border_windows[&window].border_hwnd;
+        border_is_seen_once_drawn(&mut window_manager, border);
+
+        // SAFETY: a window this test made.
+        unsafe {
+            let _ = ShowWindow(HWND(window.0 as _), SW_HIDE);
+        }
+        window_manager.hide_border(window).unwrap();
+        assert!(!is_shown(window) && !is_shown(border));
+
+        window_manager
+            .apply_border_visual(window, (1, 2, 3), 200)
+            .unwrap();
+        assert!(!is_shown(border), "a new colour does not show it");
+
+        let _ = window_manager.remove_border(window);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// A border whose window went out of sight without anybody saying so
+    /// goes at the next pass, and is back when the window is.
+    #[test]
+    fn a_border_left_around_nothing_goes_with_the_next_pass() {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(workspace_slide_profile(false, false));
+        let (window, _) = bordered_test_window(&mut window_manager);
+        let border = window_manager.border_windows[&window].border_hwnd;
+        border_is_seen_once_drawn(&mut window_manager, border);
+
+        // SAFETY: a window this test made.
+        unsafe {
+            let _ = ShowWindow(HWND(window.0 as _), SW_HIDE);
+        }
+        assert!(is_shown(border), "nobody was told");
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!is_shown(border));
+
+        // SAFETY: a window this test made.
+        unsafe {
+            let _ = ShowWindow(
+                HWND(window.0 as _),
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+            );
+        }
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(is_shown(border), "the border is back with its window");
+
+        // Gone altogether.
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!is_shown(border));
+        let _ = window_manager.remove_border(window);
+    }
+
+    /// A window that is closed by gevrek fades away without its border
+    /// standing around it, for as long as its program takes to close it;
+    /// one that stays open after all has its border again.
+    #[test]
+    fn a_window_that_fades_out_to_close_has_no_border() {
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        let (window, _) = bordered_test_window(&mut window_manager);
+        let border = window_manager.border_windows[&window].border_hwnd;
+        border_is_seen_once_drawn(&mut window_manager, border);
+        let mut profile = workspace_slide_profile(false, false);
+        profile.window_exit_style = crate::settings::WindowTransitionStyle::Fade;
+        profile.window.enabled = true;
+        profile.window.duration_ms = 40;
+        window_manager.set_animation_profile(profile);
+
+        window_manager.close_window(window).unwrap();
+        assert!(window_manager.animation_scheduler.is_close_pending(window));
+        assert!(!is_shown(border), "gone as the window begins to go");
+        // (The window does not hear that it is to close: its messages are
+        // not looked at here.)
+        let end = Instant::now() + Duration::from_secs(4);
+        while !window_manager.close_checks.contains_key(&window) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+            window_manager.tick_runtime_animations().unwrap();
+            assert!(!is_shown(border));
+        }
+        assert!(window_manager.close_checks.contains_key(&window));
+        window_manager
+            .apply_border_visual(window, (1, 2, 3), 200)
+            .unwrap();
+        assert!(!is_shown(border), "asked to close, and not closed yet");
+
+        std::thread::sleep(super::CLOSE_CHECK_DELAY);
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(is_shown(border), "it stayed open: its border is back");
 
         let _ = window_manager.remove_border(window);
         // SAFETY: the window this test made, destroyed once.

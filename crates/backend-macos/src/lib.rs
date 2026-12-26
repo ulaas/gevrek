@@ -28,6 +28,8 @@
 //! the rest only on macOS.
 //!
 //! - [`borders`]: the borders around windows, windows of gevrek's own.
+//! - [`pointer`]: the pointer's own sets, by calls of the window server
+//!   that are not public.
 //! - [`stackbars`]: the tabs of a container of several windows, panels of
 //!   gevrek's own that are clicked.
 //!
@@ -60,6 +62,8 @@ pub mod keys;
 pub mod layout;
 #[cfg(target_os = "macos")]
 pub mod observer;
+#[cfg(target_os = "macos")]
+pub mod pointer;
 #[cfg(target_os = "macos")]
 pub mod runtime;
 #[cfg(target_os = "macos")]

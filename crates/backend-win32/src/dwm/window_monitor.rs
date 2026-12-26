@@ -414,6 +414,7 @@ fn is_heard(event: u32) -> bool {
         event,
         EVENT_OBJECT_SHOW
             | EVENT_OBJECT_HIDE
+            | EVENT_OBJECT_CLOAKED
             | EVENT_OBJECT_UNCLOAKED
             | EVENT_OBJECT_DESTROY
             | EVENT_SYSTEM_FOREGROUND
@@ -480,6 +481,14 @@ unsafe extern "system" fn win_event_proc(
 
     // Hardcoded transport filter for Gevrek's own implementation windows.
     if is_own_window(hwnd) {
+        return;
+    }
+
+    // A Store app's window that closes is cloaked, and not hidden: nothing
+    // of it is told to the engine, but its border is to go now, not when the
+    // loop next happens to pass (`borders_around_nothing_go`).
+    if event == EVENT_OBJECT_CLOAKED {
+        gevrek_host::wake::now();
         return;
     }
 
@@ -617,6 +626,7 @@ mod tests {
         for heard in [
             EVENT_OBJECT_SHOW,
             EVENT_OBJECT_HIDE,
+            EVENT_OBJECT_CLOAKED,
             EVENT_OBJECT_UNCLOAKED,
             EVENT_OBJECT_DESTROY,
             EVENT_SYSTEM_FOREGROUND,

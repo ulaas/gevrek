@@ -264,6 +264,48 @@ pub struct View {
     /// The windows of every workspace of the display, workspace by
     /// workspace (the taskbar's buttons where it is set to show all).
     pub all_tasks: Vec<Task>,
+    /// The panel stands beside the display's notch: where the camera's
+    /// housing begins and ends along it, in points. Nothing stands there.
+    pub camera: Option<(f32, f32)>,
+}
+
+/// The notch of a display (its camera's housing), in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Notch {
+    /// How high the room beside it is.
+    pub height: u32,
+    /// Where it begins and ends, from the display's left.
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The notch of this display of the state (none: it has none, or its
+/// picture begins below it).
+pub fn notch_of(monitor: &Value) -> Option<Notch> {
+    let notch = &monitor["notch"];
+    let scale = monitor["scale"]
+        .as_f64()
+        .filter(|scale| scale.is_finite() && *scale >= 0.5)
+        .unwrap_or(1.0);
+    let points = |key: &str| Some(notch[key].as_f64()? / scale);
+    let (height, left) = (points("height")?, points("left").unwrap_or(0.0));
+    let width = points("width").unwrap_or(0.0);
+    (height > 0.0).then(|| Notch {
+        height: height.ceil() as u32,
+        from: left as f32,
+        to: (left + width) as f32,
+    })
+}
+
+/// How far from a display's left the panel `id` begins: the panels down
+/// that side which come before it keep their room.
+pub fn begins_at<'a>(panels: impl IntoIterator<Item = &'a PanelProfile>, id: &str) -> f32 {
+    panels
+        .into_iter()
+        .take_while(|panel| panel.id != id)
+        .filter(|panel| panel.edge == PanelEdge::Left)
+        .map(|panel| panel.reserved() as f32)
+        .sum()
 }
 
 /// Something the window manager has to tell its user.
@@ -2814,8 +2856,11 @@ struct Ink {
     /// may be: as long as its group may be, less what else stands in
     /// the group.
     room: f32,
-    /// How large its words and signs are, of the panel's (a module's own
-    /// look, `size`).
+    /// The font of its words (the panel's `font`, or a module's own);
+    /// none: the one the surface is written in.
+    face: Option<&'static gevrek_ui::fonts::Installed>,
+    /// How large its words and signs are, of their usual size (the panel's
+    /// `text_size`, times a module's own `size`).
     size: f32,
     /// The colour of its signs that are in its words' colour (a module's
     /// own look); none: that colour.
@@ -2836,13 +2881,19 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
     let context = ui.ctx().clone();
     let bar = shown.bar;
     let rgb = |(red, green, blue): (u8, u8, u8)| egui::Color32::from_rgb(red, green, blue);
+    // (Before anything is measured: a module is as wide where it is drawn.)
+    gevrek_ui::fonts::with_families(
+        &context,
+        std::iter::once(bar.font.as_str()).chain(bar.looks.values().map(|look| look.font.as_str())),
+    );
     let ink = Ink {
         text: rgb(bar.text),
         accent: bar.accent.map_or(shown.accent, rgb),
         upright: bar.edge.is_upright(),
         side: bar.side_text,
         room: f32::INFINITY,
-        size: 1.0,
+        face: gevrek_ui::fonts::family(&context, &bar.font),
+        size: bar.text_size.clamp(50, 200) as f32 / 100.0,
         icon: None,
         peek: None,
         tint: None,
@@ -2955,7 +3006,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     // Its own look over the panel's; one that only shows
                     // asks for nothing.
                     let look = bar.looks.get(&module.key());
-                    let mut own = base.with_look(look);
+                    let mut own = base.with_look(&context, look);
                     // (Programs' icons in one colour, where it says.)
                     if let Some(tint) = shown.icon_tint {
                         let here = match module.kind() {
@@ -3440,8 +3491,24 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     spacing
                 };
                 let kept = |long: f32| if long > 0.0 { long + gap } else { 0.0 };
+                // (Beside a notch: where the first group ends at the
+                // latest, and where the middle one begins, which stands
+                // after the camera there.)
+                let camera = shown
+                    .view
+                    .camera
+                    .filter(|_| bar.edge == PanelEdge::Top)
+                    .map(|(from, to)| (whole.left() + from - gap, whole.left() + to + gap));
                 // The room a group may take, by how long the others are.
                 let most_of = |slot: usize, lengths: &[f32; 3]| -> f32 {
+                    if let Some((before, after)) = camera {
+                        return match slot {
+                            0 => before - first,
+                            2 => last - after - kept(lengths[1]),
+                            _ => last - after - kept(lengths[2]),
+                        }
+                        .max(0.0);
+                    }
                     let half = kept(lengths[1] / 2.0);
                     match slot {
                         0 => (last - kept(lengths[2]) - first).min(if half > 0.0 {
@@ -3526,10 +3593,13 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     } else {
                         strip.height()
                     };
-                    let place = egui::Rect::from_center_size(
-                        strip.center(),
-                        along(centre_long.max(1.0), across),
-                    );
+                    let size = along(centre_long.max(1.0), across);
+                    let place = match camera {
+                        Some((_, after)) => {
+                            egui::Rect::from_min_size(egui::pos2(after, strip.top()), size)
+                        }
+                        None => egui::Rect::from_center_size(strip.center(), size),
+                    };
                     let builder = egui::UiBuilder::new().max_rect(place).layout(forward);
                     ui.scope_builder(builder, |ui| {
                         groups[1] = group(ui, &bar.centre, false, false, &centre_ink, &mut asked);
@@ -3994,7 +4064,8 @@ fn draw_tray_icon(
     item: &crate::tray::Item,
     ink: &Ink,
 ) -> (Option<(bool, egui::Rect)>, bool, bool) {
-    let side = (ui.max_rect().height() - 8.0).clamp(12.0, 20.0);
+    let high = ui.max_rect().height();
+    let side = ((high - 8.0).clamp(12.0, 20.0) * ink.size).min((high - 4.0).max(12.0));
     let response = match &item.picture {
         Some(picture) => {
             // The picture is given to the drawing once, and again when
@@ -4032,7 +4103,7 @@ fn draw_tray_icon(
         }
         None => {
             let label = egui::RichText::new(item.letter())
-                .size(12.5)
+                .font(ink.font(12.5))
                 .color(ink.text);
             let button = egui::Button::new(label)
                 .fill(ink.text.gamma_multiply(0.10))
@@ -4441,11 +4512,24 @@ impl Ink {
     /// The font of words this many points large on the panel, as large
     /// as they are drawn here.
     fn font(&self, points: f32) -> egui::FontId {
+        match self.face {
+            Some(face) => egui::FontId::new(points * self.size, face.egui_family()),
+            None => self.sign_font(points),
+        }
+    }
+
+    /// The font of signs: never a module's own, which may have other
+    /// pictures at the icon font's places.
+    fn sign_font(&self, points: f32) -> egui::FontId {
         egui::FontId::proportional(points * self.size)
     }
 
     /// This drawn with a module's own look over it.
-    fn with_look(&self, look: Option<&gevrek_model::settings::ModuleLook>) -> Ink {
+    fn with_look(
+        &self,
+        context: &egui::Context,
+        look: Option<&gevrek_model::settings::ModuleLook>,
+    ) -> Ink {
         let Some(look) = look else {
             return *self;
         };
@@ -4453,7 +4537,8 @@ impl Ink {
         Ink {
             text: look.colour.map_or(self.text, rgb),
             icon: look.icon_colour.map(rgb).or(self.icon),
-            size: look.size.clamp(50, 200) as f32 / 100.0,
+            face: gevrek_ui::fonts::family(context, &look.font).or(self.face),
+            size: self.size * look.size.clamp(50, 200) as f32 / 100.0,
             peek: None,
             ..*self
         }
@@ -4643,7 +4728,7 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
             sign_at,
             egui::Align2::CENTER_CENTER,
             sign,
-            ink.font(16.0),
+            ink.sign_font(16.0),
             sign_colour,
         );
     };
@@ -4714,7 +4799,7 @@ fn cell(ui: &mut egui::Ui, ink: &Ink, cell: &Cell) -> egui::Response {
 }
 
 /// The workspaces module, in the style the panel asks for
-/// (`workspaces.style`): tabs with their names on one ground, small pills
+/// (`workspaces.style`): tabs with their names, small pills
 /// the shown one long, names alone, or dots the shown one a pill with
 /// the picture of the program that has the keyboard. In each, the shown
 /// one, one with windows, an empty one and one that asks for attention
@@ -4781,209 +4866,190 @@ fn draw_workspaces(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Aske
             .find(|task| task.focused)
             .and_then(|task| task_picture(&context, &task.icon, false))
     };
-    let ground = ui.painter().add(egui::Shape::Noop);
-    let before = ui.spacing().item_spacing;
     let gap = match look.style {
         Style::Tabs => 2.0,
         Style::Minimal => 4.0,
         Style::Pills | Style::Focus => 5.0,
     } * k;
-    let all = ui
-        .scope(|ui| {
-            ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
-            for (place, (index, tab)) in tabs.iter().enumerate() {
-                let (index, tab) = (*index, *tab);
-                // (Words between two names, where it has them.)
-                if let (true, Some(between)) = (
-                    place > 0 && matches!(look.style, Style::Tabs | Style::Minimal),
-                    look.separator.as_deref().filter(|words| !words.is_empty()),
-                ) {
-                    let words = ui.painter().layout_no_wrap(
-                        between.to_string(),
-                        ink.font(12.0),
-                        text.gamma_multiply(0.4),
-                    );
-                    let (rect, _) = ui.allocate_exact_size(
-                        along(
-                            if upright {
-                                words.size().y
-                            } else {
-                                words.size().x
-                            } + 2.0,
-                            across,
-                        ),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().galley(
-                        rect.center() - words.size() / 2.0,
-                        words,
-                        text.gamma_multiply(0.4),
-                    );
-                }
-                let colour = colour_of(tab);
-                let response = match look.style {
-                    Style::Tabs | Style::Minimal => {
-                        let tabs = look.style == Style::Tabs;
-                        // (On the shown one's fill, words that read on it.)
-                        let words_colour = if tabs && tab.shown {
-                            theme::readable(egui::Color32::BLACK, shown_colour, 4.5)
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
+        for (place, (index, tab)) in tabs.iter().enumerate() {
+            let (index, tab) = (*index, *tab);
+            // (Words between two names, where it has them.)
+            if let (true, Some(between)) = (
+                place > 0 && matches!(look.style, Style::Tabs | Style::Minimal),
+                look.separator.as_deref().filter(|words| !words.is_empty()),
+            ) {
+                let words = ui.painter().layout_no_wrap(
+                    between.to_string(),
+                    ink.font(12.0),
+                    text.gamma_multiply(0.4),
+                );
+                let (rect, _) = ui.allocate_exact_size(
+                    along(
+                        if upright {
+                            words.size().y
                         } else {
-                            colour
-                        };
-                        let words =
-                            ui.painter()
-                                .layout_no_wrap(name_of(tab), ink.font(12.5), words_colour);
-                        let size = if ink.turned() {
-                            egui::vec2(across, (words.size().x + 16.0 * k).max(26.0 * k))
-                        } else if upright {
-                            egui::vec2(across, 26.0 * k)
-                        } else if tabs {
-                            egui::vec2((words.size().x + 18.0 * k).max(28.0 * k), across)
-                        } else {
-                            egui::vec2(words.size().x + 8.0 * k, across)
-                        };
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                        if tabs && tab.shown {
-                            ui.painter().rect_filled(
-                                rect,
-                                rect.height().min(rect.width()) / 2.,
-                                shown_colour,
-                            );
-                        } else if response.hovered() {
-                            ui.painter()
-                                .rect_filled(rect, 7.0, text.gamma_multiply(0.12));
-                        }
-                        if ink.turned() {
-                            paint_turned(
-                                ui.painter(),
-                                words.clone(),
-                                rect.center().x,
-                                rect.center().y - words.size().x / 2.0,
-                                words_colour,
-                            );
-                        } else {
-                            ui.painter().galley(
-                                rect.center() - words.size() / 2.0,
-                                words,
-                                words_colour,
-                            );
-                        }
-                        // (A dot under one with windows, or one that asks
-                        // for attention; the names alone: under the shown
-                        // one, a line.)
-                        if tabs && !tab.shown && (tab.windows > 0 || tab.urgent) {
-                            let dot = if ink.turned() {
-                                egui::pos2(rect.left() + 3.0, rect.center().y)
-                            } else {
-                                egui::pos2(rect.center().x, rect.bottom() - 3.0)
-                            };
-                            if tab.urgent {
-                                ui.painter().circle_filled(dot, 2.0 * k, urgent_colour);
-                            } else {
-                                let length = (3.0 + 2.0 * tab.windows.min(5) as f32) * k;
-                                let dash = egui::Rect::from_center_size(
-                                    dot,
-                                    if ink.turned() {
-                                        egui::vec2(2.5 * k, length)
-                                    } else {
-                                        egui::vec2(length, 2.5 * k)
-                                    },
-                                );
-                                ui.painter()
-                                    .rect_filled(dash, 2.0, text.gamma_multiply(0.6));
-                            }
-                        }
-                        if !tabs && tab.shown && !upright {
-                            let line = egui::Rect::from_center_size(
-                                egui::pos2(rect.center().x, rect.bottom() - 4.0),
-                                egui::vec2((rect.width() - 8.0 * k).max(4.0), 2.0),
-                            );
-                            ui.painter().rect_filled(line, 1.0, shown_colour);
-                        }
-                        response
-                    }
-                    Style::Pills | Style::Focus => {
-                        let focus = look.style == Style::Focus;
-                        let picture = (focus && tab.shown).then(focused_picture).flatten();
-                        let thick = if focus { 7.0 } else { 8.0 } * k;
-                        let thick = if picture.is_some() { 18.0 * k } else { thick };
-                        // The shown one is long; it grows there, the one
-                        // before shrinks: the pill slides.
-                        let wanted = if tab.shown {
-                            if focus {
-                                if picture.is_some() {
-                                    34.0
-                                } else {
-                                    22.0
-                                }
-                            } else {
-                                26.0
-                            }
-                        } else if focus {
-                            7.0
-                        } else {
-                            10.0
-                        } * k;
-                        let long = ui.ctx().animate_value_with_time(
-                            egui::Id::unique(("panel-workspace-pill", shown.output, &tab.name)),
-                            wanted,
-                            // (Still where less motion is wanted.)
-                            moving(ui, 0.18),
-                        );
-                        let (rect, response) =
-                            ui.allocate_exact_size(along(long, across), egui::Sense::click());
-                        let pill = egui::Rect::from_center_size(rect.center(), along(long, thick));
-                        let fill = if response.hovered() && !tab.shown {
-                            colour.gamma_multiply(0.8)
-                        } else {
-                            colour
-                        };
-                        ui.painter().rect_filled(pill, thick / 2.0, fill);
-                        if let Some(picture) = picture {
-                            let side = thick - 4.0 * k;
-                            ui.painter().image(
-                                picture.id(),
-                                egui::Rect::from_center_size(
-                                    pill.center(),
-                                    egui::Vec2::splat(side),
-                                ),
-                                egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
-                                egui::Color32::WHITE,
-                            );
-                        }
-                        response
-                    }
-                };
-                let response = response.hint(format!(
-                    "Workspace {}{}. Right-click to rename.",
-                    tab.name,
-                    if tab.urgent {
-                        ", asking for attention"
-                    } else {
-                        ""
-                    }
-                ));
-                if response.clicked() && !tab.shown {
-                    asked.show = Some(index);
-                }
-                if response.secondary_clicked() {
-                    asked.rename = Some(index);
-                }
+                            words.size().x
+                        } + 2.0,
+                        across,
+                    ),
+                    egui::Sense::hover(),
+                );
+                ui.painter().galley(
+                    rect.center() - words.size() / 2.0,
+                    words,
+                    text.gamma_multiply(0.4),
+                );
             }
-        })
-        .response
-        .rect;
-    ui.spacing_mut().item_spacing = before;
-    // (The tabs on one ground, as the parts of one thing.)
-    if look.style == Style::Tabs && !tabs.is_empty() {
-        ui.painter().set(
-            ground,
-            egui::Shape::rect_filled(all, 8.0, text.gamma_multiply(0.06)),
-        );
-    }
+            let colour = colour_of(tab);
+            let response = match look.style {
+                Style::Tabs | Style::Minimal => {
+                    let tabs = look.style == Style::Tabs;
+                    // (On the shown one's fill, words that read on it.)
+                    let words_colour = if tabs && tab.shown {
+                        theme::readable(egui::Color32::BLACK, shown_colour, 4.5)
+                    } else {
+                        colour
+                    };
+                    let words =
+                        ui.painter()
+                            .layout_no_wrap(name_of(tab), ink.font(12.5), words_colour);
+                    let size = if ink.turned() {
+                        egui::vec2(across, (words.size().x + 16.0 * k).max(26.0 * k))
+                    } else if upright {
+                        egui::vec2(across, 26.0 * k)
+                    } else if tabs {
+                        egui::vec2((words.size().x + 18.0 * k).max(28.0 * k), across)
+                    } else {
+                        egui::vec2(words.size().x + 8.0 * k, across)
+                    };
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    if tabs && tab.shown {
+                        ui.painter().rect_filled(
+                            rect,
+                            rect.height().min(rect.width()) / 2.,
+                            shown_colour,
+                        );
+                    } else if response.hovered() {
+                        ui.painter()
+                            .rect_filled(rect, 7.0, text.gamma_multiply(0.12));
+                    }
+                    if ink.turned() {
+                        paint_turned(
+                            ui.painter(),
+                            words.clone(),
+                            rect.center().x,
+                            rect.center().y - words.size().x / 2.0,
+                            words_colour,
+                        );
+                    } else {
+                        ui.painter().galley(
+                            rect.center() - words.size() / 2.0,
+                            words,
+                            words_colour,
+                        );
+                    }
+                    // (A dot under one with windows, or one that asks
+                    // for attention; the names alone: under the shown
+                    // one, a line.)
+                    if tabs && !tab.shown && (tab.windows > 0 || tab.urgent) {
+                        let dot = if ink.turned() {
+                            egui::pos2(rect.left() + 3.0, rect.center().y)
+                        } else {
+                            egui::pos2(rect.center().x, rect.bottom() - 3.0)
+                        };
+                        if tab.urgent {
+                            ui.painter().circle_filled(dot, 2.0 * k, urgent_colour);
+                        } else {
+                            let length = (3.0 + 2.0 * tab.windows.min(5) as f32) * k;
+                            let dash = egui::Rect::from_center_size(
+                                dot,
+                                if ink.turned() {
+                                    egui::vec2(2.5 * k, length)
+                                } else {
+                                    egui::vec2(length, 2.5 * k)
+                                },
+                            );
+                            ui.painter()
+                                .rect_filled(dash, 2.0, text.gamma_multiply(0.6));
+                        }
+                    }
+                    if !tabs && tab.shown && !upright {
+                        let line = egui::Rect::from_center_size(
+                            egui::pos2(rect.center().x, rect.bottom() - 4.0),
+                            egui::vec2((rect.width() - 8.0 * k).max(4.0), 2.0),
+                        );
+                        ui.painter().rect_filled(line, 1.0, shown_colour);
+                    }
+                    response
+                }
+                Style::Pills | Style::Focus => {
+                    let focus = look.style == Style::Focus;
+                    let picture = (focus && tab.shown).then(focused_picture).flatten();
+                    let thick = if focus { 7.0 } else { 8.0 } * k;
+                    let thick = if picture.is_some() { 18.0 * k } else { thick };
+                    // The shown one is long; it grows there, the one
+                    // before shrinks: the pill slides.
+                    let wanted = if tab.shown {
+                        if focus {
+                            if picture.is_some() {
+                                34.0
+                            } else {
+                                22.0
+                            }
+                        } else {
+                            26.0
+                        }
+                    } else if focus {
+                        7.0
+                    } else {
+                        10.0
+                    } * k;
+                    let long = ui.ctx().animate_value_with_time(
+                        egui::Id::unique(("panel-workspace-pill", shown.output, &tab.name)),
+                        wanted,
+                        // (Still where less motion is wanted.)
+                        moving(ui, 0.18),
+                    );
+                    let (rect, response) =
+                        ui.allocate_exact_size(along(long, across), egui::Sense::click());
+                    let pill = egui::Rect::from_center_size(rect.center(), along(long, thick));
+                    let fill = if response.hovered() && !tab.shown {
+                        colour.gamma_multiply(0.8)
+                    } else {
+                        colour
+                    };
+                    ui.painter().rect_filled(pill, thick / 2.0, fill);
+                    if let Some(picture) = picture {
+                        let side = thick - 4.0 * k;
+                        ui.painter().image(
+                            picture.id(),
+                            egui::Rect::from_center_size(pill.center(), egui::Vec2::splat(side)),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                    response
+                }
+            };
+            let response = response.hint(format!(
+                "Workspace {}{}. Right-click to rename.",
+                tab.name,
+                if tab.urgent {
+                    ", asking for attention"
+                } else {
+                    ""
+                }
+            ));
+            if response.clicked() && !tab.shown {
+                asked.show = Some(index);
+            }
+            if response.secondary_clicked() {
+                asked.rename = Some(index);
+            }
+        }
+    });
 }
 
 /// A name in as few letters as a narrow place has room for: a number as
@@ -5080,11 +5146,13 @@ fn draw_module(
             // ground where the panel's words are light, and the other way
             // round. (Where the picture cannot be read: the glass.)
             let on_dark = theme::luminance(text) > 0.5;
-            let side = (across - 4.0).clamp(12.0, 22.0);
+            let side = ((across - 4.0).clamp(12.0, 22.0) * ink.size).min(across);
             let button = match gevrek_ui::brand::mark(ui.ctx(), on_dark, side) {
                 Some(mark) => {
-                    let (rect, response) =
-                        ui.allocate_exact_size(along(across.max(26.0)), egui::Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(
+                        along(across.max(26.0 * ink.size)),
+                        egui::Sense::click(),
+                    );
                     if !ui.is_rect_visible(rect) {
                         return;
                     }
@@ -5134,8 +5202,9 @@ fn draw_module(
         }
         PanelModule::Workspaces => draw_workspaces(ui, shown, ink, asked),
         PanelModule::Layout if !view.layout.is_empty() => {
-            // The layout, and a press on it the menu of them. (Down a
-            // side: its sign, and the word as a hint.)
+            // The layout, and a press on it the menu of them: its sign,
+            // the word as a hint, and beside the sign where the panel
+            // says so (`layout_text`; not where words are short).
             let said = if view.floating {
                 "Floating".to_string()
             } else {
@@ -5151,7 +5220,7 @@ fn draw_module(
                         &view.layout
                     })
                     .map_or(Sign::Font(icons::SQUARES_FOUR), Sign::Layout),
-                    words: (!ink.short()).then_some(said.as_str()),
+                    words: (bar.layout_text && !ink.short()).then_some(said.as_str()),
                     colour: text,
                     fill: Some(ink.accent.gamma_multiply(0.11)),
                     pressed: true,
@@ -7721,7 +7790,7 @@ fn draw_tasks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
                         at,
                         egui::Align2::CENTER_CENTER,
                         ON_TOP_SIGN,
-                        ink.font(size),
+                        ink.sign_font(size),
                         accent,
                     );
                 }
@@ -11095,6 +11164,7 @@ mod tests {
             upright: false,
             side: Default::default(),
             room: 100.0,
+            face: None,
             size: 1.0,
             icon: None,
             peek: None,
@@ -11547,9 +11617,10 @@ mod tests {
                 })
                 .collect()
         };
-        // Tabs: the shown one on the accent, all on one ground, the names.
+        // Tabs: the shown one on the accent, the names, no ground behind.
         let (_, shapes) = drawn_with(&bar, &view, accent);
         assert_eq!(rects(&shapes, accent).len(), 1);
+        assert!(rects(&shapes, rgb_of(bar.text).gamma_multiply(0.06)).is_empty());
         for name in ["Web", "Terminal", "Mail"] {
             assert!(words(&shapes).contains(&name.to_string()), "{name}");
         }
@@ -11603,6 +11674,7 @@ mod tests {
             left: vec![PanelModule::Layout, PanelModule::Clock],
             centre: Vec::new(),
             right: Vec::new(),
+            layout_text: true,
             ..Default::default()
         };
         let (both, _) = drawn_with(&bar, &view, accent);
@@ -11826,6 +11898,7 @@ mod tests {
             upright: false,
             side: Default::default(),
             room: 100.0,
+            face: None,
             size: 1.0,
             icon: None,
             peek: None,
@@ -11883,6 +11956,7 @@ mod tests {
             upright: false,
             side: Default::default(),
             room: 100.0,
+            face: None,
             size: 1.0,
             icon: None,
             peek: None,
@@ -11894,13 +11968,17 @@ mod tests {
             icon_colour: Some((4, 5, 6)),
             ..Default::default()
         };
-        let own = ink.with_look(Some(&look));
+        let context = egui::Context::default();
+        let own = ink.with_look(&context, Some(&look));
         assert_eq!(own.size, 1.5);
         assert_eq!(own.text, egui::Color32::from_rgb(1, 2, 3));
         assert_eq!(own.icon, Some(egui::Color32::from_rgb(4, 5, 6)));
         assert_eq!(own.accent, egui::Color32::RED);
         assert_eq!(own.font(12.0).size, 18.0);
-        assert_eq!(ink.with_look(None).size, 1.0);
+        assert_eq!(ink.with_look(&context, None).size, 1.0);
+        // (Of the panel's, which may be another than the usual.)
+        let small = Ink { size: 0.5, ..ink };
+        assert_eq!(small.with_look(&context, Some(&look)).size, 0.75);
 
         let accent = egui::Color32::from_rgb(64, 224, 208);
         let mut bar = PanelProfile {
@@ -11968,6 +12046,86 @@ mod tests {
 
     fn rgb_of((red, green, blue): (u8, u8, u8)) -> egui::Color32 {
         egui::Color32::from_rgb(red, green, blue)
+    }
+
+    #[test]
+    fn the_layout_is_its_sign_alone_unless_its_name_is_wanted() {
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        view.layout = "dwindle".to_string();
+        let mut bar = PanelProfile {
+            left: vec![PanelModule::Layout],
+            centre: Vec::new(),
+            right: Vec::new(),
+            ..Default::default()
+        };
+        let words = |bar: &PanelProfile| {
+            let (_, shapes) = drawn_with(bar, &view, accent);
+            shapes
+                .iter()
+                .filter(|shape| matches!(shape, egui::Shape::Text(_)))
+                .count()
+        };
+        assert_eq!(words(&bar), 0);
+        bar.layout_text = true;
+        assert_eq!(words(&bar), 1);
+    }
+
+    #[test]
+    fn a_module_is_written_in_the_font_and_the_size_it_is_given() {
+        use gevrek_model::settings::ModuleLook;
+        let Some(font) = gevrek_ui::fonts::families().first() else {
+            eprintln!("the system has no fonts: nothing to write in");
+            return;
+        };
+        let accent = egui::Color32::from_rgb(64, 224, 208);
+        let mut view = view(&windows_state(), "Monitor ACM2702 (1)").expect("the display");
+        view.tabs.truncate(1);
+        view.tabs[0].label = "Web".to_string();
+        let mut bar = PanelProfile {
+            left: vec![PanelModule::Workspaces],
+            centre: Vec::new(),
+            right: vec![PanelModule::Clock],
+            text_size: 120,
+            ..Default::default()
+        };
+        let look = |font: &str| ModuleLook {
+            font: font.to_string(),
+            size: 150,
+            ..Default::default()
+        };
+        let fonts = |bar: &PanelProfile| -> Vec<(bool, egui::FontId)> {
+            let (_, shapes) = drawn_with(bar, &view, accent);
+            shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text() == "Web",
+                        text.galley.job.sections[0].format.font_id.clone(),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        bar.looks
+            .insert("workspaces".to_string(), look(&font.family));
+        let drawn = fonts(&bar);
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        for (workspace, id) in drawn {
+            if workspace {
+                assert_eq!(id.family, font.egui_family());
+                assert!((id.size - 12.5 * 1.2 * 1.5).abs() < 0.01, "{id:?}");
+            } else {
+                assert_eq!(id.family, egui::FontFamily::Proportional);
+                assert!((id.size - 12.5 * 1.2).abs() < 0.01, "{id:?}");
+            }
+        }
+        // A font the system does not have: the panel's.
+        bar.looks
+            .insert("workspaces".to_string(), look("No Such Font At All"));
+        assert!(fonts(&bar)
+            .iter()
+            .all(|(_, id)| id.family == egui::FontFamily::Proportional));
     }
 
     #[test]
@@ -15035,6 +15193,30 @@ mod tests {
             Some("signs") => gevrek_model::settings::SideText::Signs,
             _ => gevrek_model::settings::SideText::Rotated,
         };
+        // (`GEVREK_LOOK_FONT=Inter,130`: the workspaces in this font, so
+        // large in percent.)
+        if let Some(text) = said("GEVREK_LOOK_FONT") {
+            let (font, size) = text.split_once(',').unwrap_or((&text, "100"));
+            let look = gevrek_model::settings::ModuleLook {
+                font: font.to_string(),
+                size: size.trim().parse().expect("a size in percent"),
+                ..Default::default()
+            };
+            bar.looks.insert("workspaces".to_string(), look);
+        }
+        // (`GEVREK_LOOK_NOTCH=50,885,1131`: beside a notch so high, from
+        // there to there.)
+        let mut camera = None;
+        if let Some(notch) = said("GEVREK_LOOK_NOTCH") {
+            let numbers: Vec<f32> = notch
+                .split(',')
+                .filter_map(|one| one.parse().ok())
+                .collect();
+            if let &[height, from, to] = numbers.as_slice() {
+                bar = bar.at_notch(height as u32);
+                camera = Some((from, to));
+            }
+        }
         let thick = bar.height.clamp(16, 200);
         let size = if edge.is_upright() {
             (thick, display.1)
@@ -15093,6 +15275,7 @@ mod tests {
                 ],
             },
             all_tasks: Vec::new(),
+            camera,
         };
         let system = SystemView {
             volume: Some((62, false)),
@@ -15159,5 +15342,109 @@ mod tests {
         }
         painter.save(&pixels, &out).expect("the picture is written");
         println!("drawn: {}", out.display());
+    }
+
+    #[test]
+    fn beside_a_notch_nothing_stands_under_the_camera() {
+        // A MacBook Pro 14" at one and a half: the state's own words.
+        let monitor = serde_json::json!({
+            "scale": 1.5, "notch": {"height": 74, "left": 1328, "width": 368}
+        });
+        let notch = notch_of(&monitor).expect("a notch");
+        assert_eq!(notch.height, 50);
+        assert!((notch.from - 885.33).abs() < 0.1 && (notch.to - 1130.67).abs() < 0.1);
+        assert_eq!(notch_of(&serde_json::json!({"scale": 1.5})), None);
+        assert_eq!(notch_of(&serde_json::json!({"notch": null})), None);
+
+        let bar = PanelProfile {
+            left: vec![PanelModule::Launcher, PanelModule::Workspaces],
+            centre: vec![PanelModule::Clock],
+            right: vec![PanelModule::Power, PanelModule::ControlCentre],
+            ..PanelProfile::default()
+        }
+        .at_notch(notch.height);
+        let pieces = |camera: Option<(f32, f32)>| {
+            let view = View {
+                camera,
+                ..View::default()
+            };
+            let context = egui::Context::default();
+            let mut asked = Asked::default();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(2016.0, 50.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    asked = draw(
+                        ui,
+                        &Shown {
+                            bar: &bar,
+                            shadow: None,
+                            icon_tint: None,
+                            view: &view,
+                            accent: egui::Color32::WHITE,
+                            quiet: false,
+                            notices: 0,
+                            mode: "",
+                            recording: false,
+                            sharing: false,
+                            privacy: None,
+                            output: "eDP-1",
+                            tray: &[],
+                            system: &SystemView::default(),
+                            keyboard: None,
+                            extras: &Extras::default(),
+                            slide: 0.0,
+                            editing: true,
+                            pins: &[],
+                            order: &[],
+                            pins_locked: false,
+                            drop_over: None,
+                            numbers: false,
+                            keys: false,
+                            lively: &Lively::default(),
+                        },
+                        None,
+                    );
+                });
+                output.textures_delta.clear();
+            }
+            asked.pieces
+        };
+        let under = |stood: &egui::Rect| stood.right() > notch.from && stood.left() < notch.to;
+        // Without one the clock is in the middle, where the camera is.
+        assert!(pieces(None).iter().any(|(_, _, stood)| under(stood)));
+        // With one it stands after it, and before what is at the end.
+        let placed = pieces(Some((notch.from, notch.to)));
+        assert!(placed.len() >= 4, "{placed:?}");
+        assert!(
+            !placed.iter().any(|(_, _, stood)| under(stood)),
+            "{placed:?}"
+        );
+        let clock = placed.iter().find(|(side, _, _)| *side == 1).unwrap().2;
+        assert!(clock.left() >= notch.to && clock.left() < notch.to + 40.0);
+        assert!(placed
+            .iter()
+            .filter(|(side, _, _)| *side == 2)
+            .all(|(_, _, stood)| stood.left() > clock.right()));
+    }
+
+    #[test]
+    fn a_panel_begins_after_those_down_the_left_that_come_before_it() {
+        let panel = |id: &str, edge: PanelEdge| PanelProfile {
+            id: id.to_string(),
+            edge,
+            height: 40,
+            margin: 0,
+            ..PanelProfile::default()
+        };
+        let rail = panel("rail", PanelEdge::Left);
+        let main = panel("main", PanelEdge::Top);
+        assert_eq!(begins_at([&rail, &main], "main"), 40.0);
+        assert_eq!(begins_at([&main, &rail], "main"), 0.0);
     }
 }

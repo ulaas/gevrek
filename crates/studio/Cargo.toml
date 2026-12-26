@@ -18,6 +18,8 @@ gevrek-ui = { path = "../ui" }
 gevrek-build = { path = "../build" }
 gevrek-schema = { path = "../schema" }
 gevrek-model = { path = "../model" }
+# The pointer's own sets, shown where one is chosen.
+gevrek-cursors = { path = "../cursors" }
 # The system's own idle times, shown on the Session page; the record of the
 # theme's colours given to other programs, on the theme's card.
 gevrek-system = { path = "../system" }

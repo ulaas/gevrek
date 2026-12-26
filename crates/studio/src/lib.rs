@@ -13,6 +13,7 @@
 pub mod all_keys;
 pub mod app;
 pub mod bindings;
+pub mod cursor_card;
 pub mod default_apps_page;
 pub mod displays;
 pub mod document;
@@ -29,6 +30,7 @@ pub mod night_light;
 pub use gevrek_link as link;
 pub mod pages;
 pub mod panel_modules;
+pub mod panel_text;
 pub mod panels_page;
 #[cfg(target_os = "linux")]
 pub mod pinch;

@@ -73,6 +73,8 @@ its Wayland compositor.
   you keep them, with undo for everything
 - An automation graph: what gevrek does by itself when something happens,
   wired from node to node
+- Five sets of pictures for the pointer, the same on every system, and an
+  accent of any colour
 - Built-in looks to start from, the fonts of the interface and of each of
   its parts, and live views of the windows, the events and the log
 

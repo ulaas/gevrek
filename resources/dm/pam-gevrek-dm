@@ -18,7 +18,9 @@ account    include      system-auth
 password   include      system-auth
 # (Under SELinux: the session is given its person's own label. Closed
 # first and opened after the login's own steps, as the system's other
-# logins have it; passed over where SELinux is not installed.)
+# logins have it. The dash only keeps the log quiet where the module is
+# missing: "required" still fails the session then, so a system without
+# pam_selinux, as Arch, needs a file without these lines: pam-gevrek-dm.arch.)
 -session   required     pam_selinux.so close
 session    required     pam_loginuid.so
 -session   required     pam_selinux.so open

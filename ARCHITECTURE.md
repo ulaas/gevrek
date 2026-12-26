@@ -163,6 +163,9 @@ gevrek/
 │   ├── engine/                # Window-management logic and the `Desktop`
 │   │                          # contract; layouts, executor, animations,
 │   │                          # a fake desktop for tests. No system API.
+│   ├── cursors/               # The pointer's own sets, drawn at any size, and
+│   │                          # written as each system reads them. No
+│   │                          # system API.
 │   ├── zones/                 # The zones of the desktop (boxes that hold
 │   │                          # its icons): what they are and do. No
 │   │                          # system API.

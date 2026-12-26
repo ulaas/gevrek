@@ -31,6 +31,7 @@ mod input_watch;
 pub mod night_light;
 pub mod persistence;
 pub mod pick;
+pub mod pointer;
 pub mod runtime;
 /// (What spoils what is read from outside: the engine's, taken in as it is.)
 #[cfg(test)]

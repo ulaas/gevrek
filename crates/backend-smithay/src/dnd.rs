@@ -60,14 +60,12 @@ pub fn choose(available: DndAction, preferred: DndAction, asked: Option<DndActio
 impl State {
     /// The keys held now, as far as a drag reads them.
     pub(crate) fn drag_keys(&self) -> Keys {
-        self.seat
-            .get_keyboard()
-            .map(|keyboard| keyboard.modifier_state())
-            .map_or(Keys::default(), |held| Keys {
-                ctrl: held.ctrl,
-                shift: held.shift,
-                alt: held.alt,
-            })
+        let held = self.modifiers_held();
+        Keys {
+            ctrl: held.ctrl,
+            shift: held.shift,
+            alt: held.alt,
+        }
     }
 
     /// What is asked of the drag that is on: by the X11 program whose

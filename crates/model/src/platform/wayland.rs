@@ -10,7 +10,8 @@ pub struct WaylandPlatformConfig {
     /// would end every X11 program that runs).
     pub xwayland: bool,
     /// The cursor theme and size programs are told to use
-    /// (`XCURSOR_THEME`, `XCURSOR_SIZE`); empty or 0 leaves them alone.
+    /// (`XCURSOR_THEME`, `XCURSOR_SIZE`), in place of gevrek's own set
+    /// (`desktop.cursor`); empty or 0: that set, at its size.
     /// gevrek's own pointer changes at once; a program that runs already
     /// keeps the pointer it was started with.
     pub cursor_theme: String,

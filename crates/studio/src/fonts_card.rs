@@ -16,7 +16,7 @@ use crate::document::Document;
 pub const STACKBAR_FONT: &str = "/desktop/appearance/stackbar/font";
 
 /// What was picked in a list of fonts.
-enum Pick {
+pub enum Pick {
     Default,
     Builtin,
     Font(&'static Installed),
@@ -24,6 +24,12 @@ enum Pick {
 
 #[derive(Default)]
 pub struct FontsCard {
+    picker: FontPicker,
+}
+
+/// A list of the system's fonts to choose one from, with a search field.
+#[derive(Debug, Default)]
+pub struct FontPicker {
     /// What is typed in the search field of the list that is open.
     search: String,
     /// The frame a list was last drawn in: one not drawn in the frame
@@ -74,7 +80,7 @@ impl FontsCard {
             let shown = fonts::shown_name(choice, default);
             let (pick, reset) =
                 widgets::row(ui, label, help, *choice != Choice::Default, false, |ui| {
-                    self.picker(ui, label, &shown, default, builtin)
+                    self.picker.show(ui, label, &shown, default, builtin)
                 });
             if reset {
                 *choice = Choice::Default;
@@ -98,7 +104,10 @@ impl FontsCard {
                 "",
                 choice != Choice::Default,
                 false,
-                |ui| self.picker(ui, area.key(), &shown, default, Some("gevrek's built-in")),
+                |ui| {
+                    self.picker
+                        .show(ui, area.key(), &shown, default, Some("gevrek's built-in"))
+                },
             );
             if reset {
                 chosen.set_area(area, Choice::Default);
@@ -126,7 +135,7 @@ impl FontsCard {
             "The titles on the tabs over a stack of windows, drawn by the window manager.",
             !family.is_empty(),
             highlight == Some(STACKBAR_FONT),
-            |ui| self.picker(ui, "stackbar", shown, default, None),
+            |ui| self.picker.show(ui, "stackbar", shown, default, None),
         );
         if reset {
             document.reset(STACKBAR_FONT);
@@ -147,11 +156,13 @@ impl FontsCard {
         );
         appearance.fonts != before
     }
+}
 
+impl FontPicker {
     /// The font shown, and the list of the system's fonts when it is
     /// pressed, with a field to look for one by its name. `builtin`: the
     /// name of the choice of egui's own font, where there is one.
-    fn picker(
+    pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         id: &str,

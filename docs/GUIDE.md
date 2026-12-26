@@ -225,6 +225,9 @@ manageable window becomes managed by default: windows that already exist when
 the WM starts are adopted into their monitor's active workspace (set
 `desktop.manage_existing_on_startup: false` to leave them in place instead),
 and newly created windows are tiled unless a rule floats or routes them.
+On Omarchy, the terminals its tools open for a moment float without a rule
+(set `desktop.float_omarchy_windows: false`, or in the studio Rules, under
+Advanced, to have them tiled).
 The automation graph remains the customization
 layer — a graph is not required for basic tiling.
 
@@ -410,9 +413,31 @@ many more as you add. Each panel has:
   edge of the display) or `covered` (out of sight while a window lies
   where it stands). A panel that hides stands at the display's very edge
   and keeps no room;
+- `apple_notch` (on unless it is switched off): on a display with a
+  camera housing at its top (the notch of Apple's laptops, on Linux) the
+  first panel at the top is as high as the notch and reaches from side to
+  side, whatever its `height`, `margin`, `width` and `fit` say, and
+  nothing on it is under the camera: its middle stands after it. Switched
+  off, the panel stands below the notch as it is set. Windows never lie
+  beside the notch, and over a fullscreen one it is black there. The
+  studio shows the setting where a display has a notch;
 - `side_text`, for a panel down a side: `rotated` (words turned a
   quarter and read from the top down, each as long as it is), `stacked`
   (upright and short under each sign) or `signs` (no words).
+
+**The layout.** The `layout` module is the layout's sign alone; with
+`layout_text: true` the layout's name stands beside it.
+
+**Text.** A panel's `font` (a font family's name, as `Inter`; empty: the
+font the appearance has for panels) and `text_size` (50 to 200 percent)
+are for all its modules. A module can have its own under `looks`: a
+`font`, and a `size` in percent of the panel's. In the studio both are on
+the panel's page, in the card "Text":
+
+  ```json
+  "text_size": 110,
+  "looks": { "workspaces": { "font": "JetBrains Mono", "size": 120 } }
+  ```
 
 **Copies of a module.** A module can stand on a panel more than once,
 each with settings of its own: the copy is written with `#` and a suffix
@@ -956,6 +981,49 @@ program follows them:
 - **macOS**: LaunchServices sets it; macOS asks to confirm a new web
   browser. macOS keeps no list of every type, so the page lists the common
   ones, and any other is typed (`public.html`, `https`).
+
+## The pointer
+
+`desktop.cursor` chooses the pictures of the pointer, the same on every
+system; in the studio they are on the Appearance page, under **Pointer**:
+
+```json
+{ "cursor": { "set": "molasses", "size": 0 } }
+```
+
+| `set` | |
+|---|---|
+| `molasses` | Dark with a light line around it. The one a new gevrek has. |
+| `sesame` | Light with a dark line around it. |
+| `ember` | An arrow without a tail, in the colour of the crust. |
+| `pixel` | Drawn in large square pixels. |
+| `beacon` | Larger, yellow between black and white lines: easy to find. |
+| `system` | None of gevrek's: the pointer the system has. |
+
+`size` is in logical pixels, from 16 to 96; 0 is the usual size, 24. The
+pictures are drawings, so they are sharp at every size and scale.
+
+- **Linux**: the set is written as a cursor theme (`gevrek-molasses` and so
+  on) into `~/.local/share/icons`, and the programs gevrek starts are told of
+  it (`XCURSOR_THEME`). gevrek's own pointer changes at once; a program that
+  draws the pointer itself takes it as it next starts. GTK 3 programs go by
+  GNOME's setting instead (`org.gnome.desktop.interface cursor-theme`), which
+  gevrek leaves alone. A theme named in `platform.wayland.cursor_theme`, or
+  as `XCURSOR_THEME` in the session's variables, counts for more than the set.
+- **Windows**: the set stands in for the system's pointers while gevrek
+  runs. Your own scheme is not changed, and is back when gevrek stops.
+- **macOS**: as on Windows, by calls of the window server that Apple does
+  not document. Where a macOS refuses them the pointer stays the system's,
+  and the log says so.
+
+## An accent of your own
+
+`desktop.appearance.theme.accent` is one of the palette's colours (`base0D`),
+`wallpaper`, or any colour as `#rrggbb`, with or without a palette. The
+studio has it on the Appearance page, under **Theme**: **A colour of your
+own** shows a few to start from and a field for every other. The borders, the
+panel and the other surfaces take it, and with a palette so do the programs
+the theme's colours are given to.
 
 ## Settings for one system only
 

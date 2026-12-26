@@ -11,6 +11,9 @@ use std::ffi::{c_int, c_void, CStr, CString};
 struct Credentials {
     user: CString,
     password: CString,
+    /// PAM has said something: of a finger's service, that a finger is
+    /// waited for.
+    told: std::cell::Cell<bool>,
 }
 
 /// PAM's questions, answered: what is asked for openly is the name, what
@@ -49,7 +52,10 @@ unsafe extern "C" fn converse(
                 log::debug!("PAM asks for the password");
                 answer.resp = libc::strdup(credentials.password.as_ptr());
             }
-            PamMessageStyle::Text_Info | PamMessageStyle::Error_Msg => {
+            style @ (PamMessageStyle::Text_Info | PamMessageStyle::Error_Msg) => {
+                if matches!(style, PamMessageStyle::Text_Info) {
+                    credentials.told.set(true);
+                }
                 if !message.msg.is_null() {
                     log::info!("PAM: {}", CStr::from_ptr(message.msg).to_string_lossy());
                 }
@@ -79,12 +85,19 @@ impl Session {
         bytes.fill(0);
     }
 
+    /// PAM has said something to the person (not an error): of a
+    /// finger's service, that a finger is waited for.
+    pub fn has_told(&self) -> bool {
+        self._credentials.told.get()
+    }
+
     /// Begin with a service of `/etc/pam.d` and what was typed.
     pub fn start(service: &str, user: &str, password: &str) -> Result<Self, String> {
         let credentials = Box::new(Credentials {
             user: CString::new(user).map_err(|_| "a name with a nought in it".to_string())?,
             password: CString::new(password)
                 .map_err(|_| "a password with a nought in it".to_string())?,
+            told: std::cell::Cell::new(false),
         });
         let conversation = Box::new(pam::ffi::pam_conv {
             conv: Some(converse),

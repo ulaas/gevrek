@@ -158,6 +158,7 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
         // (Nor at the wallpaper of that desktop.)
         wallpaper_looked: Some(std::time::Instant::now()),
         night_light: Default::default(),
+        pointer: crate::pointer::Pointer::nowhere(),
         // (Nor is that desktop's wallpaper anybody's to change.)
         wallpaper: crate::wallpaper::Wallpaper::nowhere(),
         display_trial: None,

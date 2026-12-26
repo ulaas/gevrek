@@ -323,6 +323,8 @@ pub struct State {
     /// The dark at the edges of that change (small; drawn large).
     pub(crate) vignette: smithay::backend::renderer::element::memory::MemoryRenderBuffer,
     pub(crate) lock_warning: u8,
+    /// The black beside a notch over a fullscreen window.
+    pub(crate) notch_id: smithay::backend::renderer::element::Id,
     pub(crate) lock_warning_id: smithay::backend::renderer::element::Id,
     pub(crate) lock_warning_commit: smithay::backend::renderer::utils::CommitCounter,
     /// `desktop.outputs` changed: the backend has modes to bring in line.
@@ -387,6 +389,8 @@ pub struct State {
     /// A timer is set that wakes the loop when a picture a program holds
     /// back for a time of its own is due (the hardware backend).
     pub(crate) paced_wake: bool,
+    /// Something wakes the loop when the pointer is to look different.
+    pub(crate) pointer_wake: bool,
     /// The overview of every workspace, while it is up (`overview.rs`).
     pub workspace_overview: Option<crate::overview::WorkspaceOverview>,
     /// What stands around the pictures of the overview of one workspace's
@@ -433,6 +437,10 @@ pub struct State {
     /// The input backend delivers touchpad swipes (libinput does; the
     /// nested window does not).
     pub gestures_available: bool,
+    /// The scale a display gets when the configuration names none for it
+    /// and leaves `output_scale` at 1: what the hardware backend found
+    /// the machine wants (1.5 on Apple's, see `udev::machine_scale`).
+    pub machine_scale: Option<f64>,
     /// The globals of the outputs, to withdraw them when one goes.
     pub output_globals: std::collections::HashMap<
         MonitorHandle,
@@ -449,7 +457,12 @@ pub struct State {
     /// (`desktop.hot_corners`).
     pub hot_corners: gevrek_engine::hot_corners::Watch,
     /// Keys that went down in the key event being handled.
-    pub pending_holds: Vec<(u32, String)>,
+    pub pending_holds: Vec<(u32, String, crate::input::Chord)>,
+    /// The key being handled asked to hand every key to a program, or to
+    /// take them back (Super+Escape).
+    pub(crate) inhibit_toggle_asked: bool,
+    /// The keyboards programs made up, and what is held on them.
+    pub(crate) virtual_keys: crate::virtual_keyboard::VirtualKeyboards,
     /// Mouse buttons whose press a binding kept from the client.
     pub suppressed_buttons: std::collections::HashSet<u32>,
     /// The menu that is open with a grab, if one is (`XdgShellHandler::grab`).
@@ -651,10 +664,9 @@ impl State {
             .animations
             .set_profile(config.desktop.animations.clone());
 
-        let cursors = crate::cursor::Cursors::new(
-            &config.desktop.platform.wayland.cursor_theme,
-            config.desktop.platform.wayland.cursor_size,
-        );
+        // (The environment's, until the session puts on what the
+        // configuration says: `cursor::put_on`.)
+        let cursors = crate::cursor::Cursors::new("", 0);
         let primary_selection_state =
             smithay::wayland::selection::primary_selection::PrimarySelectionState::new::<Self>(
                 &display,
@@ -877,6 +889,7 @@ impl State {
             pointer_used: None,
             vignette: crate::render::vignette(),
             lock_warning: 0,
+            notch_id: smithay::backend::renderer::element::Id::new(),
             lock_warning_id: smithay::backend::renderer::element::Id::new(),
             lock_warning_commit: Default::default(),
             output_rescan: false,
@@ -894,6 +907,7 @@ impl State {
             xwayland_restarts: Vec::new(),
             swipe_pull: None,
             paced_wake: false,
+            pointer_wake: false,
             frames_told: std::time::Instant::now(),
             frames_owed: false,
             workspace_overview: None,
@@ -914,6 +928,7 @@ impl State {
             injected_time: 0,
             gesture_progress: None,
             gestures_available: false,
+            machine_scale: None,
             output_globals: Default::default(),
             started: false,
             drag: None,
@@ -921,6 +936,8 @@ impl State {
             hot_corners: Default::default(),
             window_overview: Default::default(),
             pending_holds: Vec::new(),
+            inhibit_toggle_asked: false,
+            virtual_keys: Default::default(),
             suppressed_buttons: Default::default(),
             popup_grab: None,
             surface_outputs: Default::default(),
@@ -942,8 +959,6 @@ impl State {
         self.add_scaled_output(name, rect, 1.0)
     }
 
-    /// The scale the configuration asks for the output with this name
-    /// (`platform.wayland.output_scales`, else `output_scale`).
     /// How the configuration turns the picture of an output.
     pub fn configured_transform(&self, output: &str) -> gevrek_model::outputs::OutputTransform {
         gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
@@ -951,12 +966,27 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// The scale the configuration asks for the output with this name:
+    /// the output's own profile, else `platform.wayland.output_scales`,
+    /// else `output_scale`. Where none of them names one (`output_scale`
+    /// left at 1), the machine's own default (`machine_scale`).
     pub fn configured_scale(&self, output: &str) -> f64 {
         // The output's own entry first, then the older per-system setting.
-        gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
+        if let Some(scale) = gevrek_model::outputs::profile_of(&self.config.desktop.outputs, output)
             .and_then(|profile| profile.scale)
             .filter(|scale| (0.5..=4.0).contains(scale))
-            .unwrap_or_else(|| self.config.desktop.platform.wayland.scale_of(output))
+        {
+            return scale;
+        }
+        let wayland = &self.config.desktop.platform.wayland;
+        match self.machine_scale {
+            Some(scale)
+                if !wayland.output_scales.contains_key(output) && wayland.output_scale == 1.0 =>
+            {
+                scale
+            }
+            _ => wayland.scale_of(output),
+        }
     }
 
     /// Tell each window's surfaces which output they are on and at what
@@ -1111,6 +1141,7 @@ impl State {
             rect,
             work: rect,
             usable: rect,
+            notch: 0,
             scale,
             mode: (mode.size.w, mode.size.h),
             transform: gevrek_model::outputs::OutputTransform::Normal,
@@ -1286,7 +1317,43 @@ impl State {
         detail: gevrek_engine::outputs::OutputDetail,
     ) {
         self.core.monitor_manager.set_detail(id, detail);
+        if self.measure_notch(id) {
+            let output = self.outputs.iter().find(|(other, _)| *other == id);
+            if let Some((_, output)) = output.cloned() {
+                self.update_work_area(id, &output);
+            }
+        }
+        self.desktop.refit_fullscreen();
         self.publish_outputs();
+    }
+
+    /// How many logical rows of a display lie beside its notch, from what
+    /// is known of it, its scale and how it is turned (turned, the notch
+    /// is at another edge, and nothing is kept from it). Whether that is
+    /// another number than before.
+    fn measure_notch(&mut self, id: MonitorHandle) -> bool {
+        let notch = self
+            .core
+            .monitor_manager
+            .detail(id)
+            .and_then(|detail| detail.notch);
+        let Some(record) = self
+            .desktop
+            .outputs
+            .iter_mut()
+            .find(|record| record.id == id)
+        else {
+            return false;
+        };
+        let rows = match notch {
+            Some(notch) if record.transform == Default::default() => {
+                (f64::from(notch.height) / record.scale).ceil() as i32
+            }
+            _ => 0,
+        };
+        let news = record.notch != rows;
+        record.notch = rows;
+        news
     }
 
     pub fn describe_output(
@@ -1353,6 +1420,7 @@ impl State {
             output.rect.height = logical.1;
             output.work = output.rect;
         }
+        self.measure_notch(id);
         // Bars are arranged for the new size; that sets the work area.
         if let Some((_, output)) = self.outputs.iter().find(|(other, _)| *other == id) {
             let free = {
@@ -1366,12 +1434,8 @@ impl State {
                 .iter_mut()
                 .find(|record| record.id == id)
             {
-                record.work = Rect::new(
-                    record.rect.x + free.loc.x,
-                    record.rect.y + free.loc.y,
-                    free.size.w,
-                    free.size.h,
-                );
+                record.work =
+                    record.work_of(Rect::new(free.loc.x, free.loc.y, free.size.w, free.size.h));
             }
         }
         self.publish_outputs();
@@ -2114,6 +2178,8 @@ impl CompositorHandler for State {
         use smithay::wayland::compositor::{
             add_blocker, add_pre_commit_hook, BufferAssignment, SurfaceAttributes,
         };
+        // (Before any hook of Smithay's layer shell: see there.)
+        crate::protocols::keep_client_of_a_closed_layer(surface);
         add_pre_commit_hook::<Self, _>(surface, |state, _display, surface| {
             // A program that says itself when its picture is ready
             // (explicit sync) is waited for by that word, not by asking
@@ -2230,7 +2296,8 @@ impl ShmHandler for State {
 
 impl State {
     /// A program asks for a state of its own window. It gets it, as when
-    /// the user asks with a key; a request before the window is shown is
+    /// the user asks with a key, but to be maximized where the window is
+    /// tiled or is not shown yet; a request before the window is shown is
     /// answered when it is.
     fn client_state_request(
         &mut self,
@@ -2245,7 +2312,19 @@ impl State {
         // fullscreen). The program is answered that it is not maximized.
         let manager = &self.core.monitor_manager;
         let tiled = manager.find_window(id).is_some() && !manager.is_window_floating(id);
-        let refused = tiled && change == gevrek_engine::contract::StateChange::Maximized(true);
+        // A window its program opens maximized (Chrome, which remembers
+        // that it was) is taken as any other window, in its tile or where
+        // it floats, as the engine takes one on Windows. Asked before the
+        // window is shown, the layout does not have it yet: honoured, it
+        // kept the size of the whole display in its tile, which it then
+        // overflowed. (Fullscreen asked so is still given.)
+        let unshown = !self
+            .desktop
+            .windows
+            .get(&id)
+            .is_some_and(|window| window.mapped);
+        let refused =
+            (tiled || unshown) && change == gevrek_engine::contract::StateChange::Maximized(true);
         if !refused {
             if let Err(error) = self
                 .desktop
