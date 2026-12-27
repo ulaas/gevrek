@@ -8526,6 +8526,8 @@ pub enum TaskAction {
     Media,
     /// What it plays muted, or heard again.
     Mute,
+    /// Its window closed.
+    Close,
     /// All its windows closed.
     CloseAll,
     /// A display's own pins forgotten: the panel's shown there again.
@@ -8556,6 +8558,7 @@ impl TaskAction {
             TaskAction::Lock => "Lock pinned programs",
             TaskAction::Mute => "Mute",
             TaskAction::SharePins => "Same pins as the other displays",
+            TaskAction::Close => "Close window",
             TaskAction::CloseAll => "Close all windows",
             TaskAction::Heading | TaskAction::Action | TaskAction::Recent | TaskAction::Media => "",
         }
@@ -8935,7 +8938,7 @@ pub fn task_lines(
             });
         }
     }
-    // Its windows, all closed (where it stands for more than one).
+    // Its window closed, or all of them where it stands for several.
     if jump.windows.len() > 1 {
         lines.push(TaskLine {
             action: TaskAction::CloseAll,
@@ -8945,6 +8948,16 @@ pub fn task_lines(
             marked: false,
             command: None,
             doing: Some(Doing::Close(jump.windows.clone())),
+        });
+    } else if let Some(task) = &task {
+        lines.push(TaskLine {
+            action: TaskAction::Close,
+            words: TaskAction::Close.words(task).to_string(),
+            sign: icons::X,
+            live: true,
+            marked: false,
+            command: None,
+            doing: Some(Doing::Close(vec![task.id])),
         });
     }
     (!lines.is_empty()).then_some(lines)
@@ -13844,10 +13857,12 @@ mod tests {
                 "Unpin from panel",
                 "Lock pinned programs",
                 "Centre on this display, or put back",
-                "Keep on top"
+                "Keep on top",
+                "Close window"
             ]
         );
         assert!(lines[4].live && !lines[4].marked);
+        assert_eq!(lines[5].doing, Some(Doing::Close(vec![1])));
         // A window of a program that is not pinned or installed.
         let tool = TaskTarget {
             window: Some(2),
@@ -13859,7 +13874,8 @@ mod tests {
             [
                 "Pin to panel",
                 "Centre on this display, or put back",
-                "Keep on top (floating windows only)"
+                "Keep on top (floating windows only)",
+                "Close window"
             ]
         );
         assert_eq!(
@@ -13873,7 +13889,7 @@ mod tests {
         assert!(!lines[2].live);
         // A panel that shows no pinned programs pins none.
         let lines = task_lines(&view, &tool, &[], "", false, &Jump::default()).unwrap();
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
         // A window that is gone: no menu.
         let gone = TaskTarget {
             window: Some(77),
