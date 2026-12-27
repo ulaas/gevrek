@@ -172,6 +172,7 @@ const NAMES: &[(&str, Hint)] = &[
     ("spin_seconds", of(0.0, 60.0, 0.5, "s")),
     ("lock_after_minutes", of(0.0, 120.0, 1.0, "min")),
     ("displays_off_after_minutes", of(0.0, 120.0, 1.0, "min")),
+    ("sleep_after_minutes_on_battery", of(0.0, 120.0, 1.0, "min")),
     ("every_minutes", of(1.0, 1440.0, 1.0, "min")),
     ("angle", of(0.0, 360.0, 1.0, "°")),
     ("border_width", of(1.0, 32.0, 1.0, "px")),

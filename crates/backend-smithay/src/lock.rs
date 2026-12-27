@@ -664,15 +664,10 @@ impl State {
         {
             return;
         }
-        let after = std::env::var("GEVREK_IDLE_DISPLAYS_OFF_SECONDS")
-            .ok()
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|seconds| *seconds > 0.0)
-            .map(std::time::Duration::from_secs_f64)
-            .or_else(|| {
-                let minutes = self.config.desktop.session.displays_off_after_minutes;
-                (minutes > 0).then(|| std::time::Duration::from_secs(u64::from(minutes) * 60))
-            });
+        let after = idle_time(
+            "GEVREK_IDLE_DISPLAYS_OFF_SECONDS",
+            self.config.desktop.session.displays_off_after_minutes,
+        );
         if after.is_some_and(|after| self.last_activity.elapsed() >= after) {
             self.idled_off = true;
             self.switch_displays_off();
@@ -691,15 +686,10 @@ impl State {
             return;
         }
         // (The checks do not wait minutes: they say seconds.)
-        let after = std::env::var("GEVREK_IDLE_LOCK_SECONDS")
-            .ok()
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|seconds| *seconds > 0.0)
-            .map(std::time::Duration::from_secs_f64)
-            .or_else(|| {
-                let minutes = self.config.desktop.session.lock_after_minutes;
-                (minutes > 0).then(|| std::time::Duration::from_secs(u64::from(minutes) * 60))
-            });
+        let after = idle_time(
+            "GEVREK_IDLE_LOCK_SECONDS",
+            self.config.desktop.session.lock_after_minutes,
+        );
         let Some(after) = after else {
             self.set_lock_warning(0);
             return;
@@ -711,14 +701,17 @@ impl State {
             .session
             .dimmed(self.last_activity.elapsed(), after);
         self.set_lock_warning((dark * 20.0).round() as u8);
-        if self.last_activity.elapsed() >= after {
+        // A locker that takes a moment to come up (or is not installed) is
+        // not started with every tick. (The time without input goes on: the
+        // displays and sleep count it too.)
+        let lately = self
+            .locker_started
+            .is_some_and(|started| started.elapsed() < after);
+        if self.last_activity.elapsed() >= after && !lately {
             log::info!(
                 "Nobody has used the session for {:.0} seconds: locking",
                 after.as_secs_f64()
             );
-            // Counted anew, so that a locker that takes a moment to come
-            // up (or is not installed) is not started with every tick.
-            self.last_activity = std::time::Instant::now();
             self.start_locker();
         }
     }
@@ -836,6 +829,17 @@ impl State {
             Err(error) => log::error!("The lock screen did not start: {error}"),
         }
     }
+}
+
+/// An idle time: the seconds `variable` says in the environment (for the
+/// checks), else the configuration's `minutes`; `None` for never.
+pub(crate) fn idle_time(variable: &str, minutes: u32) -> Option<std::time::Duration> {
+    std::env::var(variable)
+        .ok()
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|seconds| *seconds > 0.0)
+        .map(std::time::Duration::from_secs_f64)
+        .or_else(|| (minutes > 0).then(|| std::time::Duration::from_secs(u64::from(minutes) * 60)))
 }
 
 impl IdleNotifierHandler for State {

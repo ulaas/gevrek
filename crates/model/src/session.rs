@@ -38,6 +38,11 @@ pub struct SessionConfig {
     /// the mouse; 0: never. The next key or movement switches them on.
     /// On Windows the system's own setting decides.
     pub displays_off_after_minutes: u32,
+    /// Put the machine to sleep after so many minutes without a key or
+    /// the mouse while it runs on its battery; 0: never. On the mains it
+    /// stays awake. Not while a program keeps the screen awake. On Windows
+    /// the system's own setting decides.
+    pub sleep_after_minutes_on_battery: u32,
     /// Keys this version does not know: kept, and written back as they were.
     #[serde(flatten)]
     pub extra: crate::Extra,
@@ -54,6 +59,7 @@ impl Default for SessionConfig {
             awake_while_fullscreen: true,
             lock_shows_wallpaper: true,
             displays_off_after_minutes: 0,
+            sleep_after_minutes_on_battery: 0,
         }
     }
 }
