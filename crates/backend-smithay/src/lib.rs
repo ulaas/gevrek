@@ -20,6 +20,7 @@ pub mod gestures;
 pub mod headless;
 pub mod host;
 pub mod host_keys;
+mod idle;
 mod image_capture;
 pub mod inject;
 pub mod input;

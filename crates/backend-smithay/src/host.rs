@@ -83,6 +83,8 @@ impl State {
         self.apply_configuration_changes();
         self.tick_output_trial();
         self.tick_idle_lock();
+        // (Before the displays: a machine that sleeps need not go dark first.)
+        self.tick_idle_sleep();
         self.tick_idle_displays();
         // A wallpaper that is coming in is drawn until it is there.
         if self.wallpapers.borrow().any_fading()

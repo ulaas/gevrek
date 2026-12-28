@@ -3,8 +3,9 @@
 //!
 //! On Linux gevrek is the session: it locks and switches the displays off
 //! after `desktop.session.lock_after_minutes` and
-//! `displays_off_after_minutes`. On Windows both are the system's to do,
-//! after the times of its own settings (the power plan, the sign-in
+//! `displays_off_after_minutes`, and sleeps on battery after
+//! `sleep_after_minutes_on_battery`. On Windows all of it is the system's
+//! to do, after the times of its own settings (the power plan, the sign-in
 //! options), whatever runs. A configuration that sets them here would be
 //! believed and not kept, so it is said (`Notice`), and where the times
 //! that do hold are shown.
@@ -20,6 +21,10 @@ pub fn notice(session: &SessionConfig) -> Option<Notice> {
         (
             "displays_off_after_minutes",
             session.displays_off_after_minutes,
+        ),
+        (
+            "sleep_after_minutes_on_battery",
+            session.sleep_after_minutes_on_battery,
         ),
     ]
     .into_iter()
@@ -43,9 +48,17 @@ pub fn notice(session: &SessionConfig) -> Option<Notice> {
              (Settings, System, Power; Accounts, Sign-in options). `gevrek health` shows \
              the times that hold. The keys and commands for locking and for switching the \
              displays off work as everywhere.",
-            set.join(" and ")
+            listed(&set)
         ),
     })
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed(names: &[String]) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 #[cfg(test)]
@@ -83,7 +96,14 @@ mod tests {
             "{}",
             both.text
         );
-        // One notice whichever of the two is set: it is told once.
+        session.sleep_after_minutes_on_battery = 30;
+        assert!(notice(&session).expect("a notice").text.starts_with(
+            "desktop.session.lock_after_minutes (5), \
+             desktop.session.displays_off_after_minutes (10) and \
+             desktop.session.sleep_after_minutes_on_battery (30) are set"
+        ));
+        session.sleep_after_minutes_on_battery = 0;
+        // One notice whichever of them is set: it is told once.
         assert_eq!(one.id, both.id);
         session.lock_after_minutes = 0;
         assert!(notice(&session)

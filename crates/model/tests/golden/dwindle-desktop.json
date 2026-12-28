@@ -912,7 +912,8 @@
       "lock_before_sleep": true,
       "awake_while_fullscreen": true,
       "lock_shows_wallpaper": true,
-      "displays_off_after_minutes": 0
+      "displays_off_after_minutes": 0,
+      "sleep_after_minutes_on_battery": 0
     },
     "wallpaper": {
       "image": "",

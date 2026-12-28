@@ -195,6 +195,8 @@ pub struct State {
     pub(crate) idled_off: bool,
     /// When a key or the mouse was last used.
     pub(crate) last_activity: std::time::Instant,
+    /// When the machine is to sleep by itself.
+    pub(crate) idle_sleep: crate::idle::IdleSleep,
     pub foreign_toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
     /// The entry of each window in the window list external bars read.
     pub foreign_handles: std::collections::HashMap<
@@ -812,6 +814,7 @@ impl State {
             displays_off: None,
             idled_off: false,
             last_activity: std::time::Instant::now(),
+            idle_sleep: crate::idle::IdleSleep::new(std::time::Instant::now()),
             foreign_toplevels:
                 smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<Self>(
                     &display,

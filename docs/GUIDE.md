@@ -862,7 +862,11 @@ key or movement, on both systems; they are the shell actions `lock` and
 like those need `gevrek-shell` running on Windows. On Linux gevrek is the
 session: its own lock screen locks, and the screen locks and the displays
 switch off by themselves after `desktop.session.lock_after_minutes` and
-`displays_off_after_minutes`. On Windows all of it is the system's: the
+`displays_off_after_minutes`. A machine on its battery sleeps by itself
+after `sleep_after_minutes_on_battery` (0, as it is at first: never); on
+the mains it stays awake, and once unplugged the whole time is counted
+from then. A program that keeps the screen awake, or a window that fills
+the display, holds all three off. On Windows all of it is the system's: the
 lock is Windows' lock screen, the displays are switched off by Windows'
 own command for it (a moment after it is asked for, so that letting the
 keys go does not switch them on again), and when the screen goes dark and
@@ -872,10 +876,11 @@ health` reports those times, marked as the system's ("Displays off: after
 10 minutes on mains, after 3 minutes on battery", "Sleep: never", and
 whether a password is asked for on waking where Windows says), and the
 Session page of the settings program shows them above the two settings. A
-configuration that sets `lock_after_minutes` or
-`displays_off_after_minutes` is not kept on Windows, and the window
-manager says so in a notice (`gevrek health`, the panel's mark, a
-notification of the shell) instead of letting it be believed. With
+configuration that sets `lock_after_minutes`,
+`displays_off_after_minutes` or `sleep_after_minutes_on_battery` is not
+kept on Windows, and the window manager says so in a notice (`gevrek
+health`, the panel's mark, a notification of the shell) instead of letting
+it be believed. With
 `GEVREK_POWER_DRY_RUN` set in the shell's environment nothing of this, nor
 anything the power menu offers, is carried out: it is logged as what it
 would have been (the desktop checks run so).

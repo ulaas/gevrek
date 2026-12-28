@@ -347,7 +347,11 @@ impl Page {
             card(
                 "Locking and idle",
                 "/desktop/session",
-                Only(&["lock_after_minutes", "displays_off_after_minutes"]),
+                Only(&[
+                    "lock_after_minutes",
+                    "displays_off_after_minutes",
+                    "sleep_after_minutes_on_battery",
+                ]),
             ),
         ];
         const LAYOUT: &[Card] = &[card(
@@ -613,6 +617,7 @@ impl Page {
                     "lock_after_minutes",
                     "dim_before_lock_seconds",
                     "displays_off_after_minutes",
+                    "sleep_after_minutes_on_battery",
                     "awake_while_fullscreen",
                     "lock_before_sleep",
                     "lock_shows_wallpaper",
