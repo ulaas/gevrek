@@ -345,9 +345,10 @@ pub struct Workspace {
     #[serde(skip)]
     pub scroll_held: Option<usize>,
 
-    /// Which columns are out of view changed at the last layout pass (or
-    /// windows that were out of view are no longer in columns), and the
-    /// windows have not been shown and hidden to match yet. The executor
+    /// What the workspace shows changed, and the windows have not been
+    /// shown and hidden to match yet: which columns are out of view, the
+    /// tab in front of a group, a window that came (it may have been out
+    /// of sight where it was) or left its group. The executor
     /// does that for the workspace on screen and clears this.
     #[serde(skip)]
     pub visibility_stale: bool,
@@ -546,6 +547,28 @@ impl Workspace {
         self.containers
             .iter()
             .any(|container| container.offscreen && container.contains_window(handle))
+    }
+
+    /// Whether a window is a tab of a group that has another in front.
+    pub fn behind_another_tab(&self, handle: WindowHandle) -> bool {
+        self.containers.iter().any(|container| {
+            container.contains_window(handle) && container.focused_window() != Some(handle)
+        })
+    }
+
+    /// Where every window floats (the Floating layout, the float
+    /// override), a floating window that is to be tiled is remembered as
+    /// one that gets a tile when the others do, and stays as it is until
+    /// then. Returns whether that is so here.
+    pub fn tile_later(&mut self, handle: WindowHandle) -> bool {
+        if self.layout == LayoutType::Floating {
+            self.floated_by_layout.insert(handle);
+        } else if self.float_override {
+            self.float_override_windows.insert(handle);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The room the columns of the scrolling layout share: the work area
@@ -1247,6 +1270,7 @@ impl Workspace {
     /// Add a tiled window to the workspace
     /// Creates a new container or adds to focused container based on mode
     pub fn add_window(&mut self, handle: WindowHandle, create_container: bool) {
+        self.visibility_stale = true;
         // Under the Floating layout nothing is tiled: the window floats,
         // and is put in the middle of the display at the next layout pass.
         if self.layout == LayoutType::Floating {
@@ -1320,6 +1344,7 @@ impl Workspace {
     /// Add a tiled window at a specific container index (preserves order)
     /// This is used when re-adding a window that was temporarily removed
     pub fn add_window_at(&mut self, handle: WindowHandle, container_idx: usize) {
+        self.visibility_stale = true;
         // Create new container for this window
         let mut container = Container::new(self.next_container_id);
         self.next_container_id += 1;
@@ -1357,6 +1382,7 @@ impl Workspace {
 
     /// Add a floating window to the workspace
     pub fn add_floating_window(&mut self, handle: WindowHandle) {
+        self.visibility_stale = true;
         self.floating_windows.push(handle);
     }
 
@@ -1371,6 +1397,9 @@ impl Workspace {
                 removed = true;
                 if container.is_empty() {
                     empty_container_idx = Some(idx);
+                } else {
+                    // (Another tab of its group is in front now.)
+                    self.visibility_stale = true;
                 }
                 break;
             }
@@ -1542,6 +1571,8 @@ impl Workspace {
             self.containers.clear();
             self.split_ratios.clear();
             self.bsp_split_ratios.clear();
+            // (The tabs that were behind another are in sight.)
+            self.visibility_stale = true;
             for handle in &floated {
                 self.floating_windows.push(*handle);
                 self.float_override_windows.insert(*handle);
@@ -2089,6 +2120,9 @@ impl Workspace {
 
     /// Focus the container and tab that own a managed window.
     pub fn focus_window(&mut self, handle: WindowHandle) -> bool {
+        // (A tab behind another comes in front, and the one that was goes
+        // out of sight.)
+        self.visibility_stale |= self.behind_another_tab(handle);
         let Some(container_index) = self
             .containers
             .iter()

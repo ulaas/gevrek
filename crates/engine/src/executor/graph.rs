@@ -1002,94 +1002,39 @@ impl Executor {
                 // Check if window is currently floating
                 let is_floating = monitor_manager.is_window_floating(window_handle);
 
-                // A window with the keyboard that is on another workspace
-                // than the one shown (it took the keyboard by itself, or
-                // was given it by a command) floats or tiles where it is.
-                // It used to be put on the workspace that is shown as
-                // well, and was on two workspaces from then on.
-                if let Some((its_monitor, its_workspace)) =
-                    monitor_manager.find_window(window_handle)
-                {
-                    let shown = monitor_manager
-                        .get_workspaces(its_monitor)
-                        .map(|workspaces| workspaces.focused_idx());
-                    if its_monitor != monitor_handle || shown != Some(its_workspace) {
-                        return self.set_window_floating(
-                            window_manager,
-                            monitor_manager,
-                            window_handle,
-                            !is_floating,
-                        );
-                    }
+                // One of a workspace floats or tiles where it is, on the
+                // workspace that is shown or another. (It used to be put
+                // on the workspace that is shown as well, and was on two
+                // from then on.)
+                if monitor_manager.find_window(window_handle).is_some() {
+                    return self.set_window_floating(
+                        window_manager,
+                        monitor_manager,
+                        window_handle,
+                        !is_floating,
+                    );
                 }
 
                 if let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor_handle) {
-                    if is_floating {
-                        // Convert from floating to tiled
-                        workspace.remove_window(window_handle); // Remove from floating_windows
-                        workspace.add_window(window_handle, true); // Add to containers as tiled
-                        self.apply_workspace_layout_and_position(
-                            workspace,
-                            work_area,
-                            window_manager,
-                        )?;
+                    // One of no workspace: it floats on the one shown.
+                    workspace.add_floating_window(window_handle);
+                    self.apply_workspace_layout_and_position(workspace, work_area, window_manager)?;
 
-                        // Remove min/max buttons for tiled windows
-                        if let Err(e) = effect(
-                            window_manager,
-                            Effect::Platform(PlatformEffect::Windows(
-                                WindowsEffect::CaptionButtons {
-                                    id: window_handle,
-                                    shown: false,
-                                },
-                            )),
-                        ) {
-                            log::warn!("Failed to remove min/max buttons: {}", e);
-                        }
-
-                        log::debug!(
-                            "Converted window to tiled mode on monitor: {}",
-                            monitor_info.name
-                        );
-                        // A tiled window is not kept on top (see
-                        // `set_window_on_top`).
-                        if queries(window_manager).is_always_on_top(window_handle) {
-                            effect(
-                                window_manager,
-                                Effect::Stack {
-                                    id: window_handle,
-                                    op: StackOp::AlwaysOnTop(false),
-                                },
-                            )?;
-                        }
-                    } else {
-                        // Convert from tiled to floating
-                        workspace.remove_window(window_handle); // Remove from containers
-                        workspace.add_floating_window(window_handle); // Add to floating_windows
-                        self.apply_workspace_layout_and_position(
-                            workspace,
-                            work_area,
-                            window_manager,
-                        )?;
-
-                        // Restore min/max buttons for floating windows
-                        if let Err(e) = effect(
-                            window_manager,
-                            Effect::Platform(PlatformEffect::Windows(
-                                WindowsEffect::CaptionButtons {
-                                    id: window_handle,
-                                    shown: true,
-                                },
-                            )),
-                        ) {
-                            log::warn!("Failed to restore min/max buttons: {}", e);
-                        }
-
-                        log::debug!(
-                            "Converted window to floating mode on monitor: {}",
-                            monitor_info.name
-                        );
+                    // Restore min/max buttons for floating windows
+                    if let Err(e) = effect(
+                        window_manager,
+                        Effect::Platform(PlatformEffect::Windows(WindowsEffect::CaptionButtons {
+                            id: window_handle,
+                            shown: true,
+                        })),
+                    ) {
+                        log::warn!("Failed to restore min/max buttons: {}", e);
                     }
+
+                    log::debug!(
+                        "Converted window to floating mode on monitor: {}",
+                        monitor_info.name
+                    );
                 }
             }
         }

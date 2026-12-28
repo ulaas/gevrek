@@ -456,6 +456,47 @@ fn desktop_broken(
         .executor
         .window_state
         .ids_where(|state| state.away_for_desktop);
+    // Of a workspace that is shown, what it shows is in sight (each
+    // group's tab in front, what floats) and the rest is not. (Not in the
+    // overview of its windows, which places and shows them itself.)
+    for monitor in core.monitor_manager.get_all_monitors() {
+        let Some(workspace) = core
+            .monitor_manager
+            .get_focused_workspace(monitor.handle)
+            .filter(|workspace| workspace.expose_state.is_none())
+        else {
+            continue;
+        };
+        let reveal = crate::workspaces::reveal_of(workspace);
+        // (A minimized one is out of sight either way.)
+        let hidden = |window: &WindowHandle| {
+            desktop
+                .windows
+                .get(window)
+                .filter(|w| !w.minimized)
+                .map(|w| w.hidden_by_wm)
+        };
+        if let Some(window) = reveal
+            .shown
+            .iter()
+            .find(|window| hidden(window) == Some(true))
+        {
+            return Some(format!(
+                "{window:?} is out of sight on workspace {}, which shows it",
+                workspace.name
+            ));
+        }
+        if let Some(window) = reveal
+            .hidden
+            .iter()
+            .find(|window| hidden(window) == Some(false))
+        {
+            return Some(format!(
+                "{window:?} is in sight on workspace {}, behind another tab",
+                workspace.name
+            ));
+        }
+    }
     if !marked.is_empty() {
         return Some(format!(
             "{marked:?} are still marked as away though the desktop is not shown"
@@ -1806,6 +1847,15 @@ fn the_runs_that_went_wrong_once_are_clean() {
         0x9f50_71ac_e135_e16f,
         // The overview with a window as far out as numbers go.
         0xbc56_9fe9_c759_0f3c,
+        // A floating window of a display that came back, which was put
+        // away on the other display meanwhile.
+        0xb4c3_8689_98d5_2202,
+        // A scratchpad's window that was put away, given a workspace.
+        0x8aca_8bdd_987f_cf6f,
+        // A window out of sight that a graph put on the workspace shown.
+        0x8139_5fc4_43bc_258d,
+        // A column shown for the keyboard that went out of view again.
+        0x0dea_2f30_b2be_8d69,
     ] {
         if let Err(what) = run(seed, 400, &commands) {
             panic!("{what}");

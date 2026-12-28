@@ -112,7 +112,7 @@ impl Executor {
         // the one it starts with), and gone when it is left empty.
         let like = profile
             .clone()
-            .or_else(|| self.profile_of_the_moment(monitor_manager, monitor, name.trim()));
+            .unwrap_or_else(|| self.profile_of_the_moment(monitor_manager, monitor, name.trim()));
         // (Its entry's, the one it was asked for with, or every
         // workspace's.)
         let layout = profile
@@ -133,16 +133,11 @@ impl Executor {
             .get_workspaces_mut(monitor)
             .and_then(|workspaces| workspaces.get_mut(index))
         {
-            if let Some(like) = &like {
-                like.apply_to_workspace(
-                    workspace,
-                    &gevrek_model::theme::dressed(
-                        &self.workspace_appearance,
-                        self.wallpaper_accent,
-                    ),
-                    &self.layout_defaults,
-                );
-            }
+            like.apply_to_workspace(
+                workspace,
+                &gevrek_model::theme::dressed(&self.workspace_appearance, self.wallpaper_accent),
+                &self.layout_defaults,
+            );
             if profile.is_none() {
                 workspace.set_layout(layout);
                 workspace.title = None;
@@ -251,26 +246,31 @@ impl Executor {
 
     /// What a workspace of the moment is laid out and dressed as: the
     /// workspace the display starts with (or its first), under the new
-    /// name. None where the configuration gives the display no workspace
-    /// (a graph makes them there, with its own settings).
+    /// name. Where the configuration gives the display no workspace, every
+    /// workspace's look and layout settings. (A graph's node that makes one
+    /// does not come here: it has settings of its own.)
     fn profile_of_the_moment(
         &self,
         monitor_manager: &MonitorManager,
         monitor: MonitorHandle,
         name: &str,
-    ) -> Option<WorkspaceProfile> {
+    ) -> WorkspaceProfile {
         let there = self.profiles_on(monitor_manager, monitor);
         let mut like = there
             .iter()
             .find(|profile| profile.default)
-            .or(there.first())?
-            .clone();
+            .or(there.first())
+            .cloned()
+            .unwrap_or_else(|| WorkspaceProfile {
+                appearance_override: false,
+                ..WorkspaceProfile::default()
+            });
         like.name = name.to_string();
         like.title = None;
         like.default = false;
         like.persistent = false;
         like.on_created_empty = None;
-        Some(like)
+        like
     }
 
     /// The name of the workspace a display gets next, when none is asked
@@ -419,9 +419,12 @@ impl Executor {
         };
 
         let next_window = windows[next_idx];
-        if let Some(container_idx) = workspace.find_container(next_window) {
-            workspace.focus_container(container_idx);
+        if workspace.find_container(next_window).is_some() {
+            workspace.focus_window(next_window);
         }
+        // (It is shown here, ahead of the pass that settles what the
+        // workspace shows: a column may go out of view again.)
+        workspace.visibility_stale = true;
 
         effect(
             window_manager,
@@ -707,8 +710,14 @@ impl Executor {
         // switch_workspace_selector operates on the active monitor; pointing
         // the logical monitor focus at the target first makes it resolve the
         // selector on the target monitor's ring.
-        self.focused_monitor = Some(monitor);
-        self.switch_workspace_selector(window_manager, monitor_manager, workspace.clone())?;
+        let before = self.focused_monitor.replace(monitor);
+        if let Err(refused) =
+            self.switch_workspace_selector(window_manager, monitor_manager, workspace.clone())
+        {
+            // (Nothing was done: the display worked on is the one it was.)
+            self.focused_monitor = before;
+            return Err(refused);
+        }
         // Even when the workspace was already active, land keyboard focus on
         // its window so the command always focuses the target monitor.
         self.focus_on_output(window_manager, monitor_manager, monitor)?;

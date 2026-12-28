@@ -21,10 +21,18 @@ impl Executor {
         let Some(work_area) = work_area else {
             return Ok(());
         };
+        let shown = monitor_manager
+            .get_workspaces(monitor)
+            .is_some_and(|workspaces| workspaces.focused_idx() == workspace_index);
         if let Some(workspace) = monitor_manager
             .get_workspaces_mut(monitor)
             .and_then(|workspaces| workspaces.get_mut(workspace_index))
         {
+            // Where every window floats it goes on floating, as it is: it
+            // gets its tile when the others do.
+            if !floating && workspace.tile_later(handle) {
+                return Ok(());
+            }
             workspace.remove_window(handle);
             if floating {
                 workspace.add_floating_window(handle);
@@ -37,6 +45,16 @@ impl Executor {
                 )?;
             } else {
                 workspace.add_window(handle, true);
+                // Where it joined a group (new windows are stacked), it is
+                // the tab in front, as it was in sight: not where another
+                // tab of that group has the keyboard.
+                let keyboard = queries(window_manager)
+                    .active_window()
+                    .filter(|active| *active != handle)
+                    .and_then(|active| workspace.find_container(active));
+                if keyboard.is_none() || keyboard != workspace.find_container(handle) {
+                    workspace.focus_window(handle);
+                }
                 effect(
                     window_manager,
                     Effect::Platform(PlatformEffect::Windows(WindowsEffect::CaptionButtons {
@@ -46,6 +64,12 @@ impl Executor {
                 )?;
             }
             self.apply_workspace_layout_and_position(workspace, work_area, window_manager)?;
+            // A tab that was behind another is in sight before it is given
+            // a place of its own: a window is not always moved while it is
+            // hidden.
+            if shown && !self.expose_workspaces.contains(&workspace.id) {
+                self.sync_group_visibility(workspace, window_manager)?;
+            }
         }
         // A tiled window is not kept on top: that is for a floating one.
         if !floating {
@@ -224,6 +248,8 @@ impl Executor {
             .all_windows()
             .into_iter()
             .filter(|candidate| *candidate != active && !workspace.out_of_view(*candidate))
+            // (Of a group, the tab in front: the others are out of sight.)
+            .filter(|candidate| !workspace.behind_another_tab(*candidate))
             .filter_map(|candidate| {
                 let rect = queries(window_manager)
                     .rect(candidate)
@@ -314,11 +340,14 @@ impl Executor {
         Ok(())
     }
 
+    /// Show what a workspace on screen shows, and hide the rest. Returns
+    /// whether a window was shown or hidden.
     pub(super) fn sync_group_visibility(
         &mut self,
         workspace: &crate::workspace::Workspace,
         window_manager: &mut dyn Desktop,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let mut changed = false;
         let mut visible = Vec::new();
         let mut hidden = Vec::new();
         for container in workspace.containers.iter() {
@@ -332,13 +361,18 @@ impl Executor {
             }
             hidden.extend(container.non_focused_windows());
         }
-        // What the Floating layout floated is on screen, also when it was
-        // in a column out of view before.
+        // What floats is on screen, also when it was in a column out of
+        // view or a tab behind another before, or on a workspace out of
+        // sight. (Not one that a graph cloaked: that is no doing of its
+        // workspace.)
         visible.extend(
             workspace
                 .floating_windows
                 .iter()
-                .filter(|window| workspace.floated_by_layout.contains(window))
+                .filter(|window| {
+                    workspace.floated_by_layout.contains(window)
+                        || self.window_state.get(**window).hidden_by_wm
+                })
                 .copied(),
         );
 
@@ -346,6 +380,7 @@ impl Executor {
         // this is cheap enough to run on every layout flush.
         for window in hidden {
             if !window_manager.is_hidden_by_backend(window) {
+                changed = true;
                 self.hide_workspace_window(window_manager, window)?;
                 try_effect(
                     window_manager,
@@ -372,6 +407,7 @@ impl Executor {
                         visible: true,
                     },
                 )?;
+                changed = true;
                 self.window_state.get_mut(window).hidden_by_wm = false;
                 try_effect(
                     window_manager,
@@ -382,7 +418,7 @@ impl Executor {
                 );
             }
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Merge every container on the focused workspace

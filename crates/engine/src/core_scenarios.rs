@@ -4732,3 +4732,314 @@ fn a_window_that_is_opening_keeps_the_keyboard_when_the_last_one_closes() {
     assert_eq!(desktop.focused, Some(main_window));
     assert_eq!(core.executor.focused_monitor(), Some(OUTPUT));
 }
+
+/// A command as it is written in a configuration.
+fn told(
+    core: &mut WmCore,
+    desktop: &mut FakeDesktop,
+    command: serde_json::Value,
+) -> anyhow::Result<()> {
+    let command = serde_json::from_value(command).expect("a command");
+    let done = core.dispatch(desktop, command);
+    core.flush_pending_layouts(desktop).expect("layout");
+    done
+}
+
+/// Three windows in one group of tabs; the last one is in front.
+fn three_tabs() -> (WmCore, FakeDesktop, [WindowHandle; 3]) {
+    let (mut core, mut desktop) = setup(&["main", "two"]);
+    let all = ["one", "two", "three"].map(|title| open(&mut core, &mut desktop, title));
+    told(
+        &mut core,
+        &mut desktop,
+        serde_json::json!({"command": "stack_all"}),
+    )
+    .expect("stacked");
+    assert_eq!(desktop.focused, Some(all[2]));
+    assert!(desktop.window(all[0]).hidden_by_wm && desktop.window(all[1]).hidden_by_wm);
+    (core, desktop, all)
+}
+
+/// A tab behind another that is made to float comes in sight, whichever
+/// command asked. It floated and stayed hidden: nobody saw it again
+/// before its workspace was left and come back to.
+#[test]
+fn a_tab_that_is_made_to_float_comes_in_sight() {
+    for command in [
+        serde_json::json!({"command": "toggle_window_floating"}),
+        serde_json::json!({"command": "set_window_floating", "enabled": true}),
+        serde_json::json!({"command": "move_window", "x": 40, "y": 50, "relative": false}),
+        serde_json::json!({"command": "resize_window", "width": 500, "height": 400, "relative": false}),
+    ] {
+        let (mut core, mut desktop, [first, second, third]) = three_tabs();
+        let mut command = command;
+        command["selector"] = serde_json::json!({"kind": "handle", "value": first.0});
+        told(&mut core, &mut desktop, command.clone()).expect("done");
+        assert!(core.monitor_manager.is_window_floating(first));
+        assert!(!desktop.window(first).hidden_by_wm, "{command}");
+        assert!(desktop.window(second).hidden_by_wm, "{command}");
+        assert!(!desktop.window(third).hidden_by_wm, "{command}");
+        let rect = desktop.window(first).rect;
+        match command["command"].as_str() {
+            Some("move_window") => assert_eq!((rect.x, rect.y), (40, 50)),
+            Some("resize_window") => assert_eq!((rect.width, rect.height), (500, 400)),
+            _ => {}
+        }
+    }
+}
+
+/// The float override floats the tabs of a group as well: each of them is
+/// in sight then. Those behind the first stayed hidden.
+#[test]
+fn every_tab_is_in_sight_when_its_workspace_floats() {
+    let (mut core, mut desktop, all) = three_tabs();
+    let toggle = serde_json::json!({
+        "command": "toggle_workspace_float_override",
+        "selector": {"kind": "name", "value": "main"},
+    });
+    told(&mut core, &mut desktop, toggle).expect("floats");
+    for window in all {
+        assert!(core.monitor_manager.is_window_floating(window));
+        assert!(!desktop.window(window).hidden_by_wm, "{window:?}");
+    }
+}
+
+/// Where a workspace floats every window, one of them that is to be tiled
+/// stays as it is until the others are tiled, and gets its tile with
+/// them. It lost its place on top and came last among the floating
+/// ones, so that another was in front, and floated all the same.
+#[test]
+fn a_window_that_has_to_float_is_tiled_with_the_others() {
+    for by_layout in [false, true] {
+        let (mut core, mut desktop) = setup(&["main"]);
+        let first = open(&mut core, &mut desktop, "one");
+        let second = open(&mut core, &mut desktop, "two");
+        let window = serde_json::json!({"kind": "handle", "value": first.0});
+        // (It floats by itself before the others do.)
+        let float = serde_json::json!({"command": "toggle_window_floating", "selector": window});
+        told(&mut core, &mut desktop, float.clone()).expect("floats");
+        let override_toggle = serde_json::json!({
+            "command": "toggle_workspace_float_override",
+            "selector": {"kind": "name", "value": "main"},
+        });
+        let (floats, tiles) = if by_layout {
+            (
+                serde_json::json!({"command": "set_layout", "layout": "Floating"}),
+                serde_json::json!({"command": "set_layout", "layout": "BSP"}),
+            )
+        } else {
+            (override_toggle.clone(), override_toggle)
+        };
+        told(&mut core, &mut desktop, floats).expect("all float");
+        told(
+            &mut core,
+            &mut desktop,
+            serde_json::json!({"command": "set_window_pinned", "selector": window, "enabled": true}),
+        )
+        .expect("on top");
+        let before = core
+            .monitor_manager
+            .get_focused_workspace(OUTPUT)
+            .unwrap()
+            .floating_windows
+            .elements()
+            .to_vec();
+        assert!(before.contains(&second));
+        told(&mut core, &mut desktop, float).expect("later");
+        let queries: &dyn crate::contract::WindowQueries = &desktop;
+        assert!(
+            queries.is_always_on_top(first),
+            "by the layout: {by_layout}"
+        );
+        let after = core
+            .monitor_manager
+            .get_focused_workspace(OUTPUT)
+            .unwrap()
+            .floating_windows
+            .elements()
+            .to_vec();
+        assert_eq!(before, after, "by the layout: {by_layout}");
+        told(&mut core, &mut desktop, tiles).expect("tiled again");
+        for window in [first, second] {
+            assert!(
+                !core.monitor_manager.is_window_floating(window),
+                "{window:?}, by the layout: {by_layout}"
+            );
+        }
+    }
+}
+
+/// The keyboard goes to the tab in front, not to one behind it that
+/// happens to come first in its group.
+#[test]
+fn the_keyboard_goes_to_the_tab_in_front() {
+    // (Whichever of the two is in front: one of them is not the first.)
+    for front in [0, 1] {
+        let (mut core, mut desktop) = setup(&["main"]);
+        let tabs = ["one", "two"].map(|title| open(&mut core, &mut desktop, title));
+        told(
+            &mut core,
+            &mut desktop,
+            serde_json::json!({"command": "stack_all"}),
+        )
+        .expect("stacked");
+        let window = serde_json::json!({"kind": "handle", "value": tabs[front].0});
+        told(
+            &mut core,
+            &mut desktop,
+            serde_json::json!({"command": "focus_window", "selector": window}),
+        )
+        .expect("in front");
+        let third = open(&mut core, &mut desktop, "three");
+        assert!(desktop.window(tabs[1 - front]).hidden_by_wm);
+        assert_eq!(desktop.focused, Some(third));
+        told(
+            &mut core,
+            &mut desktop,
+            serde_json::json!({"command": "focus_direction", "direction": "left"}),
+        )
+        .expect("to the left");
+        assert_eq!(desktop.focused, Some(tabs[front]));
+    }
+}
+
+/// A command that is refused leaves the display that is worked on alone.
+/// It was the other one from then on, though nothing was seen of it.
+#[test]
+fn a_refused_workspace_on_another_display_changes_nothing() {
+    let (mut core, mut desktop) = setup(&["main", "two"]);
+    let second = MonitorHandle(2);
+    core.monitor_manager.add_test_monitor(second, "Second");
+    core.monitor_manager
+        .create_workspace(second, "side".to_string(), LayoutType::BSP)
+        .expect("workspace created");
+    desktop
+        .more_outputs
+        .push((second, Rect::new(1920, 0, 1920, 1080)));
+    open(&mut core, &mut desktop, "one");
+    let before = core.executor.focused_monitor();
+    let refused = told(
+        &mut core,
+        &mut desktop,
+        serde_json::json!({
+            "command": "focus_monitor_workspace",
+            "target": {"kind": "index", "value": 1},
+            "workspace": {"kind": "previous_visited"},
+        }),
+    );
+    assert!(refused.is_err());
+    assert_eq!(core.executor.focused_monitor(), before);
+}
+
+/// A window that floated and joins the group of the tile with the
+/// keyboard (the way new windows are stacked) is the tab in front: in
+/// sight, with the keyboard.
+#[test]
+fn a_floating_window_that_joins_a_group_is_in_front() {
+    for by_selector in [false, true] {
+        let (mut core, mut desktop) = setup(&["main"]);
+        let first = open(&mut core, &mut desktop, "one");
+        let second = open(&mut core, &mut desktop, "two");
+        for command in ["toggle_floating", "toggle_window_container_behaviour"] {
+            told(
+                &mut core,
+                &mut desktop,
+                serde_json::json!({ "command": command }),
+            )
+            .expect(command);
+        }
+        assert!(core.monitor_manager.is_window_floating(second));
+        let back = if by_selector {
+            serde_json::json!({
+                "command": "toggle_window_floating",
+                "selector": {"kind": "handle", "value": second.0},
+            })
+        } else {
+            serde_json::json!({"command": "toggle_floating"})
+        };
+        told(&mut core, &mut desktop, back).expect("tiled");
+        assert_eq!(tiled(&core), [first, second]);
+        assert!(!desktop.window(second).hidden_by_wm, "{by_selector}");
+        assert!(desktop.window(first).hidden_by_wm, "{by_selector}");
+        assert_eq!(desktop.focused, Some(second));
+    }
+}
+
+/// The next window, where it is a tab behind another, is in front at
+/// once. Both were in sight, one over the other, until the system told
+/// of the keyboard.
+#[test]
+fn the_next_window_is_the_only_tab_in_sight() {
+    for command in ["focus_next", "focus_previous"] {
+        let (mut core, mut desktop, all) = three_tabs();
+        told(
+            &mut core,
+            &mut desktop,
+            serde_json::json!({ "command": command }),
+        )
+        .expect(command);
+        let in_front = desktop.focused.expect("the keyboard");
+        assert_ne!(in_front, all[2]);
+        for window in all {
+            let hidden = desktop.window(window).hidden_by_wm;
+            assert_eq!(hidden, window != in_front, "{command}: {window:?}");
+        }
+    }
+}
+
+/// A tab that leaves its group for another workspace leaves the next tab
+/// in sight. Nothing was, where the group had been.
+#[test]
+fn the_tab_after_the_one_that_was_moved_away_is_in_sight() {
+    let (mut core, mut desktop, [first, second, third]) = three_tabs();
+    told(
+        &mut core,
+        &mut desktop,
+        serde_json::json!({
+            "command": "move_to_workspace_selector",
+            "selector": {"kind": "name", "value": "two"},
+        }),
+    )
+    .expect("moved");
+    assert!(desktop.window(third).hidden_by_wm);
+    let left = [first, second].map(|window| !desktop.window(window).hidden_by_wm);
+    assert_eq!(left.iter().filter(|seen| **seen).count(), 1, "{left:?}");
+}
+
+/// A workspace made on the way has the borders and tab strip of the
+/// configuration.
+#[test]
+fn a_workspace_made_on_the_way_is_dressed_as_the_others() {
+    let (mut core, mut desktop) = setup(&["main"]);
+    let appearance = gevrek_model::settings::AppearanceProfile {
+        border_width: 7,
+        stackbar: gevrek_model::settings::StackbarProfile {
+            enabled: true,
+            height: 33,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    core.executor.set_workspace_profiles(
+        Vec::new(),
+        appearance.clone(),
+        gevrek_model::layout::LayoutDefaults::default(),
+    );
+    core.apply_workspace_appearance(&appearance);
+    told(
+        &mut core,
+        &mut desktop,
+        serde_json::json!({"command": "new_workspace", "name": "later"}),
+    )
+    .expect("made");
+    let made = core
+        .monitor_manager
+        .get_workspaces(OUTPUT)
+        .unwrap()
+        .elements()
+        .iter()
+        .find(|workspace| workspace.name == "later")
+        .expect("there");
+    assert_eq!(made.border_width, 7);
+    assert_eq!(made.stackbar.height, 33);
+}

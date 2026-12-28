@@ -42,6 +42,13 @@ impl Executor {
     /// was shown from another workspace later: in sight, and on one that
     /// was not.)
     pub(super) fn release_placed_scratchpads(&mut self, monitor_manager: &MonitorManager) {
+        // (One that was put away is out of sight by gevrek's doing still:
+        // its workspace shows it when it is on screen.)
+        for window in self.scratchpads.hidden_windows() {
+            if monitor_manager.find_window(window).is_some() {
+                self.window_state.get_mut(window).hidden_by_wm = true;
+            }
+        }
         self.scratchpads
             .retain_existing(|window| monitor_manager.find_window(window).is_none());
     }

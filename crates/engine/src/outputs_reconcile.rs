@@ -327,7 +327,11 @@ impl Outputs {
                 workspace.add_window(window.handle, true);
             }
             returned += 1;
-            if window.workspace_index != visible_index {
+            if window.workspace_index == visible_index {
+                // (The workspace that kept it meanwhile may have been left:
+                // it was hidden with that one.)
+                changes.windows_to_show.push(window.handle);
+            } else {
                 changes.windows_to_hide.push(window.handle);
             }
         }

@@ -28,6 +28,7 @@ impl Executor {
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
+        self.release_placed_scratchpads(monitor_manager);
         self.flush_dirty_monitor_layouts(window_manager, monitor_manager)?;
         self.keep_desktop_clear(window_manager, monitor_manager);
         for (workspace, launch) in std::mem::take(&mut self.pending_workspace_launches) {
@@ -99,7 +100,8 @@ impl Executor {
     }
 
     /// Where a layout pass changed which columns are out of view
-    /// (scrolling layout), show and hide the windows of the workspaces on
+    /// (scrolling layout), or windows came, went or took the front in
+    /// their group, show and hide the windows of the workspaces on
     /// screen to match, and put them in their places (a window is not
     /// always moved while it is hidden). A workspace that is not on screen
     /// keeps its mark: its windows are hidden as it is, and are shown as
@@ -117,8 +119,9 @@ impl Executor {
                 continue;
             }
             workspace.visibility_stale = false;
-            self.sync_group_visibility(workspace, window_manager)?;
-            Self::batch_position_workspace_windows(workspace, window_manager)?;
+            if self.sync_group_visibility(workspace, window_manager)? {
+                Self::batch_position_workspace_windows(workspace, window_manager)?;
+            }
         }
         Ok(())
     }
