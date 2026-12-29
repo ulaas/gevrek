@@ -15,6 +15,14 @@
 //! When the movement is over the window is seen again and the stand-in
 //! goes, a frame later, so that the two are never both missing.
 //!
+//! A window that is laid out anew at another size goes there as a picture
+//! too, but not one that is made larger or smaller: writing that is
+//! squeezed and let go again is seen. Its picture is as large as the
+//! window, and more or less of it is shown (`Fit::Cut`): one that grows
+//! has its new size from the start and is uncovered, one that shrinks is
+//! covered, and has its new size when it is there (`hold_for`). Its
+//! program lays it out once a side, not once a frame.
+//!
 //! The stand-in spans every display and is not seen anywhere but where
 //! the picture is (it has no surface of its own), nor felt: clicks go
 //! through it. Its class begins with `Gevrek_Border`, as all of gevrek's
@@ -29,7 +37,20 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: windows::core::PCWSTR = windows::core::w!("Gevrek_BorderStandIn");
 
+/// How a picture fills a place that is not as large as its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// Made larger or smaller.
+    Scaled,
+    /// As large as it is, from its top left corner on.
+    Cut,
+}
+
 struct StandIn {
+    fit: Fit,
+    /// Where the window itself is to go when it is seen again, if it is
+    /// not there yet.
+    settles: Option<Rect>,
     hwnd: HWND,
     thumbnail: isize,
     /// Where the stand-in's own top left corner is on the screen.
@@ -149,6 +170,8 @@ impl StandIns {
                 }
             };
             let stand_in = StandIn {
+                fit: Fit::Scaled,
+                settles: None,
                 hwnd,
                 thumbnail,
                 origin,
@@ -196,6 +219,27 @@ impl StandIns {
     /// Where the picture of `handle` is.
     pub fn rect(&self, handle: WindowHandle) -> Option<Rect> {
         self.live.get(&handle).map(|stand_in| stand_in.rect)
+    }
+
+    /// From now on the picture of `handle` is cut and not made smaller,
+    /// and the window goes to `settles` when it is seen again.
+    pub fn cut_until(&mut self, handle: WindowHandle, settles: Rect) {
+        if let Some(stand_in) = self.live.get_mut(&handle) {
+            stand_in.fit = Fit::Cut;
+            stand_in.settles = Some(settles);
+        }
+    }
+
+    /// Whether the picture of `handle` is one that is cut.
+    pub fn is_cut(&self, handle: WindowHandle) -> bool {
+        self.live
+            .get(&handle)
+            .is_some_and(|stand_in| stand_in.fit == Fit::Cut)
+    }
+
+    /// Where `handle` belongs, if it is only there when it is seen again.
+    pub fn settles(&self, handle: WindowHandle) -> Option<Rect> {
+        self.live.get(&handle)?.settles
     }
 
     pub fn handles(&self) -> Vec<WindowHandle> {
@@ -279,8 +323,33 @@ impl Drop for StandIns {
     }
 }
 
+/// Where a window is, unseen, while its picture goes from `start` to
+/// `target`: along each side as long as the longer of the two, and there
+/// where that one is (so never beyond what the two cover together).
+pub fn hold_for(start: Rect, target: Rect) -> Rect {
+    let along = |from: (i32, i32), to: (i32, i32)| if to.1 >= from.1 { to } else { from };
+    let (x, width) = along((start.x, start.width), (target.x, target.width));
+    let (y, height) = along((start.y, start.height), (target.y, target.height));
+    Rect::new(x, y, width, height)
+}
+
+/// As much of `part` as a place of this size shows. (A place larger than
+/// the window, a spring's overshoot or a program that will not grow, shows
+/// all of it: made larger rather than with a gap.)
+fn cut(part: RECT, (width, height): (i32, i32)) -> RECT {
+    RECT {
+        right: part.right.min(part.left + width.max(1)),
+        bottom: part.bottom.min(part.top + height.max(1)),
+        ..part
+    }
+}
+
 /// Show `part` of the window at `rect` on the screen.
 fn show_picture(stand_in: &StandIn, rect: Rect, part: RECT) -> bool {
+    let part = match stand_in.fit {
+        Fit::Scaled => part,
+        Fit::Cut => cut(part, (rect.width, rect.height)),
+    };
     let properties = DWM_THUMBNAIL_PROPERTIES {
         dwFlags: DWM_TNP_RECTDESTINATION
             | DWM_TNP_RECTSOURCE
@@ -300,4 +369,36 @@ fn show_picture(stand_in: &StandIn, rect: Rect, part: RECT) -> bool {
     };
     // SAFETY: the thumbnail is this program's own.
     unsafe { DwmUpdateThumbnailProperties(stand_in.thumbnail, &properties) }.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_held_as_long_as_the_longer_of_two_places() {
+        let (small, large) = (Rect::new(500, 0, 300, 400), Rect::new(100, 0, 700, 400));
+        assert_eq!(hold_for(small, large), large, "one that grows is there");
+        assert_eq!(hold_for(large, small), large, "one that shrinks stays");
+        // Wider and less high: each side by itself.
+        assert_eq!(
+            hold_for(Rect::new(0, 0, 300, 800), Rect::new(0, 400, 600, 400)),
+            Rect::new(0, 0, 600, 800)
+        );
+    }
+
+    #[test]
+    fn a_cut_picture_is_as_large_as_its_place() {
+        let part = RECT {
+            left: 7,
+            top: 0,
+            right: 607,
+            bottom: 400,
+        };
+        let shown = cut(part, (200, 390));
+        assert_eq!((shown.left, shown.right), (7, 207));
+        assert_eq!((shown.top, shown.bottom), (0, 390));
+        // No more than there is of the window.
+        assert_eq!(cut(part, (620, 410)), part);
+    }
 }

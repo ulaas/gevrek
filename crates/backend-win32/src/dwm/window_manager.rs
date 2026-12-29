@@ -4061,6 +4061,144 @@ impl WindowManager {
 
     // ==================== Stand-ins ====================
 
+    /// Where a window's border goes: around the window, or around its
+    /// picture while that stands in for it (the window is unseen then, and
+    /// may be elsewhere). `outer` and `insets` are the window's own.
+    fn border_rect_now(
+        &self,
+        handle: WindowHandle,
+        outer: (i32, i32, i32, i32),
+        insets: (i32, i32, i32, i32),
+        border_width: i32,
+        border_offset: i32,
+    ) -> (i32, i32, i32, i32) {
+        match self.stand_ins.rect(handle) {
+            Some(seen) => border_rect_around_frame(
+                (seen.x, seen.y, seen.width, seen.height),
+                border_width,
+                border_offset,
+            ),
+            None => border_rect_for_window(outer, insets, border_width, border_offset),
+        }
+    }
+
+    /// Whether a window that is given another size goes there as a picture
+    /// of itself. Not one that only moves (that costs its program
+    /// nothing), nor one that is not seen, not drawn yet, held by the
+    /// mouse, fills its display (a game), or goes to another display (its
+    /// picture would be seen on both, and its program told of two scales).
+    fn resizes_as_picture(
+        &self,
+        handle: WindowHandle,
+        start: crate::dwm::container::Rect,
+        target: crate::dwm::container::Rect,
+    ) -> bool {
+        if !resizing_as_pictures()
+            || (start.width, start.height) == (target.width, target.height)
+            || self.first_paint.contains_key(&handle)
+            || self.going_out.leaving.contains_key(&handle)
+            || self.animation_scheduler.is_close_pending(handle)
+            || self.window_alphas.get(&handle) == Some(&0)
+        {
+            return false;
+        }
+        let hwnd = handle.to_hwnd();
+        // SAFETY: plain questions about a window that may be gone; what is
+        // answered is written into places of ours, of the size told.
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || IsZoomed(hwnd).as_bool()
+                || move_must_be_posted(hwnd)
+            {
+                return false;
+            }
+            // (Made see-through by its program: it cannot be made unseen.)
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if ex_style & WS_EX_LAYERED.0 as i32 != 0
+                && !self.gevrek_layered_windows.contains(&handle)
+            {
+                return false;
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut _ as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let mut held = windows::Win32::UI::WindowsAndMessaging::GUITHREADINFO {
+                cbSize: std::mem::size_of::<windows::Win32::UI::WindowsAndMessaging::GUITHREADINFO>(
+                ) as u32,
+                ..Default::default()
+            };
+            let thread = GetWindowThreadProcessId(hwnd, None);
+            let in_hand =
+                windows::Win32::UI::WindowsAndMessaging::GetGUIThreadInfo(thread, &mut held)
+                    .is_ok()
+                    && held.hwndMoveSize == hwnd;
+            if cloaked != 0 || in_hand {
+                return false;
+            }
+        }
+        on_one_display(start, target)
+    }
+
+    /// Give these windows, each `(window, from, to)`, their new sizes as
+    /// pictures of themselves that are uncovered or covered
+    /// (`stand_in`). Returns those that have to go there themselves.
+    fn resize_as_pictures(
+        &mut self,
+        windows: Vec<Resized>,
+        scope: TransitionScope,
+    ) -> Vec<Resized> {
+        let mut themselves = Vec::new();
+        let mut pictured = Vec::new();
+        for (handle, start, target) in windows {
+            let hwnd = handle.to_hwnd();
+            let alpha = self.window_alphas.get(&handle).copied().unwrap_or(255);
+            // The picture first, then the window unseen: what is seen is
+            // never nothing.
+            let opened = self
+                .seen_part(hwnd)
+                .is_some_and(|part| self.stand_ins.open(handle, hwnd, alpha, start, part));
+            if !opened {
+                themselves.push((handle, start, target));
+                continue;
+            }
+            if self.apply_window_alpha(handle, 0).is_err() {
+                self.stand_ins.take(handle);
+                themselves.push((handle, start, target));
+                continue;
+            }
+            self.window_alphas.insert(handle, alpha);
+            self.stand_ins.cut_until(handle, target);
+            pictured.push((handle, start, target));
+        }
+        let held: Vec<_> = pictured
+            .iter()
+            .map(|(handle, start, target)| (*handle, super::stand_in::hold_for(*start, *target)))
+            .collect();
+        if let Err(error) = self.batch_move_resize(&held) {
+            log::debug!("Windows not sized behind their pictures: {error}");
+        }
+        // (The programs have laid their windows out by now, which may have
+        // taken them a while: the way begins here, not before.)
+        let now = Instant::now();
+        for (handle, start, target) in pictured {
+            if let Some(part) = self.seen_part(handle.to_hwnd()) {
+                self.stand_ins.place(handle, start, part);
+            }
+            if !self
+                .animation_scheduler
+                .schedule_rect(handle, start, target, scope, now)
+            {
+                self.end_stand_in(handle);
+            }
+        }
+        themselves
+    }
+
     /// What is seen of a window (it without its invisible frame), in the
     /// window's own coordinates: the part of it a picture of it shows.
     fn seen_part(&self, hwnd: HWND) -> Option<RECT> {
@@ -4258,18 +4396,43 @@ impl WindowManager {
     /// it is (where its movement was to end), and its picture goes.
     fn end_stand_in(&mut self, handle: WindowHandle) {
         self.pictures_going.remove(&handle);
+        let settles = self.stand_ins.settles(handle);
         let Some(alpha) = self.stand_ins.take(handle) else {
             return;
         };
-        // (Its movement was the picture's: the window is already there.)
+        // (Its movement was the picture's: the window is already there,
+        // or goes there now, behind the picture's last moment.)
         self.animation_scheduler.cancel_rect(handle);
+        if let Some(place) = settles {
+            let there = self.get_window_rect(handle).is_ok_and(|now| now == place);
+            if !there && self.window_exists(handle) {
+                if let Err(error) = self.batch_move_resize(&[(handle, place)]) {
+                    log::debug!("Window {} not sized at the end: {error}", handle.0);
+                }
+            }
+        }
         if let Err(error) = self.apply_window_alpha(handle, alpha) {
             log::debug!(
                 "Window {} not seen again after coming in: {error}",
                 handle.0
             );
         }
-        let _ = self.update_border_position(handle);
+        // (A program may not take the size it is given: the border goes
+        // around the window it is, now, however lately it was placed.)
+        match self.get_window_rect(handle) {
+            Ok(seen) if settles.is_some() => {
+                let _ = self.update_border_position_explicit(
+                    handle,
+                    seen.x,
+                    seen.y,
+                    seen.width,
+                    seen.height,
+                );
+            }
+            _ => {
+                let _ = self.update_border_position(handle);
+            }
+        }
     }
 
     /// The pictures of the windows that are coming in: put away, once
@@ -4677,7 +4840,17 @@ impl WindowManager {
                 continue;
             }
             let start = self.stand_ins.rect(handle).unwrap_or(target);
-            let _ = self.batch_move_resize(&[(handle, target)]);
+            // (One whose picture is cut stays large enough for it.)
+            let cut = self.stand_ins.is_cut(handle);
+            let place = if cut && on_one_display(start, target) {
+                super::stand_in::hold_for(start, target)
+            } else {
+                target
+            };
+            if cut {
+                self.stand_ins.cut_until(handle, target);
+            }
+            let _ = self.batch_move_resize(&[(handle, place)]);
             if let Some(part) = self.seen_part(handle.to_hwnd()) {
                 self.stand_ins.place(handle, start, part);
             }
@@ -4716,6 +4889,19 @@ impl WindowManager {
                 )
             })
             .collect::<Vec<_>>();
+        let candidates =
+            if scope == TransitionScope::Layout && self.animation_scheduler.moves(scope) {
+                let (resized, mut moved): (Vec<_>, Vec<_>) =
+                    candidates.into_iter().partition(|(handle, start, target)| {
+                        self.resizes_as_picture(*handle, *start, *target)
+                    });
+                moved.extend(self.resize_as_pictures(resized, scope));
+                moved
+            } else {
+                candidates
+            };
+        // (After the windows that were sized: all set out together.)
+        let now = Instant::now();
         let mut immediate = Vec::new();
         for (handle, start, target) in candidates {
             if !self
@@ -5612,7 +5798,15 @@ impl WindowManager {
         }
     }
 
+    ///
+    /// One that is given another size as a picture of itself is where it is
+    /// bound for: where it is unseen meanwhile is nobody's business.
     pub fn get_window_rect(&self, handle: WindowHandle) -> Result<crate::dwm::container::Rect> {
+        if let Some(place) = self.stand_ins.settles(handle) {
+            if self.window_exists(handle) {
+                return Ok(place);
+            }
+        }
         // SAFETY: plain questions about a window that may be gone: Windows
         // answers no for a handle that names none.
         unsafe {
@@ -5896,8 +6090,9 @@ impl WindowManager {
             let mut window_rect = RECT::default();
             GetWindowRect(hwnd, &mut window_rect)?;
             let cached_frame_offsets = self.query_frame_insets(hwnd).unwrap_or((0, 0, 0, 0));
-            let (border_x, border_y, border_width_total, border_height_total) =
-                border_rect_for_window(
+            let (border_x, border_y, border_width_total, border_height_total) = self
+                .border_rect_now(
+                    handle,
                     (
                         window_rect.left,
                         window_rect.top,
@@ -6355,8 +6550,9 @@ impl WindowManager {
             // VISIBLE window area (single authoritative computation).
             let mut rect = RECT::default();
             GetWindowRect(target_hwnd, &mut rect)?;
-            let (border_x, border_y, border_width_total, border_height_total) =
-                border_rect_for_window(
+            let (border_x, border_y, border_width_total, border_height_total) = self
+                .border_rect_now(
+                    target_handle,
                     (rect.left, rect.top, rect.right, rect.bottom),
                     frame_insets,
                     border_width,
@@ -6644,7 +6840,8 @@ impl WindowManager {
 
                 let mut rect = RECT::default();
                 let _ = GetWindowRect(target_hwnd, &mut rect);
-                let (border_x, border_y, border_w, border_h) = border_rect_for_window(
+                let (border_x, border_y, border_w, border_h) = self.border_rect_now(
+                    target_handle,
                     (rect.left, rect.top, rect.right, rect.bottom),
                     frame_insets,
                     border_width,
@@ -6757,7 +6954,8 @@ impl WindowManager {
 
                     let mut rect = RECT::default();
                     GetWindowRect(target_hwnd, &mut rect)?;
-                    let (border_x, border_y, border_w, border_h) = border_rect_for_window(
+                    let (border_x, border_y, border_w, border_h) = self.border_rect_now(
+                        target_handle,
                         (rect.left, rect.top, rect.right, rect.bottom),
                         frame_insets,
                         border_info.width,
@@ -7919,6 +8117,59 @@ fn posted_move_stands(
     since: Duration,
 ) -> bool {
     now.is_some_and(|now| now != asked) && since < POSTED_MOVE_LIMIT
+}
+
+/// A window that is given another size: it, from where, to where.
+type Resized = (
+    WindowHandle,
+    crate::dwm::container::Rect,
+    crate::dwm::container::Rect,
+);
+
+/// Whether windows are given another size as pictures of themselves
+/// (`WindowManager::resize_as_pictures`), or, with `GEVREK_LIVE_RESIZE`
+/// set when gevrek starts, themselves at every frame.
+fn resizing_as_pictures() -> bool {
+    static PICTURES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PICTURES.get_or_init(|| std::env::var_os("GEVREK_LIVE_RESIZE").is_none())
+}
+
+/// Whether both places lie wholly on one display and neither fills it (or
+/// both lie on none, where nothing is seen).
+fn on_one_display(one: crate::dwm::container::Rect, other: crate::dwm::container::Rect) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONULL,
+    };
+    let places = [one, other].map(|place| RECT {
+        left: place.x,
+        top: place.y,
+        right: place.x + place.width,
+        bottom: place.y + place.height,
+    });
+    // SAFETY: plain questions; what is answered is written into a place of
+    // ours, of the size told.
+    unsafe {
+        let displays = places.map(|place| MonitorFromRect(&place, MONITOR_DEFAULTTONULL));
+        if displays[0] != displays[1] {
+            return false;
+        }
+        if displays[0].is_invalid() {
+            return true;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let all = |display: &RECT, place: &RECT| {
+            place.left >= display.left
+                && place.top >= display.top
+                && place.right <= display.right
+                && place.bottom <= display.bottom
+                && place != display
+        };
+        GetMonitorInfoW(displays[0], &mut info).as_bool()
+            && places.iter().all(|place| all(&info.rcMonitor, place))
+    }
 }
 
 /// Whether the next move of this window has to be sent by post: the
@@ -10904,6 +11155,155 @@ mod exit_animation_tests {
         assert_eq!(window_manager.get_window_rect(window).unwrap(), new_tile);
         // Solid again as it was: gevrek's see-through style is gone.
         assert_eq!(layered_alpha(window), None);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// A layout that takes a while, and no other movement.
+    fn slow_layout_profile() -> crate::settings::AnimationProfile {
+        use crate::settings::{AnimationChannelProfile, AnimationCurve, AnimationProfile};
+        AnimationProfile {
+            enabled: true,
+            layout: AnimationChannelProfile::new(true, 300, AnimationCurve::Linear),
+            ..AnimationProfile::default()
+        }
+    }
+
+    /// Where a window itself is, whatever stands in for it.
+    fn itself_at(window: WindowHandle) -> Rect {
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        // SAFETY: a plain question about a window of the test's own.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(window.0 as _), &mut rect)
+        }
+        .unwrap();
+        Rect::new(
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        )
+    }
+
+    #[test]
+    fn a_window_that_is_laid_out_at_another_size_is_sized_once_a_side() {
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(slow_layout_profile());
+        let window = shown_window_out_of_sight();
+        let small = Rect::new(-30000, -30000, 300, 400);
+        let large = Rect::new(-30000, -30000, 600, 400);
+        window_manager
+            .batch_move_resize(&[(window, small)])
+            .unwrap();
+
+        // One that grows has its size at once, and is uncovered; one that
+        // shrinks keeps it until it is covered.
+        for (from, to) in [(small, large), (large, small)] {
+            window_manager
+                .apply_animated_rectangles(&[(window, to)], crate::dwm::TransitionScope::Layout)
+                .unwrap();
+            assert!(window_manager.stand_ins.is_cut(window));
+            assert_eq!(window_manager.stand_ins.rect(window), Some(from));
+            assert_eq!(window_manager.get_window_rect(window).unwrap(), to);
+            std::thread::sleep(Duration::from_millis(60));
+            window_manager.tick_runtime_animations().unwrap();
+            let picture = window_manager.stand_ins.rect(window).unwrap();
+            assert!(picture.width > 300 && picture.width < 600, "{picture:?}");
+            assert_eq!(itself_at(window), large, "sized once, not every frame");
+
+            run_animations_out(&mut window_manager);
+            assert_eq!(window_manager.stand_ins.count(), 0);
+            assert_eq!(itself_at(window), to);
+            assert_eq!(layered_alpha(window), None);
+        }
+
+        // One that only moves goes itself.
+        let beside = Rect::new(-30000, -29000, 300, 400);
+        window_manager
+            .apply_animated_rectangles(&[(window, beside)], crate::dwm::TransitionScope::Layout)
+            .unwrap();
+        assert!(!window_manager.stand_ins.has(window));
+        run_animations_out(&mut window_manager);
+        assert_eq!(itself_at(window), beside);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    #[test]
+    fn a_window_laid_out_anew_or_hidden_on_its_way_ends_where_it_belongs() {
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(slow_layout_profile());
+        let window = shown_window_out_of_sight();
+        let layout = crate::dwm::TransitionScope::Layout;
+        let first = Rect::new(-30000, -30000, 600, 400);
+        let second = Rect::new(-29700, -30000, 300, 400);
+        let third = Rect::new(-30000, -30000, 450, 200);
+        window_manager
+            .batch_move_resize(&[(window, first)])
+            .unwrap();
+        window_manager
+            .apply_animated_rectangles(&[(window, second)], layout)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        window_manager.tick_runtime_animations().unwrap();
+        let seen = window_manager.stand_ins.rect(window).unwrap();
+        // Another place on the way: the picture turns there from where it
+        // is, and the window is never smaller than its picture.
+        window_manager
+            .apply_animated_rectangles(&[(window, third)], layout)
+            .unwrap();
+        assert_eq!(window_manager.stand_ins.rect(window), Some(seen));
+        assert!(itself_at(window).width >= seen.width && itself_at(window).height >= seen.height);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), third);
+
+        // Hidden on the way: it is not left as large as it was held.
+        // SAFETY: plain calls on a window this test made.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+            let _ = ShowWindow(HWND(window.0 as _), SW_HIDE);
+        }
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!window_manager.stand_ins.has(window));
+        assert_eq!(itself_at(window), third);
+        assert_eq!(layered_alpha(window), None);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    #[test]
+    fn a_border_that_changes_colour_stays_around_the_picture() {
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        let mut window_manager = WindowManager::new();
+        window_manager.set_animation_profile(slow_layout_profile());
+        let (window, home) = bordered_test_window(&mut window_manager);
+        let info = window_manager.border_windows[&window].clone();
+        border_is_seen_once_drawn(&mut window_manager, info.border_hwnd);
+        let wider = Rect::new(home.x, home.y, home.width + 300, home.height);
+        window_manager
+            .apply_animated_rectangles(&[(window, wider)], crate::dwm::TransitionScope::Layout)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        window_manager.tick_runtime_animations().unwrap();
+        let picture = window_manager.stand_ins.rect(window).unwrap();
+        assert!(picture.width < wider.width);
+        window_manager
+            .apply_border_visual(window, (1, 2, 3), 255)
+            .unwrap();
+        let grow = (info.width + info.offset) * 2;
+        assert_eq!(
+            itself_at(info.border_hwnd).width,
+            picture.width + grow,
+            "around what is seen"
+        );
+        run_animations_out(&mut window_manager);
+        assert_eq!(itself_at(info.border_hwnd).width, wider.width + grow);
+        let _ = window_manager.remove_border(window);
         // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
