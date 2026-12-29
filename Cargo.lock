@@ -2114,6 +2114,7 @@ dependencies = [
  "libc",
  "log",
  "pipewire",
+ "serde",
  "serde_json",
  "smithay-client-toolkit 0.21.1",
  "wayland-client",

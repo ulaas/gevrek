@@ -136,7 +136,8 @@ when pressed.)
 
 `gevrek-shell` runs with the session (its unit is started with gevrek's).
 Super+D or Super+Space opens the launcher: type a few letters of an
-application and press Enter; after `>` it lists gevrek's own commands.
+application and press Enter; after `>` it lists gevrek's own commands, and
+`/` shows all that can be typed.
 It is also the notification service: what programs send (`notify-send`)
 shows in the top right corner.
 

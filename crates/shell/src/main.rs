@@ -26,6 +26,9 @@
 #[allow(dead_code)]
 mod panel;
 
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod answers;
+
 #[cfg(target_os = "linux")]
 mod activate;
 #[cfg(target_os = "linux")]
@@ -6576,9 +6579,9 @@ mod linux {
                 launcher.tint = tint;
                 let grey = tint.is_some();
                 let hint = if gamescope {
-                    "Apps   @ windows   > commands   : clipboard   Shift+Enter gamescope"
+                    "Apps, sums, the web   / for all that can be typed   Shift+Enter gamescope"
                 } else {
-                    "Search apps    @ windows    > commands    : clipboard"
+                    "Search apps, sums, the web    / for all that can be typed"
                 };
                 let icons = &mut state.icons;
                 crate::launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
@@ -6624,6 +6627,10 @@ mod linux {
                         entry.activate = None;
                     }
                 }
+                if let Some(address) = &entry.open {
+                    let start = crate::pins::Start::Open(address.clone());
+                    start_pinned(state, start, shown_on.as_deref());
+                }
                 match (&entry.copy, &state.clipboard) {
                     (Some(text), Some(clipboard)) => clipboard.put(text),
                     (Some(_), None) => {}
@@ -6657,7 +6664,7 @@ mod linux {
                 }
                 if let Some(app) = &entry.app {
                     let path = crate::launcher::usage_file();
-                    crate::launcher::Usage::load(&path).bump(app, &path);
+                    crate::launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
                 }
                 flow = Flow::Close;
             }
@@ -6678,7 +6685,13 @@ mod linux {
         // of entries changed: with many applications reading them all
         // took longer than the launcher should take to come up.)
         let apps = state.apps.installed();
+        let profile = state
+            .running
+            .as_ref()
+            .map(|(config, _)| config.desktop.shell.launcher.clone())
+            .unwrap_or_default();
         let launcher = Launcher::new(apps, &terminal)
+            .configured(profile)
             .with(
                 windows,
                 crate::launcher::Usage::load(&crate::launcher::usage_file()),

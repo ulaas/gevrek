@@ -3141,7 +3141,7 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
         launcher.tint = tint;
         let grey = tint.is_some();
         let icons = &mut state.icons;
-        let hint = "Search apps    @ windows    > commands    Ctrl+Enter as admin";
+        let hint = "Apps, sums, the web    / for all that can be typed    Ctrl+Enter as admin";
         let asked = launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
             // (Grey where they are drawn in one colour.)
             let key = if grey {
@@ -3253,13 +3253,17 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
                         Err(error) => log::warn!("{} could not be started: {error}", app.name),
                     });
                 }
-                (None, None) => state
-                    .link
-                    .send(Request::Dispatch(entry.command.to_string())),
+                (None, None) => match &entry.open {
+                    // A link, in the browser.
+                    Some(address) => start_pinned(crate::pins::Start::Open(address.clone())),
+                    None => state
+                        .link
+                        .send(Request::Dispatch(entry.command.to_string())),
+                },
             }
             if let Some(app) = &entry.app {
                 let path = launcher::usage_file();
-                launcher::Usage::load(&path).bump(app, &path);
+                launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
             }
             close = true;
         }
@@ -3272,8 +3276,14 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     });
     {
         let mut state = state.borrow_mut();
+        let profile = state
+            .config
+            .as_ref()
+            .map(|config| config.desktop.shell.launcher.clone())
+            .unwrap_or_default();
         // Applications are started here, none in a terminal: no word for one.
         let launcher = Launcher::new(state.apps.clone(), "")
+            .configured(profile)
             .with(
                 state.open.clone(),
                 launcher::Usage::load(&launcher::usage_file()),

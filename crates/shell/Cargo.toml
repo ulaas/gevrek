@@ -29,6 +29,7 @@ gevrek-protocol = { path = "../protocol" }
 gevrek-link = { path = "../link" }
 jiff = { workspace = true }
 serde_json = { workspace = true }
+serde = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 gevrek-logging = { path = "../logging" }

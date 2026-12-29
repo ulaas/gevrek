@@ -218,6 +218,8 @@ pub struct ShellConfig {
     /// A mark on every panel while a program uses the microphone, the
     /// camera or the screen.
     pub privacy: PrivacyMark,
+    /// What the launcher finds besides programs, windows and commands.
+    pub launcher: LauncherProfile,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -236,9 +238,156 @@ impl Default for ShellConfig {
             screen_corners: 0,
             icon_tint: Default::default(),
             privacy: Default::default(),
+            launcher: Default::default(),
             extra: Default::default(),
         }
     }
+}
+
+/// What the launcher finds besides programs, windows and commands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct LauncherProfile {
+    /// Sums, measures in another unit and times elsewhere are answered
+    /// (`20% off 150`, `72 f to c`, `3pm pst in est`), on this machine.
+    pub answers: bool,
+    /// Pages found by a word and what comes after it: `gh smithay`
+    /// searches GitHub for "smithay".
+    pub links: Vec<LauncherLink>,
+    /// The `keyword` of the link that is offered, last, for whatever else
+    /// is typed. Empty: none is.
+    pub search_with: String,
+    /// Short names of your own for programs and gevrek's commands.
+    pub aliases: Vec<LauncherAlias>,
+    /// Keys this version does not know: kept, and written back as they were.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for LauncherProfile {
+    fn default() -> Self {
+        let link = |keyword: &str, name: &str, address: &str| LauncherLink {
+            keyword: keyword.to_string(),
+            name: name.to_string(),
+            address: address.to_string(),
+        };
+        Self {
+            answers: true,
+            links: vec![
+                link("g", "Google", "https://www.google.com/search?q={query}"),
+                link("gh", "GitHub", "https://github.com/search?q={query}"),
+                link(
+                    "yt",
+                    "YouTube",
+                    "https://www.youtube.com/results?search_query={query}",
+                ),
+                link(
+                    "wiki",
+                    "Wikipedia",
+                    "https://en.wikipedia.org/w/index.php?search={query}",
+                ),
+                link(
+                    "map",
+                    "OpenStreetMap",
+                    "https://www.openstreetmap.org/search?query={query}",
+                ),
+            ],
+            search_with: "g".to_string(),
+            aliases: Vec::new(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// A page the launcher opens for a word and what is typed after it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct LauncherLink {
+    /// The word it is found by, without blanks.
+    pub keyword: String,
+    /// What it is called in the list.
+    pub name: String,
+    /// The address, `{query}` where the words go.
+    pub address: String,
+}
+
+impl LauncherProfile {
+    /// What of it cannot work as it is written: told, and nothing is
+    /// held up by it (a link just added has no address yet).
+    fn doubts(&self) -> Vec<ConfigIssue> {
+        let mut issues = Vec::new();
+        for (index, link) in self.links.iter().enumerate() {
+            let path = format!("desktop.shell.launcher.links[{index}]");
+            if link.keyword.is_empty() || link.keyword.contains(char::is_whitespace) {
+                issues.push(ConfigIssue::warning(
+                    format!("{path}.keyword"),
+                    "a link is found by one word without blanks",
+                ));
+            }
+            if !link.is_address() {
+                issues.push(ConfigIssue::warning(
+                    format!("{path}.address"),
+                    "a link needs a whole address, such as https://example.org/?q={query}",
+                ));
+            }
+        }
+        let search = &self.search_with;
+        if !search.is_empty()
+            && !self
+                .links
+                .iter()
+                .any(|link| link.keyword.eq_ignore_ascii_case(search))
+        {
+            issues.push(ConfigIssue::warning(
+                "desktop.shell.launcher.search_with",
+                format!("no link has the keyword {search:?}"),
+            ));
+        }
+        issues
+    }
+}
+
+impl LauncherLink {
+    /// Whether it is an address with its scheme (`https://`), and not a
+    /// program or a file, which the system would start or open as well.
+    pub fn is_address(&self) -> bool {
+        self.address
+            .split_once("://")
+            .is_some_and(|(scheme, rest)| {
+                scheme.len() > 1
+                    && !scheme.eq_ignore_ascii_case("file")
+                    && scheme.starts_with(|letter: char| letter.is_ascii_alphabetic())
+                    && scheme
+                        .chars()
+                        .all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter))
+                    && !rest.is_empty()
+            })
+    }
+
+    /// The address with `words` in it, each letter that means something
+    /// in an address written so that it does not.
+    pub fn filled(&self, words: &str) -> String {
+        let mut query = String::new();
+        for byte in words.trim().bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                query.push(char::from(byte));
+            } else {
+                query.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        self.address.replace("{query}", &query)
+    }
+}
+
+/// A short name for something the launcher finds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct LauncherAlias {
+    /// What is typed.
+    pub alias: String,
+    /// The program's name, or the command's as the launcher lists it
+    /// after a `>`.
+    pub opens: String,
 }
 
 /// The mark on the panels while a program uses the microphone, the camera
@@ -2618,6 +2767,7 @@ impl DesktopConfig {
         for (path, message) in self.zones.remarks() {
             issues.push(ConfigIssue::warning(path, message));
         }
+        issues.extend(self.shell.launcher.doubts());
         if self.schema_version > DESKTOP_CONFIG_SCHEMA_VERSION {
             issues.push(ConfigIssue::error(
                 "desktop.schema_version",

@@ -2,7 +2,9 @@
 //!
 //! It finds the installed applications (`gevrek_system::apps`) and, after
 //! an `@`, open windows. After a `>` it lists commands that need no extra
-//! arguments. What is chosen is handed to the window
+//! arguments, and after a `/` what can be typed. It answers sums, units
+//! and times itself ([`crate::answers`]), and opens the configuration's
+//! links with the words typed after theirs. What is chosen is handed to the window
 //! manager to carry out, so a program started here is started the same
 //! way as one started by a key. (On Windows an application is started as
 //! the Start menu starts it, by the shell's half for that system; the
@@ -12,13 +14,16 @@
 //! every system; each system's half of the shell opens the surface it is
 //! drawn on, gives it the icons, and carries out what was chosen.
 
+use crate::answers;
+use gevrek_model::settings::LauncherProfile;
 use gevrek_system::apps::App;
 use gevrek_ui::theme;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, OnceLock};
 
 /// One line of the list.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Entry {
     pub title: String,
     pub detail: String,
@@ -37,6 +42,15 @@ pub struct Entry {
     /// The application is started by a message on the session's bus
     /// (`DBusActivatable`); the `command` is for where that fails.
     pub activate: Option<Activation>,
+    /// An address to open with what opens it, in place of a command.
+    pub open: Option<String>,
+    /// It is put into the field instead of being carried out (a mark or
+    /// a link's word, to go on typing after).
+    pub types: Option<String>,
+    /// The sign drawn where it has no icon.
+    pub sign: Option<&'static str>,
+    /// The application has a window open.
+    pub running: bool,
 }
 
 /// An application to start over the session's bus, or one of the things
@@ -50,45 +64,122 @@ pub struct Activation {
 }
 
 /// A window that is open, to switch to.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Open {
     pub id: u64,
     pub title: String,
     pub class: String,
+    /// What it says of the program it belongs to.
+    pub facts: gevrek_system::pins::Facts,
 }
 
 /// How often each application was started from the launcher, by its id
-/// (what is started often comes first in the list), and which were
-/// started last, the newest first (they stand in a row of their own).
+/// (what is started often and lately comes first in the list), which were
+/// started last, the newest first (they stand in a row of their own), and
+/// what was typed for them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Usage {
-    counts: std::collections::HashMap<String, u32>,
+    counts: HashMap<String, u32>,
     recent: Vec<String>,
+    learned: Learned,
+}
+
+/// What was learned besides the counts, in a file of its own: the files
+/// of the versions before keep their form.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Learned {
+    /// When each application was started last, in seconds since 1970.
+    last: HashMap<String, u64>,
+    /// What was typed and what was then chosen, the newest first.
+    picks: Vec<Pick>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Pick {
+    typed: String,
+    app: String,
+    times: u32,
 }
 
 /// How many applications are remembered as started lately.
 pub const REMEMBERED: usize = 12;
 
-/// The file beside the counts' that keeps what was started last.
+/// How many typed texts are remembered with what was chosen for them,
+/// and how long one may be, in letters.
+const PICKS: usize = 200;
+const LONGEST_PICK: usize = 40;
+
+/// The files beside the counts': what was started last, and what was
+/// learned.
 fn recent_file(path: &std::path::Path) -> std::path::PathBuf {
     path.with_file_name("launcher-recent.json")
 }
 
+fn learned_file(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_file_name("launcher-learned.json")
+}
+
+/// The seconds since 1970.
+fn seconds_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// What was typed, as it is remembered.
+fn plain(typed: &str) -> String {
+    typed.trim().to_lowercase()
+}
+
 impl Usage {
     pub fn load(path: &std::path::Path) -> Self {
-        let read = |file: &std::path::Path| std::fs::read_to_string(file).ok();
+        fn read<T: Default + serde::de::DeserializeOwned>(file: &std::path::Path) -> T {
+            std::fs::read_to_string(file)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        }
         Self {
-            counts: read(path)
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default(),
-            recent: read(&recent_file(path))
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default(),
+            counts: read(path),
+            recent: read(&recent_file(path)),
+            learned: read(&learned_file(path)),
         }
     }
 
     pub fn count(&self, app: &str) -> u32 {
         self.counts.get(app).copied().unwrap_or(0)
+    }
+
+    /// How much its use lifts an application in the list, up to 120:
+    /// more for one started often, less the longer ago that was. (One
+    /// counted before the days were written down is taken as a month
+    /// old.)
+    fn weight(&self, app: &str, now: u64) -> u32 {
+        let days = self
+            .learned
+            .last
+            .get(app)
+            .map_or(30, |last| now.saturating_sub(*last) / 86_400);
+        let of_a_hundred = match days {
+            0..=3 => 100,
+            4..=13 => 80,
+            14..=30 => 60,
+            31..=89 => 40,
+            _ => 20,
+        };
+        self.count(app).min(20) * 6 * of_a_hundred / 100
+    }
+
+    /// How much an application is lifted for having been chosen when
+    /// this was typed: after three times it stands before every other
+    /// but one of exactly that name.
+    fn picked(&self, typed: &str, app: &str) -> u32 {
+        self.learned
+            .picks
+            .iter()
+            .find(|pick| pick.app == app && pick.typed == typed)
+            .map_or(0, |pick| pick.times.min(3) * 220)
     }
 
     /// The applications started last, the newest first.
@@ -106,39 +197,103 @@ impl Usage {
         self.recent.retain(|known| known != app);
         self.recent.insert(0, app.to_string());
         self.recent.truncate(REMEMBERED);
+        self.learned.last.insert(app.to_string(), seconds_now());
+    }
+
+    /// `app` was chosen when this was typed. What else was chosen for
+    /// the same text counts for less from now on.
+    fn learn(&mut self, typed: &str, app: &str) {
+        let typed = plain(typed);
+        if typed.is_empty() || typed.chars().count() > LONGEST_PICK {
+            return;
+        }
+        let picks = &mut self.learned.picks;
+        let mut times = 0;
+        picks.retain_mut(|pick| {
+            if pick.typed != typed {
+                return true;
+            }
+            if pick.app == app {
+                times = pick.times;
+                return false;
+            }
+            pick.times = pick.times.min(3).saturating_sub(1);
+            pick.times > 0
+        });
+        picks.insert(
+            0,
+            Pick {
+                typed,
+                app: app.to_string(),
+                times: times.saturating_add(1),
+            },
+        );
+        picks.truncate(PICKS);
     }
 
     /// One more start of `app`, written down at once.
     pub fn bump(&mut self, app: &str, path: &std::path::Path) {
         self.started(app);
+        self.write(path);
+    }
+
+    /// The same, and what was typed for it (empty: nothing was).
+    pub fn bump_for(&mut self, app: &str, typed: &str, path: &std::path::Path) {
+        self.learn(typed, app);
+        self.bump(app, path);
+    }
+
+    fn write(&self, path: &std::path::Path) {
+        fn put(file: &std::path::Path, value: &impl serde::Serialize) {
+            if let Ok(text) = serde_json::to_string(value) {
+                let _ = std::fs::write(file, text);
+            }
+        }
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        if let Ok(text) = serde_json::to_string(&self.counts) {
-            let _ = std::fs::write(path, text);
-        }
-        if let Ok(text) = serde_json::to_string(&self.recent) {
-            let _ = std::fs::write(recent_file(path), text);
-        }
+        put(path, &self.counts);
+        put(&recent_file(path), &self.recent);
+        put(&learned_file(path), &self.learned);
     }
 }
 
 // Keep lightweight references into the launcher's source lists. Even a
 // broad search only constructs commands for one screen of results.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     App(usize),
     Window(usize),
     Action(usize, usize),
     Clipboard(usize),
     Command(usize),
+    /// What was typed is a question the launcher answers itself.
+    Answer,
+    /// A link of the configuration, with the words typed after its own.
+    Link(usize),
+    /// The link that is offered for whatever is typed.
+    Search(usize),
+    /// A mark that can be typed, or (after them) a link's word.
+    Help(usize),
 }
+
+/// The marks that can be typed first, and what is then found.
+const MARKS: &[(&str, &str, &str)] = &[
+    (
+        "@",
+        "Open windows",
+        "Switch to a window by its title or program",
+    ),
+    (">", "Commands", "Everything gevrek can be told to do"),
+    (":", "Clipboard", "What was copied lately, to put it back"),
+];
 
 #[derive(Default)]
 struct Results {
     query: Option<String>,
     actions: Option<String>,
     hits: Vec<Hit>,
+    answer: Option<answers::Answer>,
     offset: usize,
     wheel: f32,
     visible: Option<Arc<[Entry]>>,
@@ -157,6 +312,10 @@ pub struct Launcher {
     copied: Vec<String>,
     results: Results,
     recent: OnceLock<Arc<[Entry]>>,
+    /// The applications that have a window open, by their ids.
+    running: OnceLock<HashSet<String>>,
+    /// Links, short names, and whether questions are answered.
+    profile: LauncherProfile,
     /// The terminal applications that ask for one are started in.
     terminal: String,
     /// The application whose actions are listed in place of everything
@@ -207,8 +366,7 @@ pub fn always_there() -> Vec<(&'static str, Entry)> {
         app: None,
         icon: String::new(),
         copy: None,
-        more: false,
-        activate: None,
+        ..Default::default()
     };
     // (The settings program beside this one, by its whole name: it need
     // not be on the path.)
@@ -294,6 +452,7 @@ pub fn open_windows(wm: &Value) -> Vec<Open> {
                 id: window["window_id"].as_u64()?,
                 title: window["title"].as_str()?.to_string(),
                 class: window["class"].as_str().unwrap_or("").to_string(),
+                facts: gevrek_system::pins::Facts::of_window(window),
             })
         })
         .collect()
@@ -310,11 +469,92 @@ impl Launcher {
             copied: Vec::new(),
             results: Results::default(),
             recent: OnceLock::new(),
+            running: OnceLock::new(),
+            // (Nothing but programs, windows and commands until the
+            // configuration is there: `configured`.)
+            profile: LauncherProfile {
+                answers: false,
+                links: Vec::new(),
+                search_with: String::new(),
+                ..Default::default()
+            },
             terminal: terminal.to_string(),
             actions_of: None,
             on_row: None,
             tint: None,
         }
+    }
+
+    /// With what the configuration says of the launcher.
+    pub fn configured(mut self, profile: LauncherProfile) -> Self {
+        self.profile = profile;
+        // (An address without its scheme could name a program.)
+        self.profile
+            .links
+            .retain(|link| link.is_address() && !link.keyword.trim().is_empty());
+        self.invalidate();
+        self
+    }
+
+    /// Whether an application has a window open.
+    fn is_running(&self, app: &App) -> bool {
+        self.running
+            .get_or_init(|| {
+                self.windows
+                    .iter()
+                    .filter_map(|window| {
+                        let mut facts = window.facts.clone();
+                        if cfg!(windows) && facts.aumid.is_empty() && !facts.is_empty() {
+                            facts.aumid = gevrek_system::pins::aumid_of_window(window.id);
+                        }
+                        gevrek_system::pins::app_of_window(&self.apps, &facts, &[])
+                    })
+                    .map(|app| app.id.clone())
+                    .collect()
+            })
+            .contains(&app.id)
+    }
+
+    /// The link whose word is typed first, and the words after it.
+    fn link_of<'a>(&self, typed: &'a str) -> Option<(usize, &'a str)> {
+        let (word, words) = typed.split_once(char::is_whitespace)?;
+        let words = words.trim();
+        let at = self
+            .profile
+            .links
+            .iter()
+            .position(|link| link.keyword.trim().to_lowercase() == word.to_lowercase())?;
+        (!words.is_empty()).then_some((at, words))
+    }
+
+    /// What a short name of the configuration stands for.
+    fn alias_of(&self, typed: &str) -> Option<Hit> {
+        let typed = plain(typed);
+        if typed.is_empty() {
+            return None;
+        }
+        self.profile
+            .aliases
+            .iter()
+            .filter(|alias| plain(&alias.alias) == typed)
+            .find_map(|alias| {
+                let opens = plain(&alias.opens);
+                self.apps
+                    .iter()
+                    .position(|app| app.name.to_lowercase() == opens)
+                    .or_else(|| {
+                        self.apps
+                            .iter()
+                            .position(|app| app.id.to_lowercase() == opens)
+                    })
+                    .map(Hit::App)
+                    .or_else(|| {
+                        COMMANDS
+                            .iter()
+                            .position(|entry| entry.title.to_lowercase() == opens)
+                            .map(Hit::Command)
+                    })
+            })
     }
 
     /// The line of an application.
@@ -335,6 +575,8 @@ impl Launcher {
                 app: app.id.clone(),
                 action: None,
             }),
+            running: self.is_running(app),
+            ..Default::default()
         }
     }
 
@@ -431,6 +673,7 @@ impl Launcher {
     fn invalidate(&mut self) {
         self.results = Results::default();
         self.recent.take();
+        self.running.take();
         self.on_row = None;
     }
 
@@ -457,6 +700,23 @@ impl Launcher {
             let text = text.to_lowercase();
             query.split_whitespace().all(|word| text.contains(word))
         };
+        if let Some(asked) = typed.strip_prefix('/') {
+            let asked = plain(asked);
+            let marks = MARKS
+                .iter()
+                .map(|(mark, title, _)| format!("{mark} {title}"));
+            let links = self
+                .profile
+                .links
+                .iter()
+                .map(|link| format!("{} {}", link.keyword, link.name));
+            return marks
+                .chain(links)
+                .enumerate()
+                .filter(|(_, text)| text.to_lowercase().contains(&asked))
+                .map(|(n, _)| Hit::Help(n))
+                .collect();
+        }
         if typed.starts_with(':') {
             return self
                 .copied
@@ -488,13 +748,19 @@ impl Launcher {
             return windows.collect();
         }
         let search = gevrek_system::apps::Query::new(typed);
+        let now = seconds_now();
+        // An application whose name begins with what is typed, or has a
+        // word that does.
+        let mut named = false;
         let mut apps: Vec<_> = self
             .apps
             .iter()
             .enumerate()
             .filter_map(|(index, app)| {
                 let (score, name) = search.rank(app)?;
-                let rank = score + self.usage.count(&app.id).min(20) * 6;
+                named |= score >= 700;
+                let rank =
+                    score + self.usage.weight(&app.id, now) + self.usage.picked(&query, &app.id);
                 Some((std::cmp::Reverse(rank), name, index))
             })
             .collect();
@@ -503,14 +769,105 @@ impl Launcher {
         if !typed.is_empty() {
             let at = hits.len().min(1);
             hits.splice(at..at, windows.take(3));
+            hits.extend(self.commands_named(&query).map(Hit::Command));
+            // A link's word was typed: before all that merely contains
+            // it, after an application that is called so.
+            if let Some((link, _)) = self.link_of(typed) {
+                hits.insert(if named { 1 } else { 0 }, Hit::Link(link));
+            } else if let Some(link) = self.profile.links.iter().position(|link| {
+                link.keyword
+                    .trim()
+                    .eq_ignore_ascii_case(self.profile.search_with.trim())
+            }) {
+                hits.push(Hit::Search(link));
+            }
+            if let Some(meant) = self.alias_of(typed) {
+                hits.retain(|hit| *hit != meant);
+                hits.insert(0, meant);
+            }
+            if self.results.answer.is_some() {
+                hits.insert(0, Hit::Answer);
+            }
         }
         hits
+    }
+
+    /// gevrek's commands for what is typed without a `>`: a few, each
+    /// word typed the beginning of one of the name's. (Those that end
+    /// gevrek or close something need the `>`: Enter pressed on a
+    /// half-typed name is not to do that.)
+    fn commands_named(&self, query: &str) -> impl Iterator<Item = usize> {
+        let typed: Vec<String> = query.split_whitespace().map(str::to_string).collect();
+        let enough = query.chars().count() >= 3;
+        COMMANDS
+            .iter()
+            .enumerate()
+            .filter(move |(_, entry)| {
+                let title = entry.title.to_lowercase();
+                enough
+                    && !title.starts_with("quit")
+                    && !title.starts_with("close")
+                    && typed
+                        .iter()
+                        .all(|word| title.split_whitespace().any(|part| part.starts_with(word)))
+            })
+            .map(|(n, _)| n)
+            .take(3)
     }
 
     fn entry(&self, hit: Hit) -> Entry {
         match hit {
             Hit::App(i) => self.entry_of(&self.apps[i]),
             Hit::Command(i) => COMMANDS[i].clone(),
+            Hit::Answer => {
+                let answer = self.results.answer.clone();
+                let answer = answer.unwrap_or(answers::Answer {
+                    text: String::new(),
+                    question: String::new(),
+                });
+                Entry {
+                    title: answer.text.clone(),
+                    detail: format!("{}  \u{b7}  Enter copies it", answer.question),
+                    copy: Some(answer.text),
+                    sign: Some(theme::icons::CALCULATOR),
+                    ..Default::default()
+                }
+            }
+            Hit::Link(i) | Hit::Search(i) => {
+                let link = &self.profile.links[i];
+                let typed = self.typed.trim();
+                let words = match hit {
+                    Hit::Link(_) => self.link_of(typed).map_or("", |(_, words)| words),
+                    _ => typed,
+                };
+                Entry {
+                    title: format!("{}: {}", link.name, one_line(words, 60)),
+                    detail: "Open in the browser".to_string(),
+                    open: Some(link.filled(words)),
+                    sign: Some(theme::icons::GLOBE),
+                    ..Default::default()
+                }
+            }
+            Hit::Help(i) => match MARKS.get(i) {
+                Some((mark, title, detail)) => Entry {
+                    title: format!("{mark}   {title}"),
+                    detail: detail.to_string(),
+                    types: Some(mark.to_string()),
+                    sign: Some(theme::icons::KEYBOARD),
+                    ..Default::default()
+                },
+                None => {
+                    let link = &self.profile.links[i - MARKS.len()];
+                    let keyword = link.keyword.trim();
+                    Entry {
+                        title: format!("{keyword}   {}", link.name),
+                        detail: format!("{keyword} and some words: open it with them"),
+                        types: Some(format!("{keyword} ")),
+                        sign: Some(theme::icons::GLOBE),
+                        ..Default::default()
+                    }
+                }
+            },
             Hit::Window(i) => {
                 let window = &self.windows[i];
                 Entry {
@@ -520,8 +877,7 @@ impl Launcher {
                     icon: window.class.clone(),
                     app: None,
                     copy: None,
-                    more: false,
-                    activate: None,
+                    ..Default::default()
                 }
             }
             Hit::Clipboard(i) => {
@@ -536,8 +892,7 @@ impl Launcher {
                     app: None,
                     icon: String::new(),
                     copy: Some(text.clone()),
-                    more: false,
-                    activate: None,
+                    ..Default::default()
                 }
             }
             Hit::Action(i, n) => {
@@ -561,6 +916,7 @@ impl Launcher {
                         app: app.id.clone(),
                         action: Some(action.id.clone()),
                     }),
+                    ..Default::default()
                 }
             }
         }
@@ -575,9 +931,12 @@ impl Launcher {
         self.results = Results {
             query: Some(self.typed.clone()),
             actions: self.actions_of.clone(),
-            hits: self.matches(),
+            answer: (self.profile.answers && self.actions_of.is_none())
+                .then(|| answers::answer(&self.typed, &jiff::ZonedDateTime::now()))
+                .flatten(),
             ..Default::default()
         };
+        self.results.hits = self.matches();
         self.chosen = 0;
     }
 
@@ -635,7 +994,9 @@ fn fallback_icon(
     tint: Option<egui::Color32>,
 ) {
     use theme::icons;
-    let (symbol, colour) = if entry.copy.is_some() {
+    let (symbol, colour) = if let Some(sign) = entry.sign {
+        (sign.to_owned(), palette.blue)
+    } else if entry.copy.is_some() {
         (icons::COPY.to_owned(), palette.purple)
     } else if entry.app.is_none() {
         if entry.command["command"] == "focus_window" {
@@ -676,6 +1037,9 @@ pub struct Asked {
     pub close: bool,
     /// This line was chosen (Enter, or a click on it).
     pub run: Option<Entry>,
+    /// What was typed for it, to be learned (empty: it was chosen from
+    /// the row, or out of an application's actions).
+    pub typed: String,
     /// It was chosen with Shift+Enter: to be started inside gamescope
     /// (a game in a compositor of its own, with its own resolution).
     pub in_gamescope: bool,
@@ -976,6 +1340,7 @@ pub fn draw(
                 launcher.turn_page(page);
             }
             let entries = launcher.entries();
+            let listed = launcher.actions_of.is_none();
             if (enter || gamescope || elevated) && !asked.close && asked.run.is_none() {
                 asked.run = match launcher.on_row {
                     Some(at) if at < recent.len() => Some(recent[at].clone()),
@@ -984,6 +1349,9 @@ pub fn draw(
                 };
                 asked.in_gamescope = gamescope;
                 asked.elevated = elevated && asked.run.is_some();
+                if listed && launcher.on_row.is_none() {
+                    asked.typed.clone_from(&launcher.typed);
+                }
             }
             if over.is_some() {
                 asked.run = over;
@@ -1033,6 +1401,14 @@ pub fn draw(
                     }
                     None => fallback_icon(ui, icon_place, entry, palette, tint),
                 }
+                // It has a window open: a dot under its icon.
+                if entry.running {
+                    ui.painter().circle_filled(
+                        icon_place.center_bottom() + egui::vec2(0.0, 3.0),
+                        2.0,
+                        palette.accent,
+                    );
+                }
                 let end = if entry.more {
                     32.0
                 } else if chosen {
@@ -1066,7 +1442,11 @@ pub fn draw(
                     ui.painter().text(
                         rect.right_center() - egui::vec2(14.0, 0.0),
                         egui::Align2::RIGHT_CENTER,
-                        "Enter",
+                        if entry.copy.is_some() {
+                            "Copy"
+                        } else {
+                            "Enter"
+                        },
                         egui::FontId::proportional(12.0),
                         palette.text,
                     );
@@ -1099,6 +1479,9 @@ pub fn draw(
                         launcher.open_actions();
                     } else {
                         asked.run = Some(entry.clone());
+                        if listed {
+                            asked.typed.clone_from(&launcher.typed);
+                        }
                     }
                 }
                 if cfg!(target_os = "windows") && response.secondary_clicked() {
@@ -1124,12 +1507,25 @@ pub fn draw(
                         ),
                         _ => (
                             "No matching applications or windows",
-                            "Try fewer letters, @ for windows or > for commands.",
+                            "Try fewer letters, or / for all that can be typed.",
                         ),
                     };
                     ui.label(egui::RichText::new(title).size(17.0).color(palette.text));
                     ui.colored_label(palette.muted, tip);
                 });
+            }
+            // A line that only says what to type: into the field with it,
+            // the cursor after it.
+            if let Some(types) = asked.run.as_ref().and_then(|entry| entry.types.clone()) {
+                asked = Asked::default();
+                let end = egui::text::CCursor::new(types.chars().count());
+                let mut field = egui::TextEdit::load_state(&context, field_id).unwrap_or_default();
+                field
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                field.store(&context, field_id);
+                launcher.typed = types;
+                context.request_repaint();
             }
         });
     asked
@@ -1178,8 +1574,7 @@ fn commands() -> Vec<Entry> {
             app: None,
             icon: String::new(),
             copy: None,
-            more: false,
-            activate: None,
+            ..Default::default()
         })
         // The tutorial and the welcome: found by their names, whatever
         // keys a person has for them.
@@ -1203,8 +1598,7 @@ fn commands() -> Vec<Entry> {
                 app: None,
                 icon: String::new(),
                 copy: None,
-                more: false,
-                activate: None,
+                ..Default::default()
             }),
         )
         .collect()
@@ -1409,11 +1803,13 @@ mod tests {
                 id: 7,
                 title: "Budget 2026 - Files".to_string(),
                 class: "org.gnome.Nautilus".to_string(),
+                ..Default::default()
             },
             Open {
                 id: 9,
                 title: "notes.txt".to_string(),
                 class: "editor".to_string(),
+                ..Default::default()
             },
         ];
         let mut launcher = Launcher::new(apps, "foot").with(windows, usage);
@@ -1512,6 +1908,182 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    fn configured(apps: Vec<App>) -> Launcher {
+        let mut profile = LauncherProfile::default();
+        for (alias, opens) in [("ed", "Zed"), ("ov", "Workspace overview")] {
+            profile.aliases.push(gevrek_model::settings::LauncherAlias {
+                alias: alias.to_string(),
+                opens: opens.to_string(),
+            });
+        }
+        Launcher::new(apps, "foot").configured(profile)
+    }
+
+    fn titles(launcher: &mut Launcher, typed: &str) -> Vec<String> {
+        launcher.typed = typed.to_string();
+        let entries = launcher.entries();
+        entries.iter().map(|entry| entry.title.clone()).collect()
+    }
+
+    #[test]
+    fn a_question_is_answered_first_and_the_answer_is_copied() {
+        let mut launcher = configured(vec![app("Files", &["files"], false)]);
+        launcher.typed = "20% off 150".to_string();
+        let entries = launcher.entries();
+        assert_eq!(entries[0].title, "120");
+        assert_eq!(entries[0].copy.as_deref(), Some("120"));
+        assert_eq!(titles(&mut launcher, "files")[0], "Files");
+        // Where the configuration wants none, there is none.
+        let mut silent = Launcher::new(Vec::new(), "");
+        assert!(titles(&mut silent, "2+2").is_empty());
+    }
+
+    #[test]
+    fn a_links_word_opens_it_with_the_words_after_it() {
+        let mut launcher = configured(vec![
+            app("Map Editor", &["map"], false),
+            app("Highlighter", &["high"], false),
+        ]);
+        launcher.typed = "gh a&b c++ \u{e7}".to_string();
+        let entries = launcher.entries();
+        assert_eq!(entries[0].title, "GitHub: a&b c++ \u{e7}");
+        assert_eq!(
+            entries[0].open.as_deref(),
+            Some("https://github.com/search?q=a%26b%20c%2B%2B%20%C3%A7")
+        );
+        // A program that is called so goes before it.
+        assert_eq!(
+            titles(&mut launcher, "map ed"),
+            ["Map Editor", "OpenStreetMap: ed"]
+        );
+        // Anything else can be searched for, last.
+        assert_eq!(
+            titles(&mut launcher, "high"),
+            ["Highlighter", "Google: high"]
+        );
+        assert!(titles(&mut launcher, "")
+            .iter()
+            .all(|title| !title.contains("Google")));
+        // What is no address is not opened: it could name a program.
+        let mut profile = LauncherProfile::default();
+        for address in [
+            "calc.exe",
+            "C:\\x.exe",
+            "file:///c:/x.exe",
+            "c://x.exe",
+            "https://",
+        ] {
+            profile.links[0].address = address.to_string();
+            let mut launcher = Launcher::new(Vec::new(), "").configured(profile.clone());
+            assert!(titles(&mut launcher, "g x").is_empty(), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_short_name_finds_what_it_stands_for_first() {
+        let mut launcher = configured(vec![
+            app("Editor", &["editor"], false),
+            app("Zed", &["zed"], false),
+        ]);
+        let found = titles(&mut launcher, "ED");
+        assert_eq!(found[..2], ["Zed", "Editor"]);
+        assert_eq!(titles(&mut launcher, "ov")[0], "Workspace overview");
+    }
+
+    #[test]
+    fn commands_are_found_without_the_mark_but_not_those_that_end_something() {
+        let mut launcher = Launcher::new(vec![app("Workspace Tool", &["w"], false)], "");
+        assert_eq!(
+            titles(&mut launcher, "workspace ov")[..1],
+            ["Workspace overview"]
+        );
+        assert_eq!(titles(&mut launcher, "workspace")[0], "Workspace Tool");
+        assert!(titles(&mut launcher, "quit").is_empty());
+        assert!(titles(&mut launcher, "close").is_empty());
+        assert!(!titles(&mut launcher, "> quit").is_empty());
+    }
+
+    #[test]
+    fn what_was_chosen_for_a_text_comes_first_for_it() {
+        let folder =
+            std::env::temp_dir().join(format!("gevrek-launcher-picks-{}", std::process::id()));
+        let path = folder.join("usage.json");
+        let apps = || {
+            vec![
+                app("Firefox", &["firefox"], false),
+                app("Font Finder", &["fonts"], false),
+            ]
+        };
+        let first = |usage: Usage, typed: &str| {
+            titles(
+                &mut Launcher::new(apps(), "").with(Vec::new(), usage),
+                typed,
+            )[0]
+            .clone()
+        };
+        assert_eq!(first(Usage::load(&path), "fi"), "Firefox");
+        for _ in 0..3 {
+            Usage::load(&path).bump_for("font finder", " Fi", &path);
+        }
+        assert_eq!(first(Usage::load(&path), "fi"), "Font Finder");
+        assert_eq!(first(Usage::load(&path), "firefox"), "Firefox");
+        // Another choice for the same text takes over in its turn.
+        for _ in 0..3 {
+            Usage::load(&path).bump_for("firefox", "fi", &path);
+        }
+        assert_eq!(first(Usage::load(&path), "fi"), "Firefox");
+        // Not more than are remembered, and no long texts.
+        let mut many = Usage::default();
+        for index in 0..PICKS + 5 {
+            many.learn(&format!("text {index}"), "firefox");
+        }
+        many.learn(&"x".repeat(LONGEST_PICK + 1), "firefox");
+        assert_eq!(many.learned.picks.len(), PICKS);
+        assert_eq!(many.learned.picks[0].typed, format!("text {}", PICKS + 4));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn use_long_ago_counts_for_less() {
+        let mut usage = Usage::default();
+        for _ in 0..10 {
+            usage.started("old");
+        }
+        let now = seconds_now();
+        assert_eq!(usage.weight("old", now), 60);
+        assert_eq!(usage.weight("old", now + 40 * 86_400), 24);
+        assert_eq!(usage.weight("never", now), 0);
+        // (A clock that was put back.)
+        assert_eq!(usage.weight("old", 0), 60);
+    }
+
+    #[test]
+    fn an_application_with_a_window_is_marked() {
+        let windows = vec![Open {
+            id: 1,
+            title: "x".to_string(),
+            class: "firefox".to_string(),
+            facts: gevrek_system::pins::Facts {
+                class: "firefox".to_string(),
+                ..Default::default()
+            },
+        }];
+        let mut launcher = Launcher::new(
+            vec![
+                app("Files", &["files"], false),
+                app("Firefox", &["firefox"], false),
+            ],
+            "",
+        )
+        .with(windows, Usage::default());
+        let running: Vec<bool> = launcher
+            .entries()
+            .iter()
+            .map(|entry| entry.running)
+            .collect();
+        assert_eq!(running, [false, true]);
+    }
+
     /// The launcher drawn into a picture, to be looked at:
     ///
     ///     GEVREK_LOOK_OUT=launcher.png cargo test -p gevrek-shell \
@@ -1548,7 +2120,9 @@ mod tests {
         for id in ["mail", "music", "terminal", "firefox"] {
             usage.started(id);
         }
-        let mut launcher = Launcher::new(apps, "foot").with(Vec::new(), usage);
+        let mut launcher = Launcher::new(apps, "foot")
+            .with(Vec::new(), usage)
+            .configured(Default::default());
         launcher.typed = said("GEVREK_LOOK_QUERY").unwrap_or_default();
         let mut painter = gevrek_ui::picture::Painter::sized((SIZE.0, SIZE.1))
             .expect("a graphics device that computes on the processor");
@@ -1690,6 +2264,7 @@ mod tests {
                 id,
                 title: format!("Report {id}"),
                 class: "Writer".into(),
+                ..Default::default()
             })
             .collect();
         let mut launcher = Launcher::new(vec![app("Report", &["report"], false)], "")
@@ -1753,6 +2328,30 @@ mod tests {
             Some("Mail")
         );
         assert!(frame(vec![egui::Event::Text("zzz".into()), key(egui::Key::Enter)]).is_none());
+        // Enter on a mark of the `/` list puts it into the field, and what
+        // is typed next goes after it.
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        assert!(frame(vec![select_all]).is_none());
+        assert!(frame(vec![
+            egui::Event::Text("/comm".into()),
+            key(egui::Key::Enter)
+        ])
+        .is_none());
+        assert_eq!(
+            frame(vec![
+                egui::Event::Text("tutorial".into()),
+                key(egui::Key::Enter)
+            ])
+            .as_deref(),
+            Some("Tutorial")
+        );
+        assert_eq!(launcher.typed, ">tutorial");
     }
 
     #[test]

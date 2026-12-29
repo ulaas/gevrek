@@ -772,9 +772,50 @@ launcher`, or the `launcher` button of the panel). A field in the middle of
 the screen with the keyboard: type a few letters, the arrows move the choice,
 Enter carries it out, Escape puts the launcher away, and so does asking for
 it a second time. It lists the installed applications with their icons, the
-best answer first and among equals the one started most often; open windows
-whose title answers what is typed, to switch to; and after a `>` everything
-gevrek can be told to do that needs nothing said with it.
+best answer first and among equals the one started often and lately; open
+windows whose title answers what is typed, to switch to; and after a `>`
+everything gevrek can be told to do that needs nothing said with it. A dot
+under an application's icon says that it has a window open.
+
+| Typed | Found |
+|---|---|
+| `/` | Everything that can be typed first; Enter puts it into the field |
+| `@ budget` | Open windows |
+| `> overview` | gevrek's commands. Most are found without the `>` too, from three letters on; those that quit gevrek or close something need it |
+| `: address` | What was copied lately |
+| `2*(3+4)`, `20% off 150` | The answer; Enter copies it |
+| `72 f to c`, `5 km in miles` | The same in another unit |
+| `3pm pst in est`, `time in tokyo` | The time there |
+| `gh smithay` | A link (GitHub's search), opened with the words after its own |
+
+Answers are worked out on this machine. A link is opened in the browser, and
+only when its line is chosen; what is typed is sent nowhere before that. The
+last line offers what was typed to one of the links, Google as it is at
+first. So where nothing else answers, Enter searches the web for it.
+
+The launcher learns: what is chosen for the same letters again and again
+comes first for them. That is kept on this machine only, in
+`launcher-learned.json` beside the counts of what was started, in gevrek's
+state folder.
+
+`desktop.shell.launcher` (the studio has it with the panels) has the rest:
+
+```json
+"launcher": {
+  "answers": true,
+  "links": [
+    { "keyword": "mdn", "name": "MDN", "address": "https://developer.mozilla.org/search?q={query}" }
+  ],
+  "search_with": "mdn",
+  "aliases": [{ "alias": "ff", "opens": "Firefox" }]
+}
+```
+
+`links` takes the place of the ones there at first (`g`, `gh`, `yt`, `wiki`,
+`map`). An address needs its scheme (`https://`, or a program's own such as
+`obsidian://`). `search_with` is the keyword of the link on the last line;
+empty, there is none. An alias opens an installed program by its name, or one
+of gevrek's commands by the name it has after a `>`.
 
 Use `@` to browse open windows alone. For example, `@ budget` finds
 windows whose title or application class contains “budget”. Type `>` by
@@ -798,7 +839,7 @@ Left or Escape returns to that application.
   a shortcut's "run as administrator" or working folder counts. It has the
   rights gevrek-shell runs with. Windows lets no window keep the keyboard:
   a click on another window takes it, and the launcher then closes, as a
-  menu does. Nothing is listed after a `:` yet.
+  menu does. After a `:` it lists what was copied since gevrek-shell began.
 
 **Window switcher.** Type words from the app, window title or workspace
 to narrow the list. Move with Tab, Shift+Tab, the arrows or the mouse wheel.

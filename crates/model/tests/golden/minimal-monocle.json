@@ -806,6 +806,38 @@
           60,
           60
         ]
+      },
+      "launcher": {
+        "answers": true,
+        "links": [
+          {
+            "keyword": "g",
+            "name": "Google",
+            "address": "https://www.google.com/search?q={query}"
+          },
+          {
+            "keyword": "gh",
+            "name": "GitHub",
+            "address": "https://github.com/search?q={query}"
+          },
+          {
+            "keyword": "yt",
+            "name": "YouTube",
+            "address": "https://www.youtube.com/results?search_query={query}"
+          },
+          {
+            "keyword": "wiki",
+            "name": "Wikipedia",
+            "address": "https://en.wikipedia.org/w/index.php?search={query}"
+          },
+          {
+            "keyword": "map",
+            "name": "OpenStreetMap",
+            "address": "https://www.openstreetmap.org/search?query={query}"
+          }
+        ],
+        "search_with": "g",
+        "aliases": []
       }
     },
     "input": {

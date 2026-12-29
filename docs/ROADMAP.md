@@ -469,8 +469,11 @@ and becomes a test item in section 1 until it is seen.
 ### 2c. Smaller things (from Noctalia)
 
 - [ ] **L** The login screen given the person's look.
-- [ ] **any** The launcher: ranked by use, a calculator, `/` alone for its
-      prefixes, a picker for scripts.
+- [ ] **person** The launcher, seen on a desktop (built 2026-12-30, held by
+      tests): ranked by use and by what was chosen for the same letters, a
+      calculator with units and times, `/` for what can be typed, links and
+      a web search, short names, a dot under what is open.
+- [ ] **any** The launcher: a picker for scripts.
 - [ ] **any** The clipboard's history kept encrypted; a password
       manager's copies left out of it.
 - [ ] **any** A surface waits a moment for its icons before it is shown.
@@ -692,3 +695,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-10 | Fedora | Copies of a panel module (`clock#2`, `custom#mail`) with their own looks and settings (`copies`), in the shell's shared code for Linux and Windows and in the studio; item 2a.1 ticked | Tests and clippy pass natively and for Windows; macOS type-checked |
 | 2026-12-10 | Fedora | The studio's Default applications page: the common kinds and every type, chosen in `mimeapps.list` on Linux, through Windows' own chooser on Windows (it lets no program set a default), through LaunchServices on macOS; items in 1e, 3 and 4 | Tests and clippy pass natively; Windows and macOS type-checked and linted |
 | 2026-12-29 | Windows 11 | Faults found while the engine was compared with another writing of it, in `crates/engine`. A window that was out of sight stayed so on a workspace that is shown: a tab behind another that was made to float (alone, or with its whole workspace), the next tab of a group whose front one was moved away, a tab that took the keyboard, a floating window that joined a group, a window a graph or a scratchpad gave to the workspace, a floating window of a display that came back. `focus_next` left two tabs of a group in sight; `focus_direction` could give the keyboard to a tab behind another; a refused `focus_monitor_workspace` changed the display worked on; tiling one window where all have to float took its place on top and among the others; a workspace made by a command where the configuration gives the display none had the built-in borders and tab strip | Each held by a test; the runs of chance look at what is in sight now (2040 runs clean). Tests and clippy pass on Windows; not seen on a running desktop |
+| 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |

@@ -54,7 +54,8 @@ its Wayland compositor.
 
 - A panel on every display: workspaces, the open windows, a tray, the
   clock, sound, network, battery
-- A launcher that finds programs, gevrek's own commands and what you copied
+- A launcher that finds programs, windows, gevrek's own commands and what you
+  copied, answers sums, units and times, and searches the web
 - A control centre for sound, wireless, bluetooth, brightness, the night
   light and what is playing
 - Notifications, on-screen displays for volume and brightness, a window
@@ -170,7 +171,7 @@ and offers the tour.
 
 | | |
 |---|---|
-| `Super`+`D` | The launcher: a program, `>` a command, `:` what you copied |
+| `Super`+`D` | The launcher: a program, a sum, `/` for all that can be typed |
 | `Super`+`F1` | Every key, as your configuration has them |
 | `Super`+`F2` | The tutorial |
 | `Super`+`S` | The control centre |
