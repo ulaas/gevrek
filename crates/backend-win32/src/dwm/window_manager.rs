@@ -1,3 +1,4 @@
+use super::composed;
 use super::{
     animations as animation_styles, rules::WindowInfo as RuleWindowInfo, DwmAnimationType,
     RuleEngine, RuntimeAnimationScheduler, TransitionScope,
@@ -521,6 +522,22 @@ unsafe fn rect_ring_region(x: i32, y: i32, width: i32, height: i32, thickness: i
     outer
 }
 
+/// The colour and strength of a border's window. (One the compositor
+/// draws has them in its picture, which `apply_border_window_region` gives
+/// it; the window itself is as solid as can be.)
+///
+/// # Safety
+/// `border_hwnd` is a border window of this thread, or was.
+unsafe fn tone_border_window(border_hwnd: HWND, color: (u8, u8, u8), alpha: u8) {
+    let solid = if composed::draws(border_hwnd) {
+        composed::tone(border_hwnd, color, alpha);
+        255
+    } else {
+        alpha
+    };
+    let _ = SetLayeredWindowAttributes(border_hwnd, COLORREF(0), solid, LWA_ALPHA);
+}
+
 /// The shape of a border's window: the ring around its window.
 ///
 /// # Safety
@@ -539,6 +556,11 @@ unsafe fn apply_border_window_region(
     }
 
     let inset = (border_width + border_offset).max(1);
+    // (One the compositor draws is given its picture, and no shape.)
+    if composed::draws(border_hwnd) {
+        composed::ring(border_hwnd, (width, height), inset, style);
+        return;
+    }
     if width <= inset * 2 || height <= inset * 2 {
         return;
     }
@@ -2226,6 +2248,9 @@ impl WindowManager {
                         if shape_box(border) != Some(wanted) {
                             shape(border, Some(wanted));
                         }
+                    } else if composed::draws(border) && shape_box(border).is_some() {
+                        // (It is given no ring that would undo the cut.)
+                        shape(border, None);
                     }
                 }
                 continue;
@@ -2253,6 +2278,8 @@ impl WindowManager {
                     // lies behind the window where the ring's hole was.)
                     if let Some(part) = part_on_display(around, *display) {
                         shape(border, Some(part));
+                    } else if composed::draws(border) {
+                        shape(border, None);
                     }
                 }
             }
@@ -5108,6 +5135,16 @@ impl WindowManager {
 
     /// Advance every runtime-owned animation by one event-loop frame.
     pub fn tick_runtime_animations(&mut self) -> Result<()> {
+        if composed::to_be_drawn_again() {
+            let borders: Vec<_> = self
+                .border_windows
+                .iter()
+                .map(|(target, info)| (*target, info.current_color, info.current_alpha))
+                .collect();
+            for (target, color, alpha) in borders {
+                let _ = self.apply_border_visual(target, color, alpha);
+            }
+        }
         let frame = self.animation_scheduler.tick(Instant::now());
         let close_windows = frame.close_windows;
         if frame.rectangles.is_empty() {
@@ -5143,6 +5180,9 @@ impl WindowManager {
             // placed by itself with every look at what is there, as
             // before, and is known from then on.
             let now = Instant::now();
+            // (Every border's picture changes in the same picture of the
+            // display.)
+            let _together = composed::together();
             let mut only_moved: Vec<(WindowHandle, HWND, HWND, i32, i32)> = Vec::new();
             // (The frames around the windows are asked for once in a
             // motion, here as in the moving itself.)
@@ -5903,7 +5943,11 @@ impl WindowManager {
 
             // Create the border overlay window with layered style for better performance
             let border_hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, // Layered for performance, transparent to mouse, not in taskbar
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | composed::window_style(), // Layered for performance, transparent to mouse, not in taskbar
                 windows::core::PCWSTR(class_name_wide.as_ptr()),
                 windows::core::w!(""),
                 if in_sight {
@@ -5925,12 +5969,7 @@ impl WindowManager {
             SetWindowLongW(border_hwnd, GWLP_USERDATA, color.0 as i32);
 
             // Set layered window attributes: color key (magenta = transparent interior) + alpha
-            let _ = SetLayeredWindowAttributes(
-                border_hwnd,
-                COLORREF(0),
-                self.classic_border_alpha(alpha),
-                LWA_ALPHA,
-            );
+            tone_border_window(border_hwnd, (r, g, b), self.classic_border_alpha(alpha));
 
             // Position border behind the target window
             // NOTE: No SWP_ASYNCWINDOWPOS here - border must be positioned synchronously
@@ -6158,7 +6197,11 @@ impl WindowManager {
 
             // Create the border overlay window
             let border_hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | composed::window_style(),
                 windows::core::PCWSTR(class_name_wide.as_ptr()),
                 windows::core::w!(""),
                 if in_sight {
@@ -6180,12 +6223,7 @@ impl WindowManager {
             SetWindowLongW(border_hwnd, GWLP_USERDATA, color.0 as i32);
 
             // Set layered window attributes: color key (magenta = transparent interior) + alpha
-            let _ = SetLayeredWindowAttributes(
-                border_hwnd,
-                COLORREF(0),
-                self.classic_border_alpha(alpha),
-                LWA_ALPHA,
-            );
+            tone_border_window(border_hwnd, (r, g, b), self.classic_border_alpha(alpha));
 
             // Position border behind the target window
             // NOTE: No SWP_ASYNCWINDOWPOS - synchronous on creation to prevent flicker
@@ -6580,12 +6618,7 @@ impl WindowManager {
             let (r, g, b) = color_rgb;
 
             // Update layered window attributes: color key + alpha
-            let _ = SetLayeredWindowAttributes(
-                border_hwnd,
-                COLORREF(0),
-                self.classic_border_alpha(alpha),
-                LWA_ALPHA,
-            );
+            tone_border_window(border_hwnd, (r, g, b), self.classic_border_alpha(alpha));
 
             // Update border color in window user data
             let color = COLORREF((b as u32) << 16 | (g as u32) << 8 | (r as u32));
@@ -6663,12 +6696,7 @@ impl WindowManager {
             // Re-apply layered attributes AFTER painting to force DWM to
             // re-read the window surface (DWM caches layered window surfaces
             // and only re-reads them when it detects a change).
-            let _ = SetLayeredWindowAttributes(
-                border_hwnd,
-                COLORREF(0),
-                self.classic_border_alpha(alpha),
-                LWA_ALPHA,
-            );
+            tone_border_window(border_hwnd, (r, g, b), self.classic_border_alpha(alpha));
 
             log::trace!(
                 "Updated animated border visual for window {} to rgb({},{},{}) alpha {}",
@@ -8703,6 +8731,16 @@ unsafe extern "system" fn border_window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        // (One the compositor draws has nothing to paint on.)
+        // (Begun and ended all the same: a window asked to paint that only
+        // says it is valid is asked again, without end.)
+        WM_PAINT if composed::draws(hwnd) => {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(hwnd, &mut ps);
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND if composed::draws(hwnd) => LRESULT(1),
         WM_PAINT => {
             // Get window dimensions
             let mut rect = RECT::default();
@@ -8759,6 +8797,7 @@ unsafe extern "system" fn border_window_proc(
         WM_CLOSE => LRESULT(0),
         WM_DESTROY => {
             // Clean up when border window is destroyed
+            composed::forget(hwnd);
             SetWindowLongW(hwnd, GWLP_USERDATA, 0);
             LRESULT(0)
         }

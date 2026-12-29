@@ -9,6 +9,7 @@
 //! `WindowManager` keeps one of these per bordered window and calls `sync`
 //! wherever it moves, recolours, shows or hides the border.
 
+use super::composed;
 use gevrek_engine::decoration_render::{self as render, DecorationSpec};
 use gevrek_model::settings::WindowEffectsProfile;
 use std::collections::HashMap;
@@ -28,6 +29,10 @@ struct Aura {
     /// show changes, and only its border when just the gradient turned.
     look: Option<render::Prepared>,
     position: (i32, i32),
+    /// What it was last sized to, and the device it was last drawn with,
+    /// where the compositor draws it (`composed`).
+    size: (i32, i32),
+    generation: u64,
 }
 
 struct Tint {
@@ -115,6 +120,10 @@ unsafe extern "system" fn plain_window_proc(
         WM_ERASEBKGND => LRESULT(1),
         // (Only gevrek takes these away, as it does a border.)
         WM_CLOSE => LRESULT(0),
+        WM_DESTROY => {
+            composed::forget(hwnd);
+            LRESULT(0)
+        }
         // Never take the mouse or the focus.
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -306,7 +315,11 @@ impl Auras {
         // until `remove_aura` destroys it.
         let aura = self.auras.entry(key).or_insert_with(|| unsafe {
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | composed::window_style(),
                 AURA_CLASS,
                 windows::core::w!(""),
                 WS_POPUP,
@@ -320,10 +333,17 @@ impl Auras {
                 None,
             )
             .unwrap_or_default();
+            if composed::draws(hwnd) {
+                // (A layered window is not seen before it is told how
+                // solid it is; its picture says the rest.)
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            }
             Aura {
                 hwnd,
                 look: None,
                 position: (i32::MIN, i32::MIN),
+                size: (spec.width(), spec.height()),
+                generation: 0,
             }
         });
         if aura.hwnd.is_invalid() {
@@ -332,29 +352,67 @@ impl Auras {
         // SAFETY: the glow is a window of this thread's own; `present` lets
         // go of all it makes. The window it lies behind is only named.
         unsafe {
-            let redraw = match aura.look.as_mut() {
-                Some(look) if look.shows(&spec) => {
-                    if look.spec().gradient_angle == spec.gradient_angle {
-                        false
-                    } else if look.is_released() {
+            let composed = composed::draws(aura.hwnd);
+            if composed {
+                let size = (spec.width(), spec.height());
+                if aura.position != position || aura.size != size {
+                    let _ = SetWindowPos(
+                        aura.hwnd,
+                        None,
+                        position.0,
+                        position.1,
+                        size.0,
+                        size.1,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    aura.position = position;
+                    aura.size = size;
+                }
+                let generation = composed::generation();
+                if aura.generation != generation {
+                    aura.generation = generation;
+                    aura.look = None;
+                }
+            }
+            // One colour all around: laid in parts, never drawn as large
+            // as the window. Everything else is one picture.
+            let in_parts = composed && composed::around(aura.hwnd, &spec);
+            if in_parts {
+                aura.look = None;
+            }
+            let mut turned = false;
+            let redraw = !in_parts
+                && match aura.look.as_mut() {
+                    Some(look) if look.shows(&spec) => {
+                        if look.spec().gradient_angle == spec.gradient_angle {
+                            false
+                        } else if look.is_released() {
+                            aura.look = Some(render::Prepared::new(&spec));
+                            true
+                        } else {
+                            look.turn(spec.gradient_angle);
+                            turned = true;
+                            true
+                        }
+                    }
+                    _ => {
                         aura.look = Some(render::Prepared::new(&spec));
                         true
-                    } else {
-                        look.turn(spec.gradient_angle);
-                        true
                     }
-                }
-                _ => {
-                    aura.look = Some(render::Prepared::new(&spec));
-                    true
-                }
-            };
+                };
             if redraw {
                 if let Some(look) = aura.look.as_mut() {
-                    present(aura.hwnd, position, look);
+                    let shown = if composed {
+                        composed::given(aura.hwnd, look, turned)
+                    } else {
+                        present(aura.hwnd, position, look);
+                        true
+                    };
                     // The window has the picture now. The copy is kept only
                     // where the border turns (the focused window).
-                    if !(turns && target.focused) {
+                    if !shown {
+                        aura.look = None;
+                    } else if !(turns && target.focused) {
                         look.release();
                     }
                 }

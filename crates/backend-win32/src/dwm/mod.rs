@@ -4,6 +4,7 @@ pub use gevrek_engine::{
     animation_scheduler, animations, container, focus_manager, layouts, ring, rules, workspace,
 };
 mod aura;
+mod composed;
 pub mod hidden_journal;
 pub mod hwnd_map;
 pub mod monitor;
