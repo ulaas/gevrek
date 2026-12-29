@@ -5,7 +5,7 @@
 # Fedora build links against.
 
 pkgname=gevrek-git
-pkgver=0.8.6
+pkgver=0.8.7
 pkgrel=1
 pkgdesc="A tiling window manager and desktop for Wayland"
 arch=('x86_64' 'aarch64')
@@ -29,7 +29,7 @@ sha256sums=('SKIP')
 
 pkgver() {
     cd gevrek
-    printf '0.8.6.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=9 HEAD)"
+    printf '0.8.7.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=9 HEAD)"
 }
 
 prepare() {

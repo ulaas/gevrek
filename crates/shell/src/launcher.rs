@@ -1178,7 +1178,7 @@ pub fn draw(
                                 .hint_text(hint)
                                 .font(egui::FontId::proportional(17.0))
                                 .desired_width(f32::INFINITY)
-                                .vertical_align(egui::Align::Center)
+                                .align(egui::Align2::LEFT_CENTER)
                                 .frame(egui::Frame::NONE),
                         )
                     })
