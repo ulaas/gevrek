@@ -5627,7 +5627,7 @@ impl WindowManager {
             return Ok(());
         }
 
-        let skip = match Self::defer_window_positions(&targets) {
+        let skip = match move_together_in_time(&targets) {
             Ok(()) => {
                 log::trace!("Batch positioned {} windows", targets.len());
                 return Ok(());
@@ -8117,6 +8117,97 @@ fn posted_move_stands(
     since: Duration,
 ) -> bool {
     now.is_some_and(|now| now != asked) && since < POSTED_MOVE_LIMIT
+}
+
+/// The windows of one batch: each, its window, and its outer rectangle (x,
+/// y, width, height).
+type Batch = Vec<(WindowHandle, HWND, i32, i32, i32, i32)>;
+
+/// The longest a batch of moves is waited for.
+const BATCH_LIMIT: Duration = Duration::from_secs(1);
+
+/// A batch on its way to the thread that carries it out, and where that
+/// says how it went.
+struct BatchAsked {
+    batch: Batch,
+    done: std::sync::mpsc::Sender<std::result::Result<(), Option<usize>>>,
+}
+// SAFETY: a window's handle is a number that means the same to every
+// thread; nothing is read through it.
+unsafe impl Send for BatchAsked {}
+
+thread_local! {
+    /// The thread that carries out this one's batches.
+    static MOVER: RefCell<Option<std::sync::mpsc::Sender<BatchAsked>>> =
+        const { RefCell::new(None) };
+}
+
+/// Move windows in one batch (`WindowManager::defer_window_positions`), and
+/// wait for it no longer than `BATCH_LIMIT`.
+///
+/// `EndDeferWindowPos` comes back when every window's program has answered.
+/// One that answered a moment ago (`is_hung`) may stop for good while it
+/// is being moved (a terminal that waited for itself did), and the window
+/// manager stood still with it: no key, no command, no other window. So
+/// another thread waits. When it takes too long it is left to its wait
+/// (it ends by itself, should the program go on or end), and the windows
+/// are sent their places by post, as after any batch that failed.
+fn move_together_in_time(targets: &Batch) -> std::result::Result<(), Option<usize>> {
+    // SAFETY: plain questions about windows that may be gone.
+    let own = unsafe {
+        let this = windows::Win32::System::Threading::GetCurrentThreadId();
+        targets
+            .iter()
+            .any(|target| GetWindowThreadProcessId(target.1, None) == this)
+    };
+    // (A window of this thread's answers only while this thread does not
+    // wait for another.)
+    if own {
+        return WindowManager::defer_window_positions(targets);
+    }
+    let (done, answer) = std::sync::mpsc::channel();
+    let asked = BatchAsked {
+        batch: targets.clone(),
+        done,
+    };
+    let sent = MOVER.with(|mover| {
+        let mut mover = mover.borrow_mut();
+        if mover.is_none() {
+            let (sender, batches) = std::sync::mpsc::channel::<BatchAsked>();
+            std::thread::Builder::new()
+                .name("gevrek-mover".into())
+                .spawn(move || {
+                    for asked in batches {
+                        let how = WindowManager::defer_window_positions(&asked.batch);
+                        let _ = asked.done.send(how);
+                    }
+                })
+                .ok()?;
+            *mover = Some(sender);
+        }
+        mover.as_ref()?.send(asked).ok()
+    });
+    if sent.is_none() {
+        MOVER.with(|mover| mover.borrow_mut().take());
+        return Err(None);
+    }
+    if let Ok(how) = answer.recv_timeout(BATCH_LIMIT) {
+        return how;
+    }
+    log::warn!(
+        "{} windows were not moved in {BATCH_LIMIT:?}: a program among them does not answer; \
+         they are sent their places by post",
+        targets.len()
+    );
+    MOVER.with(|mover| mover.borrow_mut().take());
+    // (Whoever answered before is asked again.)
+    RESPONSIVENESS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        for target in targets {
+            cache.remove(&(target.1 .0 as isize));
+        }
+    });
+    Err(None)
 }
 
 /// A window that is given another size: it, from where, to where.
@@ -11159,6 +11250,101 @@ mod exit_animation_tests {
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
         }
+    }
+
+    /// A window of a thread that hears its messages. With `stops`, its
+    /// program stops for good when it is moved (until `GO_ON`).
+    fn window_of_another_thread(stops: bool) -> WindowHandle {
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        unsafe extern "system" fn stopping(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if message == WM_WINDOWPOSCHANGING {
+                while !GO_ON.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
+        let (made, window) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: a window of this thread's own, which lives as long as
+            // the test's process or its thread.
+            unsafe {
+                let class = windows::core::w!("gevrek stopping test window");
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(stopping),
+                    lpszClassName: class,
+                    ..Default::default()
+                });
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    if stops {
+                        class
+                    } else {
+                        windows::core::w!("STATIC")
+                    },
+                    windows::core::w!("gevrek mover test window"),
+                    WS_POPUP,
+                    -30000,
+                    -30000,
+                    200,
+                    150,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                made.send(hwnd.0 as isize).unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+        });
+        WindowHandle(window.recv().unwrap())
+    }
+    static GO_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    #[test]
+    fn a_program_that_stops_while_it_is_moved_does_not_stop_the_window_manager() {
+        let window_manager = WindowManager::new();
+        let (stops, goes_on) = (
+            window_of_another_thread(true),
+            window_of_another_thread(false),
+        );
+        let (one, other) = (
+            Rect::new(-30000, -29000, 300, 200),
+            Rect::new(-29000, -29000, 400, 250),
+        );
+        let started = Instant::now();
+        window_manager
+            .batch_move_resize(&[(stops, one), (goes_on, other)])
+            .unwrap();
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(3), "it came back: {took:?}");
+        // The next one is not waited for at all: it is known by now.
+        let started = Instant::now();
+        window_manager
+            .batch_move_resize(&[(stops, one), (goes_on, other)])
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let there = |window, place| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while itself_at(window) != place && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(itself_at(window), place);
+        };
+        there(goes_on, other);
+        // And the one that stopped is where it was sent when it goes on.
+        GO_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+        there(stops, one);
     }
 
     /// A layout that takes a while, and no other movement.
