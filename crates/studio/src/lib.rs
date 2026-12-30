@@ -48,6 +48,8 @@ mod styles;
 /// The system's own idle times, where the system keeps them.
 #[cfg(windows)]
 pub mod system_idle;
+#[cfg(windows)]
+pub mod taskbar;
 pub mod theme_card;
 pub mod tryout;
 pub mod wallpaper_preview;

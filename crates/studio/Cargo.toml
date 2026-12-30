@@ -51,9 +51,18 @@ wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 anyhow = { workspace = true }
 log = { workspace = true }
 
+# The window's handle, to keep a starting taskbar's message from winit
+# (taskbar.rs).
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+
 [build-dependencies]
 embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The pictures of the pages: drawn without a window and compared.
 gevrek-ui = { path = "../ui", features = ["picture"] }
+
+# A real window of the version eframe uses, for the test in `taskbar.rs`.
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }

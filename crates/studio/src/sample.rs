@@ -183,6 +183,8 @@ fn open(
             ..Default::default()
         },
         Box::new(move |creation| {
+            #[cfg(windows)]
+            crate::taskbar::keep_from_winit(creation);
             let wake = creation.egui_ctx.clone();
             Ok(Box::new(Sample {
                 name: title,

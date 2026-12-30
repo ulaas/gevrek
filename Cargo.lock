@@ -2207,6 +2207,7 @@ dependencies = [
  "image",
  "jiff",
  "log",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
@@ -2214,6 +2215,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "winit",
 ]
 
 [[package]]

@@ -138,7 +138,11 @@ fn main() -> anyhow::Result<()> {
             viewport,
             ..Default::default()
         },
-        Box::new(move |creation| Ok(Box::new(Studio::new(&creation.egui_ctx, options)))),
+        Box::new(move |creation| {
+            #[cfg(windows)]
+            gevrek_studio::taskbar::keep_from_winit(creation);
+            Ok(Box::new(Studio::new(&creation.egui_ctx, options)))
+        }),
     )
     .map_err(|error| anyhow::anyhow!("the window could not be opened: {error}"))
 }

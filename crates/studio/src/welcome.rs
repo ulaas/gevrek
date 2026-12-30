@@ -1025,6 +1025,8 @@ pub fn run(address: String, appearance: &std::path::Path) -> anyhow::Result<bool
             ..Default::default()
         },
         Box::new(move |creation| {
+            #[cfg(windows)]
+            crate::taskbar::keep_from_winit(creation);
             let wake = creation.egui_ctx.clone();
             let link = Link::start(address, move || wake.request_repaint());
             link.send(Request::Fetch);
