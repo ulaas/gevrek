@@ -153,6 +153,47 @@ mod program {
         }
     }
 
+    /// The console takes a line, shows it as it is typed and knows Ctrl+C,
+    /// until this goes. (A program that ran before may have left it without:
+    /// then Enter ended no line, and a question was waited at for good.)
+    #[cfg(windows)]
+    struct Lines(isize, u32);
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleMode(console: isize, mode: *mut u32) -> i32;
+        fn SetConsoleMode(console: isize, mode: u32) -> i32;
+    }
+
+    #[cfg(windows)]
+    impl Lines {
+        fn on() -> Option<Self> {
+            use std::os::windows::io::AsRawHandle;
+            const PROCESSED_LINE_ECHO: u32 = 0b111;
+            /// Keys come as a terminal's sequences: Backspace would be one.
+            const TERMINAL: u32 = 0x200;
+            let console = std::io::stdin().as_raw_handle() as isize;
+            let mut before = 0;
+            // SAFETY: this program's own input, and a number that is filled.
+            unsafe {
+                if GetConsoleMode(console, &mut before) == 0 {
+                    return None;
+                }
+                SetConsoleMode(console, before & !TERMINAL | PROCESSED_LINE_ECHO);
+            }
+            Some(Self(console, before))
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Lines {
+        fn drop(&mut self) {
+            // SAFETY: as above.
+            unsafe { SetConsoleMode(self.0, self.1) };
+        }
+    }
+
     fn add(name: &str, address: String, fingerprint: Option<String>) -> Result<()> {
         machines::check_name(name)?;
         let reached = line::reach(&address)?;
@@ -173,6 +214,8 @@ mod program {
                 }
                 print!("Is it the same? [y/N] ");
                 std::io::stdout().flush()?;
+                #[cfg(windows)]
+                let _lines = Lines::on();
                 let mut answer = String::new();
                 std::io::stdin().read_line(&mut answer)?;
                 if !matches!(answer.trim(), "y" | "Y" | "yes") {
