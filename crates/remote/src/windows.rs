@@ -10,7 +10,7 @@
 use crate::line::{Reader, Writer};
 use crate::screen::{locked, Screen};
 use crate::session::{self, Manners, View};
-use crate::{programs, system, Input};
+use crate::{clients, programs, system, Input};
 use anyhow::{anyhow, bail, Result};
 use gevrek_model::remote::{RemoteAsk, RemoteTell, WINDOWS_NAME, WINDOW_NAME};
 use std::io::{BufRead, BufReader};
@@ -44,16 +44,12 @@ fn tell(writer: &mut Writer, what: &RemoteTell) -> Result<()> {
     Ok(writer.send(&line)?)
 }
 
-pub fn refuse(writer: &mut Writer, why: &str) -> Result<()> {
-    let why = why.to_string();
-    tell(writer, &RemoteTell::Refused { why })
-}
-
 /// Tell of the windows until the other side goes, and do what it asks.
 pub fn tell_of_all(
     reader: Reader,
     mut writer: Writer,
     manners: &Arc<Mutex<Manners>>,
+    who: Who,
 ) -> Result<()> {
     let over = Arc::new(AtomicBool::new(false));
     let answers = Arc::new(Mutex::new(Vec::new()));
@@ -63,7 +59,7 @@ pub fn tell_of_all(
         std::thread::Builder::new()
             .name("gevrek-remote-asked".to_string())
             .spawn(move || {
-                let result = hear(reader, &manners, &answers);
+                let result = hear(reader, &manners, &answers, &who);
                 over.store(true, Ordering::SeqCst);
                 result
             })?
@@ -89,7 +85,32 @@ pub fn tell_of_all(
         .unwrap_or_else(|_| bail!("the hearing thread fell over"))
 }
 
-fn hear(reader: Reader, manners: &Mutex<Manners>, answers: &Mutex<Vec<RemoteTell>>) -> Result<()> {
+/// Who asks: the id of a machine that was added, and its address.
+pub struct Who {
+    pub client: Option<String>,
+    pub address: std::net::IpAddr,
+}
+
+/// What a machine asks about itself. `None`: it asks something else.
+fn of_itself(asked: &RemoteAsk, who: &Who) -> Option<Result<Option<RemoteTell>>> {
+    Some(match (asked, &who.client) {
+        (RemoteAsk::Introduce { name, before }, None) => {
+            clients::add(name, before.as_deref(), who.address)
+                .map(|key| Some(RemoteTell::Introduced { key }))
+        }
+        (RemoteAsk::Introduce { .. }, Some(_)) => Err(anyhow!("It has a key already")),
+        (RemoteAsk::Leave, Some(id)) => clients::remove(id).map(|()| Some(RemoteTell::Left)),
+        (RemoteAsk::Leave, None) => Ok(Some(RemoteTell::Left)),
+        _ => return None,
+    })
+}
+
+fn hear(
+    reader: Reader,
+    manners: &Mutex<Manners>,
+    answers: &Mutex<Vec<RemoteTell>>,
+    who: &Who,
+) -> Result<()> {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -106,7 +127,10 @@ fn hear(reader: Reader, manners: &Mutex<Manners>, answers: &Mutex<Vec<RemoteTell
         if line.last() != Some(&b'\n') {
             bail!("it asks something longer than any question is");
         }
-        let done = match serde_json::from_slice(&line) {
+        let asked = serde_json::from_slice(&line);
+        let itself = asked.as_ref().ok().and_then(|asked| of_itself(asked, who));
+        let done = match asked {
+            _ if itself.is_some() => itself.unwrap_or(Ok(None)),
             _ if locked(manners).view_only => {
                 Err(anyhow!("Whoever connects to that machine may only look"))
             }
@@ -117,7 +141,7 @@ fn hear(reader: Reader, manners: &Mutex<Manners>, answers: &Mutex<Vec<RemoteTell
             Ok(RemoteAsk::Start { program }) => {
                 programs::start(&program).map(|()| Some(RemoteTell::Started { program }))
             }
-            Ok(RemoteAsk::Unknown) => Err(anyhow!("gevrek there is older and cannot do that")),
+            Ok(_) => Err(anyhow!("gevrek there is older and cannot do that")),
             Err(error) => bail!("it asks something that is not understood: {error}"),
         };
         let answer = done.unwrap_or_else(|error| {

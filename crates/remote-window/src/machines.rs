@@ -3,10 +3,10 @@
 //! the configuration.
 
 use anyhow::{bail, Context, Result};
-use gevrek_system::remote_secret;
+use gevrek_model::remote::CLIENT_KEY;
+use gevrek_system::remote_windows::{self, KEPT};
+use gevrek_system::{remote_secret, remote_windows::is_name};
 use serde::{Deserialize, Serialize};
-
-const KEPT: &str = "machine-";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Machine {
@@ -17,23 +17,23 @@ pub struct Machine {
     pub password: String,
 }
 
-/// A name is a file's name too, and is typed in the launcher.
 pub fn check_name(name: &str) -> Result<()> {
-    let fine = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit();
-    if name.is_empty()
-        || name.len() > 40
-        || !name.starts_with(fine)
-        || !name.chars().all(|letter| fine(letter) || letter == '-')
-    {
+    if !is_name(name) {
         bail!("A machine's name is made of small letters (a to z), digits and hyphens");
     }
     Ok(())
 }
 
+impl Machine {
+    /// Whether it has given this one a key, which it can take back; else
+    /// it is the password.
+    pub fn has_key(&self) -> bool {
+        self.password.starts_with(CLIENT_KEY)
+    }
+}
+
 pub fn names() -> Vec<String> {
-    let mut names = remote_secret::kept_names(KEPT);
-    names.retain(|name| check_name(name).is_ok());
-    names
+    remote_windows::machines()
 }
 
 pub fn get(name: &str) -> Result<Machine> {
@@ -50,23 +50,35 @@ pub fn keep(name: &str, machine: &Machine) -> Result<()> {
         .context("the machine could not be kept")
 }
 
-pub fn forget(name: &str) -> Result<()> {
-    check_name(name)?;
-    remote_secret::forget(&format!("{KEPT}{name}"))
-        .with_context(|| format!("{name} could not be forgotten"))
+/// Call a machine something else. Its windows here are hidden: they are known
+/// by the name.
+pub fn rename(name: &str, new: &str) -> Result<()> {
+    let machine = get(name)?;
+    check_name(new)?;
+    if new == name {
+        return Ok(());
+    }
+    if names().iter().any(|other| other == new) {
+        bail!("Another machine is called {new} already");
+    }
+    keep(new, &machine)?;
+    let programs = remote_windows::programs(name);
+    if let Err(error) = remote_windows::keep_programs(new, &programs) {
+        log::debug!("the programs of {new} are asked for again: {error}");
+    }
+    forget(name)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The machine that has this certificate, by the name it is known by.
+pub fn with_fingerprint(fingerprint: &str) -> Option<String> {
+    let has = |name: &String| get(name).is_ok_and(|one| one.fingerprint == fingerprint);
+    names().into_iter().find(has)
+}
 
-    #[test]
-    fn a_name_cannot_lead_out_of_the_folder() {
-        for name in ["desk", "pc-2", "0"] {
-            assert!(check_name(name).is_ok(), "{name}");
-        }
-        for name in ["", "../x", "a/b", "a.new", "Desk", "-a", "ş", "a b"] {
-            assert!(check_name(name).is_err(), "{name}");
-        }
-    }
+pub fn forget(name: &str) -> Result<()> {
+    check_name(name)?;
+    remote_windows::hide_all(name);
+    remote_windows::forget_programs(name);
+    remote_secret::forget(&format!("{KEPT}{name}"))
+        .with_context(|| format!("{name} could not be forgotten"))
 }

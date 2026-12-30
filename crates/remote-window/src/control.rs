@@ -1,10 +1,11 @@
 //! What is said about a machine's windows and programs: lines of JSON.
 
 use crate::line::sign_in;
-use crate::machines::Machine;
+use crate::machines::{self, Machine};
 use anyhow::{bail, Context, Result};
 use gevrek_model::remote::{RemoteAsk, RemoteProgram, RemoteTell, RemoteWindow, WINDOWS_NAME};
 use gevrek_remote::line::{Reader, Writer};
+use gevrek_remote::session::machine_name;
 use std::io::{BufRead, BufReader, Read};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,48 @@ impl Control {
         };
         control.until(|tell| matches!(tell, RemoteTell::Windows { .. }).then_some(()))?;
         Ok(control)
+    }
+
+    /// To a machine that is known, by its name. Where it was added by an
+    /// older gevrek it gets its own key on the way.
+    pub fn to(name: &str) -> Result<Self> {
+        let mut machine = machines::get(name)?;
+        let mut control = Self::new(&machine)?;
+        if machine.has_key() || !control.introduce(&mut machine, None)? {
+            return Ok(control);
+        }
+        machines::keep(name, &machine)?;
+        // (Known by its key from the first moment.)
+        Self::new(&machine)
+    }
+
+    /// Have this machine given a key of its own, in place of the password.
+    /// `before`: the key it had. Whether there is one: an older gevrek gives
+    /// none.
+    pub fn introduce(&mut self, machine: &mut Machine, before: Option<String>) -> Result<bool> {
+        self.ask(&RemoteAsk::Introduce {
+            name: machine_name(),
+            before,
+        })?;
+        loop {
+            match self.hear()? {
+                RemoteTell::Introduced { key } => {
+                    machine.password = key;
+                    return Ok(true);
+                }
+                RemoteTell::Refused { why } => {
+                    log::info!("the password is kept, no key was given: {why}");
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Have the other machine forget this one.
+    pub fn leave(&mut self) -> Result<()> {
+        self.ask(&RemoteAsk::Leave)?;
+        self.until(|tell| matches!(tell, RemoteTell::Left).then_some(()))
     }
 
     fn hear(&mut self) -> Result<RemoteTell> {
@@ -68,6 +111,12 @@ impl Control {
             RemoteTell::Programs { programs } => Some(programs.clone()),
             _ => None,
         })
+    }
+
+    /// Wait, however long it takes, until the windows are others.
+    pub fn changed(&mut self) -> Result<()> {
+        self.reader.get_ref().patience(None)?;
+        self.until(|tell| matches!(tell, RemoteTell::Windows { .. }).then_some(()))
     }
 
     /// Start a program and wait for a window that was not there before.

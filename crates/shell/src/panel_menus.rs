@@ -84,6 +84,8 @@ pub enum Menu {
     /// Who uses the microphone, the camera and the screen, as it was when
     /// the mark was pressed.
     Privacy(gevrek_system::privacy::InUse),
+    /// The windows of other machines, to be shown here and hidden.
+    RemoteWindows,
 }
 
 /// The look of the shell on a menu's surface: its fonts once, its colours
@@ -272,6 +274,19 @@ pub fn open<S: PanelShell>(
                         Flow::Close
                     }
                 }
+            })
+        }
+        Menu::RemoteWindows => {
+            let mut list = crate::remote_windows::List::open();
+            let size = crate::remote_windows::size(gevrek_system::remote_windows::machines().len());
+            control.popup(panel, anchor, size, move |ui, _| {
+                let _held = &alive;
+                let shell = state.borrow();
+                let palette = begin!(ui, shell);
+                if crate::remote_windows::draw(ui, &palette, &mut list) {
+                    return Flow::Close;
+                }
+                Flow::Continue
             })
         }
         Menu::Calendar => {

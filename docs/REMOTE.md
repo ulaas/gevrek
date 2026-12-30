@@ -46,8 +46,26 @@ gevrek can show single windows of another machine that runs gevrek among its
 own: the program runs there, the window is here, and is tiled and moved like
 any other.
 
+A machine shows its whole desktop or single windows, not both at a time. While
+nobody is connected either may begin; the first decides, and the other is told
+so until the last one of that sort has gone. (`gevrek remote windows`,
+`programs` and the like count as windows for the moment they take.)
+
 On the machine whose windows are to be shown: switch the remote desktop on, and
-"Single windows" (`windows`) with it. On the one that shows them:
+"Windows" with it. On the one that shows them: gevrek studio, page "Remote
+desktop", "Add a machine". It asks for the address, shows the certificate's
+fingerprint to be compared with the page there, and asks for the password.
+
+Then:
+
+- **The panel's module "Remote windows"** (gevrek studio, page "Panels") lists
+  what is open on each machine. A press shows a window here or hides it again;
+  the cross closes the program's window there. It is connected only while the
+  list is open.
+- **The launcher** finds the programs of a machine after its name: `desk fire`.
+  Tab completes the name. Enter starts the program there and shows it here.
+
+The same in a terminal:
 
 ```sh
 gevrek remote add desk 192.168.1.20   # asks for the fingerprint and the password
@@ -55,7 +73,15 @@ gevrek remote windows desk            # what is open there
 gevrek remote open desk mail          # by its number, or a part of its title
 gevrek remote programs desk
 gevrek remote start desk firefox      # starts it there and shows it here
+gevrek remote hide desk mail          # hides it here
 gevrek remote close desk mail         # closes the program's window there
+
+gevrek remote machines                # those that are known
+gevrek remote try desk                # whether it answers and lets this one in
+gevrek remote rename desk office
+gevrek remote address desk 192.168.1.30
+gevrek remote fingerprint 192.168.1.20
+gevrek remote forget desk             # here, and this machine there
 ```
 
 - Closing the window here only hides it: the program goes on there, and `open`
@@ -63,12 +89,31 @@ gevrek remote close desk mail         # closes the program's window there
 - The window there is made as large as the one here. Where gevrek there had it
   tiled, it floats meanwhile.
 - When the line goes, the window stays and comes back by itself.
-- The password and the certificate's fingerprint are kept beside gevrek's state,
-  as the remote desktop's own password is. A machine that shows another
-  certificate later is not told the password.
+- A machine that shows another certificate later is told nothing. If it was set
+  up anew, add it again (the key on its line in gevrek studio).
+- The windows shown here end with gevrek.
 - What is copied here is offered to the other machine while its window has the
   keyboard; what is copied there comes here. (Linux: where the compositor has
   the data control protocol, as gevrek's.)
+
+### Who may: the clients
+
+The password is used once, to add a machine. Each machine added gets a key of
+its own, kept where the remote desktop's password is, and stands on the page
+"Remote desktop" of the other one, under "Clients". There it can be
+
+- switched off and on again,
+- renamed,
+- removed: it then has to be added again, with the password.
+
+All of it is felt at once, also by windows that are being shown. Another
+password changes nothing for clients that were added; whoever came by the old
+one has to go. A key is for windows alone, not for the desktop.
+
+"Connected now" on the same page disconnects whoever is there (they may come
+again), and blocks the address of an ordinary VNC viewer. A machine that was
+added before there were keys gets one by itself the next time it connects; with
+an older gevrek on the other side the password is kept instead.
 
 What is not there yet:
 

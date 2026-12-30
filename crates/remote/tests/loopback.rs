@@ -98,6 +98,8 @@ fn server(view: View) -> Server {
                 let rules = Rules {
                     identity: &identity,
                     allow_unencrypted: true,
+                    client: &|_| None,
+                    admit: &|_, _| Ok(()),
                     password: PASSWORD,
                 };
                 match let_in(&mut reader, &mut writer, &rules) {

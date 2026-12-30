@@ -3,11 +3,13 @@
 use crate::screen::{locked, Screen};
 use crate::security::{self, Came, Guard, Identity, Rules, WrongPassword};
 use crate::session::{self, machine_name, Manners, View};
-use crate::{line, system, windows};
+use crate::{clients, line, system, windows};
 use anyhow::{Context, Result};
 use gevrek_model::remote::{
-    RemoteConfig, RemoteReach, RemoteState, RemoteStatus, RemoteViewer, MOST_DISPLAYS,
+    RemoteConfig, RemoteReach, RemoteState, RemoteStatus, RemoteViewer, CLIENT_IS_DISMISSED,
+    DESKTOP_IS_SHOWN, MOST_DISPLAYS, WINDOWS_ARE_SHOWN,
 };
+use gevrek_system::remote_clients::{self, Client};
 use gevrek_system::remote_secret;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -34,6 +36,8 @@ struct Desk {
     at_the_door: AtomicUsize,
     next: AtomicU64,
     connections: Mutex<BTreeMap<u64, Connection>>,
+    /// Those that were disconnected here a moment ago.
+    dismissed: Mutex<Vec<Dismissed>>,
     changed: mpsc::Sender<Event>,
 }
 
@@ -41,8 +45,30 @@ struct Connection {
     /// To end it.
     socket: TcpStream,
     since: Instant,
+    /// What it came for, from the moment it is let in.
+    sort: Option<Sort>,
+    /// The machine that was added and is this one.
+    client: Option<String>,
     /// What is told of it, once it was let in.
     viewer: Option<RemoteViewer>,
+}
+
+/// Somebody that was disconnected here. gevrek comes back by itself when a
+/// line goes; for a moment it is told that this one did not just go.
+struct Dismissed {
+    client: Option<String>,
+    address: IpAddr,
+    since: Instant,
+}
+
+const DISMISSED: Duration = Duration::from_secs(20);
+
+/// What somebody is connected for. All that are connected at one time are for
+/// the same: the first decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Desktop,
+    Windows,
 }
 
 enum Event {
@@ -106,6 +132,7 @@ pub fn run(mut tell: impl Write) -> Result<()> {
         at_the_door: AtomicUsize::new(0),
         next: AtomicU64::new(1),
         connections: Mutex::default(),
+        dismissed: Mutex::default(),
         changed: events.clone(),
     });
     system::start(Arc::clone(&desk.screen), Arc::clone(&desk.manners))?;
@@ -113,6 +140,11 @@ pub fn run(mut tell: impl Write) -> Result<()> {
 
     let mut doors: Option<(Wanted, Result<Doors, String>)> = None;
     let mut password_set: Option<SystemTime> = remote_secret::password_set_at();
+    // (What was asked of a server that ran before is not this one's.)
+    if let Err(error) = remote_clients::change(|book| book.dismissed.clear()) {
+        log::warn!("the list of clients cannot be written: {error}");
+    }
+    let mut book_changed = None;
     let mut said = None;
     let mut configured = false;
     let mut displays = Vec::new();
@@ -146,11 +178,17 @@ pub fn run(mut tell: impl Write) -> Result<()> {
             continue;
         }
         desk.end(|connection| connection.viewer.is_none() && connection.since.elapsed() > SIGN_IN);
+        let changed = remote_clients::changed_at();
+        if changed != book_changed {
+            book_changed = changed;
+            desk.go_by_the_book();
+        }
         let set = remote_secret::password_set_at();
         if set != password_set {
-            // Another password: whoever came in by the old one goes.
+            // Another password: whoever came in by the old one goes. (Not
+            // the machines that have a key: those are on the list.)
             password_set = set;
-            desk.end_all();
+            desk.end(|connection| set.is_none() || connection.client.is_none());
         }
         let config = locked(&desk.config).clone();
         if !config.display_ports {
@@ -313,8 +351,72 @@ impl Desk {
 
     fn end(&self, which: impl Fn(&Connection) -> bool) {
         for connection in locked(&self.connections).values().filter(|one| which(one)) {
-            let _ = connection.socket.shutdown(std::net::Shutdown::Both);
+            line::end(&connection.socket);
         }
+    }
+
+    /// The list of clients is another: who is no longer let in goes, and who
+    /// was disconnected.
+    fn go_by_the_book(&self) {
+        let mut book = remote_clients::read();
+        for viewer in locked(&self.connections)
+            .values_mut()
+            .filter_map(|connection| connection.viewer.as_mut())
+        {
+            if let Some(client) = book.client(&viewer.client) {
+                viewer.name.clone_from(&client.name);
+            }
+        }
+        let clients = book.clone();
+        let gone = |connection: &Connection| {
+            let not_known = connection
+                .client
+                .as_ref()
+                .is_some_and(|id| !clients.clients.iter().any(|one| one.id == *id && !one.off));
+            let address = connection.socket.peer_addr();
+            not_known || address.is_ok_and(|address| clients.blocks(address.ip()))
+        };
+        self.end(gone);
+        if book.dismissed.is_empty() {
+            return;
+        }
+        let mut ended = Vec::new();
+        for (number, connection) in locked(&self.connections).iter() {
+            if let (true, Ok(address)) = (
+                book.dismissed.contains(number),
+                connection.socket.peer_addr(),
+            ) {
+                ended.push(Dismissed {
+                    client: connection.client.clone(),
+                    address: address.ip().to_canonical(),
+                    since: Instant::now(),
+                });
+            }
+        }
+        locked(&self.dismissed).extend(ended);
+        self.end_these(&book.dismissed);
+        let done = remote_clients::change(|new| {
+            new.dismissed.retain(|one| !book.dismissed.contains(one));
+        });
+        if let Err(error) = done {
+            log::warn!("the list of clients cannot be written: {error}");
+        }
+    }
+
+    fn end_these(&self, numbers: &[u64]) {
+        for (number, connection) in locked(&self.connections).iter() {
+            if numbers.contains(number) {
+                line::end(&connection.socket);
+            }
+        }
+    }
+
+    fn was_dismissed(&self, client: Option<&str>, address: IpAddr) -> bool {
+        let mut dismissed = locked(&self.dismissed);
+        dismissed.retain(|one| one.since.elapsed() < DISMISSED);
+        dismissed.iter().any(|one| {
+            one.client.as_deref() == client && (client.is_some() || one.address == address)
+        })
     }
 
     /// Somebody connects.
@@ -326,13 +428,6 @@ impl Desk {
         let reach = locked(&self.config).reach;
         if !security::may_knock(reach, peer, own.ip()) {
             log::warn!("{peer} is not let to the remote desktop: it is not in reach");
-            return;
-        }
-        if let Some(wait) = self.guard.waits(peer) {
-            log::warn!(
-                "{peer} guessed the password wrong too often and waits {} s",
-                wait.as_secs()
-            );
             return;
         }
         if self.at_the_door.load(Ordering::SeqCst) >= MOST_AT_THE_DOOR {
@@ -349,6 +444,8 @@ impl Desk {
             Connection {
                 socket: to_end,
                 since: Instant::now(),
+                sort: None,
+                client: None,
                 viewer: None,
             },
         );
@@ -375,6 +472,48 @@ impl Desk {
         }
     }
 
+    /// Whether one that knows the password may have what it came for. From
+    /// then on it counts: looked at and noted in one go, so that of two that
+    /// come at once for different things only one is let in.
+    fn admit(
+        &self,
+        number: u64,
+        peer: IpAddr,
+        name: &str,
+        client: Option<&Client>,
+    ) -> Result<(), String> {
+        let sort = match windows::asked(name) {
+            Some(_) if !locked(&self.config).windows => {
+                return Err(
+                    "Its windows are not shared: gevrek studio there, page Remote desktop, has \
+                     the switch"
+                        .to_string(),
+                );
+            }
+            Some(_) => Sort::Windows,
+            // (What its key is for.)
+            None if client.is_some() => {
+                return Err("A machine that was added is shown windows, not the desktop".into());
+            }
+            None => Sort::Desktop,
+        };
+        let client = client.map(|client| client.id.clone());
+        if sort == Sort::Windows && self.was_dismissed(client.as_deref(), peer) {
+            return Err(CLIENT_IS_DISMISSED.to_string());
+        }
+        let mut connections = locked(&self.connections);
+        match connections.values().find_map(|other| other.sort) {
+            Some(Sort::Desktop) if sort != Sort::Desktop => return Err(DESKTOP_IS_SHOWN.into()),
+            Some(Sort::Windows) if sort != Sort::Windows => return Err(WINDOWS_ARE_SHOWN.into()),
+            _ => {}
+        }
+        if let Some(own) = connections.get_mut(&number) {
+            own.sort = Some(sort);
+            own.client = client;
+        }
+        Ok(())
+    }
+
     fn receive(
         &self,
         socket: TcpStream,
@@ -386,7 +525,22 @@ impl Desk {
         socket.set_nodelay(true)?;
         // (A viewer that no longer takes anything is gone.)
         socket.set_write_timeout(Some(Duration::from_secs(30)))?;
+        notice_loss(&socket);
         let (mut reader, mut writer) = line::halves(socket)?;
+        let away = if remote_clients::read().blocks(peer) {
+            Some("This machine's address is blocked there".to_string())
+        } else {
+            self.guard.waits(peer).map(|wait| {
+                format!(
+                    "The password was wrong too often. The next try can be made in {} seconds",
+                    wait.as_secs() + 1
+                )
+            })
+        };
+        if let Some(why) = away {
+            security::turn_away(&mut reader, &mut writer, &why)?;
+            anyhow::bail!("it is turned away: {why}");
+        }
         let allow_unencrypted = locked(&self.config).allow_unencrypted;
         let came_in = remote_secret::password()
             .context("there is no password")
@@ -395,11 +549,17 @@ impl Desk {
                     identity: &self.identity,
                     allow_unencrypted,
                     password: &password,
+                    client: &clients::of_key,
+                    admit: &|name, client| self.admit(number, peer, name, client),
                 };
                 security::let_in(&mut reader, &mut writer, &rules)
             });
         drop(door);
-        let Came { encrypted, name } = match came_in {
+        let Came {
+            encrypted,
+            name,
+            client,
+        } = match came_in {
             Ok(came) => came,
             Err(error) => {
                 if error.is::<WrongPassword>() {
@@ -409,13 +569,15 @@ impl Desk {
             }
         };
         self.guard.was_right(peer);
-        let asked = windows::asked(&name);
-        if asked.is_some() && !locked(&self.config).windows {
-            if asked == Some(windows::Asked::List) {
-                windows::refuse(&mut writer, "Its windows are not shared: gevrek studio there, page Remote desktop, has the switch")?;
-            }
-            anyhow::bail!("it asks for windows, which are not shared");
+        let who = windows::Who {
+            client: client.as_ref().map(|client| client.id.clone()),
+            address: peer,
+        };
+        let (client, client_name) = client.map_or_else(Default::default, |one| (one.id, one.name));
+        if !client.is_empty() {
+            clients::came(&client, peer);
         }
+        let asked = windows::asked(&name);
         let shows = match &view {
             _ if asked == Some(windows::Asked::List) => "the list of windows".to_string(),
             _ if asked.is_some() => "one window".to_string(),
@@ -436,12 +598,19 @@ impl Desk {
                 address: peer.to_string(),
                 shows,
                 encrypted,
+                number,
+                client: client.clone(),
+                name: client_name,
             });
+        }
+        // (It may have been switched off since its key was looked at.)
+        if !client.is_empty() {
+            self.go_by_the_book();
         }
         let _ = self.changed.send(Event::Viewers);
         match asked {
             Some(windows::Asked::List) => {
-                return windows::tell_of_all(reader, writer, &self.manners);
+                return windows::tell_of_all(reader, writer, &self.manners, who);
             }
             Some(windows::Asked::One(window)) => {
                 return windows::show_one(reader, writer, window, &self.manners);
@@ -458,6 +627,23 @@ impl Desk {
             input,
         )
     }
+}
+
+/// Have the system ask by itself whether the other side is still there. (A
+/// machine that sleeps or loses its network says nothing; it would be counted
+/// as connected until something is to be sent, and keep others out.)
+fn notice_loss(socket: &TcpStream) {
+    let socket = socket2::SockRef::from(socket);
+    let asks = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(10))
+        .with_interval(Duration::from_secs(5))
+        .with_retries(4);
+    if let Err(error) = socket.set_tcp_keepalive(&asks) {
+        log::debug!("a viewer that is lost is noticed late: {error}");
+    }
+    // (What was sent and not taken is given up after as long.)
+    #[cfg(target_os = "linux")]
+    let _ = socket.set_tcp_user_timeout(Some(Duration::from_secs(30)));
 }
 
 /// Hear the window manager, on a thread of its own.

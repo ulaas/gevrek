@@ -42,6 +42,9 @@ pub struct Entry {
     /// The application is started by a message on the session's bus
     /// (`DBusActivatable`); the `command` is for where that fails.
     pub activate: Option<Activation>,
+    /// A program of another machine (its name there, the program's id), to
+    /// be started there and its window shown here.
+    pub remote: Option<(String, String)>,
     /// An address to open with what opens it, in place of a command.
     pub open: Option<String>,
     /// It is put into the field instead of being carried out (a mark or
@@ -271,9 +274,14 @@ enum Hit {
     Answer,
     /// A link of the configuration, with the words typed after its own.
     Link(usize),
+    /// Another machine whose name begins as is typed.
+    Machine(usize),
+    /// A program of the machine whose name is typed first.
+    Remote(usize),
     /// The link that is offered for whatever is typed.
     Search(usize),
-    /// A mark that can be typed, or (after them) a link's word.
+    /// A mark that can be typed, or (after them) a link's word, or (after
+    /// those) a machine's name.
     Help(usize),
 }
 
@@ -325,6 +333,8 @@ pub struct Launcher {
     /// applications started last, then the ones that are always there);
     /// none: the keys are the list's.
     pub on_row: Option<usize>,
+    /// The other machines, and their programs.
+    remote: crate::remote_windows::Programs,
 }
 
 /// How many lines are shown.
@@ -481,6 +491,7 @@ impl Launcher {
             terminal: terminal.to_string(),
             actions_of: None,
             on_row: None,
+            remote: Default::default(),
             tint: None,
         }
     }
@@ -492,6 +503,13 @@ impl Launcher {
         self.profile
             .links
             .retain(|link| link.is_address() && !link.keyword.trim().is_empty());
+        self.invalidate();
+        self
+    }
+
+    /// With the machines whose programs are found after their names.
+    pub fn with_machines(mut self, machines: crate::remote_windows::Programs) -> Self {
+        self.remote = machines;
         self.invalidate();
         self
     }
@@ -712,6 +730,7 @@ impl Launcher {
                 .map(|link| format!("{} {}", link.keyword, link.name));
             return marks
                 .chain(links)
+                .chain(self.remote.machines.iter().cloned())
                 .enumerate()
                 .filter(|(_, text)| text.to_lowercase().contains(&asked))
                 .map(|(n, _)| Hit::Help(n))
@@ -735,6 +754,11 @@ impl Launcher {
                 })
                 .map(|(n, _)| Hit::Command(n))
                 .collect();
+        }
+        // A machine is named: its programs, and nothing of this one.
+        if let Some((machine, words)) = self.remote.named(&self.typed) {
+            let found = self.remote.matching(machine, words);
+            return found.into_iter().map(Hit::Remote).collect();
         }
         let windows = self
             .windows
@@ -781,6 +805,10 @@ impl Launcher {
             }) {
                 hits.push(Hit::Search(link));
             }
+            // (After what is here: Tab takes it wherever it stands.)
+            let at = hits.len().min(1);
+            let machines = self.remote.beginning(typed);
+            hits.splice(at..at, machines.into_iter().map(Hit::Machine));
             if let Some(meant) = self.alias_of(typed) {
                 hits.retain(|hit| *hit != meant);
                 hits.insert(0, meant);
@@ -847,6 +875,34 @@ impl Launcher {
                     sign: Some(theme::icons::GLOBE),
                     ..Default::default()
                 }
+            }
+            Hit::Machine(i) => {
+                let name = &self.remote.machines[i];
+                Entry {
+                    title: name.clone(),
+                    detail: "Programs of this machine  \u{b7}  Tab".to_string(),
+                    types: Some(format!("{name} ")),
+                    sign: Some(theme::icons::DESKTOP),
+                    ..Default::default()
+                }
+            }
+            Hit::Remote(i) => {
+                let machine = self.remote.named(&self.typed).map(|(machine, _)| machine);
+                let found =
+                    machine.and_then(|machine| Some((machine, self.remote.program(machine, i)?)));
+                let Some((machine, program)) = found else {
+                    return Entry::default();
+                };
+                Entry {
+                    title: program.name.clone(),
+                    detail: format!("Start on {machine}, its window comes here"),
+                    remote: Some((machine.to_string(), program.id.clone())),
+                    sign: Some(theme::icons::SCREENCAST),
+                    ..Default::default()
+                }
+            }
+            Hit::Help(i) if i >= MARKS.len() + self.profile.links.len() => {
+                self.entry(Hit::Machine(i - MARKS.len() - self.profile.links.len()))
             }
             Hit::Help(i) => match MARKS.get(i) {
                 Some((mark, title, detail)) => Entry {
@@ -923,6 +979,15 @@ impl Launcher {
     }
 
     fn refresh(&mut self) {
+        // (Asked once, when it is first named.)
+        let named = self.remote.named(&self.typed);
+        if let Some(machine) = named.map(|(machine, _)| machine.to_string()) {
+            self.remote.ask(&machine);
+        }
+        if self.remote.hear() {
+            // (Its programs are there: the list is made again.)
+            self.results.query = None;
+        }
         if self.results.query.as_deref() == Some(self.typed.as_str())
             && self.results.actions == self.actions_of
         {
@@ -1098,10 +1163,21 @@ pub fn draw(
     static FIXED: LazyLock<Vec<(&str, Entry)>> = LazyLock::new(always_there);
     let fixed = &*FIXED;
     let row_len = recent.len() + fixed.len();
+    let mut completed = None;
     if context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)) {
         launcher.on_row = tabbed(launcher.on_row, row_len, true);
     } else if pressed(egui::Key::Tab) {
-        launcher.on_row = tabbed(launcher.on_row, row_len, false);
+        // (A machine's name that is begun is completed first.)
+        completed = launcher
+            .remote
+            .completed(&launcher.typed)
+            .filter(|_| launcher.on_row.is_none() && launcher.actions_of.is_none());
+        if completed.is_none() {
+            launcher.on_row = tabbed(launcher.on_row, row_len, false);
+        }
+    }
+    if launcher.remote.waits() {
+        context.request_repaint_after(std::time::Duration::from_millis(150));
     }
     launcher.on_row = launcher.on_row.filter(|at| *at < row_len);
     if let Some(at) = launcher.on_row {
@@ -1493,7 +1569,12 @@ pub fn draw(
             if entries.is_empty() {
                 ui.add_space(64.0);
                 ui.vertical_centered(|ui| {
+                    let remote = launcher.remote.named(&launcher.typed);
+                    let remote = remote.map(|(machine, _)| launcher.remote.nothing(machine));
                     let (title, tip) = match launcher.typed.trim_start().chars().next() {
+                        _ if remote.is_some() => remote
+                            .as_ref()
+                            .map_or(("", ""), |(title, tip)| (title.as_str(), tip.as_str())),
                         Some('@') => (
                             "No matching windows",
                             "Search by window title or application name.",
@@ -1512,12 +1593,13 @@ pub fn draw(
                         ),
                     };
                     ui.label(egui::RichText::new(title).size(17.0).color(palette.text));
-                    ui.colored_label(palette.muted, tip);
+                    ui.add(egui::Label::new(egui::RichText::new(tip).color(palette.muted)).wrap());
                 });
             }
             // A line that only says what to type: into the field with it,
             // the cursor after it.
-            if let Some(types) = asked.run.as_ref().and_then(|entry| entry.types.clone()) {
+            let types = asked.run.as_ref().and_then(|entry| entry.types.clone());
+            if let Some(types) = completed.or(types) {
                 asked = Asked::default();
                 let end = egui::text::CCursor::new(types.chars().count());
                 let mut field = egui::TextEdit::load_state(&context, field_id).unwrap_or_default();
@@ -1939,6 +2021,23 @@ mod tests {
         assert!(titles(&mut silent, "2+2").is_empty());
     }
 
+    /// Another machine's programs are found after its name, and not before.
+    #[test]
+    fn a_machines_name_leads_to_its_programs() {
+        let mut launcher = configured(vec![app("Desktop icons", &["icons"], false)]);
+        launcher.remote.machines = vec!["desk".to_string()];
+        let titles = titles(&mut launcher, "des");
+        assert_eq!(titles[..2], ["Desktop icons", "desk"]);
+        let machine = launcher.entries()[1].clone();
+        assert_eq!(machine.types.as_deref(), Some("desk "));
+        launcher.typed = "/desk".to_string();
+        assert_eq!(launcher.entries()[0].types.as_deref(), Some("desk "));
+        // (No program of the other machine is there to be asked: the test has
+        // none beside it. Nothing of this machine is offered in its place.)
+        launcher.typed = "desk icons".to_string();
+        assert!(launcher.entries().is_empty());
+    }
+
     #[test]
     fn a_links_word_opens_it_with_the_words_after_it() {
         let mut launcher = configured(vec![
@@ -2123,7 +2222,8 @@ mod tests {
         }
         let mut launcher = Launcher::new(apps, "foot")
             .with(Vec::new(), usage)
-            .configured(Default::default());
+            .configured(Default::default())
+            .with_machines(crate::remote_windows::Programs::of_known_machines());
         launcher.typed = said("GEVREK_LOOK_QUERY").unwrap_or_default();
         let mut painter = gevrek_ui::picture::Painter::sized((SIZE.0, SIZE.1))
             .expect("a graphics device that computes on the processor");

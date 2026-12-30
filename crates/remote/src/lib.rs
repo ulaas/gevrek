@@ -16,6 +16,7 @@
 //!   not been sent.
 //! - [`encode`]: the pictures as VNC writes them.
 //! - [`session`]: a viewer that was let in. [`security`]: who is.
+//!   [`clients`]: the machines that have a key of their own.
 //! - [`server`]: the ports, and what the window manager is told.
 //! - [`windows`]: single windows, for gevrek on another machine;
 //!   [`programs`]: what it can start here. [`wm`]: the gevrek of this one.
@@ -25,6 +26,7 @@
 #![cfg(any(windows, target_os = "linux"))]
 #![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
 
+pub mod clients;
 pub mod clipboard;
 pub mod encode;
 pub mod line;

@@ -591,6 +591,8 @@ pub struct Screen {
     /// The clipboard's text, with a number that counts the changes, and
     /// the viewer it came from (0: this machine).
     clipboard: Mutex<(u64, u64, Arc<str>)>,
+    /// Of the window that is shown, where it is one.
+    title: Mutex<Option<String>>,
 }
 
 impl Screen {
@@ -685,6 +687,21 @@ impl Screen {
         self.ring();
     }
 
+    pub fn set_title(&self, title: &str) {
+        {
+            let mut known = locked(&self.title);
+            if known.as_deref() == Some(title) {
+                return;
+            }
+            *known = Some(title.to_string());
+        }
+        self.ring();
+    }
+
+    pub fn title(&self) -> Option<String> {
+        locked(&self.title).clone()
+    }
+
     pub fn set_unseen(&self, unseen: bool) {
         if self.unseen.swap(unseen, Ordering::SeqCst) != unseen {
             self.ring();
@@ -696,6 +713,14 @@ impl Screen {
     }
 
     pub fn copied(&self, from: u64, text: &str) {
+        // (Offered, it would arrive as nothing, in place of what is there.)
+        if text.len() > crate::clipboard::LONGEST {
+            log::info!(
+                "a text of {} bytes is not shared: it is too long",
+                text.len()
+            );
+            return;
+        }
         {
             let mut clipboard = locked(&self.clipboard);
             // (What a viewer put there comes back as the system's own.)

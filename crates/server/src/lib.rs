@@ -454,6 +454,9 @@ fn remote_state_to_proto(
                 address: viewer.address.clone(),
                 shows: viewer.shows.clone(),
                 encrypted: viewer.encrypted,
+                number: viewer.number,
+                client: viewer.client.clone(),
+                name: viewer.name.clone(),
             })
             .collect(),
     }

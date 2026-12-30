@@ -16,10 +16,11 @@ fn main() -> anyhow::Result<()> {
 mod program {
     use anyhow::{bail, Context, Result};
     use clap::{Parser, Subcommand};
-    use gevrek_model::remote::RemoteWindow;
+    use gevrek_model::remote::{RemoteProgram, RemoteTell, RemoteWindow, CLIENT_IS_GONE};
     use gevrek_remote_window::control::Control;
     use gevrek_remote_window::machines::{self, Machine};
     use gevrek_remote_window::{line, window};
+    use gevrek_system::remote_windows;
     use std::io::{IsTerminal, Write};
     use std::process::{Command, Stdio};
     use std::time::Duration;
@@ -46,9 +47,17 @@ mod program {
             #[arg(long)]
             fingerprint: Option<String>,
         },
+        /// The fingerprint of the certificate a machine shows
+        Fingerprint { address: String },
+        /// Whether a known machine answers and lets this one in
+        Try { name: String },
+        /// Call a machine something else here
+        Rename { name: String, new: String },
+        /// A known machine is found at another address now
+        Address { name: String, address: String },
         /// The machines that are known
         Machines,
-        /// Forget a machine and its password
+        /// Forget a machine, and have it forget this one
         Forget { name: String },
         /// The windows that are open there
         Windows {
@@ -62,6 +71,8 @@ mod program {
             /// Its number, or a part of its title that no other has
             window: String,
         },
+        /// Hide a window of it here; it stays open there
+        Hide { name: String, window: String },
         /// Close a window there
         Close { name: String, window: String },
         /// The programs that can be started there
@@ -76,6 +87,10 @@ mod program {
             /// Its id, or its name
             program: String,
         },
+        /// Tell of its windows, a line of JSON whenever that changes, for as
+        /// long as somebody holds this program's input
+        #[command(hide = true)]
+        Watch { name: String },
         #[command(hide = true)]
         Show { name: String, window: u64 },
     }
@@ -93,17 +108,41 @@ mod program {
                     println!("No machine is known: gevrek remote add <name> <address>");
                 }
                 for name in names {
-                    println!("{name}\t{}", machines::get(&name)?.address);
+                    match machines::get(&name) {
+                        Ok(machine) => println!("{name}\t{}", machine.address),
+                        Err(error) => println!("{name}\t{error:#}"),
+                    }
                 }
                 Ok(())
             }
-            What::Forget { name } => {
-                machines::forget(&name)?;
-                println!("{name} is forgotten, and its password");
+            What::Fingerprint { address } => {
+                println!("{}", line::reach(&address)?.fingerprint);
                 Ok(())
             }
+            What::Try { name } => {
+                let windows = Control::to(&name)?.windows.len();
+                println!("{name} answers: {windows} windows are open there");
+                Ok(())
+            }
+            What::Rename { name, new } => {
+                machines::rename(&name, &new)?;
+                println!("{name} is called {new} now");
+                Ok(())
+            }
+            What::Address { name, address } => {
+                let machine = Machine {
+                    address,
+                    ..machines::get(&name)?
+                };
+                // (Refused where another certificate is shown there.)
+                Control::new(&machine)?;
+                machines::keep(&name, &machine)?;
+                println!("{name} is at {} now", machine.address);
+                Ok(())
+            }
+            What::Forget { name } => forget(&name),
             What::Windows { name, json } => {
-                let control = Control::new(&machines::get(&name)?)?;
+                let control = Control::to(&name)?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&control.windows)?);
                 } else {
@@ -114,11 +153,27 @@ mod program {
                 Ok(())
             }
             What::Open { name, window } => {
-                let control = Control::new(&machines::get(&name)?)?;
+                let control = Control::to(&name)?;
                 open(&name, control.find(&window)?)
             }
+            What::Hide { name, window } => {
+                // (By its number without asking there: that machine may be
+                // out of reach.)
+                let window = match window.parse() {
+                    Ok(number) => number,
+                    Err(_) => {
+                        let control = Control::to(&name)?;
+                        control.find(&window)?.window
+                    }
+                };
+                if !remote_windows::hide(&name, window) {
+                    bail!("That window is not shown here");
+                }
+                Ok(())
+            }
+            What::Watch { name } => watch(&name),
             What::Close { name, window } => {
-                let mut control = Control::new(&machines::get(&name)?)?;
+                let mut control = Control::to(&name)?;
                 let window = control.find(&window)?.clone();
                 control.close(window.window).with_context(|| {
                     format!(
@@ -130,7 +185,7 @@ mod program {
                 Ok(())
             }
             What::Programs { name, json } => {
-                let programs = Control::new(&machines::get(&name)?)?.programs()?;
+                let programs = programs(&name, &mut Control::to(&name)?)?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&programs)?);
                 } else {
@@ -144,7 +199,11 @@ mod program {
             What::Show { name, window } => {
                 gevrek_logging::Logging::new("gevrek-remote-window", log::LevelFilter::Info).init();
                 gevrek_system::priority::for_the_desktop("gevrek-remote-window");
-                let shown = window::show(&name, machines::get(&name)?, window);
+                let Some(here) = remote_windows::Shown::begin(&name, window)? else {
+                    log::info!("a window of {name} is shown here already");
+                    return Ok(());
+                };
+                let shown = window::show(&name, machines::get(&name)?, window, here);
                 if let Err(error) = &shown {
                     log::error!("a window of {name} is not shown: {error:#}");
                 }
@@ -194,9 +253,33 @@ mod program {
         }
     }
 
+    fn forget(name: &str) -> Result<()> {
+        // (One that is broken can be forgotten as well.)
+        let told = match machines::get(name) {
+            Ok(machine) if machine.has_key() => {
+                Control::new(&machine).and_then(|mut control| control.leave())
+            }
+            _ => Ok(()),
+        };
+        machines::forget(name)?;
+        match told {
+            Err(error) if !error.to_string().ends_with(CLIENT_IS_GONE) => println!(
+                "{name} is forgotten here. It still has this machine among its clients, where it \
+                 can be removed in gevrek studio: {error:#}"
+            ),
+            _ => println!("{name} is forgotten"),
+        }
+        Ok(())
+    }
+
     fn add(name: &str, address: String, fingerprint: Option<String>) -> Result<()> {
         machines::check_name(name)?;
         let reached = line::reach(&address)?;
+        let known = machines::with_fingerprint(&reached.fingerprint);
+        if let Some(known) = known.filter(|known| known != name) {
+            bail!("That machine is known already, as {known}");
+        }
+        let before = machines::get(name).ok();
         match fingerprint {
             Some(known) if !known.trim().eq_ignore_ascii_case(&reached.fingerprint) => bail!(
                 "It shows another fingerprint, and is not added:\n{}",
@@ -231,14 +314,16 @@ mod program {
             std::io::stdin().read_line(&mut line)?;
             line.trim_end_matches(['\r', '\n']).to_string()
         };
-        let machine = Machine {
+        let mut machine = Machine {
             address,
             fingerprint: reached.fingerprint.clone(),
             password,
         };
         drop(reached);
         // (Whether the password is right, and windows are shown.)
-        let control = Control::new(&machine)?;
+        let mut control = Control::new(&machine)?;
+        let same = before.filter(|one| one.has_key() && one.fingerprint == machine.fingerprint);
+        control.introduce(&mut machine, same.map(|one| one.password))?;
         machines::keep(name, &machine)?;
         println!(
             "{name} is known now: {} windows are open there",
@@ -248,8 +333,8 @@ mod program {
     }
 
     fn start(name: &str, meant: &str) -> Result<()> {
-        let mut control = Control::new(&machines::get(name)?)?;
-        let programs = control.programs()?;
+        let mut control = Control::to(name)?;
+        let programs = programs(name, &mut control)?;
         let is = |text: &str| text.eq_ignore_ascii_case(meant);
         let part = meant.to_lowercase();
         let program = programs
@@ -269,8 +354,45 @@ mod program {
         open(name, &window)
     }
 
+    /// Its programs, which the launcher finds from then on without asking.
+    fn programs(name: &str, control: &mut Control) -> Result<Vec<RemoteProgram>> {
+        let programs = control.programs()?;
+        if let Err(error) = remote_windows::keep_programs(name, &programs) {
+            eprintln!("The launcher will not know these programs: {error}");
+        }
+        Ok(programs)
+    }
+
+    fn watch(name: &str) -> Result<()> {
+        // (Whoever asked has gone when the input ends.)
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            std::process::exit(0);
+        });
+        let say = |tell: &RemoteTell| -> Result<()> {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{}", serde_json::to_string(tell)?)?;
+            Ok(out.flush()?)
+        };
+        let told = Control::to(name).and_then(|mut control| loop {
+            let windows = control.windows.clone();
+            say(&RemoteTell::Windows { windows })?;
+            control.changed()?;
+        });
+        let Err::<(), _>(error) = told else {
+            return Ok(());
+        };
+        say(&RemoteTell::Refused {
+            why: format!("{error:#}"),
+        })
+    }
+
     /// In a process of its own, which goes on when this one ends.
     fn open(name: &str, window: &RemoteWindow) -> Result<()> {
+        if remote_windows::shown().contains(&(name.to_string(), window.window)) {
+            println!("{} is shown here already", window.title);
+            return Ok(());
+        }
         let mut command = Command::new(std::env::current_exe()?);
         command
             .args(["show", name, &window.window.to_string()])

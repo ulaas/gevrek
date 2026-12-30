@@ -215,14 +215,27 @@ impl RemoteDesktop {
     pub fn notice(&self) -> Option<Notice> {
         let viewers = &self.status.viewers;
         let first = viewers.first()?;
-        let mut from: Vec<&str> = viewers.iter().map(|one| one.address.as_str()).collect();
+        let mut from: Vec<&str> = viewers
+            .iter()
+            .map(|one| match one.name.as_str() {
+                "" => one.address.as_str(),
+                name => name,
+            })
+            .collect();
+        from.sort_unstable();
         from.dedup();
+        // (All of them see the desktop, or all of them windows.)
+        let seen = if first.shows.contains("window") {
+            "windows of this desktop"
+        } else {
+            "this desktop"
+        };
         Some(Notice {
             id: "remote-desktop".to_string(),
-            title: if viewers.len() == 1 {
-                format!("{} sees this desktop", first.address)
+            title: if let [one] = from[..] {
+                format!("{one} sees {seen}")
             } else {
-                format!("{} viewers see this desktop", viewers.len())
+                format!("{} machines see {seen}", from.len())
             },
             text: format!(
                 "The remote desktop is on, and connected from {}. It is switched off in \

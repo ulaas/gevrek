@@ -138,17 +138,20 @@ fn point(x: u16, y: u16, buttons: u16) -> Vec<u8> {
 
 fn write(mut writer: Writer, said: &Receiver<Say>) {
     let mut bytes = Vec::new();
+    let mut asked = Instant::now();
     loop {
-        match said.recv_timeout(THERE) {
-            Ok(first) => {
-                bytes.clear();
-                together(std::iter::once(first).chain(said.try_iter()), &mut bytes);
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                // "Send this back."
-                bytes = vec![248, 0, 0, 0, 0x80, 0, 0, 0, 0];
-            }
+        bytes.clear();
+        match said.recv_timeout(THERE.saturating_sub(asked.elapsed())) {
+            Ok(first) => together(std::iter::once(first).chain(said.try_iter()), &mut bytes),
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        // (Also while much is said: a pointer that moves over a picture that
+        // stands still is answered with nothing.)
+        if asked.elapsed() >= THERE {
+            asked = Instant::now();
+            // "Send this back."
+            bytes.extend([248, 0, 0, 0, 0x80, 0, 0, 0, 0]);
         }
         if writer.send(&bytes).is_err() {
             break;
@@ -241,6 +244,10 @@ impl Clipboard {
                     out.clipboard(clipboard::text(&text));
                 }
             }
+            // (What was copied here comes back by way of another window of
+            // that machine. Put there again it would be without its fonts
+            // and pictures.)
+            Some(Said::Text(text)) if *self.screen.clipboard().2 == *text => {}
             Some(Said::Text(text)) => {
                 self.screen.copied(THEIRS, &text);
                 system::clipboard::put(&text);
@@ -266,9 +273,12 @@ pub fn run(
             Err(error) => error,
         };
         log::info!("the line to {} went: {error:#}", machine.address);
+        // (With a password that is no longer right it would only be made to
+        // wait there, and everybody else at this machine with it.)
+        let refused = error.downcast_ref::<NotLetIn>();
         if connected {
             lost = None;
-        } else if lost.is_none() && error.downcast_ref::<NotLetIn>().is_some() {
+        } else if refused.is_some_and(|refused| lost.is_none() || !refused.passes()) {
             return tell(News::Over(Some(format!("{error:#}"))));
         }
         let since = *lost.get_or_insert_with(Instant::now);
@@ -472,6 +482,33 @@ mod tests {
         let said = [at(1, 0), Say::Bytes(vec![9]), at(2, 0)];
         together(said.into_iter(), &mut bytes);
         assert_eq!(bytes, [point(1, 0, 0), vec![9], point(2, 0, 0)].concat());
+    }
+
+    /// A pointer that never rests does not keep it from asking whether the
+    /// other side is there.
+    #[test]
+    fn it_asks_while_the_pointer_moves() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let line = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_, writer) = gevrek_remote::line::halves(line).unwrap();
+        let (mut reader, _) = gevrek_remote::line::halves(listener.accept().unwrap().0).unwrap();
+        let (say, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || write(writer, &said));
+        let out = Out(say);
+        let began = Instant::now();
+        std::thread::spawn(move || {
+            while began.elapsed() < THERE * 2 {
+                out.point(1, 1, 0);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        loop {
+            match reader.u8().expect("it asks") {
+                5 => drop(reader.bytes::<5>().unwrap()),
+                kind => break assert_eq!(kind, 248),
+            }
+        }
+        assert!(began.elapsed() < THERE + Duration::from_secs(2));
     }
 
     #[test]

@@ -23,6 +23,22 @@ pub struct Writer {
     out: Vec<u8>,
 }
 
+/// End a line, whatever other threads do with it.
+pub fn end(socket: &TcpStream) {
+    let _ = socket.shutdown(Shutdown::Both);
+    // (On Windows a thread that waits for the other side's next word is not
+    // woken by that, but only once the other side hangs up as well.)
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::IO::CancelIoEx;
+        // SAFETY: the socket is open for as long as it is lent; what is
+        // called off fails where it was begun, as on a line that went.
+        let _ = unsafe { CancelIoEx(HANDLE(socket.as_raw_socket() as *mut _), None) };
+    }
+}
+
 /// Both halves of a new connection, not encrypted yet.
 pub fn halves(socket: TcpStream) -> io::Result<(Reader, Writer)> {
     let other = socket.try_clone()?;
@@ -162,7 +178,7 @@ impl Reader {
     }
 
     pub fn close(&self) {
-        let _ = self.socket.shutdown(Shutdown::Both);
+        end(&self.socket);
     }
 }
 
@@ -183,7 +199,7 @@ pub struct Ender(TcpStream);
 
 impl Ender {
     pub fn end(&self) {
-        let _ = self.0.shutdown(Shutdown::Both);
+        end(&self.0);
     }
 }
 
@@ -213,6 +229,6 @@ impl Writer {
     }
 
     pub fn close(&self) {
-        let _ = self.socket.shutdown(Shutdown::Both);
+        end(&self.socket);
     }
 }

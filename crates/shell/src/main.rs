@@ -77,6 +77,8 @@ mod power;
 // The menus a panel opens next to itself, the same on every system.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod panel_menus;
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod remote_windows;
 // The programs pinned to the panels, the same on every system; each
 // system's half starts them.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
@@ -220,6 +222,8 @@ mod linux {
         /// An icon that was looked for is there (or there is none): what
         /// shows icons is drawn again.
         Icon,
+        /// A program of another machine did not start, and why.
+        NotStarted(String),
         /// What a panel's later modules show is another (`extras`).
         Extra(crate::extras::News),
         /// What is playing, as a panel shows it: one line of it, and
@@ -353,6 +357,8 @@ mod linux {
         Calendar,
         /// Who uses the microphone, the camera and the screen.
         Privacy,
+        /// The windows of other machines.
+        RemoteWindows,
     }
 
     /// What the surfaces share.
@@ -434,6 +440,8 @@ mod linux {
         /// while a panel shows them.
         load: Option<gevrek_system::status::Load>,
         gpu: Option<gevrek_system::gpu::Gpu>,
+        /// How many windows of other machines are shown here.
+        remote_windows: usize,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -673,6 +681,7 @@ mod linux {
             task_hint: std::cell::Cell::new(None),
             load: None,
             gpu: None,
+            remote_windows: 0,
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -1008,11 +1017,15 @@ mod linux {
                             control.redraw_all();
                         }
                     }
+                    Message::NotStarted(problem) => {
+                        tell(&listening, "Not started", &problem, control)
+                    }
                     Message::Extra(news) => {
                         let mut state = listening.borrow_mut();
                         match news {
                             crate::extras::News::Load(load) => state.load = load,
                             crate::extras::News::Gpu(gpu) => state.gpu = gpu,
+                            crate::extras::News::Remote(count) => state.remote_windows = count,
                             crate::extras::News::Custom(panel, Some(line)) => {
                                 state.custom.insert(panel, line);
                             }
@@ -1713,6 +1726,9 @@ mod linux {
         if !wanted.load {
             state.load = None;
         }
+        if !wanted.remote {
+            state.remote_windows = 0;
+        }
         if !wanted.gpu {
             state.gpu = None;
         }
@@ -2158,13 +2174,16 @@ mod linux {
                 tray: &state.tray_items,
                 system: &state.system,
                 keyboard: keyboard.as_ref(),
-                extras: &crate::panel::extras_of(
-                    state.load,
-                    state.gpu,
-                    state.panel_playing.clone(),
-                    &state.custom,
-                    &bar.id,
-                ),
+                extras: &crate::panel::Extras {
+                    remote: state.remote_windows,
+                    ..crate::panel::extras_of(
+                        state.load,
+                        state.gpu,
+                        state.panel_playing.clone(),
+                        &state.custom,
+                        &bar.id,
+                    )
+                },
                 slide: hiding.slide(std::time::Instant::now()),
                 editing: state.arranging.as_deref() == Some(bar.id.as_str()),
                 pins: &pinned,
@@ -2257,7 +2276,8 @@ mod linux {
                 || asked.sound_menu.is_some()
                 || asked.panel_menu.is_some()
                 || asked.calendar.is_some()
-                || asked.privacy_menu.is_some();
+                || asked.privacy_menu.is_some()
+                || asked.remote_menu.is_some();
             let wanted = asked
                 .hint
                 .as_ref()
@@ -2446,7 +2466,10 @@ mod linux {
                 .map(|(anchor, target)| (Menu::TaskActions(target.menu_key()), *anchor)))
             .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
             .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)))
-            .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)));
+            .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)))
+            .or(asked
+                .remote_menu
+                .map(|anchor| (Menu::RemoteWindows, anchor)));
         // (The windows a button of the taskbar lists, as they are now.)
         let listed = asked
             .task_menu
@@ -2670,6 +2693,7 @@ mod linux {
             Menu::Sound => crate::panel_menus::Menu::Sound,
             Menu::Panel => crate::panel_menus::Menu::Panel(Box::new(bar.clone())),
             Menu::Calendar => crate::panel_menus::Menu::Calendar,
+            Menu::RemoteWindows => crate::panel_menus::Menu::RemoteWindows,
             Menu::Privacy => {
                 let state = shared.borrow();
                 crate::panel_menus::Menu::Privacy(crate::panel::in_use_shown(
@@ -6631,6 +6655,15 @@ mod linux {
                     let start = crate::pins::Start::Open(address.clone());
                     start_pinned(state, start, shown_on.as_deref());
                 }
+                // A program of another machine: its window comes here.
+                if let (Some((machine, program)), Some(sender)) =
+                    (entry.remote.clone(), state.verdicts.clone())
+                {
+                    crate::remote_windows::start(machine, program, move |why| {
+                        log::warn!("{why}");
+                        sender.send(Message::NotStarted(why));
+                    });
+                }
                 match (&entry.copy, &state.clipboard) {
                     (Some(text), Some(clipboard)) => clipboard.put(text),
                     (Some(_), None) => {}
@@ -6692,6 +6725,7 @@ mod linux {
             .unwrap_or_default();
         let launcher = Launcher::new(apps, &terminal)
             .configured(profile)
+            .with_machines(crate::remote_windows::Programs::of_known_machines())
             .with(
                 windows,
                 crate::launcher::Usage::load(&crate::launcher::usage_file()),

@@ -261,6 +261,10 @@ impl Viewer {
         ensure!(line.take(12)? == b"RFB 003.008\n", "another version");
         line.send(b"RFB 003.008\n")?;
         let count = usize::from(line.u8()?);
+        if count == 0 {
+            let length = line.u32()? as usize;
+            bail!("{}", String::from_utf8_lossy(&line.take(length)?));
+        }
         let kinds = line.take(count)?;
         let wanted = if how == SignIn::Old { 2 } else { 19 };
         ensure!(kinds.contains(&wanted), "only {kinds:?} are offered");

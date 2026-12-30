@@ -7,6 +7,7 @@ use crate::picture::Picture;
 use crate::viewer::{self, Clipboard, News, Out};
 use anyhow::{anyhow, Result};
 use gevrek_remote::screen::{locked, Rect};
+use gevrek_system::remote_windows::{Shown, LOOK};
 use softbuffer::{Context, Surface};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -35,14 +36,14 @@ struct Sizes {
     changed: Option<Instant>,
 }
 
-struct Shown {
+struct Opened {
     window: Arc<Window>,
     surface: Surface<OwnedDisplayHandle, Arc<Window>>,
 }
 
 struct App {
     machine: String,
-    shown: Option<Shown>,
+    shown: Option<Opened>,
     context: Context<OwnedDisplayHandle>,
     picture: Arc<Mutex<Picture>>,
     clipboard: Arc<Clipboard>,
@@ -65,8 +66,9 @@ struct App {
     unseen: bool,
 }
 
-/// Show a window of another machine until it is closed, here or there.
-pub fn show(name: &str, machine: Machine, window: u64) -> Result<()> {
+/// Show a window of another machine until it is closed, here or there, or
+/// hidden from elsewhere (`here`).
+pub fn show(name: &str, machine: Machine, window: u64, here: Shown) -> Result<()> {
     let event_loop = EventLoop::<News>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let clipboard = {
@@ -86,8 +88,21 @@ pub fn show(name: &str, machine: Machine, window: u64) -> Result<()> {
                 });
             })?;
     }
+    let here = Arc::new(here);
+    {
+        let (here, proxy) = (Arc::clone(&here), event_loop.create_proxy());
+        std::thread::Builder::new()
+            .name("gevrek-remote-hidden".to_string())
+            .spawn(move || {
+                while here.stays() {
+                    std::thread::sleep(LOOK);
+                }
+                let _ = proxy.send_event(News::Over(None));
+            })?;
+    }
     let mut app = App::new(name, &event_loop, picture, clipboard)?;
     event_loop.run_app(&mut app)?;
+    here.end();
     app.error.map_or(Ok(()), Err)
 }
 
@@ -164,7 +179,7 @@ impl App {
         crate::taskbar::keep_from_winit(&window);
         let surface = Surface::new(&self.context, Arc::clone(&window))
             .map_err(|error| anyhow!("the window cannot be drawn in: {error}"))?;
-        self.shown = Some(Shown { window, surface });
+        self.shown = Some(Opened { window, surface });
         Ok(())
     }
 

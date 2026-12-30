@@ -302,6 +302,7 @@ pub struct Studio {
     arrangement: crate::displays::Arrangement,
     night_light: crate::night_light::Card,
     remote: crate::remote::Card,
+    remote_machines: crate::remote_machines::Machines,
     cursor_card: crate::cursor_card::CursorCard,
     wallpaper_preview: crate::wallpaper_preview::WallpaperPreview,
     history: crate::history::HistoryPage,
@@ -455,6 +456,7 @@ impl Studio {
             arrangement: Default::default(),
             night_light: Default::default(),
             remote: Default::default(),
+            remote_machines: Default::default(),
             wallpaper_preview: Default::default(),
             history: Default::default(),
             sandbox: None,
@@ -2045,6 +2047,23 @@ impl Studio {
                             .filter(|remote| connected && remote.is_object());
                         widgets::card(ui, card.title, |ui| {
                             self.remote.show(ui, &mut self.document, state);
+                        });
+                        // (Not on macOS, where neither is.)
+                        if cfg!(target_os = "macos") {
+                            continue;
+                        }
+                        let shared = self
+                            .document
+                            .get("/desktop/remote/windows")
+                            .is_some_and(|windows| *windows == serde_json::Value::Bool(true));
+                        let viewers = state
+                            .and_then(|state| state["viewers"].as_array())
+                            .map_or(&[][..], Vec::as_slice);
+                        widgets::card(ui, "Clients: who may show windows of this machine", |ui| {
+                            self.remote.clients.show(ui, shared, viewers);
+                        });
+                        widgets::card(ui, "Machines whose windows are shown here", |ui| {
+                            self.remote_machines.show(ui);
                         });
                         continue;
                     }

@@ -194,6 +194,8 @@ enum Menu {
     Calendar,
     /// Who uses the microphone, the camera and the screen.
     Privacy,
+    /// The windows of other machines.
+    RemoteWindows,
     /// The system's own tools (the other button on the launcher's
     /// button): what the other button on Windows' Start button offers.
     Launcher,
@@ -320,6 +322,8 @@ struct State {
     /// thread that looks at them while a panel shows them.
     load: Option<gevrek_system::status::Load>,
     gpu: Option<gevrek_system::gpu::Gpu>,
+    /// How many windows of other machines are shown here.
+    remote_windows: usize,
     custom: HashMap<String, String>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
@@ -504,6 +508,7 @@ pub fn run() -> anyhow::Result<()> {
         covered: HashSet::new(),
         load: None,
         gpu: None,
+        remote_windows: 0,
         custom: HashMap::new(),
         extras_watch: None,
         said_notes: String::new(),
@@ -688,6 +693,7 @@ pub fn run() -> anyhow::Result<()> {
             match news {
                 crate::extras::News::Load(load) => state.load = load,
                 crate::extras::News::Gpu(gpu) => state.gpu = gpu,
+                crate::extras::News::Remote(count) => state.remote_windows = count,
                 crate::extras::News::Custom(panel, Some(line)) => {
                     state.custom.insert(panel, line);
                 }
@@ -1711,6 +1717,9 @@ fn watch_extras(state: &mut State) {
         .retain(|panel, _| wanted.custom.iter().any(|(id, _)| id == panel));
     if !wanted.load {
         state.load = None;
+    }
+    if !wanted.remote {
+        state.remote_windows = 0;
     }
     if !wanted.gpu {
         state.gpu = None;
@@ -3253,6 +3262,16 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
                         Err(error) => log::warn!("{} could not be started: {error}", app.name),
                     });
                 }
+                // A program of another machine: its window comes here.
+                (None, None) if entry.remote.is_some() => {
+                    let sender = state.sender.clone();
+                    if let Some((machine, program)) = entry.remote.clone() {
+                        crate::remote_windows::start(machine, program, move |why| {
+                            log::warn!("{why}");
+                            sender.send(Message::NotStarted(why));
+                        });
+                    }
+                }
                 (None, None) => match &entry.open {
                     // A link, in the browser.
                     Some(address) => start_pinned(crate::pins::Start::Open(address.clone())),
@@ -3284,6 +3303,7 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
         // Applications are started here, none in a terminal: no word for one.
         let launcher = Launcher::new(state.apps.clone(), "")
             .configured(profile)
+            .with_machines(crate::remote_windows::Programs::of_known_machines())
             .with(
                 state.open.clone(),
                 launcher::Usage::load(&launcher::usage_file()),
@@ -4052,16 +4072,19 @@ fn draw_panel(
             tray: &state.tray_items,
             system: &state.system,
             keyboard: None,
-            extras: &panel::extras_of(
-                state.load,
-                state.gpu,
-                state
-                    .playing
-                    .as_ref()
-                    .map(|playing| (playing.line(), playing.playing)),
-                &state.custom,
-                &panel_id,
-            ),
+            extras: &panel::Extras {
+                remote: state.remote_windows,
+                ..panel::extras_of(
+                    state.load,
+                    state.gpu,
+                    state
+                        .playing
+                        .as_ref()
+                        .map(|playing| (playing.line(), playing.playing)),
+                    &state.custom,
+                    &panel_id,
+                )
+            },
             slide: hiding.slide(std::time::Instant::now()),
             editing: state.arranging.as_deref() == Some(panel_id.as_str()),
             pins: &pinned,
@@ -4474,6 +4497,9 @@ fn draw_panel(
         .or(asked.panel_menu.map(|anchor| (Menu::Panel, anchor)))
         .or(asked.calendar.map(|anchor| (Menu::Calendar, anchor)))
         .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)))
+        .or(asked
+            .remote_menu
+            .map(|anchor| (Menu::RemoteWindows, anchor)))
         .or(asked.launcher_menu.map(|anchor| (Menu::Launcher, anchor)));
     // Another workspace is asked for: the menu was for this one.
     if let (Some((id, _)), true, None) = (open, asked.show.is_some(), wanted) {
@@ -4515,6 +4541,7 @@ fn draw_panel(
         | Menu::TaskActions(_)
         | Menu::Calendar
         | Menu::Privacy
+        | Menu::RemoteWindows
         | Menu::Launcher
         | Menu::Panel => {
             let kind = match which {
@@ -4574,6 +4601,7 @@ fn draw_panel(
                     crate::panel_menus::Menu::TaskActions(lines)
                 }
                 Menu::Calendar => crate::panel_menus::Menu::Calendar,
+                Menu::RemoteWindows => crate::panel_menus::Menu::RemoteWindows,
                 Menu::Privacy => crate::panel_menus::Menu::Privacy(panel::in_use_shown(
                     &shared.borrow().system.privacy,
                     false,

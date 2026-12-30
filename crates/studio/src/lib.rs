@@ -27,6 +27,7 @@ pub mod inspect;
 pub mod keyboard_layouts;
 pub mod night_light;
 pub mod remote;
+pub mod remote_machines;
 /// The line to the window manager (its own crate: the shell uses it too).
 pub use gevrek_link as link;
 pub mod pages;

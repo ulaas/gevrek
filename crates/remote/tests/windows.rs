@@ -197,9 +197,29 @@ fn a_hidden_window_is_listed_shown_resized_and_closed() {
     let mut viewer = Viewer::connect_as(&address, &name, PASSWORD).unwrap();
     assert_eq!((viewer.width, viewer.height), (320, 200));
     assert_eq!(viewer.name, TITLE);
-    viewer.can(&[TIGHT, DESKTOP_SIZE, SCREENS]).unwrap();
+    viewer
+        .can(&[TIGHT, DESKTOP_SIZE, SCREENS, DESKTOP_NAME])
+        .unwrap();
     viewer.ask(false).unwrap();
     until_all(&mut viewer);
+
+    // Its title goes along when it changes.
+    unsafe { SetWindowTextW(HWND(found.window as usize as *mut _), w!("another page")) }.unwrap();
+    viewer.ask(true).unwrap();
+    viewer
+        .until("the new title", |viewer, _| viewer.name == "another page")
+        .unwrap();
+    unsafe {
+        SetWindowTextW(
+            HWND(found.window as usize as *mut _),
+            &windows::core::HSTRING::from(TITLE),
+        )
+    }
+    .unwrap();
+    viewer.ask(true).unwrap();
+    viewer
+        .until("the old title", |viewer, _| viewer.name == TITLE)
+        .unwrap();
 
     viewer.ask_size(500, 300).unwrap();
     viewer.ask(true).unwrap();
@@ -231,10 +251,137 @@ fn a_hidden_window_is_listed_shown_resized_and_closed() {
     // Switched off, whoever is connected goes and nobody comes in.
     server.set(PORT, false);
     while list.hear().is_ok() {}
-    let mut refused = Windows::connect(&address, PASSWORD).unwrap();
-    assert!(matches!(refused.hear(), Ok(RemoteTell::Refused { .. })));
+    assert!(Windows::connect(&address, PASSWORD).is_err());
     assert!(Viewer::connect_as(&address, &name, PASSWORD).is_err());
-    assert!(Viewer::connect(&address, PASSWORD, SignIn::Encrypted).is_ok());
+    soon(|| Viewer::connect(&address, PASSWORD, SignIn::Encrypted));
+}
+
+/// (Who left is off the list a moment later.)
+fn soon<T>(come: impl Fn() -> anyhow::Result<T>) -> T {
+    let began = std::time::Instant::now();
+    loop {
+        match come() {
+            Ok(came) => return came,
+            Err(error) => assert!(began.elapsed() < Duration::from_secs(5), "{error:#}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The whole desktop or windows of it: the first that comes decides, until
+/// nobody is connected.
+#[test]
+fn the_desktop_and_windows_are_not_shown_at_once() {
+    const PORT: u16 = 5988;
+    let address = format!("127.0.0.1:{PORT}");
+    let mut server = Server::start(PORT);
+    server.set(PORT, true);
+    server.listens();
+    let desktop = || Viewer::connect(&address, PASSWORD, SignIn::Encrypted);
+    let windows = || Windows::connect(&address, PASSWORD);
+    let first = windows().unwrap();
+    let second = windows().unwrap();
+    assert!(desktop().is_err());
+    drop(first);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(desktop().is_err(), "one is there still");
+    drop(second);
+
+    let first = soon(desktop);
+    let second = desktop().unwrap();
+    assert!(windows().is_err());
+    assert!(Viewer::connect_as(&address, "gevrek-window:1", PASSWORD).is_err());
+    drop((first, second));
+    soon(windows);
+}
+
+/// A machine is given a key, and is renamed, switched off, disconnected,
+/// blocked and removed here: each is felt at once, also by who is connected.
+#[test]
+fn a_client_comes_by_its_key_until_it_is_refused() {
+    use gevrek_system::remote_clients::{change, read};
+    const PORT: u16 = 5989;
+    let address = format!("127.0.0.1:{PORT}");
+    let mut server = Server::start(PORT);
+    // (The server's list, as the studio beside it has it.)
+    std::env::set_var("GEVREK_STATE_DIR", server.1.join("STATE"));
+    server.set(PORT, true);
+    server.listens();
+    let ends = |line: &mut Windows| while line.hear().is_ok() {};
+    let refused = |key: &str| match Windows::connect(&address, key) {
+        Ok(_) => panic!("it is let in"),
+        Err(error) => format!("{error:#}"),
+    };
+
+    let mut line = Windows::connect(&address, PASSWORD).unwrap();
+    let ask = |line: &mut Windows, ask: &RemoteAsk| {
+        line.ask(ask).unwrap();
+        loop {
+            match line.hear().unwrap() {
+                RemoteTell::Windows { .. } => continue,
+                answer => break answer,
+            }
+        }
+    };
+    let introduce = RemoteAsk::Introduce {
+        name: "laptop".to_string(),
+        before: None,
+    };
+    let RemoteTell::Introduced { key } = ask(&mut line, &introduce) else {
+        panic!("no key")
+    };
+    drop(line);
+    let mut line = Windows::connect(&address, &key).unwrap();
+    assert_eq!(read().clients[0].name, "laptop");
+    // (Its key is for windows alone.)
+    assert!(Viewer::connect_as(&address, "anna", &key).is_err());
+
+    let off = |off| change(|book| book.clients[0].off = off).unwrap();
+    off(true);
+    ends(&mut line);
+    assert!(refused(&key).contains("switched off there"));
+    off(false);
+    let mut line = Windows::connect(&address, &key).unwrap();
+
+    // Another password is nothing to one that has a key.
+    let mut by_password = Windows::connect(&address, PASSWORD).unwrap();
+    let kept = server.1.join("STATE/remote/password");
+    let bytes = std::fs::read(&kept).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&kept, bytes).unwrap();
+    ends(&mut by_password);
+    line.ask(&RemoteAsk::Programs).unwrap();
+    while !matches!(line.hear().unwrap(), RemoteTell::Programs { .. }) {}
+
+    // Disconnected, it does not come back by itself at once.
+    change(|book| book.dismissed = (0..100).collect()).unwrap();
+    ends(&mut line);
+    assert!(refused(&key).contains("disconnected there"));
+    assert!(Windows::connect(&address, PASSWORD).is_ok(), "another may");
+    soon(|| match read().dismissed.len() {
+        0 => Ok(()),
+        _ => anyhow::bail!("it is still to be done"),
+    });
+
+    change(|book| book.blocked.push("127.0.0.1".to_string())).unwrap();
+    assert!(refused(PASSWORD).contains("blocked there"));
+    change(|book| book.blocked.clear()).unwrap();
+
+    // Added again with the key it had, and then it leaves.
+    let mut line = Windows::connect(&address, PASSWORD).unwrap();
+    let introduce = RemoteAsk::Introduce {
+        name: "laptop".to_string(),
+        before: Some(key.clone()),
+    };
+    let RemoteTell::Introduced { key: other } = ask(&mut line, &introduce) else {
+        panic!("no key")
+    };
+    assert_eq!(read().clients.len(), 1);
+    assert!(refused(&key).contains("removed there"));
+    let mut line = Windows::connect(&address, &other).unwrap();
+    assert_eq!(ask(&mut line, &RemoteAsk::Leave), RemoteTell::Left);
+    assert!(refused(&other).contains("removed there"));
+    assert!(read().clients.is_empty());
 }
 
 /// Typed into and pressed from afar. It takes the keyboard and the pointer of

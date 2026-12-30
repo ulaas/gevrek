@@ -55,7 +55,8 @@ pub struct RemoteConfig {
     /// The most pictures a second a viewer is sent.
     pub max_fps: u32,
     /// gevrek on another machine may show single windows of this one among
-    /// its own. Only over an encrypted connection, with the password.
+    /// its own. Only over an encrypted connection, with the password, and not
+    /// while somebody is shown the whole desktop.
     pub windows: bool,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
@@ -111,6 +112,24 @@ pub const WINDOWS_NAME: &str = "gevrek-windows";
 /// With a window's number behind it: to see that window alone, as VNC.
 pub const WINDOW_NAME: &str = "gevrek-window:";
 
+/// Why nobody is let in for the other thing while one goes on: a machine
+/// shows its whole desktop or single windows of it, never both, and whoever
+/// comes first decides until nobody is connected. (Said word for word, so that
+/// gevrek knows that trying again later is of use.)
+pub const DESKTOP_IS_SHOWN: &str = "Its whole desktop is being shown now. \
+     Single windows of it can be shown once nobody is connected to it";
+pub const WINDOWS_ARE_SHOWN: &str = "Single windows of it are being shown now. \
+     The whole desktop can be shown once nobody is connected to it";
+
+/// What a client's own key begins with, where a password would stand.
+pub const CLIENT_KEY: &str = "gevrek-key:";
+/// Why a client that was added is not let in. (Word for word, as above.)
+pub const CLIENT_IS_GONE: &str =
+    "It does not know this machine any more: it was removed there. Add it again, with the password";
+pub const CLIENT_IS_OFF: &str = "This machine is switched off there. \
+     gevrek studio there, page Remote desktop, has the switch among its clients";
+pub const CLIENT_IS_DISMISSED: &str = "It was disconnected there";
+
 /// A window that can be shown on another machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,6 +160,14 @@ pub enum RemoteAsk {
     Programs,
     /// Start one, by the id it was told of with.
     Start { program: String },
+    /// Give this machine a key of its own, to sign in by from now on in place
+    /// of the password. `before`: the one it had until now.
+    Introduce {
+        name: String,
+        before: Option<String>,
+    },
+    /// Forget this machine: its key is no longer of use.
+    Leave,
     /// From a newer gevrek.
     #[serde(other)]
     Unknown,
@@ -155,6 +182,10 @@ pub enum RemoteTell {
     Programs { programs: Vec<RemoteProgram> },
     /// A program was started. (Its window comes when it is there.)
     Started { program: String },
+    /// The answer to [`RemoteAsk::Introduce`].
+    Introduced { key: String },
+    /// The answer to [`RemoteAsk::Leave`].
+    Left,
     /// What was asked is not done, and why, as a sentence.
     Refused { why: String },
     #[serde(other)]
@@ -195,6 +226,12 @@ pub struct RemoteViewer {
     /// What it is shown: `all displays`, or a display's name.
     pub shows: String,
     pub encrypted: bool,
+    /// Which connection it is, for as long as it is one.
+    pub number: u64,
+    /// The machine that was added and is this one: its id and its name.
+    /// (Empty: it came by the password.)
+    pub client: String,
+    pub name: String,
 }
 
 /// What `gevrek-remote` says of itself: a line of JSON on its output each

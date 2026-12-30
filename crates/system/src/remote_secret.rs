@@ -47,6 +47,20 @@ pub fn kept(name: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
+/// When what is kept by `name` was last changed.
+pub fn kept_at(name: &str) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file(name)).ok()?.modified().ok()
+}
+
+/// Have what is kept by `name` to oneself for as long as what is returned is
+/// there, among all that ask so.
+pub(crate) fn hold(name: &str) -> io::Result<std::fs::File> {
+    std::fs::create_dir_all(folder())?;
+    let held = std::fs::File::create(file(&format!("{name}.lock")))?;
+    held.lock()?;
+    Ok(held)
+}
+
 /// The names that something is kept by and that begin so, without that.
 pub fn kept_names(beginning: &str) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder())
@@ -122,7 +136,7 @@ pub fn forget_password() -> io::Result<()> {
 /// When the password was last set; `None` where there is none. (Cheap: to
 /// be asked again and again.)
 pub fn password_set_at() -> Option<std::time::SystemTime> {
-    std::fs::metadata(file(PASSWORD)).ok()?.modified().ok()
+    kept_at(PASSWORD)
 }
 
 #[cfg(unix)]

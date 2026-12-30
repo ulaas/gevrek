@@ -258,6 +258,10 @@ fn capture(
             }
         }
         pass(&line.connection, &mut line.queue, state, wait)?;
+        // (It changes as it goes on: a browser's with each page.)
+        if let Some(entry) = state.entries.iter().find(|entry| entry.handle == *window) {
+            screen.set_title(&entry.window.title);
+        }
     }
     Ok(())
 }

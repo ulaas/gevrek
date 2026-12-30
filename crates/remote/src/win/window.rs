@@ -308,7 +308,9 @@ fn capture(
         (device, context, shared, item)
     };
     let (came, comes) = mpsc::sync_channel(1);
+    // (One that was minimised may have no size yet.)
     let mut size = item.Size()?;
+    (size.Width, size.Height) = (size.Width.max(1), size.Height.max(1));
     let mut running = Running::new(&shared, &item, size, came.clone())?;
 
     let mut readable: Option<ID3D11Texture2D> = None;
@@ -320,6 +322,8 @@ fn capture(
             if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
+            // (It changes as it goes on: a browser's with each page.)
+            screen.set_title(&title(hwnd));
             if waited.is_err() {
                 if IsIconic(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);

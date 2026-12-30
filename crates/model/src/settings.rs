@@ -1457,6 +1457,9 @@ pub enum PanelModule {
     /// How busy the graphics card is and how full its own memory, in
     /// percent (and how warm it is, where that is known).
     Gpu,
+    /// Windows of other machines that run gevrek: how many are shown here; a
+    /// press lists those that are open there, to be shown and hidden.
+    RemoteWindows,
     /// Words of the person's own, or the first line a program of theirs
     /// writes (the panel's `custom`).
     Custom,
@@ -1492,6 +1495,7 @@ impl PanelModule {
             Self::Media,
             Self::Load,
             Self::Gpu,
+            Self::RemoteWindows,
             Self::Custom,
         ]
     }

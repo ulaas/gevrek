@@ -13,6 +13,7 @@ use crate::screen::locked;
 use anyhow::{bail, Context, Result};
 use des::cipher::{Array, BlockCipherEncrypt, KeyInit};
 use gevrek_model::remote::RemoteReach;
+use gevrek_system::remote_clients::{counted, Client};
 use gevrek_system::remote_secret;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::ServerConfig;
@@ -123,19 +124,6 @@ pub struct Guard {
 const FREE: u32 = 5;
 const FORGET: Duration = Duration::from_secs(3600);
 
-/// The addresses that are counted together: a machine has a whole network
-/// of IPv6 addresses to itself.
-fn counted(address: IpAddr) -> IpAddr {
-    match address.to_canonical() {
-        IpAddr::V6(v6) => {
-            let mut octets = v6.octets();
-            octets[8..].fill(0);
-            IpAddr::from(octets)
-        }
-        v4 => v4,
-    }
-}
-
 impl Guard {
     /// How long the address has to wait still.
     pub fn waits(&self, address: IpAddr) -> Option<Duration> {
@@ -191,10 +179,19 @@ pub fn vnc_answer(password: &[u8], challenge: &[u8; 16]) -> [u8; 16] {
     answer
 }
 
+type WhoseKey<'a> = dyn Fn(&[u8]) -> Option<Result<Client, String>> + 'a;
+type MayCome<'a> = dyn Fn(&str, Option<&Client>) -> Result<(), String> + 'a;
+
 pub struct Rules<'a> {
     pub identity: &'a Identity,
     pub allow_unencrypted: bool,
     pub password: &'a str,
+    /// Whose key this is, given where the password would be: a client's.
+    /// `None`: it is no key. `Err`: it lets nobody in, and why.
+    pub client: &'a WhoseKey<'a>,
+    /// Asked once the password or the key was right, with the name it signed
+    /// in by. `Err`: it is not let in all the same, and is told why.
+    pub admit: &'a MayCome<'a>,
 }
 
 /// Who came in, and how.
@@ -204,6 +201,8 @@ pub struct Came {
     /// The name it signed in by. Only an encrypted sign-in has one, so what
     /// is asked for by a name is never sent in the open.
     pub name: String,
+    /// The machine that was added and is this one.
+    pub client: Option<Client>,
 }
 
 /// What a certificate is known by.
@@ -273,7 +272,7 @@ pub fn let_in(reader: &mut Reader, writer: &mut Writer, rules: &Rules) -> Result
             if kind == X509_VNC {
                 return check_vnc(reader, writer, rules, minor >= 8).map(|()| Came {
                     encrypted: true,
-                    name: String::new(),
+                    ..Came::default()
                 });
             }
             let (name, password) = (reader.u32()? as usize, reader.u32()? as usize);
@@ -281,14 +280,17 @@ pub fn let_in(reader: &mut Reader, writer: &mut Writer, rules: &Rules) -> Result
             // names ask for something else than the displays.)
             let name = String::from_utf8_lossy(&reader.block(name, 1024)?).into_owned();
             let password = reader.block(password, 1024)?;
-            answer(
-                writer,
-                same(&password, rules.password.as_bytes()),
-                minor >= 8,
-            )
-            .map(|()| Came {
+            let given = match (rules.client)(&password) {
+                Some(Ok(client)) => Given::Key(client),
+                Some(Err(why)) => Given::NoKey(why),
+                None if same(&password, rules.password.as_bytes()) => Given::Password,
+                None => Given::Wrong,
+            };
+            let client = answer(writer, rules, given, &name, minor >= 8)?;
+            Ok(Came {
                 encrypted: true,
                 name,
+                client,
             })
         }
         _ => bail!("the viewer chose what was not offered"),
@@ -316,25 +318,73 @@ fn check_vnc(
         .map_err(|_| anyhow::anyhow!("the system has no random numbers"))?;
     writer.send(&challenge)?;
     let given = reader.bytes::<16>()?;
-    let right = same(&given, &vnc_answer(rules.password.as_bytes(), &challenge));
-    answer(writer, right, says_why)
+    let given = if same(&given, &vnc_answer(rules.password.as_bytes(), &challenge)) {
+        Given::Password
+    } else {
+        Given::Wrong
+    };
+    answer(writer, rules, given, "", says_why).map(|_| ())
 }
 
-fn answer(writer: &mut Writer, right: bool, says_why: bool) -> Result<()> {
-    if right {
-        writer.send(&[0; 4])?;
-        return Ok(());
+/// What somebody signed in by.
+enum Given {
+    Password,
+    Key(Client),
+    /// A key that is of no use (any more), and why.
+    NoKey(String),
+    Wrong,
+}
+
+/// Tell somebody at the door why nobody is spoken to now, in the place where
+/// the ways to sign in would be named.
+pub fn turn_away(reader: &mut Reader, writer: &mut Writer, why: &str) -> Result<()> {
+    reader.patience(Some(Duration::from_secs(5)))?;
+    writer.send(b"RFB 003.008\n")?;
+    reader.bytes::<12>()?;
+    writer.send(&[&[0], &(why.len() as u32).to_be_bytes()[..], why.as_bytes()].concat())?;
+    // (Until the other side has it and goes.)
+    let _ = reader.skip(1 << 10);
+    Ok(())
+}
+
+fn answer(
+    writer: &mut Writer,
+    rules: &Rules,
+    given: Given,
+    name: &str,
+    says_why: bool,
+) -> Result<Option<Client>> {
+    let mut refuse = |why: &str| {
+        let mut message = vec![0, 0, 0, 1];
+        if says_why {
+            message.extend((why.len() as u32).to_be_bytes());
+            message.extend(why.as_bytes());
+        }
+        writer.send(&message)
+    };
+    let client = match given {
+        Given::Password => None,
+        Given::Key(client) => Some(client),
+        // (A moment, so that guessing is slow on one connection too. A key
+        // is too long to be guessed: nobody has to wait for longer for one
+        // that was right once.)
+        Given::NoKey(why) => {
+            std::thread::sleep(Duration::from_secs(1));
+            refuse(&why)?;
+            bail!("it is not let in: {why}");
+        }
+        Given::Wrong => {
+            std::thread::sleep(Duration::from_secs(1));
+            refuse("The password is wrong")?;
+            return Err(WrongPassword.into());
+        }
+    };
+    if let Err(why) = (rules.admit)(name, client.as_ref()) {
+        refuse(&why)?;
+        bail!("it is not let in: {why}");
     }
-    // (A moment, so that guessing is slow on one connection too.)
-    std::thread::sleep(Duration::from_secs(1));
-    let mut message = vec![0, 0, 0, 1];
-    if says_why {
-        let why = b"The password is wrong";
-        message.extend((why.len() as u32).to_be_bytes());
-        message.extend(why);
-    }
-    writer.send(&message)?;
-    Err(WrongPassword.into())
+    writer.send(&[0; 4])?;
+    Ok(client)
 }
 
 #[cfg(test)]

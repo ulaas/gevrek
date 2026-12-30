@@ -73,7 +73,8 @@ it on)
   mouse and clipboard, encrypted, on Windows and on Linux
   ([docs/REMOTE.md](docs/REMOTE.md))
 - Single windows of another machine that runs gevrek among your own
-  (`gevrek remote`), and programs started there
+  (the panel's module "Remote windows", or `gevrek remote`), and programs
+  started there from the launcher
 
 **One place to change it** (`gevrek-studio`)
 

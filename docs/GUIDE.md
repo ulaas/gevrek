@@ -406,7 +406,9 @@ many more as you add. Each panel has:
   `stats`, `notifications`, `power`, `sound`, `brightness`, `battery`,
   `network`, `keyboard`, `control_centre`, `media` (what is playing),
   `load` (processor and memory), `gpu` (the graphics card: how busy, how
-  full its memory and, on Linux, how warm), `custom` (words of your own,
+  full its memory and, on Linux, how warm), `remote_windows` (windows of
+  other machines, to be shown here and hidden: [REMOTE.md](REMOTE.md)),
+  `custom` (words of your own,
   or the first line a program of yours writes: the panel's `custom`),
   `spacer` and `separator`; a module more than once as a copy (below);
 - `hide`: `never`, `always` (out of sight until the pointer comes to its

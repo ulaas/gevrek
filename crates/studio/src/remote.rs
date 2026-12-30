@@ -29,6 +29,8 @@ pub struct Card {
     told: Option<Result<String, String>>,
     /// Whether there is one, and when that was looked at.
     known: Option<(bool, Instant)>,
+    /// The machines that may show windows of this one.
+    pub clients: crate::remote_machines::Clients,
 }
 
 /// How it is, in a sentence. `applied`: what is on the page is what runs.
@@ -194,26 +196,7 @@ impl Card {
         if !viewers.is_empty() {
             ui.add_space(10.0);
             widgets::caption(ui, "Connected now");
-            for viewer in viewers {
-                let encrypted = viewer["encrypted"] == true;
-                ui.horizontal(|ui| {
-                    let (icon, colour, word) = if encrypted {
-                        (icons::LOCK, palette.ok, "encrypted")
-                    } else {
-                        (icons::LOCK_OPEN, palette.warn, "not encrypted")
-                    };
-                    ui.label(RichText::new(icon).color(colour))
-                        .on_hover_text(word);
-                    ui.label(viewer["address"].as_str().unwrap_or_default());
-                    ui.label(
-                        RichText::new(format!(
-                            "sees {}",
-                            viewer["shows"].as_str().unwrap_or_default()
-                        ))
-                        .color(palette.muted),
-                    );
-                });
-            }
+            self.clients.connected(ui, viewers);
         }
     }
 
@@ -238,7 +221,8 @@ impl Card {
                     self.told = None;
                 }
                 if widgets::text_button(ui, "", "Forget it")
-                    .on_hover_text("Nothing listens without a password, and who is connected goes.")
+                    .on_hover_text("Nothing listens without a password, and who is connected goes. The machines \
+                         that were added stay on the list, and come in again once there is one.")
                     .clicked()
                 {
                     self.done(remote_secret::forget_password(), "It is forgotten.");
@@ -278,7 +262,11 @@ impl Card {
                         Some(why) => self.told = Some(Err(why)),
                         None => {
                             let set = remote_secret::set_password(&self.typed);
-                            self.done(set, "The password is set.");
+                            self.done(
+                                set,
+                                "The password is set. Whoever came by the old one has to go; \
+                                 the clients below come by keys of their own, and stay.",
+                            );
                         }
                     }
                 }

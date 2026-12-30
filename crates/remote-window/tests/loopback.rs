@@ -49,6 +49,8 @@ struct There {
     machine: Machine,
     line: Arc<Mutex<Option<TcpStream>>>,
     gone: Arc<AtomicBool>,
+    /// Why nobody is let in now.
+    refuses: Arc<Mutex<Option<String>>>,
 }
 
 /// A picture with something for each way of Tight: one colour, two, many,
@@ -85,10 +87,12 @@ impl There {
             },
             line: Arc::default(),
             gone: Arc::default(),
+            refuses: Arc::default(),
         };
         there.show(width, height, 1);
         let (screen, heard) = (Arc::clone(&there.screen), Arc::clone(&there.heard));
         let (kept, gone) = (Arc::clone(&there.line), Arc::clone(&there.gone));
+        let refuses = Arc::clone(&there.refuses);
         std::thread::spawn(move || {
             for socket in listener.incoming() {
                 let socket = socket.unwrap();
@@ -98,6 +102,8 @@ impl There {
                     identity: &identity,
                     password: PASSWORD,
                     allow_unencrypted: false,
+                    client: &|_| None,
+                    admit: &|_, _| refuses.lock().unwrap().clone().map_or(Ok(()), Err),
                 };
                 let Ok(came) = let_in(&mut reader, &mut writer, &rules) else {
                     heard.lock().unwrap().push("not let in".to_string());
@@ -258,6 +264,30 @@ fn a_line_that_goes_comes_back_and_a_window_that_goes_ends_it() {
         _ => None,
     });
     assert_eq!(why, None);
+}
+
+/// While the whole desktop is shown there it is tried again; a password that is
+/// no longer right is not (it would be made to wait for longer each time).
+#[test]
+fn a_window_waits_for_the_desktop_and_not_for_a_wrong_password() {
+    let there = There::new(100, 100);
+    let refuse = |why: Option<&str>| {
+        *there.refuses.lock().unwrap() = why.map(str::to_string);
+        there.heard.lock().unwrap().clear();
+        there.cut();
+    };
+    let here = Here::new(&there.machine);
+    here.connected();
+    refuse(Some(gevrek_model::remote::DESKTOP_IS_SHOWN));
+    there.heard("not let in");
+    refuse(None);
+    here.connected();
+    refuse(Some("The password is wrong"));
+    let why = here.next(|news| match news {
+        News::Over(why) => Some(why.expect("a reason")),
+        _ => None,
+    });
+    assert!(why.contains("password is wrong"), "{why}");
 }
 
 #[test]

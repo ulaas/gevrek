@@ -27,6 +27,8 @@ pub enum News {
     Load(Option<gevrek_system::status::Load>),
     /// How busy the graphics card is (`None`: nothing says).
     Gpu(Option<gevrek_system::gpu::Gpu>),
+    /// How many windows of other machines are shown here.
+    Remote(usize),
     /// It is time to ask what is playing.
     MediaDue,
     /// What the program of a panel's `custom` (or of a copy of it)
@@ -40,6 +42,7 @@ pub enum News {
 pub struct Wanted {
     pub load: bool,
     pub gpu: bool,
+    pub remote: bool,
     pub media: bool,
     /// The modules `custom` (and their copies) that have a program to
     /// ask: what each is kept by (`panel::custom_key`), and what it says.
@@ -53,6 +56,7 @@ impl Wanted {
         for panel in panels.iter().filter(|panel| panel.enabled) {
             wanted.load |= panel.shows(PanelModule::Load);
             wanted.gpu |= panel.shows(PanelModule::Gpu);
+            wanted.remote |= panel.shows(PanelModule::RemoteWindows);
             wanted.media |= panel.shows(PanelModule::Media);
             for name in panel.named(&PanelModule::Custom) {
                 let custom = panel.custom_of(&name);
@@ -67,7 +71,7 @@ impl Wanted {
     }
 
     pub fn is_nothing(&self) -> bool {
-        !self.load && !self.gpu && !self.media && self.custom.is_empty()
+        !self.load && !self.gpu && !self.remote && !self.media && self.custom.is_empty()
     }
 }
 
@@ -166,6 +170,7 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
             // kept: how busy it is, is told between two askings.)
             let mut card = asked.gpu.then(gevrek_system::gpu::GpuWatch::new).flatten();
             let mut gpu_said: Option<Option<gevrek_system::gpu::Gpu>> = None;
+            let mut remote_said = None;
             // When each program is asked next, and what it said.
             let mut programs: Vec<(Option<Instant>, Option<Option<String>>)> =
                 vec![(Some(Instant::now()), None); asked.custom.len()];
@@ -182,6 +187,13 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     if gpu_said != Some(gpu) {
                         gpu_said = Some(gpu);
                         tell(News::Gpu(gpu));
+                    }
+                }
+                if asked.remote {
+                    let remote = gevrek_system::remote_windows::shown().len();
+                    if remote_said != Some(remote) {
+                        remote_said = Some(remote);
+                        tell(News::Remote(remote));
                     }
                 }
                 if asked.media {

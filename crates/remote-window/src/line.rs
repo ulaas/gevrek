@@ -3,6 +3,7 @@
 
 use crate::machines::Machine;
 use anyhow::{bail, ensure, Context, Result};
+use gevrek_model::remote::DESKTOP_IS_SHOWN;
 use gevrek_remote::line::{encrypt_as_viewer, halves, Reader, Writer};
 use gevrek_remote::security::fingerprint;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -104,7 +105,7 @@ pub fn reach(address: &str) -> Result<Reached> {
     writer.send(b"RFB 003.008\n")?;
     let count = usize::from(reader.u8()?);
     if count == 0 {
-        bail!("{}", reason(&mut reader)?);
+        return Err(NotLetIn(reason(&mut reader)?).into());
     }
     let other = "what answers at that address has no encryption that gevrek knows";
     ensure!(reader.block(count, 255)?.contains(&19), other);
@@ -160,6 +161,13 @@ impl std::fmt::Display for NotLetIn {
     }
 }
 impl std::error::Error for NotLetIn {}
+
+impl NotLetIn {
+    /// It would be let in later: the whole desktop is shown meanwhile.
+    pub fn passes(&self) -> bool {
+        self.0.ends_with(DESKTOP_IS_SHOWN)
+    }
+}
 
 impl Reached {
     /// Say the password; `name` says what is wanted.

@@ -10,7 +10,7 @@ const PEEK: u32 = 1 << 26;
 const NOTIFY: u32 = 1 << 27;
 const PROVIDE: u32 = 1 << 28;
 /// The longest text that is taken or given.
-const LONGEST: usize = 8 << 20;
+pub const LONGEST: usize = 8 << 20;
 
 pub enum Said {
     /// It has a text.

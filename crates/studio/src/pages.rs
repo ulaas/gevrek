@@ -368,7 +368,7 @@ impl Page {
             card(
                 "What a viewer may do",
                 "/desktop/remote",
-                Only(&["view_only", "clipboard"]),
+                Only(&["view_only", "clipboard", "windows"]),
             ),
         ];
         const LAYOUT: &[Card] = &[card(

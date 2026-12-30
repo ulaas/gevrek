@@ -287,7 +287,10 @@ impl Session {
         let mut name = match (&self.view, layout.displays.first()) {
             (View::Display(_), Some(display)) => format!("{machine}: {}", display.surface.name),
             // (Its title as it is: it stands among the viewer's own.)
-            (View::Window, Some(window)) => return window.surface.name.clone(),
+            (View::Window, Some(window)) => {
+                let named = || window.surface.name.clone();
+                return self.screen.title().unwrap_or_else(named);
+            }
             _ => machine,
         };
         if self.screen.unseen() {

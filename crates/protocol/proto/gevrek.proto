@@ -878,6 +878,12 @@ message RemoteViewer {
   // "all displays", or which one.
   string shows = 2;
   bool encrypted = 3;
+  // Which connection it is, to end it.
+  uint64 number = 4;
+  // The machine that was added and is this one: its id and its name (empty:
+  // it came by the password).
+  string client = 5;
+  string name = 6;
 }
 
 // How the frames of a display got there since the window manager started.

@@ -2223,6 +2223,7 @@ dependencies = [
  "ring",
  "rustls",
  "serde_json",
+ "socket2",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
