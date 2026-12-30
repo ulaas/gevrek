@@ -86,7 +86,7 @@ pub trait Published: WmHost {
         let parts = self.parts();
         parts.host.last_published = std::time::Instant::now();
         let gestures = &parts.config.desktop.gestures;
-        let data = OverlayData {
+        let mut data = OverlayData {
             timestamp: std::time::SystemTime::now(),
             monitors,
             graph_node_count: parts.config.node_graph.nodes.len(),
@@ -132,7 +132,9 @@ pub trait Published: WmHost {
             accent: parts.core.wallpaper_accent,
             keyboard_layout: system.keyboard_layout,
             frames: system.frames,
+            remote: parts.host.remote.status().clone(),
         };
+        data.notices.extend(parts.host.remote.notice());
         // (The whole of each: a notice whose text changes is news too.)
         let notices = data.notices.clone();
         if let Some(overlay) = &parts.host.overlay {

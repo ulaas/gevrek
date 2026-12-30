@@ -23,6 +23,13 @@ So that you can judge a report, and gevrek itself:
   `gevrek` command can do, which includes starting programs as you. A
   network address is used only when you name one yourself
   (`--address`), and nothing checks who connects there.
+- The remote desktop (`gevrek-remote`) is off until you switch it on, and
+  listens to nobody without a password. While it is on, whoever has the
+  password sees your screen and types as you. Connections are encrypted
+  unless you allow viewers that cannot; the password is kept outside the
+  configuration, readable by your user alone. The passwords of machines you
+  add with `gevrek remote add` are kept the same way, and are told only to the
+  machine whose certificate you agreed to.
 - The lock screen and the display manager on Linux ask PAM for your
   password and keep no copy of it.
 - It reads and writes its configuration and its state in your own

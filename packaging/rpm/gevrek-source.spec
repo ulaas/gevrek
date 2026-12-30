@@ -67,12 +67,12 @@ After installing, gevrek is in the login manager's list of sessions.
 # The archive is no checkout: the build is told which commit it is.
 export GEVREK_COMMIT=%{gevrek_short}
 cargo build --release --locked --bins \
-    -p gevrek -p gevrek-smithay -p gevrek-studio -p gevrek-shell -p gevrek-lock \
+    -p gevrek -p gevrek-smithay -p gevrek-studio -p gevrek-shell -p gevrek-lock -p gevrek-remote -p gevrek-remote-window \
     -p gevrek-dm
 
 %install
 install -d %{buildroot}%{_bindir} %{buildroot}%{_userunitdir}
-for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock gevrek-dm; do
+for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock gevrek-remote gevrek-remote-window gevrek-dm; do
     install -m 0755 target/release/$program %{buildroot}%{_bindir}/$program
 done
 install -m 0755 resources/gevrek-session %{buildroot}%{_bindir}/gevrek-session
@@ -141,6 +141,8 @@ fi
 %{_bindir}/gevrek-studio
 %{_bindir}/gevrek-shell
 %{_bindir}/gevrek-lock
+%{_bindir}/gevrek-remote
+%{_bindir}/gevrek-remote-window
 %{_bindir}/gevrek-session
 %{_userunitdir}/gevrek.service
 %{_userunitdir}/gevrek-safe.service

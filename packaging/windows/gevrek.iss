@@ -68,6 +68,8 @@ Source: "{#Source}\gevrek-wm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\gevrek-elevated.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\gevrek-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\gevrek-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\gevrek-remote.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\gevrek-remote-window.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

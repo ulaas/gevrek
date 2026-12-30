@@ -47,6 +47,7 @@ pub mod night_light;
 pub mod outputs;
 pub mod paths;
 pub mod platform;
+pub mod remote;
 pub mod rules;
 pub mod session;
 pub mod settings;

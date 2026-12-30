@@ -28,8 +28,9 @@ pub struct BuiltInExample {
 /// machine's kept — the keyboard, the mouse and the touchpad
 /// (`desktop.input`: a layout is not a look), the displays
 /// (`desktop.outputs`), the session's own settings, the night light, the
-/// wallpaper, the pointer, and the person's window and layer rules (after the
-/// example's own, so that they are the ones that hold).
+/// remote desktop (no look opens or closes a machine), the wallpaper, the
+/// pointer, and the person's window and layer rules (after the example's
+/// own, so that they are the ones that hold).
 ///
 /// (Loading an example used to replace all of it; a person who tried a
 /// look lost their keyboard layouts and their rules with it.)
@@ -40,6 +41,7 @@ pub fn put_on(example: &Config, own: &Config) -> Config {
     to.outputs = from.outputs.clone();
     to.session = from.session.clone();
     to.night_light = from.night_light.clone();
+    to.remote = from.remote.clone();
     to.wallpaper = from.wallpaper.clone();
     to.cursor = from.cursor.clone();
     for rule in &from.window_rules {

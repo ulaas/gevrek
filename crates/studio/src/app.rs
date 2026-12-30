@@ -301,6 +301,7 @@ pub struct Studio {
     picking: bool,
     arrangement: crate::displays::Arrangement,
     night_light: crate::night_light::Card,
+    remote: crate::remote::Card,
     cursor_card: crate::cursor_card::CursorCard,
     wallpaper_preview: crate::wallpaper_preview::WallpaperPreview,
     history: crate::history::HistoryPage,
@@ -453,6 +454,7 @@ impl Studio {
             picking: false,
             arrangement: Default::default(),
             night_light: Default::default(),
+            remote: Default::default(),
             wallpaper_preview: Default::default(),
             history: Default::default(),
             sandbox: None,
@@ -1698,6 +1700,7 @@ impl Studio {
                 (true, Page::Displays) => "Arrange displays and adjust the night light. Advanced includes resolution and scale.",
             (true, Page::Appearance) => "Choose a palette, accent colour and window borders.",
             (true, Page::Wallpaper) => "Choose a background for the desktop. Advanced includes slideshows and per-display backgrounds.",
+            (true, Page::Remote) => "Let a VNC viewer on another machine show and control this desktop. Advanced includes ports and who may connect.",
             (true, Page::Session) => "Choose how gevrek starts, what it restores and when the screen locks.",
             (true, Page::Workspaces) => "Choose how new workspaces arrange windows. Use Advanced to customise individual workspaces.",
                 _ => page.subtitle(),
@@ -2025,6 +2028,24 @@ impl Studio {
                         if let Some(command) = asked {
                             self.link.send(Request::Dispatch(command));
                         }
+                        continue;
+                    }
+                    // The remote desktop's switch stands with its password,
+                    // how it is and what to connect to.
+                    if card.pointer == crate::remote::PLACE
+                        && matches!(card.show, Show::Only(["enabled"]))
+                    {
+                        self.ask_state();
+                        ui.ctx().request_repaint_after(Duration::from_millis(500));
+                        let connected = self.connected();
+                        let state = self
+                            .state
+                            .as_ref()
+                            .and_then(|state| state.get("remote"))
+                            .filter(|remote| connected && remote.is_object());
+                        widgets::card(ui, card.title, |ui| {
+                            self.remote.show(ui, &mut self.document, state);
+                        });
                         continue;
                     }
                     // The pointer's sets are pictures: shown as those.

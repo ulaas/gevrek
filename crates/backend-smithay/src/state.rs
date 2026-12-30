@@ -114,6 +114,9 @@ pub struct State {
     /// for the capture sessions that wait for a change.
     pub(crate) capture_changes: std::collections::HashMap<gevrek_engine::outputs::MonitorHandle, u64>,
     pub(crate) capture_changes_everywhere: u64,
+    /// How often each window drew itself anew, likewise: one out of sight
+    /// changes nothing on any output, and pictures are taken of it too.
+    pub(crate) window_changes: std::collections::HashMap<WindowHandle, u64>,
     /// Counts the icons programs gave their windows (each file of one
     /// has another name).
     pub(crate) icon_serial: u32,
@@ -788,6 +791,7 @@ impl State {
             sharing: Default::default(),
             capture_changes: std::collections::HashMap::new(),
             capture_changes_everywhere: 0,
+            window_changes: std::collections::HashMap::new(),
             icon_serial: 0,
             pointer_gestures_state: smithay::wayland::pointer_gestures::PointerGesturesState::new::<
                 Self,
@@ -1002,6 +1006,8 @@ impl State {
         use smithay::wayland::fractional_scale::with_fractional_scale;
         let ids: Vec<WindowHandle> = self.desktop.windows.keys().copied().collect();
         self.surface_outputs
+            .retain(|id, _| self.desktop.windows.contains_key(id));
+        self.window_changes
             .retain(|id, _| self.desktop.windows.contains_key(id));
         for id in ids {
             let Some(window) = self.desktop.windows.get(&id) else {
@@ -2271,8 +2277,12 @@ impl CompositorHandler for State {
         }
         self.desktop.needs_redraw = true;
         self.popups.commit(surface);
+        let window = self.desktop.id_of_surface(&root);
+        if let Some(id) = window {
+            *self.window_changes.entry(id).or_default() += 1;
+        }
         if root == *surface {
-            if let Some(id) = self.desktop.id_of_surface(&root) {
+            if let Some(id) = window {
                 self.toplevel_committed(id);
             } else {
                 self.layer_committed(&root);

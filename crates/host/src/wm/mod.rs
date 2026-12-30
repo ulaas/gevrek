@@ -85,6 +85,8 @@ pub struct HostState {
     pub active_submap: String,
     /// The programs started for the user (`desktop.startup`).
     pub startup: StartupProcessManager,
+    /// The remote desktop's program (`desktop.remote`).
+    pub remote: crate::remote::RemoteDesktop,
     /// Workspaces whose `on_created_empty` program was started already: a
     /// reload builds workspaces anew and must not start it again.
     pub workspace_hooks_fired: HashSet<(OutputId, String)>,
@@ -113,6 +115,7 @@ impl Default for HostState {
             config_dirty: false,
             active_submap: "default".to_string(),
             startup: StartupProcessManager::new(),
+            remote: Default::default(),
             workspace_hooks_fired: HashSet::new(),
             notices_told: Vec::new(),
             state_stale: Cell::new(false),
@@ -134,6 +137,15 @@ impl HostState {
 
     pub fn stop_requested(&self) -> bool {
         self.stop_flag.as_ref().is_some_and(flag)
+    }
+
+    /// Have the remote desktop be as the configuration says: at every pass,
+    /// paused or not (it may be how somebody is here). Not in a window
+    /// manager without a server, which is one that is tried.
+    pub fn tick_remote(&mut self, wanted: &gevrek_model::remote::RemoteConfig) {
+        if self.attached() && self.remote.tick(wanted) {
+            self.state_stale.set(true);
+        }
     }
 
     /// Ask the loop to stop at its next pass. False where there is nobody

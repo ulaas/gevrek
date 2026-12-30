@@ -262,6 +262,7 @@ impl MacRuntime {
             if !self.host.paused() {
                 self.host.startup.tick();
             }
+            self.host.tick_remote(&self.config.desktop.remote);
             self.publish_config_if_changed();
             passes += 1;
             if counted.elapsed() >= Duration::from_secs(1) {
@@ -282,6 +283,7 @@ impl MacRuntime {
     /// window comes back where it was.
     fn shutdown(&mut self) {
         self.host.startup.shutdown();
+        self.host.remote.shutdown();
         self.host
             .emit(RuntimeEventKind::RuntimeStopping, None, std::iter::empty());
         let parked: Vec<WindowHandle> = self

@@ -95,7 +95,7 @@ jobs:
 
           $done = Start-Process -Wait -PassThru 'target\dist\gevrek-windows-x64-setup.exe' -ArgumentList ($quiet + '/TASKS=elevated')
           Said 'the setup program ends well' ($done.ExitCode -eq 0)
-          foreach ($program in 'gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe', 'unins000.exe') {
+          foreach ($program in 'gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe', 'gevrek-remote.exe', 'gevrek-remote-window.exe', 'unins000.exe') {
             Said "$program is installed" (Test-Path (Join-Path $app $program))
           }
           & (Join-Path $app 'gevrek.exe') --version

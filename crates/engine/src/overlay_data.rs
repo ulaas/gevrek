@@ -37,6 +37,8 @@ pub struct OverlayData {
     /// How the frames of each display got there, where the window
     /// manager puts them there itself.
     pub frames: Vec<DisplayFrames>,
+    /// The remote desktop: whether it listens, and who looks.
+    pub remote: gevrek_model::remote::RemoteStatus,
 }
 
 /// How the frames of a display got there since the window manager

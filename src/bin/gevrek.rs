@@ -1121,6 +1121,14 @@ enum Commands {
         args: Vec<String>,
     },
 
+    /// Windows and programs of another machine that runs gevrek, shown here:
+    /// `gevrek remote --help`
+    #[command(disable_help_flag = true)]
+    Remote {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
+
     /// Launch a configured startup application now
     StartupLaunch { id: String },
 
@@ -4961,6 +4969,19 @@ async fn run() -> Result<()> {
                 &gevrek_model::command::DispatchCommand::Shell { action },
             )
             .await?;
+        }
+        // (A program of its own: what it needs to show a window is not this
+        // one's to carry.)
+        Commands::Remote { rest } => {
+            let program = std::env::current_exe()?.with_file_name(format!(
+                "gevrek-remote-window{}",
+                std::env::consts::EXE_SUFFIX
+            ));
+            let status = std::process::Command::new(&program)
+                .args(rest)
+                .status()
+                .map_err(|error| anyhow!("{} cannot be started: {error}", program.display()))?;
+            std::process::exit(status.code().unwrap_or(1));
         }
         Commands::Shell { action, rest } => {
             use gevrek_model::command::ShellAction;

@@ -38,7 +38,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$programs = @('gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe')
+$programs = @('gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe', 'gevrek-remote.exe', 'gevrek-remote-window.exe')
 # Programs an older build had and this one has not.
 $retired = @('gevrek-editor.exe')
 

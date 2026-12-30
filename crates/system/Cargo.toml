@@ -20,6 +20,8 @@ gevrek-model = { path = "../model" }
 serde_json = { workspace = true }
 # (The programs pinned to the panels, as their file has them.)
 serde = { workspace = true }
+# A password made up for the remote desktop (`remote_secret`).
+getrandom = "0.4.4"
 
 # Linux: the sound server, spoken to in its own protocol (PulseAudio's,
 # which PipeWire serves too), with no library of C.
@@ -102,6 +104,8 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_Packaging_Appx",
+    # (The remote desktop's password, kept for this user alone.)
+    "Win32_Security_Cryptography",
     # The sound of a notification (`sound::play_event`).
     "Win32_Media_Audio",
 ] }

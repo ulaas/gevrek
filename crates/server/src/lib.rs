@@ -424,6 +424,38 @@ pub fn overlay_response(
                 direct_now: frames.direct_now,
             })
             .collect(),
+        remote: Some(remote_state_to_proto(&data.remote)),
+    }
+}
+
+fn remote_state_to_proto(
+    remote: &gevrek_model::remote::RemoteStatus,
+) -> gevrek_protocol::proto::RemoteDesktopState {
+    gevrek_protocol::proto::RemoteDesktopState {
+        state: remote.state.name().to_string(),
+        error: remote.error.clone(),
+        port: remote.port.into(),
+        addresses: remote.addresses.clone(),
+        display_ports: remote
+            .display_ports
+            .iter()
+            .map(
+                |(display, port)| gevrek_protocol::proto::RemoteDisplayPort {
+                    display: display.clone(),
+                    port: (*port).into(),
+                },
+            )
+            .collect(),
+        fingerprint: remote.fingerprint.clone(),
+        viewers: remote
+            .viewers
+            .iter()
+            .map(|viewer| gevrek_protocol::proto::RemoteViewer {
+                address: viewer.address.clone(),
+                shows: viewer.shows.clone(),
+                encrypted: viewer.encrypted,
+            })
+            .collect(),
     }
 }
 
@@ -2348,6 +2380,7 @@ impl WMService for WMServer {
                 accent_rgb: None,
                 keyboard_layout: None,
                 frames: vec![],
+                remote: None,
             }))
         }
     }
@@ -2851,6 +2884,7 @@ mod overlay_conversion_tests {
             accent: None,
             keyboard_layout: None,
             frames: Vec::new(),
+            remote: Default::default(),
         };
 
         let (workspaces, windows, monitors, active_workspace_id) = overlay_state_to_proto(&overlay);

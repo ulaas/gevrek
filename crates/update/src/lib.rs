@@ -53,7 +53,11 @@ pub const WINDOWS_PROGRAMS: &[&str] = &[
 /// Programs a package has since a later version than the first: put in
 /// place where the package has them, and not asked for of an install
 /// (one made before they were is still one to update).
-const LATER_PROGRAMS: &[&str] = &["gevrek-elevated.exe"];
+const LATER_PROGRAMS: &[&str] = &[
+    "gevrek-elevated.exe",
+    "gevrek-remote.exe",
+    "gevrek-remote-window.exe",
+];
 /// What else of the package is put beside the programs when it is there.
 const BESIDE: &[&str] = &["uninstall.ps1", "README.txt", "LICENSE"];
 /// Seconds between two checks that nobody asked for.

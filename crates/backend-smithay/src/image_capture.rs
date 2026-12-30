@@ -147,6 +147,14 @@ pub struct PendingImage {
 }
 
 impl PendingImage {
+    /// The window this frame waits for a picture of, likewise.
+    pub(crate) fn window_waited_for(&self) -> Option<WindowHandle> {
+        match self.source {
+            Source::Window(window) if self.frame.is_alive() => Some(window),
+            _ => None,
+        }
+    }
+
     /// The display a program waits for a picture of with this frame, if
     /// it is a display's and the program is still there.
     pub(crate) fn output_waited_for(&self) -> Option<MonitorHandle> {
@@ -382,7 +390,13 @@ impl State {
                 continue;
             };
             let on = self.output_of_source(capture.source);
-            let changes = on.map(|on| self.changes_of(on));
+            let changes = match capture.source {
+                Source::Window(window) => {
+                    let own = self.window_changes.get(&window).copied().unwrap_or(0);
+                    Some(own + on.map_or(0, |on| self.changes_of(on)))
+                }
+                _ => on.map(|on| self.changes_of(on)),
+            };
             if capture.wait
                 && changes.is_some_and(|now| capture.session.seen.load(Ordering::SeqCst) >= now)
             {

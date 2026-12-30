@@ -29,19 +29,20 @@ $prefix = Join-Path $env:USERPROFILE '.local'
 $bin = Join-Path $prefix 'bin'
 $previous = Join-Path $prefix 'lib\gevrek\previous'
 $gevrek = Join-Path $bin 'gevrek.exe'
-$programs = @('gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe')
+$programs = @('gevrek.exe', 'gevrek-wm.exe', 'gevrek-elevated.exe', 'gevrek-studio.exe', 'gevrek-shell.exe', 'gevrek-remote.exe', 'gevrek-remote-window.exe')
 
 function Stop-Gevrek {
     if (Test-Path $gevrek) {
         & $gevrek stop all 2>&1 | Out-Null
     }
-    # The settings program is a window of its own: asked to close, too.
-    Get-Process gevrek-studio -ErrorAction SilentlyContinue |
+    # The settings program is a window of its own: asked to close, too. (And
+    # windows of other machines: their programs go on there.)
+    Get-Process gevrek-studio, gevrek-remote-window -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object { [void]$_.CloseMainWindow() }
     # Until the programs of this install are gone (their files can then be replaced).
     foreach ($try in 1..40) {
-        $left = Get-Process gevrek, gevrek-wm, gevrek-shell, gevrek-studio -ErrorAction SilentlyContinue |
+        $left = Get-Process gevrek, gevrek-wm, gevrek-shell, gevrek-studio, gevrek-remote, gevrek-remote-window -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and $_.Path.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase) }
         if (-not $left) { return }
         Start-Sleep -Milliseconds 250
@@ -64,11 +65,11 @@ if ($Stop) {
 }
 
 if ($Back) {
-    foreach ($program in $programs) {
-        if (-not (Test-Path (Join-Path $previous $program))) { throw "there is no build before this one in $previous" }
-    }
+    # (A build may be from before a program there is now.)
+    $kept = $programs | Where-Object { Test-Path (Join-Path $previous $_) }
+    if ('gevrek.exe' -notin $kept -or 'gevrek-wm.exe' -notin $kept) { throw "there is no build before this one in $previous" }
     Stop-Gevrek
-    foreach ($program in $programs) { Copy-Item -Force (Join-Path $previous $program) (Join-Path $bin $program) }
+    foreach ($program in $kept) { Copy-Item -Force (Join-Path $previous $program) (Join-Path $bin $program) }
     Write-Host "The build before is back: $((& $gevrek --version) | Select-Object -First 1)"
     if (-not $NoStart) { Start-Gevrek }
     return
@@ -77,7 +78,7 @@ if ($Back) {
 # Built first, while the old one still runs: a build that fails leaves it running.
 Push-Location $root
 try {
-    $build = @('build', '--bins', '-p', 'gevrek', '-p', 'gevrek-studio', '-p', 'gevrek-shell')
+    $build = @('build', '--bins', '-p', 'gevrek', '-p', 'gevrek-studio', '-p', 'gevrek-shell', '-p', 'gevrek-remote', '-p', 'gevrek-remote-window')
     if (-not $Quick) { $build += '--release' }
     & cargo @build
     if ($LASTEXITCODE -ne 0) { throw 'the build failed; what was installed is as it was (and still runs, if it ran)' }

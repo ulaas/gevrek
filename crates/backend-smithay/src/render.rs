@@ -2116,6 +2116,24 @@ impl State {
                 send_frames(popup.wl_surface(), time);
             }
         }
+        // A window out of sight that pictures are taken of draws on too:
+        // whoever takes them (a machine it is shown on) sees it. (Its
+        // pictures stood still after the first.)
+        let shown = self.desktop.drawn_in_order();
+        let mut told: Vec<gevrek_engine::WindowHandle> = Vec::new();
+        for capture in &self.image_captures {
+            let Some(id) = capture.window_waited_for() else {
+                continue;
+            };
+            if self.locked || shown.contains(&id) || told.contains(&id) {
+                continue;
+            }
+            told.push(id);
+            let window = self.desktop.windows.get(&id);
+            if let Some(surface) = window.and_then(|window| window.surface.wl_surface()) {
+                send_frames(&surface, time);
+            }
+        }
         waiting
     }
 }

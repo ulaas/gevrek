@@ -32,7 +32,7 @@ After installing, gevrek is in the login manager's list of sessions.
 
 %install
 install -d %{buildroot}%{_bindir} %{buildroot}%{_userunitdir}
-for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock; do
+for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock gevrek-remote gevrek-remote-window; do
     install -m 0755 %{gevrek_programs}/$program %{buildroot}%{_bindir}/$program
 done
 install -m 0755 %{gevrek_resources}/gevrek-session %{buildroot}%{_bindir}/gevrek-session
@@ -74,6 +74,8 @@ install -D -m 0644 %{gevrek_root}/docs/LINUX.md %{buildroot}%{_docdir}/gevrek/LI
 %{_bindir}/gevrek-studio
 %{_bindir}/gevrek-shell
 %{_bindir}/gevrek-lock
+%{_bindir}/gevrek-remote
+%{_bindir}/gevrek-remote-window
 %{_bindir}/gevrek-session
 %{_userunitdir}/gevrek.service
 %{_userunitdir}/gevrek-safe.service

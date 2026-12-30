@@ -1,0 +1,143 @@
+//! What is said about a machine's windows and programs: lines of JSON.
+
+use crate::line::sign_in;
+use crate::machines::Machine;
+use anyhow::{bail, Context, Result};
+use gevrek_model::remote::{RemoteAsk, RemoteProgram, RemoteTell, RemoteWindow, WINDOWS_NAME};
+use gevrek_remote::line::{Reader, Writer};
+use std::io::{BufRead, BufReader, Read};
+use std::time::{Duration, Instant};
+
+const LONGEST: u64 = 16 << 20;
+
+pub struct Control {
+    reader: BufReader<Reader>,
+    writer: Writer,
+    /// As they were last told of.
+    pub windows: Vec<RemoteWindow>,
+}
+
+impl Control {
+    pub fn new(machine: &Machine) -> Result<Self> {
+        let (reader, writer) = sign_in(machine, WINDOWS_NAME)?;
+        let mut control = Self {
+            reader: BufReader::new(reader),
+            writer,
+            windows: Vec::new(),
+        };
+        control.until(|tell| matches!(tell, RemoteTell::Windows { .. }).then_some(()))?;
+        Ok(control)
+    }
+
+    fn hear(&mut self) -> Result<RemoteTell> {
+        let mut line = Vec::new();
+        (&mut self.reader)
+            .take(LONGEST)
+            .read_until(b'\n', &mut line)?;
+        if line.last() != Some(&b'\n') {
+            bail!("the other machine ended the line");
+        }
+        let tell = serde_json::from_slice(&line).context("it says what is not understood")?;
+        if let RemoteTell::Windows { windows } = &tell {
+            self.windows.clone_from(windows);
+        }
+        Ok(tell)
+    }
+
+    fn until<T>(&mut self, is: impl Fn(&RemoteTell) -> Option<T>) -> Result<T> {
+        loop {
+            let tell = self.hear()?;
+            if let RemoteTell::Refused { why } = tell {
+                bail!("{why}");
+            }
+            if let Some(answer) = is(&tell) {
+                return Ok(answer);
+            }
+        }
+    }
+
+    fn ask(&mut self, ask: &RemoteAsk) -> Result<()> {
+        let mut line = serde_json::to_vec(ask)?;
+        line.push(b'\n');
+        Ok(self.writer.send(&line)?)
+    }
+
+    pub fn programs(&mut self) -> Result<Vec<RemoteProgram>> {
+        self.ask(&RemoteAsk::Programs)?;
+        self.until(|tell| match tell {
+            RemoteTell::Programs { programs } => Some(programs.clone()),
+            _ => None,
+        })
+    }
+
+    /// Start a program and wait for a window that was not there before.
+    pub fn start(&mut self, program: &str, most: Duration) -> Result<Option<RemoteWindow>> {
+        let before: Vec<u64> = self.windows.iter().map(|window| window.window).collect();
+        let began = Instant::now();
+        self.ask(&RemoteAsk::Start {
+            program: program.to_string(),
+        })?;
+        self.until(|tell| matches!(tell, RemoteTell::Started { .. }).then_some(()))?;
+        loop {
+            let new = |window: &&RemoteWindow| !before.contains(&window.window);
+            if let Some(window) = self.windows.iter().find(new) {
+                return Ok(Some(window.clone()));
+            }
+            let Some(left) = most.checked_sub(began.elapsed()) else {
+                return Ok(None);
+            };
+            // (Nothing is said while nothing changes.)
+            let left = left.max(Duration::from_millis(1));
+            self.reader.get_ref().patience(Some(left))?;
+            let heard = self.hear();
+            self.reader
+                .get_ref()
+                .patience(Some(crate::line::PATIENCE))?;
+            if let Err(error) = heard {
+                use std::io::ErrorKind::{TimedOut, WouldBlock};
+                match error.downcast_ref::<std::io::Error>() {
+                    Some(error) if matches!(error.kind(), TimedOut | WouldBlock) => {
+                        return Ok(None);
+                    }
+                    _ => return Err(error),
+                }
+            }
+        }
+    }
+
+    /// Ask a window to close. An answer comes only where that is refused;
+    /// the window's going is the other one.
+    pub fn close(&mut self, window: u64) -> Result<()> {
+        self.ask(&RemoteAsk::Close { window })?;
+        self.until(|tell| match tell {
+            RemoteTell::Windows { windows } => windows
+                .iter()
+                .all(|other| other.window != window)
+                .then_some(()),
+            _ => None,
+        })
+    }
+
+    /// The window meant by its number, or by a part of its title or of its
+    /// program's name that no other has.
+    pub fn find(&self, meant: &str) -> Result<&RemoteWindow> {
+        if let Some(window) = meant
+            .parse()
+            .ok()
+            .and_then(|number: u64| self.windows.iter().find(|window| window.window == number))
+        {
+            return Ok(window);
+        }
+        let part = meant.to_lowercase();
+        let has = |text: &str| text.to_lowercase().contains(&part);
+        let mut found = self
+            .windows
+            .iter()
+            .filter(|window| has(&window.title) || has(&window.app));
+        match (found.next(), found.next()) {
+            (Some(window), None) => Ok(window),
+            (None, _) => bail!("No window there is called {meant}"),
+            _ => bail!("More than one window there is called {meant}: say its number"),
+        }
+    }
+}

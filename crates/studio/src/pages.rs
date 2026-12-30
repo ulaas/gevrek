@@ -27,6 +27,7 @@ pub enum Page {
     Startup,
     DefaultApps,
     Session,
+    Remote,
     System,
     Graph,
     Commands,
@@ -77,7 +78,7 @@ impl Page {
         matches!(self, Page::Bindings | Page::Events | Page::Log | Page::Raw)
     }
 
-    pub const ALL: [Page; 28] = [
+    pub const ALL: [Page; 29] = [
         Page::Overview,
         Page::Displays,
         Page::Workspaces,
@@ -96,6 +97,7 @@ impl Page {
         Page::Startup,
         Page::DefaultApps,
         Page::Session,
+        Page::Remote,
         Page::System,
         Page::Graph,
         Page::Commands,
@@ -129,6 +131,7 @@ impl Page {
             Page::Startup => "startup",
             Page::DefaultApps => "default-apps",
             Page::Session => "session",
+            Page::Remote => "remote-desktop",
             Page::System => "system",
             Page::Graph => "graph",
             Page::Commands => "commands",
@@ -166,6 +169,7 @@ impl Page {
             Page::Startup => "Startup",
             Page::DefaultApps => "Default applications",
             Page::Session => "Session",
+            Page::Remote => "Remote desktop",
             Page::System => "This system",
             Page::Graph => "Automation graph",
             Page::Commands => "Command centre",
@@ -199,6 +203,7 @@ impl Page {
             Page::Startup => "Programs started with the session.",
             Page::DefaultApps => "Which program opens web addresses, mail, pictures, and every other kind of file. The system's own choice, which every program follows.",
             Page::Session => "How gevrek starts, when the screen locks, and the environment of the session's programs.",
+            Page::Remote => "This machine's displays, keyboard and mouse for a VNC viewer on another one.",
             Page::System => "Settings that only one system applies.",
             Page::Graph => "What gevrek does by itself when something happens: nodes, wired from pin to pin.",
             Page::Commands => "Everything gevrek can be told to do. Run one now, or copy it for a key or a script.",
@@ -232,6 +237,7 @@ impl Page {
             Page::Startup => icons::ROCKET_LAUNCH,
             Page::DefaultApps => icons::CHECK_SQUARE_OFFSET,
             Page::Session => icons::SIGN_IN,
+            Page::Remote => icons::SCREENCAST,
             Page::System => icons::DESKTOP,
             Page::Graph => icons::TREE_STRUCTURE,
             Page::Commands => icons::TERMINAL_WINDOW,
@@ -263,7 +269,9 @@ impl Page {
             | Page::TileSwap
             | Page::Focus
             | Page::Input => "Behaviour",
-            Page::Startup | Page::DefaultApps | Page::Session | Page::System => "Session",
+            Page::Startup | Page::DefaultApps | Page::Session | Page::Remote | Page::System => {
+                "Session"
+            }
             Page::Graph | Page::Commands => "Automation",
             Page::Windows | Page::Events | Page::Log => "Inspect",
             Page::Raw | Page::History | Page::Problems | Page::Diagnostics => "Advanced",
@@ -283,6 +291,7 @@ impl Page {
                 | Self::Focus
                 | Self::Input
                 | Self::Session
+                | Self::Remote
                 | Self::History
                 | Self::Problems
         )
@@ -354,6 +363,14 @@ impl Page {
                 ]),
             ),
         ];
+        const REMOTE: &[Card] = &[
+            card("Remote desktop", "/desktop/remote", Only(&["enabled"])),
+            card(
+                "What a viewer may do",
+                "/desktop/remote",
+                Only(&["view_only", "clipboard"]),
+            ),
+        ];
         const LAYOUT: &[Card] = &[card(
             "Spacing",
             "/desktop/layouts",
@@ -367,6 +384,7 @@ impl Page {
             Self::Animations => MOTION,
             Self::Wallpaper => WALL,
             Self::Session => SESSION,
+            Self::Remote => REMOTE,
             Self::Workspaces => LAYOUT,
             Self::Displays => SCREENS,
             _ => &[],
@@ -542,6 +560,25 @@ impl Page {
             ),
         ];
         const SCRATCHPADS: &[Card] = &[card("Scratchpads", "/desktop/scratchpads", Show::Place)];
+        // (The first is drawn by a card of its own, `crate::remote`: the
+        // switch, the password, how it is and what to connect to.)
+        const REMOTE: &[Card] = &[
+            card(
+                "Remote desktop",
+                "/desktop/remote",
+                Show::Only(&["enabled"]),
+            ),
+            card(
+                "What a viewer may do",
+                "/desktop/remote",
+                Show::Only(&["view_only", "clipboard", "windows", "max_fps"]),
+            ),
+            card(
+                "How it is reached",
+                "/desktop/remote",
+                Show::Only(&["reach", "port", "display_ports", "allow_unencrypted"]),
+            ),
+        ];
         const TILE_SWAP: &[Card] = &[card("Swapping tiles", "/desktop/tile_swap", Show::Place)];
         // (The zones of the desktop, which hold its icons. The switch
         // first, then what there is to make: the zones and the rules, each
@@ -659,6 +696,7 @@ impl Page {
             Page::Input => INPUT,
             Page::Startup => STARTUP,
             Page::Session => SESSION,
+            Page::Remote => REMOTE,
             Page::System => SYSTEM,
             _ => &[],
         }

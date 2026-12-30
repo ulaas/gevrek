@@ -136,6 +136,8 @@ pub struct DesktopConfig {
     pub wallpaper: crate::wallpaper::WallpaperConfig,
     /// Warmer colours in the evening.
     pub night_light: crate::night_light::NightLightConfig,
+    /// This desktop for a VNC viewer on another machine. Off by default.
+    pub remote: crate::remote::RemoteConfig,
     /// The pointer's pictures: one of gevrek's own sets, on every system.
     pub cursor: crate::cursor::CursorConfig,
     /// Rules for the surfaces of shells (panels, launchers,
@@ -184,6 +186,7 @@ impl Default for DesktopConfig {
             session: Default::default(),
             wallpaper: Default::default(),
             night_light: Default::default(),
+            remote: Default::default(),
             cursor: Default::default(),
             layer_rules: Vec::new(),
         }
@@ -2757,6 +2760,7 @@ impl DesktopConfig {
             .into_iter()
             .chain(self.session.problems())
             .chain(self.night_light.problems())
+            .chain(self.remote.problems())
             .chain(self.cursor.problems())
             .chain(crate::outputs::problems(&self.outputs))
             .chain(self.zones.problems())

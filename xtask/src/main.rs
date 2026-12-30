@@ -38,6 +38,8 @@ fn programs() -> Vec<&'static str> {
             "gevrek-elevated",
             "gevrek-studio",
             "gevrek-shell",
+            "gevrek-remote",
+            "gevrek-remote-window",
         ]
     } else {
         vec![
@@ -46,6 +48,8 @@ fn programs() -> Vec<&'static str> {
             "gevrek-studio",
             "gevrek-shell",
             "gevrek-lock",
+            "gevrek-remote",
+            "gevrek-remote-window",
         ]
     }
 }
@@ -179,6 +183,10 @@ fn check() -> Result<()> {
                 "gevrek-shell",
                 "-p",
                 "gevrek-lock",
+                "-p",
+                "gevrek-remote",
+                "-p",
+                "gevrek-remote-window",
             ]),
         )?;
         run(
@@ -231,7 +239,8 @@ fn install(arguments: &[String]) -> Result<()> {
     }
     if cfg!(windows) {
         build.args(["-p", "gevrek", "-p", "gevrek-studio"]);
-        build.args(["-p", "gevrek-shell"]);
+        build.args(["-p", "gevrek-shell", "-p", "gevrek-remote"]);
+        build.args(["-p", "gevrek-remote-window"]);
     } else {
         build.args([
             "-p",
@@ -242,6 +251,7 @@ fn install(arguments: &[String]) -> Result<()> {
             "gevrek-studio",
         ]);
         build.args(["-p", "gevrek-shell", "-p", "gevrek-lock"]);
+        build.args(["-p", "gevrek-remote", "-p", "gevrek-remote-window"]);
     }
     run("build", &mut build)?;
 
@@ -718,6 +728,10 @@ fn build_linux_programs(debug: bool) -> Result<PathBuf> {
         "gevrek-shell",
         "-p",
         "gevrek-lock",
+        "-p",
+        "gevrek-remote",
+        "-p",
+        "gevrek-remote-window",
     ]);
     run("build", &mut build)?;
     Ok(target_dir().join(if debug { "debug" } else { "release" }))
@@ -802,6 +816,7 @@ fn windows_package(out: &Path, name: &str, debug: bool) -> Result<(PathBuf, Path
         build.arg("--release");
     }
     build.args(["-p", "gevrek", "-p", "gevrek-studio", "-p", "gevrek-shell"]);
+    build.args(["-p", "gevrek-remote", "-p", "gevrek-remote-window"]);
     run("build", &mut build)?;
     let built = target_dir().join(if debug { "debug" } else { "release" });
     let folder = out.join(name);

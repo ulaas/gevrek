@@ -88,6 +88,8 @@ const PLACES: &[(&str, Hint)] = &[
         of(0.5, 4.0, 0.05, "×"),
     ),
     ("/desktop/animations/fps", of(30.0, 240.0, 1.0, "fps")),
+    ("/desktop/remote/port", of(1024.0, 65519.0, 1.0, "")),
+    ("/desktop/remote/max_fps", of(1.0, 240.0, 1.0, "fps")),
     // (A window nobody sees cannot be found again: not below 20.)
     (
         "/desktop/appearance/window_opacity",

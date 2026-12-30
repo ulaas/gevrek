@@ -1214,6 +1214,12 @@ movement, sizing, dragging, minimization, restoration, and metadata changes.
 Extensions can respond through the same typed CLI, `Dispatch`, or
 prevalidated `DispatchBatch` command surface used by the editor.
 
+## This desktop from another machine
+
+gevrek can show this desktop to a VNC viewer on another machine and take its
+keyboard and mouse: gevrek studio, page "Remote desktop". It is off until you
+switch it on and set a password. [REMOTE.md](REMOTE.md) has the rest.
+
 ## Installing a build
 
 ```sh

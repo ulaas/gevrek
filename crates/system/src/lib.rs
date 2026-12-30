@@ -40,6 +40,7 @@ pub mod power_profile;
 pub mod priority;
 pub mod privacy;
 pub mod recent;
+pub mod remote_secret;
 pub mod session;
 pub mod sound;
 #[cfg(target_os = "linux")]

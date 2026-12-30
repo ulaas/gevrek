@@ -845,6 +845,39 @@ message OverlayDataResponse {
   optional KeyboardLayoutState keyboard_layout = 17;
   // How the frames of each display got there (a compositor: Linux).
   repeated DisplayFrames frames = 18;
+  // The remote desktop: whether it listens, and who looks.
+  RemoteDesktopState remote = 19;
+}
+
+// The remote desktop (`desktop.remote`), as its program last said it is.
+message RemoteDesktopState {
+  // "off", "starting", "needs_password" (on, and nothing listens until a
+  // password is set), "listening" or "failed".
+  string state = 1;
+  // Why it failed.
+  string error = 2;
+  // The port that shows all displays.
+  uint32 port = 3;
+  // This machine's addresses, to type into a viewer.
+  repeated string addresses = 4;
+  // The displays that have a port of their own.
+  repeated RemoteDisplayPort display_ports = 5;
+  // The certificate's SHA-256, to compare with what a viewer shows.
+  string fingerprint = 6;
+  // Who is connected.
+  repeated RemoteViewer viewers = 7;
+}
+
+message RemoteDisplayPort {
+  string display = 1;
+  uint32 port = 2;
+}
+
+message RemoteViewer {
+  string address = 1;
+  // "all displays", or which one.
+  string shows = 2;
+  bool encrypted = 3;
 }
 
 // How the frames of a display got there since the window manager started.

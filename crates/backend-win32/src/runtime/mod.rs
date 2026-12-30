@@ -1294,6 +1294,7 @@ impl Runtime {
             // (After the windows were put where they are for this pass.)
             self.cut_columns();
             self.host.startup.tick();
+            self.host.tick_remote(&self.config.desktop.remote);
             let active_animation_count = self.window_manager.active_animation_count();
             if active_animation_count != last_animation_count {
                 last_animation_count = active_animation_count;
@@ -1616,6 +1617,7 @@ impl Runtime {
             );
         }
         self.host.startup.shutdown();
+        self.host.remote.shutdown();
 
         match self.window_manager.destroy_all_borders() {
             Ok(count) if count > 0 => log::info!(

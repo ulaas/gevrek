@@ -66,6 +66,15 @@ its Wayland compositor.
 - On Linux also the lock screen, the wallpaper, screenshots and screen
   recording, the clipboard, and a display manager to sign in with
 
+**This desktop from another machine** (`gevrek-remote`; off until you switch
+it on)
+
+- A VNC server for every display at once or one port for each, with keyboard,
+  mouse and clipboard, encrypted, on Windows and on Linux
+  ([docs/REMOTE.md](docs/REMOTE.md))
+- Single windows of another machine that runs gevrek among your own
+  (`gevrek remote`), and programs started there
+
 **One place to change it** (`gevrek-studio`)
 
 - Simple mode with visual layout and panel placement controls
@@ -140,7 +149,7 @@ is built with the rest.
 
 ```powershell
 cargo build --release --bins
-cargo build --release -p gevrek-shell
+cargo build --release -p gevrek-shell -p gevrek-remote -p gevrek-remote-window
 cargo xtask install          # to ~/.local/bin; the build before is kept
 gevrek start all
 ```
@@ -158,7 +167,7 @@ gevrek start wm
 package names)
 
 ```sh
-cargo build --release -p gevrek-smithay -p gevrek -p gevrek-studio -p gevrek-shell --bins
+cargo build --release -p gevrek-smithay -p gevrek -p gevrek-studio -p gevrek-shell -p gevrek-remote -p gevrek-remote-window --bins
 scripts/run-nested.sh        # as a window inside the session you are in
 ```
 

@@ -204,6 +204,11 @@ gevrek/
 │   ├── tutorial/              # The tutorial without a window: the lessons
 │   │                          # as data, what a step waits for, a lesson
 │   │                          # while it is taken, what is remembered
+│   ├── remote/                # gevrek-remote: the VNC server the WM starts
+│   │                          # and stops; its settings come on its stdin,
+│   │                          # how it is goes out on its stdout
+│   ├── remote-window/         # gevrek-remote-window: a window of another
+│   │                          # machine among the ones here (`gevrek remote`)
 │   ├── lock/                  # gevrek-lock: the lock screen and the
 │   │                          # greeter (Linux)
 │   ├── dm/                    # gevrek-dm: the display manager (Linux)

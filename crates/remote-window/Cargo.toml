@@ -1,0 +1,40 @@
+[package]
+name = "gevrek-remote-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A window of another machine that runs gevrek, as a window of this one."
+
+[[bin]]
+name = "gevrek-remote-window"
+path = "src/main.rs"
+
+[dependencies]
+gevrek-model = { path = "../model" }
+gevrek-system = { path = "../system" }
+gevrek-logging = { path = "../logging" }
+anyhow = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+
+# (As gevrek-remote: not on macOS yet.)
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# The line and the clipboard's messages, which are the same on both sides.
+gevrek-remote = { path = "../remote" }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17.14"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+rayon = "1.12.0"
+# The window, and its pixels drawn by the processor: they come as pixels.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+raw-window-handle = "0.6.2"
+# The other machine's password, typed without being shown.
+rpassword = "8.0.0"
+
+[build-dependencies]
+embed-resource = "3.0.12"

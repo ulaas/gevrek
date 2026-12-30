@@ -16,6 +16,7 @@ pub mod heartbeat;
 pub mod input_injection;
 pub mod lock;
 pub mod process_manager;
+pub mod remote;
 pub mod shortcuts;
 pub mod wake;
 pub mod wm;

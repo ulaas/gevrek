@@ -900,6 +900,17 @@
       "from": "20:00",
       "to": "07:00"
     },
+    "remote": {
+      "enabled": false,
+      "view_only": false,
+      "reach": "local_network",
+      "port": 5900,
+      "display_ports": false,
+      "allow_unencrypted": false,
+      "clipboard": true,
+      "max_fps": 60,
+      "windows": false
+    },
     "cursor": {
       "set": "molasses",
       "size": 0

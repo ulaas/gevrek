@@ -1,8 +1,9 @@
 [workspace]
 members = ["crates/*", "xtask"]
 # The root package (WM, CLI) and the settings program: `cargo build
-# --bins` and `cargo run --bin gevrek-studio` from the root cover both.
-default-members = [".", "crates/studio"]
+# --bins` and `cargo run --bin gevrek-studio` from the root cover both; and
+# the remote desktop's, which the WM starts from beside itself.
+default-members = [".", "crates/studio", "crates/remote", "crates/remote-window"]
 resolver = "2"
 
 [workspace.package]

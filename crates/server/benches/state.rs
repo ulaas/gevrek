@@ -88,6 +88,7 @@ fn published() -> OverlayData {
         accent: Some((181, 0, 125)),
         keyboard_layout: None,
         frames: Vec::new(),
+        remote: Default::default(),
     }
 }
 

@@ -1,0 +1,74 @@
+[package]
+name = "gevrek-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "gevrek's remote desktop: the displays, the keyboard and the mouse of this machine for a VNC viewer on another."
+
+[[bin]]
+name = "gevrek-remote"
+path = "src/main.rs"
+
+[dependencies]
+gevrek-model = { path = "../model" }
+gevrek-system = { path = "../system" }
+gevrek-logging = { path = "../logging" }
+# What gevrek here is asked to do for a window that is shown elsewhere.
+gevrek-link = { path = "../link" }
+gevrek-protocol = { path = "../protocol" }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+
+# (Not on macOS, where there is no remote desktop yet: nothing of this is
+# built there, and `ring` could not be from another system.)
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# The compression of VNC's encodings (Tight, ZRLE), in Rust alone.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+# Pictures within the picture (Tight's JPEG), with the processor's wide
+# instructions.
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
+# The blocks of a picture are encoded side by side.
+rayon = "1.12.0"
+# The line to a viewer, encrypted, and the certificate it is shown.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+ring = "0.17.14"
+# The sign-in of viewers that cannot encrypt (off unless allowed).
+des = "0.9.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    # Pictures of single windows (Windows.Graphics.Capture).
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.192"
+wayland-client = "0.31.15"
+# Pictures of the displays and the pointer.
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
+# A pointer made up, and the clipboard.
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# A keyboard made up, and what its keys type.
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+xkbcommon = "0.9.0"
+
+[dev-dependencies]
+# What a viewer does with a JPEG, and what it saw as a file, for the tests.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

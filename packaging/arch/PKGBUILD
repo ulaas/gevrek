@@ -40,14 +40,14 @@ prepare() {
 build() {
     cd gevrek
     cargo build --release --frozen --bins \
-        -p gevrek -p gevrek-smithay -p gevrek-studio -p gevrek-shell -p gevrek-lock \
+        -p gevrek -p gevrek-smithay -p gevrek-studio -p gevrek-shell -p gevrek-lock -p gevrek-remote -p gevrek-remote-window \
         -p gevrek-dm
 }
 
 package() {
     cd gevrek
     local program unit
-    for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock gevrek-dm; do
+    for program in gevrek gevrek-wl gevrek-studio gevrek-shell gevrek-lock gevrek-remote gevrek-remote-window gevrek-dm; do
         install -Dm755 "target/release/$program" "$pkgdir/usr/bin/$program"
     done
     install -Dm755 resources/gevrek-session "$pkgdir/usr/bin/gevrek-session"

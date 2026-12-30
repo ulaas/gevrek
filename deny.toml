@@ -48,6 +48,13 @@ allow = [
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
+# The JPEG encoder of the remote desktop: its tables come from the
+# Independent JPEG Group's library, whose licence asks to be named (it is, in
+# THIRD-PARTY-NOTICES.md).
+[[licenses.exceptions]]
+crate = "jpeg-encoder"
+allow = ["IJG"]
+
 [bans]
 multiple-versions = "allow"
 # (The crates of this workspace name each other by path.)

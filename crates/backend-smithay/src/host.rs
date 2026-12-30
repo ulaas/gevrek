@@ -129,6 +129,7 @@ impl State {
             if !self.paused {
                 self.host.startup.tick();
             }
+            self.host.tick_remote(&self.config.desktop.remote);
             if let Some(program) = self.pending_program.take() {
                 // (`--ends-with-program`: gevrek is there for this one
                 // program, as the login's greeter is, and ends with it.)
@@ -334,6 +335,7 @@ impl State {
     /// Stop the programs gevrek started and say goodbye.
     pub fn shutdown(&mut self) {
         self.host.startup.shutdown();
+        self.host.remote.shutdown();
         self.emit(RuntimeEventKind::RuntimeStopping, None, Vec::new());
         self.forget_window_icons();
         log::info!("gevrek stopped cleanly");

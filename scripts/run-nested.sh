@@ -67,7 +67,7 @@ if [ $# -eq 0 ]; then
     done
 fi
 
-cargo build -p gevrek-smithay -p gevrek -p gevrek-studio -p gevrek-shell -p gevrek-lock --bins
+cargo build -p gevrek-smithay -p gevrek -p gevrek-studio -p gevrek-shell -p gevrek-lock -p gevrek-remote -p gevrek-remote-window --bins
 bin="$PWD/target/debug"
 mkdir -p "$work"
 
