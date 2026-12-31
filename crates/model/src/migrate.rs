@@ -38,7 +38,20 @@ pub fn migrate(config: &mut Value) {
             .and_then(|desktop| desktop.remove("zones"))
     })
     .flatten();
+    // Nor is its `fps` the default gevrek wrote (gevrek writes the version
+    // too): somebody chose it, 60 as well.
+    let own_fps = unversioned
+        .then(|| config.pointer("/desktop/animations/fps").cloned())
+        .flatten();
     run_steps(config, version);
+    if let (Some(fps), Some(animations)) = (
+        own_fps,
+        config
+            .pointer_mut("/desktop/animations")
+            .and_then(Value::as_object_mut),
+    ) {
+        animations.insert("fps".to_string(), fps);
+    }
     if let (Some(zones), Some(desktop)) = (
         own_zones,
         config.get_mut("desktop").and_then(Value::as_object_mut),
@@ -135,7 +148,26 @@ const STEPS: &[(u32, Step)] = &[
             to_30(desktop);
         }
     }),
+    // 31: what moves follows the display unless `animations.fps` is
+    // given. It was always written, as 60 where nobody had set it.
+    (31, |config| {
+        if let Some(desktop) = config.get_mut("desktop").and_then(Value::as_object_mut) {
+            to_31(desktop);
+        }
+    }),
 ];
+
+/// 30 -> 31: `animations.fps` of 60 goes, and with it the display's own
+/// rate is followed. It was the default and written into every file, so it
+/// says nothing of what anybody wanted; any other number was chosen, and
+/// stays.
+fn to_31(desktop: &mut serde_json::Map<String, Value>) {
+    if let Some(animations) = desktop.get_mut("animations").and_then(Value::as_object_mut) {
+        if animations.get("fps").and_then(Value::as_u64) == Some(60) {
+            animations.remove("fps");
+        }
+    }
+}
 
 /// 29 -> 30: a panel's `folds`, lists of the modules that folded into the
 /// first of them, become its `groups`: each the same modules, folding
@@ -832,6 +864,27 @@ mod chain_tests {
             serde_json::json!({ "enabled": true })
         );
         assert!(both["desktop"].get("snap_zones").is_none());
+    }
+
+    #[test]
+    fn an_fps_of_60_that_was_only_the_default_goes_and_a_chosen_one_stays() {
+        let fps_of = |desktop: Value| {
+            let document = serde_json::json!({ "desktop": desktop });
+            let config = crate::Config::from_json(&document.to_string()).expect("loads");
+            config.desktop.animations.fps
+        };
+        let with = |version: u32, fps: u32| {
+            fps_of(serde_json::json!({ "schema_version": version, "animations": { "fps": fps } }))
+        };
+        assert_eq!(with(30, 60), None);
+        assert_eq!(with(30, 144), Some(144));
+        // Set since: it is what somebody wants.
+        assert_eq!(with(31, 60), Some(60));
+        // Written by hand, without a version: the same.
+        assert_eq!(
+            fps_of(serde_json::json!({ "animations": { "fps": 60 } })),
+            Some(60)
+        );
     }
 
     #[test]

@@ -79,19 +79,28 @@ pub struct Composition {
     pub until_next: Duration,
 }
 
-/// The pace what moves is moved at: as often as `asked` (the
-/// configuration's `fps`), in whole pictures of the display and never
-/// more often than it shows them. Without a display to go by: as asked.
-pub fn motion_frame(asked: Duration, refresh: Option<Duration>) -> Duration {
+/// The pace of what moves where neither the configuration nor a display
+/// says one.
+const UNTOLD: Duration = Duration::from_millis(16);
+
+/// The pace what moves is moved at: once for each picture of the display,
+/// or as often as `asked` (the configuration's `fps`), in whole pictures
+/// of the display and never more often than it shows them. Without a
+/// display to go by: as asked.
+pub fn motion_frame(asked: Option<Duration>, refresh: Option<Duration>) -> Duration {
+    let refresh = refresh.filter(|period| !period.is_zero());
+    let Some(asked) = asked else {
+        return refresh.unwrap_or(UNTOLD);
+    };
     let asked = asked.max(Duration::from_millis(1));
     match refresh {
-        Some(period) if !period.is_zero() => {
+        Some(period) => {
             let pictures = (asked.as_secs_f64() / period.as_secs_f64())
                 .round()
                 .max(1.0);
             period.mul_f64(pictures)
         }
-        _ => asked,
+        None => asked,
     }
 }
 
@@ -338,17 +347,22 @@ mod tests {
 
     #[test]
     fn what_moves_is_moved_in_whole_pictures_of_the_display() {
-        let display = Some(ms(1000.0 / 120.0));
+        let picture = ms(1000.0 / 120.0);
+        let display = Some(picture);
+        // Nothing asked for: every picture, whatever the display's rate.
+        assert_eq!(motion_frame(None, display), picture);
+        assert_eq!(motion_frame(None, Some(ms(4.0))), ms(4.0));
+        assert_eq!(motion_frame(None, None), UNTOLD);
         // Asked for more often than the display shows: once a picture.
-        assert!(near(motion_frame(ms(4.0), display), ms(8.333)));
-        assert!(near(motion_frame(ms(8.0), display), ms(8.333)));
+        assert!(near(motion_frame(Some(ms(4.0)), display), ms(8.333)));
+        assert!(near(motion_frame(Some(ms(8.0)), display), ms(8.333)));
         // Half as often: every second picture.
-        assert!(near(motion_frame(ms(16.0), display), ms(16.667)));
-        assert!(near(motion_frame(ms(33.0), display), ms(33.333)));
+        assert!(near(motion_frame(Some(ms(16.0)), display), ms(16.667)));
+        assert!(near(motion_frame(Some(ms(33.0)), display), ms(33.333)));
         // No display to go by: as asked, and never no time at all.
-        assert_eq!(motion_frame(ms(16.0), None), ms(16.0));
-        assert_eq!(motion_frame(Duration::ZERO, None), ms(1.0));
-        assert_eq!(motion_frame(ms(16.0), Some(Duration::ZERO)), ms(16.0));
+        assert_eq!(motion_frame(Some(ms(16.0)), None), ms(16.0));
+        assert_eq!(motion_frame(Some(Duration::ZERO), None), ms(1.0));
+        assert_eq!(motion_frame(Some(ms(16.0)), Some(Duration::ZERO)), ms(16.0));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 {
   "version": "0.8.7",
   "desktop": {
-    "schema_version": 30,
+    "schema_version": 31,
     "focus": {
       "history_size": 20,
       "focus_follows_mouse": false,
@@ -160,7 +160,7 @@
       "enabled": true,
       "reduce_motion": false,
       "speed": 100,
-      "fps": 60,
+      "fps": null,
       "layout": {
         "enabled": true,
         "duration_ms": 220,

@@ -1264,9 +1264,12 @@ impl Runtime {
             // (see `wait`), however often the loop passes: a window that
             // is moved tells of it, which wakes the loop, which would move
             // it again, as fast as it can pass.
-            let frame = std::time::Duration::from_millis(
-                self.config.desktop.animations.frame_interval_ms() as u64,
-            );
+            let frame = self
+                .config
+                .desktop
+                .animations
+                .frame_interval_ms()
+                .map(|ms| std::time::Duration::from_millis(u64::from(ms)));
             let in_motion = self.window_manager.active_animation_count() > 0;
             let pace = wait::motion_frame(
                 frame,
@@ -1515,7 +1518,7 @@ impl Runtime {
             }
 
             // Wait for work. While something moves, that is until the
-            // display's next picture (as often as `fps` asks, at most; the
+            // display's next picture (or as often as `fps` asks; the
             // tween math is wall-clock based, so the frame only sets the
             // tick granularity); shortly after the last work, one such
             // frame. Otherwise the loop sleeps until it is woken or until

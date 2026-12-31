@@ -9,7 +9,7 @@ use crate::tile_swap::TileSwap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 30;
+pub const DESKTOP_CONFIG_SCHEMA_VERSION: u32 = 31;
 
 /// What is wrong with the pattern in a command's window selector, where
 /// it has one that cannot be read (`re:` and what follows is a regular
@@ -2910,7 +2910,11 @@ impl DesktopConfig {
                 ));
             }
         }
-        if !(30..=240).contains(&self.animations.fps) {
+        if self
+            .animations
+            .fps
+            .is_some_and(|fps| !(30..=240).contains(&fps))
+        {
             issues.push(ConfigIssue::error(
                 "desktop.animations.fps",
                 "Animation fps must be between 30 and 240",
@@ -4464,13 +4468,14 @@ pub struct AnimationProfile {
     /// How fast every animation runs, the window manager's and the
     /// shell's, in percent (25-400): 200 takes half the time.
     pub speed: u32,
-    /// Scheduler frame rate in frames per second.
-    /// The tween math is wall-clock based; this controls how often the
-    /// runtime loop advances and applies animation frames. On Windows
-    /// that is at most once for each picture the display shows, and in
-    /// whole pictures of it: 60 on a display of 120 Hz is every second
-    /// one, and more than the display shows is as much as it shows.
-    pub fps: u32,
+    /// How many times a second what moves is moved on, at most (30-240).
+    /// Not given: once for each picture the display shows, at whatever
+    /// rate that is. Given, it is kept to in whole pictures of the
+    /// display, the nearest there is: 60 on a display of 120 Hz is every
+    /// second one, and more than the display shows is as much as it
+    /// shows. (How long a movement takes does not depend on it.)
+    #[schemars(range(min = 30, max = 240))]
+    pub fps: Option<u32>,
     pub layout: AnimationChannelProfile,
     pub workspace: AnimationChannelProfile,
     pub border: AnimationChannelProfile,
@@ -4575,10 +4580,10 @@ impl AnimationProfile {
         scaled
     }
 
-    /// Interval between scheduler ticks derived from the configured frame
-    /// rate (`animation-fps`).
-    pub fn frame_interval_ms(&self) -> u32 {
-        (1000 / self.fps.max(1)).max(1)
+    /// The time from one frame of a movement to the next that `fps` asks
+    /// for; `None`: the display's own.
+    pub fn frame_interval_ms(&self) -> Option<u32> {
+        self.fps.map(|fps| (1000 / fps.max(1)).max(1))
     }
 }
 
@@ -4589,7 +4594,7 @@ impl Default for AnimationProfile {
             enabled: true,
             reduce_motion: false,
             speed: 100,
-            fps: 60,
+            fps: None,
             layout: AnimationChannelProfile::new(true, 180, AnimationCurve::EaseInOut),
             workspace: AnimationChannelProfile::new(true, 240, AnimationCurve::CubicOut),
             border: AnimationChannelProfile::new(true, 140, AnimationCurve::EaseOut),
@@ -6111,22 +6116,22 @@ mod tests {
     }
 
     #[test]
-    fn animation_fps_defaults_to_60_and_drives_the_frame_interval() {
+    fn animations_follow_the_display_unless_fps_is_given() {
         let config = DesktopConfig::default();
-        assert_eq!(config.animations.fps, 60);
-        assert_eq!(config.animations.frame_interval_ms(), 16);
+        assert_eq!(config.animations.fps, None);
+        assert_eq!(config.animations.frame_interval_ms(), None);
         assert!(config.validate().is_empty());
 
         let fast = AnimationProfile {
-            fps: 144,
+            fps: Some(144),
             ..AnimationProfile::default()
         };
-        assert_eq!(fast.frame_interval_ms(), 6);
+        assert_eq!(fast.frame_interval_ms(), Some(6));
 
         for fps in [29, 241] {
             let config = DesktopConfig {
                 animations: AnimationProfile {
-                    fps,
+                    fps: Some(fps),
                     ..AnimationProfile::default()
                 },
                 ..DesktopConfig::default()
@@ -6139,7 +6144,7 @@ mod tests {
         for fps in [30, 240] {
             let config = DesktopConfig {
                 animations: AnimationProfile {
-                    fps,
+                    fps: Some(fps),
                     ..AnimationProfile::default()
                 },
                 ..DesktopConfig::default()

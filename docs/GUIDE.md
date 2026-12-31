@@ -245,6 +245,11 @@ easing curves start every movement from rest.
 the screen (windows and workspaces are in their places at once); a border
 changing colour and a window fading still do.
 
+Movements follow the display: one step for each picture it shows, at 60, 120
+or 144 Hz alike. On Windows `desktop.animations.fps` (30 to 240) asks for
+fewer, in whole pictures of the display; a 60 that an older gevrek wrote as
+its default is dropped when the file is loaded.
+
 The editor's **Configure** page edits focus behavior, global appearance,
 animation curves with a live preview and live scheduler status, monitor/workspace
 profiles (including per-edge reserved areas, persistent master position and
