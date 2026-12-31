@@ -101,10 +101,12 @@ fn cut(words: &str, most: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-fn title_of(state: &Value, window: u64) -> Option<&str> {
+/// The windows the window manager's state lists.
+fn windows(state: &Value) -> impl Iterator<Item = &Value> {
     state["monitors"]
-        .as_array()?
-        .iter()
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|monitor| monitor["workspaces"].as_array().into_iter().flatten())
         .flat_map(|workspace| {
             workspace["detailed_windows"]
@@ -112,8 +114,10 @@ fn title_of(state: &Value, window: u64) -> Option<&str> {
                 .into_iter()
                 .flatten()
         })
-        .find(|one| one["window_id"].as_u64() == Some(window))?["title"]
-        .as_str()
+}
+
+fn title_of(state: &Value, window: u64) -> Option<&str> {
+    windows(state).find(|one| one["window_id"].as_u64() == Some(window))?["title"].as_str()
 }
 
 /// All programs there is something to say of: those of the window
@@ -227,6 +231,107 @@ pub fn go(place: &Place, mut dispatch: impl FnMut(String)) {
             gevrek_system::beacon::go_to(*pane, session, !windows.is_empty());
         }
         Place::Nowhere => {}
+    }
+}
+
+/// How soon after a press the next one is of the same round, wherever the
+/// keyboard is said to be: the state may not tell of the last one yet.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
+/// How long a round goes on from a pane of beacon's: which window that is
+/// in is beacon's to know, not whether the person has gone elsewhere.
+const FROM_PANE: Duration = Duration::from_secs(120);
+
+/// The way through what waits (`ShellAction::NextWaiting`): each once, and
+/// then back to where it began. Over when the person goes elsewhere.
+#[derive(Debug, Default)]
+pub struct Round {
+    /// The window with the keyboard before the first press.
+    from: Option<u64>,
+    went: Vec<Place>,
+    pressed: Option<Instant>,
+}
+
+/// What a press does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    To(Place),
+    Back(u64),
+    /// Nothing waits, and there is nowhere to go back to.
+    Nothing,
+}
+
+/// The same place, though the windows that show it may be others now.
+fn same(one: &Place, other: &Place) -> bool {
+    match (one, other) {
+        (Place::Pane { pane: one, .. }, Place::Pane { pane: other, .. }) => one == other,
+        _ => one == other,
+    }
+}
+
+impl Round {
+    /// The next step, by the window manager's `state` and the `programs`
+    /// there are (`all`).
+    pub fn next(&mut self, state: &Value, programs: &[Program], now: Instant) -> Step {
+        let focused = crate::pins::focused_window(state).map(|(window, _)| window);
+        let since = self.pressed.map(|pressed| now.duration_since(pressed));
+        let goes_on = match (self.went.last(), since) {
+            (Some(_), Some(since)) if since < AT_ONCE => true,
+            (Some(Place::Window(window)), _) => focused == Some(*window),
+            (Some(_), Some(since)) => since < FROM_PANE,
+            _ => false,
+        };
+        if !goes_on {
+            *self = Self {
+                from: focused,
+                ..Self::default()
+            };
+        }
+        // What says that it waits, and then what only asks for attention.
+        let said = programs
+            .iter()
+            .filter(|program| program.standing == Standing::Waiting)
+            .map(|program| program.place.clone());
+        let asks = windows(state)
+            .filter(|window| window["is_urgent"].as_bool() == Some(true))
+            .filter(|window| window["is_border_window"].as_bool() != Some(true))
+            .filter_map(|window| window["window_id"].as_u64().map(Place::Window));
+        let next = said.chain(asks).find(|place| {
+            *place != Place::Nowhere
+                && focused.map(Place::Window).as_ref() != Some(place)
+                && !self.went.iter().any(|went| same(went, place))
+        });
+        if let Some(place) = next {
+            self.went.push(place.clone());
+            self.pressed = Some(now);
+            return Step::To(place);
+        }
+        let (from, went) = (self.from, !self.went.is_empty());
+        *self = Self::default();
+        match from {
+            Some(window)
+                if went
+                    && focused != from
+                    && windows(state).any(|one| one["window_id"].as_u64() == from) =>
+            {
+                Step::Back(window)
+            }
+            _ => Step::Nothing,
+        }
+    }
+}
+
+/// Ask beacon what its panes do now, beside the shell, and tell it: for a
+/// press while no panel shows the module, when nothing follows beacon.
+pub fn ask(tell: impl FnOnce(Vec<Program>) + Send + 'static) {
+    let started = std::thread::Builder::new()
+        .name("gevrek-waiting".to_string())
+        .spawn(move || {
+            let state = gevrek_system::beacon::state_now().unwrap_or_default();
+            tell(of_beacon(&state, &mut HashMap::new(), Instant::now()));
+        });
+    if let Err(error) = started {
+        log::warn!("beacon is not asked what waits: {error}");
     }
 }
 
@@ -513,6 +618,77 @@ pub mod tests {
         // And what is sent for a pane's window is a command gevrek knows.
         let command = r#"{"command":"focus_window","selector":{"kind":"process_id","value":70}}"#;
         serde_json::from_str::<gevrek_model::command::DispatchCommand>(command).unwrap();
+    }
+
+    #[test]
+    fn a_key_goes_to_each_that_waits_and_back() {
+        // The windows, the one with the keyboard, and those that ask.
+        let state = |focused: u64, urgent: &[u64]| {
+            let windows: Vec<Value> = [1, 2, 3]
+                .iter()
+                .map(|id| {
+                    serde_json::json!({"window_id": id, "title": id.to_string(),
+                        "is_focused": *id == focused, "is_urgent": urgent.contains(id)})
+                })
+                .collect();
+            serde_json::json!({"monitors": [{"is_focused": true, "workspace": {"id": 1},
+                "workspaces": [{"id": 1, "detailed_windows": windows}]}]})
+        };
+        let waits = |place: Place| Program {
+            standing: Standing::Waiting,
+            text: String::new(),
+            progress: None,
+            at: String::new(),
+            place,
+        };
+        let pane = Place::Pane {
+            pane: 5,
+            session: "work".to_string(),
+            windows: vec![70],
+        };
+        let programs = [waits(Place::Window(2)), waits(pane.clone())];
+        let mut round = Round::default();
+        let mut now = Instant::now();
+        let mut press = |state: &Value, programs: &[Program]| {
+            now += Duration::from_secs(5);
+            round.next(state, programs, now)
+        };
+        // Each once, though 2 still says that it waits; then back.
+        assert_eq!(
+            press(&state(1, &[2, 3]), &programs),
+            Step::To(Place::Window(2))
+        );
+        assert_eq!(press(&state(2, &[3]), &programs), Step::To(pane));
+        assert_eq!(
+            press(&state(9, &[3]), &programs),
+            Step::To(Place::Window(3))
+        );
+        assert_eq!(press(&state(3, &[]), &programs), Step::Back(1));
+        // Begun anew; the person goes elsewhere: from there, then.
+        assert_eq!(
+            press(&state(1, &[]), &programs[..1]),
+            Step::To(Place::Window(2))
+        );
+        assert_eq!(
+            press(&state(3, &[]), &programs[..1]),
+            Step::To(Place::Window(2))
+        );
+        assert_eq!(press(&state(2, &[]), &programs[..1]), Step::Back(3));
+        // Nothing waits, but where one is already; no window to go back to.
+        assert_eq!(press(&state(2, &[]), &programs[..1]), Step::Nothing);
+        assert_eq!(press(&state(0, &[3]), &[]), Step::To(Place::Window(3)));
+        assert_eq!(press(&state(3, &[]), &[]), Step::Nothing);
+    }
+
+    #[test]
+    fn a_second_press_does_not_wait_for_the_state() {
+        let state = serde_json::json!({"monitors": [{"is_focused": true, "workspace": {"id": 1},
+            "workspaces": [{"id": 1, "detailed_windows": [
+                {"window_id": 1, "is_focused": true}, {"window_id": 2, "is_urgent": true},
+                {"window_id": 3, "is_urgent": true}]}]}]});
+        let (mut round, now) = (Round::default(), Instant::now());
+        assert_eq!(round.next(&state, &[], now), Step::To(Place::Window(2)));
+        assert_eq!(round.next(&state, &[], now), Step::To(Place::Window(3)));
     }
 
     /// Follow the beacon on the PATH for ten seconds (its daemon may be

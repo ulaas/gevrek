@@ -1790,6 +1790,10 @@ pub enum ShellAction {
     /// The windows that are open, to go to one of them: held open by the
     /// key it was called with, gone through with Tab, left by letting go.
     WindowSwitcher,
+    /// To what waits for the person (a window that asks for attention, a
+    /// program that says it waits, a pane of the terminal beacon): the same
+    /// again goes to the next, and after the last back to where they were.
+    NextWaiting,
     /// The tutorial: begun, or taken up where it was left.
     Tutorial,
     /// The tutorial's card, by keys (it never has the keyboard itself):
@@ -1854,7 +1858,7 @@ impl DispatchCommand {
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Launcher,
         Self::ControlCenter,
         Self::NotificationCenter,
@@ -1881,6 +1885,7 @@ impl ShellAction {
         Self::DoNotDisturb,
         Self::NightLight,
         Self::WindowSwitcher,
+        Self::NextWaiting,
         Self::Tutorial,
         Self::TutorialNext,
         Self::TutorialBack,
@@ -1924,6 +1929,7 @@ impl ShellAction {
             Self::DoNotDisturb => "Do not disturb",
             Self::NightLight => "Night light",
             Self::WindowSwitcher => "Window switcher",
+            Self::NextWaiting => "To what waits for you, and back",
             Self::Tutorial => "The tutorial",
             Self::TutorialNext => "Tutorial: on",
             Self::TutorialBack => "Tutorial: back",

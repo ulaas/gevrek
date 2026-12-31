@@ -577,7 +577,9 @@ so each works without the other. Beacon's half is in beacon's own
       and on Linux, with beacon 1.0.9.)*
 - [ ] **any** (S) 1.6 A command and a key that go to what needs the
       person (a window that asks for attention, a status or a beacon pane
-      that waits), and back to where they were.
+      that waits), and back to where they were. *(Built 2027-01-01: the
+      shell's `next_waiting`, Super+Shift+N in new configurations. Left:
+      seen on a running desktop, on Windows and on Linux.)*
 - [ ] **any** (S-M) 1.7 `gevrek ask "Deploy?" && deploy.sh`: a question
       answered on a card, its answer the exit code. The question goes
       when the program that asked does.
@@ -771,3 +773,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |
 | 2027-01-01 | Windows 11 | Section 2f (status, the Space layout and terminals, with beacon) from a look through ratspace; its 1.4: `gevrek status`, `status.changed`, `statuses` in the state | Tests and clippy pass on Windows; clippy passes in WSL for the crates touched and what stands on them, and the process lookup is tested there. macOS type-checked. Not seen on a running desktop. On the branch `phase-1-status` |
 | 2027-01-01 | Windows 11 | 2f, 1.5: the panel's module `programs` and its list; `gevrek status` in a shell of beacon's | On the branch `phase-1-status`. Drawn to pictures, not seen on a running desktop |
+| 2027-01-01 | Windows 11 | 2f, 1.6: `gevrek shell next_waiting`, Super+Shift+N | On the branch `phase-1-status`. Its steps are tested; not seen on a running desktop |

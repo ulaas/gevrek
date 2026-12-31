@@ -6,13 +6,13 @@
 use serde::Deserialize;
 use std::io::BufRead;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 /// The variable a shell of beacon's daemon finds its pane in.
 const PANE: &str = "BEACON_PANE";
 
-/// How long a script that says its status waits for beacon.
+/// How long beacon is waited for by what asks it once.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// A session, and the processes of the windows that show it.
@@ -141,15 +141,14 @@ pub fn pane_here() -> Option<u64> {
     std::env::var(PANE).ok()?.parse().ok()
 }
 
+/// All there is now. `None`: beacon does not say (in time).
+pub fn state_now() -> Option<State> {
+    Watch::start()?.told.recv_timeout(PATIENCE).ok()
+}
+
 /// The processes of the windows that show this pane now.
 pub fn windows_showing(pane: u64) -> Vec<u32> {
-    let Some(watch) = Watch::start() else {
-        return Vec::new();
-    };
-    match watch.told.recv_timeout(PATIENCE) {
-        Ok(state) => state.windows_of(pane).to_vec(),
-        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Vec::new(),
-    }
+    state_now().map_or_else(Vec::new, |state| state.windows_of(pane).to_vec())
 }
 
 /// Have beacon go to a pane, beside the caller. A session no window shows

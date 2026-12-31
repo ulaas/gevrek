@@ -685,7 +685,7 @@ fn all_windows(wm: &Value) -> impl Iterator<Item = &Value> {
 
 /// The window with the keyboard: the focused one of the display that has
 /// the keyboard, on the workspace it shows.
-fn focused_window(wm: &Value) -> Option<(u64, Facts)> {
+pub fn focused_window(wm: &Value) -> Option<(u64, Facts)> {
     let monitors = wm["monitors"].as_array()?;
     let monitor = monitors
         .iter()

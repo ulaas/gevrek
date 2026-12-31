@@ -953,6 +953,24 @@
         }
       },
       {
+        "name": "To what waits for you, and back",
+        "enabled": true,
+        "key": "N",
+        "ctrl": false,
+        "alt": false,
+        "shift": true,
+        "super": true,
+        "device": "keyboard",
+        "trigger": "press",
+        "submap": "default",
+        "consume": true,
+        "long_press_ms": 500,
+        "command": {
+          "command": "shell",
+          "action": "next_waiting"
+        }
+      },
+      {
         "name": "Window switcher",
         "enabled": true,
         "key": "Tab",

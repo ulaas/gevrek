@@ -256,6 +256,7 @@ fn showcase_graph() -> NodeGraph {
 /// | Super+- =, Super+Shift+- = | narrower / wider; lower / taller |
 ///
 /// | Super+D / Space, Super+S, Super+N | launcher, control centre, notifications |
+/// | Super+Shift+N | to what waits for you, and back |
 /// | Super+Shift+D | show the desktop, or the windows again |
 /// | Super+Alt+L, Super+Shift+P | lock the screen, displays off |
 /// | Print, Ctrl+Print, Alt+Print | screenshot of a region, the screen, the window |
@@ -354,6 +355,11 @@ pub fn standard_bindings() -> Vec<BindingProfile> {
         ),
         binding("Control centre", "S", shell(ShellAction::ControlCenter)),
         binding("Notifications", "N", shell(ShellAction::NotificationCenter)),
+        shifted_binding(
+            "To what waits for you, and back",
+            "N",
+            shell(ShellAction::NextWaiting),
+        ),
         // Alt+Tab: held, with Tab on to the next window; let go, there.
         BindingProfile {
             alt: true,

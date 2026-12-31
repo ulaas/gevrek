@@ -180,6 +180,8 @@ mod linux {
 
     /// What reaches the shell from outside its surfaces.
     enum Message {
+        /// What beacon\'s panes do, asked for a key (`next_waiting`).
+        Waiting(Vec<crate::programs::Program>),
         /// The line to the window manager has news.
         Line,
         /// The zones of the desktop have something to do: their backend
@@ -447,6 +449,8 @@ mod linux {
         remote_windows: usize,
         /// What the panes of the terminal beacon do.
         beacon: Vec<crate::programs::Program>,
+        /// The way through what waits for the person.
+        waiting_round: crate::programs::Round,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -688,6 +692,7 @@ mod linux {
             gpu: None,
             remote_windows: 0,
             beacon: Vec::new(),
+            waiting_round: Default::default(),
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -1026,6 +1031,7 @@ mod linux {
                     Message::NotStarted(problem) => {
                         tell(&listening, "Not started", &problem, control)
                     }
+                    Message::Waiting(panes) => next_waiting(&listening, &panes, control),
                     Message::Extra(news) => {
                         let mut state = listening.borrow_mut();
                         match news {
@@ -1336,6 +1342,7 @@ mod linux {
                                 .unwrap_or_default();
                             tutorial_do(state, todo);
                         }
+                        Some("next_waiting") => ask_next_waiting(state, control),
                         Some("window_switcher") => toggle_switcher(state, on.clone(), control),
                         Some("power_menu") | Some("logout") => {
                             toggle_power(state, on.clone(), control)
@@ -5781,6 +5788,58 @@ mod linux {
     }
 
     /// Say something at the bottom of the display for a moment.
+    /// To what waits for the person, or back (`ShellAction::NextWaiting`), with
+    /// what beacon's panes do now.
+    fn next_waiting(
+        state: &Rc<RefCell<State>>,
+        panes: &[crate::programs::Program],
+        control: &mut Control,
+    ) {
+        use crate::programs::{self, Step};
+        let step = {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let Some(wm) = state.wm.as_ref() else {
+                return;
+            };
+            let programs = programs::all(Some(wm), panes);
+            state.waiting_round.next(wm, &programs, Instant::now())
+        };
+        log::debug!("to what waits: {step:?}");
+        let dispatch = |command| state.borrow().link.send(Request::Dispatch(command));
+        match step {
+            Step::To(place) => programs::go(&place, dispatch),
+            Step::Back(window) => dispatch(crate::panel::go_to_window(window)),
+            Step::Nothing => show_osd(
+                state,
+                Osd::words(icons::BELL, "Nothing waits for you"),
+                control,
+            ),
+        }
+    }
+
+    /// The key for it was pressed: beacon's panes are known while a panel shows
+    /// them, else beacon is asked first.
+    fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
+        let known = {
+            let state = state.borrow();
+            let followed = state
+                .extras_watch
+                .as_ref()
+                .is_some_and(|watch| watch.wanted().programs);
+            followed.then(|| state.beacon.clone())
+        };
+        if let Some(panes) = known {
+            return next_waiting(state, &panes, control);
+        }
+        let sender = state.borrow().extras_sender.clone();
+        if let Some(sender) = sender {
+            crate::programs::ask(move |panes| {
+                sender.send(Message::Waiting(panes));
+            });
+        }
+    }
+
     fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
         let until = Instant::now() + OSD_STAY;
         let open = state

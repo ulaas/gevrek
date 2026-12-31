@@ -691,6 +691,7 @@ with Super (the Windows key) held:
 | Super+A | keep a floating window always on top, or not (one on each workspace) |
 | Super+- =, Super+Shift+- = | narrower / wider; lower / taller |
 | Super+D or Space, Super+S, Super+N | launcher, control centre, notifications |
+| Super+Shift+N | to what waits for you, and back (new configurations have this key) |
 | Super+Shift+D | show the desktop, and again the windows |
 | Super+Alt+L, Super+Shift+P | lock the screen, displays off (on Windows: the system's own lock screen, and the system's command for the displays) |
 | Print, Ctrl+Print, Alt+Print | screenshot of a region, the screen, the window |
@@ -884,6 +885,13 @@ The panes of the terminal beacon are among them by themselves, from version
 that has run for three seconds, and whatever asks for attention. A session
 no window shows is opened. In a shell of beacon's, `gevrek status` is of its
 pane.
+
+`gevrek shell next_waiting` (Super+Shift+N; a configuration of an earlier
+version has no key for it: add the shell's action "To what waits for you,
+and back" in the studio) goes to what waits, on whatever workspace: first
+the programs that say so and beacon's panes, then the windows that ask for
+attention. The same again goes to the next, each once, and after the last
+back to the window you came from. Going elsewhere yourself ends the round.
 
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;

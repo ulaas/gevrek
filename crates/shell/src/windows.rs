@@ -103,6 +103,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 
 /// What reaches the shell from outside its surfaces.
 enum Message {
+    /// What beacon\'s panes do, asked for a key (`next_waiting`).
+    Waiting(Vec<crate::programs::Program>),
     /// The line to the window manager has news.
     Line,
     /// Time for the look that no event asks for.
@@ -328,6 +330,8 @@ struct State {
     remote_windows: usize,
     /// What the panes of the terminal beacon do.
     beacon: Vec<crate::programs::Program>,
+    /// The way through what waits for the person.
+    waiting_round: crate::programs::Round,
     custom: HashMap<String, String>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
@@ -514,6 +518,7 @@ pub fn run() -> anyhow::Result<()> {
         gpu: None,
         remote_windows: 0,
         beacon: Vec::new(),
+        waiting_round: Default::default(),
         custom: HashMap::new(),
         extras_watch: None,
         said_notes: String::new(),
@@ -693,6 +698,7 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
         Message::NotStarted(problem) => tell(&state, "Not started", &problem, -1, control),
+        Message::Waiting(panes) => next_waiting(&state, &panes, control),
         Message::Extra(news) => {
             let mut state = state.borrow_mut();
             match news {
@@ -1621,6 +1627,57 @@ fn toggle_power(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
 }
 
 /// Say something near the bottom of the display for a moment.
+/// To what waits for the person, or back (`ShellAction::NextWaiting`), with
+/// what beacon's panes do now.
+fn next_waiting(
+    state: &Rc<RefCell<State>>,
+    panes: &[crate::programs::Program],
+    control: &mut Control,
+) {
+    use crate::programs::{self, Step};
+    let step = {
+        let mut state = state.borrow_mut();
+        let state = &mut *state;
+        let Some(wm) = state.wm.as_ref() else {
+            return;
+        };
+        let programs = programs::all(Some(wm), panes);
+        state.waiting_round.next(wm, &programs, Instant::now())
+    };
+    log::debug!("to what waits: {step:?}");
+    let dispatch = |command| state.borrow().link.send(Request::Dispatch(command));
+    match step {
+        Step::To(place) => programs::go(&place, dispatch),
+        Step::Back(window) => dispatch(crate::panel::go_to_window(window)),
+        Step::Nothing => show_osd(
+            state,
+            Osd::words(icons::BELL, "Nothing waits for you"),
+            On::Keyboard,
+            control,
+        ),
+    }
+}
+
+/// The key for it was pressed: beacon's panes are known while a panel shows
+/// them, else beacon is asked first.
+fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
+    let known = {
+        let state = state.borrow();
+        let followed = state
+            .extras_watch
+            .as_ref()
+            .is_some_and(|watch| watch.wanted().programs);
+        followed.then(|| state.beacon.clone())
+    };
+    if let Some(panes) = known {
+        return next_waiting(state, &panes, control);
+    }
+    let sender = state.borrow().sender.clone();
+    crate::programs::ask(move |panes| {
+        sender.send(Message::Waiting(panes));
+    });
+}
+
 fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, on: On, control: &mut Control) {
     let until = Instant::now() + osd::STAY;
     // Said when asked to: the desktop check reads it.
@@ -2181,6 +2238,7 @@ fn shell_action(
             on,
             control,
         ),
+        "next_waiting" => ask_next_waiting(state, control),
         "do_not_disturb" => {
             let quiet = {
                 let mut state = state.borrow_mut();
