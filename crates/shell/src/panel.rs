@@ -5780,14 +5780,7 @@ fn draw_module(
                 // pauses it or lets it go on, the other button is the
                 // next piece.
                 let most = if upright { 28 } else { 36 };
-                let said: String = if line.chars().count() > most {
-                    line.chars()
-                        .take(most - 1)
-                        .chain(std::iter::once('…'))
-                        .collect()
-                } else {
-                    line.clone()
-                };
+                let said = media_words(line, most);
                 let button = cell(
                     ui,
                     ink,
@@ -5843,6 +5836,18 @@ fn draw_module(
         // Nothing to show now, or not known to this version.
         PanelModule::Layout | PanelModule::Title | PanelModule::Other(_) => {}
     }
+}
+
+/// What is playing, as a panel writes it: on one line, whatever breaks
+/// the player put in the piece's name (a video's, a post's), and of
+/// `most` letters at the most, the last an "…" where it was longer.
+fn media_words(line: &str, most: usize) -> String {
+    let flat = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= most {
+        return flat;
+    }
+    let kept: String = flat.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
 }
 
 /// A button of the taskbar is not shorter than this along the panel: a
@@ -12657,6 +12662,19 @@ mod tests {
                 selector: WindowSelector::Handle(42)
             }
         );
+    }
+
+    #[test]
+    fn what_is_playing_is_written_on_one_line_and_cut_where_it_is_long() {
+        assert_eq!(media_words("A Song  ·  Somebody", 36), "A Song · Somebody");
+        // A name with breaks in it is one line all the same.
+        assert_eq!(
+            media_words("Final release of the year!\r\n\nPatspac", 36),
+            "Final release of the year! Patspac"
+        );
+        // A long one ends in "…", with no space before it.
+        assert_eq!(media_words("one two three four", 9), "one two…");
+        assert_eq!(media_words(&"ü".repeat(50), 36).chars().count(), 36);
     }
 
     #[test]
