@@ -889,6 +889,50 @@ impl Query {
     }
 }
 
+impl Query {
+    /// Whether a word of the application's name is what is typed but for a
+    /// slip: a letter too many, too few, another, or two the wrong way
+    /// round; two of them from eight letters on. The first letter is right.
+    pub fn is_near(&self, app: &App) -> bool {
+        let typed: Vec<char> = self.0.chars().collect();
+        let slips = match typed.len() {
+            0..=4 => return false,
+            5..=7 => 1,
+            _ => 2,
+        };
+        let name = app.name.to_lowercase();
+        let words = name.split(|letter: char| !letter.is_alphanumeric());
+        let found = words.chain([name.as_str()]).any(|word| {
+            let word: Vec<char> = word.chars().collect();
+            // (What is typed may be the word's beginning only.)
+            word.first() == typed.first()
+                && (typed.len().saturating_sub(slips)..=typed.len() + slips)
+                    .filter(|length| *length <= word.len())
+                    .any(|length| slips_between(&typed, &word[..length]) <= slips)
+        });
+        found
+    }
+}
+
+/// How many slips lie between two words (the restricted distance of
+/// Damerau and Levenshtein).
+fn slips_between(one: &[char], other: &[char]) -> usize {
+    let mut before: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = (0..=other.len()).collect();
+    for i in 1..=one.len() {
+        let mut row = vec![i; other.len() + 1];
+        for j in 1..=other.len() {
+            let same = usize::from(one[i - 1] != other[j - 1]);
+            row[j] = (last[j] + 1).min(row[j - 1] + 1).min(last[j - 1] + same);
+            if i > 1 && j > 1 && one[i - 1] == other[j - 2] && one[i - 2] == other[j - 1] {
+                row[j] = row[j].min(before[j - 2] + 1);
+            }
+        }
+        before = std::mem::replace(&mut last, row);
+    }
+    last[other.len()]
+}
+
 fn score_for(app: &App, name: &str, typed: &str) -> Option<u32> {
     if typed.is_empty() {
         return Some(1);
@@ -972,6 +1016,32 @@ pub fn search<'a>(apps: &'a [App], typed: &str) -> Vec<&'a App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slip_of_the_finger_still_finds_the_application() {
+        let app = |name: &str| {
+            parse(
+                &format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n"),
+                "x",
+                Path::new("/x/x.desktop"),
+                &[],
+            )
+            .expect("an application")
+        };
+        let near = |typed: &str, name: &str| Query::new(typed).is_near(&app(name));
+        for typed in ["fierfox", "firefx", "firrefox", "firedox", "fierf"] {
+            assert!(near(typed, "Firefox"), "{typed}");
+        }
+        assert!(
+            near("clculator", "Scientific Calculator")
+                || near("claculator", "Scientific Calculator")
+        );
+        assert!(!near("fir", "Far"));
+        // (Four letters are too few: "fire" is not a "file" gone wrong.)
+        assert!(!near("fire", "Files"));
+        assert!(!near("mail", "Notes"));
+        assert!(!near("tirefox", "Firefox"));
+    }
 
     #[test]
     fn an_entry_started_over_the_bus_needs_no_command() {

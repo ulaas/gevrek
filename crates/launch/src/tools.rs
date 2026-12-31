@@ -1,0 +1,2718 @@
+//! The launcher's tools: each is found by a word typed first (`emoji
+//! party`, `files report`, `timer 12m tea`), and a few speak up without
+//! one.
+//!
+//! What takes time (the files, the programs that run, what is asked of
+//! the network) is done beside the drawing: a tool says what it has, and
+//! `hear` says when there is more.
+
+use crate::agenda::{self, Event, Person};
+use crate::frames::{self, Frame};
+use crate::layouts::{self, Layouts, Stood};
+use crate::machine::{self, Do};
+use crate::notes::{self, Note};
+use crate::processes::{Listener, Process};
+use crate::scripts::{Mode, Script};
+use crate::snippets::Snippet;
+use crate::spots::{self, Spot, Spots};
+use crate::timers::{self, Timer, Timers};
+use crate::{
+    addresses, copies, emoji, files, imports, inspect, processes, scripts, snippets, space, text,
+    web, Answer,
+};
+use jiff::ZonedDateTime;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// What kind of thing a line is: the shell has a sign for each.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Sign {
+    #[default]
+    Text,
+    Emoji(String),
+    File,
+    Folder,
+    Script,
+    Clock,
+    Web,
+    Program,
+    Machine,
+    Window,
+    /// A text that was copied.
+    Copied,
+}
+
+/// What comes of choosing a line.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Act {
+    /// It only tells something.
+    #[default]
+    Nothing,
+    Copy(String),
+    /// Into the launcher's own field.
+    Type(String),
+    /// A file, a folder or an address, with what opens it.
+    Open(String),
+    /// Commands for the window manager, one after the other.
+    Dispatch(Vec<Value>),
+    /// The end of the session's machine: `sleep`, `restart`, `shut_down`.
+    End(&'static str),
+    /// Kept awake, or no longer.
+    Awake,
+    /// No longer known as copied: one text, or (none named) every one.
+    Forget(Option<String>),
+    /// Something this crate does itself, beside the drawing.
+    Do(Job),
+}
+
+/// What [`Job::run`] does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Job {
+    Machine(Do),
+    Script(Script, Vec<String>),
+    End {
+        process: u32,
+        name: String,
+        force: bool,
+    },
+    ToBin(PathBuf),
+    Show(PathBuf),
+    KeepSnippet(Snippet),
+    ForgetSnippet(Snippet),
+    StartTimer(Timer),
+    PauseTimer(u64),
+    StopTimer(u64),
+    LookAgain,
+    /// A session with a machine, in the terminal.
+    Connect(String),
+    KeepNote(String),
+    ForgetNote(Note),
+    /// The snippets of a file, to one's own.
+    Import(PathBuf),
+    /// A text that was copied is kept, or no longer.
+    KeepCopy(String, bool),
+    /// The stopwatch is started, or stopped.
+    Watch,
+    /// Where the windows stand, under a name; nothing: known no longer.
+    KeepLayout(String, Option<Vec<Stood>>),
+    /// How fast the connection is.
+    Speed,
+}
+
+/// What came of a job, for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Told {
+    Nothing,
+    /// A title and a text.
+    Say(String, String),
+    Copy(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Found {
+    pub title: String,
+    pub detail: String,
+    pub sign: Sign,
+    pub act: Act,
+    /// What else can be done with it.
+    pub more: Vec<(String, Act)>,
+    /// It cannot be taken back: chosen twice.
+    pub sure: bool,
+}
+
+impl Found {
+    fn new(title: impl Into<String>, detail: impl Into<String>, sign: Sign, act: Act) -> Self {
+        Self {
+            title: title.into(),
+            detail: detail.into(),
+            sign,
+            act,
+            ..Default::default()
+        }
+    }
+
+    fn of_answer(answer: &Answer, sign: Sign) -> Self {
+        Self::new(
+            text::one_line(&answer.text),
+            answer.question.clone(),
+            sign,
+            Act::Copy(answer.text.clone()),
+        )
+    }
+}
+
+/// How long something lasted: `4.2 s`, `1:04.2`.
+fn lasted(time: Duration) -> String {
+    let tenths = time.as_millis() / 100;
+    let (minutes, rest) = (tenths / 600, tenths % 600);
+    match minutes {
+        0 => format!("{}.{} s", rest / 10, rest % 10),
+        _ if minutes < 60 => format!("{minutes}:{:02}.{}", rest / 10, rest % 10),
+        _ => format!("{}:{:02}:{:02}", minutes / 60, minutes % 60, rest / 10),
+    }
+}
+
+fn of_spot(spot: &Spot, sign: Sign) -> Found {
+    let act = if sign == Sign::Program {
+        Act::Do(Job::Connect(spot.opens.clone()))
+    } else {
+        Act::Open(spot.opens.clone())
+    };
+    let mut found = Found::new(spot.name.clone(), spot.detail.clone(), sign, act);
+    if spot.opens.starts_with("http") {
+        found.more = vec![
+            ("Open".to_string(), Act::Open(spot.opens.clone())),
+            (
+                "Copy its address".to_string(),
+                Act::Copy(spot.opens.clone()),
+            ),
+        ];
+    }
+    found
+}
+
+fn of_setting(name: &str, page: &str) -> Found {
+    Found::new(
+        name,
+        "System settings",
+        Sign::Machine,
+        Act::Open(page.to_string()),
+    )
+}
+
+/// A tool, by the words it is found by; the first is the one it is shown
+/// with.
+pub struct Tool {
+    pub words: &'static [&'static str],
+    pub name: &'static str,
+    pub detail: &'static str,
+    find: fn(&mut Tools, &str) -> Vec<Found>,
+}
+
+pub const TOOLS: &[Tool] = &[
+    Tool {
+        words: &["files", "file", "find"],
+        name: "Files",
+        detail: "Files and folders by their names",
+        find: Tools::files,
+    },
+    Tool {
+        words: &["emoji"],
+        name: "Emoji",
+        detail: "By name or by what it is for",
+        find: Tools::emoji,
+    },
+    Tool {
+        words: &["snip", "snippet", "snippets"],
+        name: "Snippets",
+        detail: "Texts kept to be put in again; snip add keeps one",
+        find: Tools::snips,
+    },
+    Tool {
+        words: &["text"],
+        name: "Write it another way",
+        detail: "What is typed, or was copied last: case, style, code",
+        find: Tools::text,
+    },
+    Tool {
+        words: &["run", "script", "scripts"],
+        name: "Scripts",
+        detail: "Scripts of your own",
+        find: Tools::run,
+    },
+    Tool {
+        words: &["window"],
+        name: "Window",
+        detail: "The window in use: halves, thirds, corners",
+        find: Tools::window,
+    },
+    Tool {
+        words: &["timers"],
+        name: "Timers",
+        detail: "What runs; timer 12m tea, alarm 7:30, remind me to call at 3pm",
+        find: Tools::timers,
+    },
+    Tool {
+        words: &["agenda", "calendar"],
+        name: "Agenda",
+        detail: "What is to come, and the meeting to join",
+        find: Tools::agenda,
+    },
+    Tool {
+        words: &["contact", "contacts", "people"],
+        name: "People",
+        detail: "Mail, telephone and birthday, from your cards",
+        find: Tools::people,
+    },
+    Tool {
+        words: &["space"],
+        name: "Space",
+        detail: "What takes the room in a folder: space ~/Downloads",
+        find: Tools::space,
+    },
+    Tool {
+        words: &["quit"],
+        name: "Quit a program",
+        detail: "Every window of it is asked to close",
+        find: Tools::quit,
+    },
+    Tool {
+        words: &["speed"],
+        name: "Speed of the connection",
+        detail: "Down and up, measured with Cloudflare",
+        find: Tools::speed,
+    },
+    Tool {
+        words: &["stopwatch"],
+        name: "Stopwatch",
+        detail: "Start it, and see how long it was",
+        find: Tools::stopwatch,
+    },
+    Tool {
+        words: &["note", "notes"],
+        name: "Notes",
+        detail: "note buy milk keeps it; what was kept is found again",
+        find: Tools::notes,
+    },
+    Tool {
+        words: &["sums"],
+        name: "Sums",
+        detail: "The answers that were copied lately",
+        find: Tools::sums,
+    },
+    Tool {
+        words: &["project", "projects"],
+        name: "Projects",
+        detail: "The folders your editor had open",
+        find: Tools::projects,
+    },
+    Tool {
+        words: &["bookmark", "bookmarks"],
+        name: "Bookmarks",
+        detail: "The pages your browser keeps",
+        find: Tools::bookmarks,
+    },
+    Tool {
+        words: &["ssh"],
+        name: "Machines",
+        detail: "Those of your ssh configuration, in the terminal",
+        find: Tools::hosts,
+    },
+    Tool {
+        words: &["settings", "setting"],
+        name: "System settings",
+        detail: "A page of the system's own settings",
+        find: Tools::settings,
+    },
+    Tool {
+        words: &["kill", "processes", "process"],
+        name: "Programs that run",
+        detail: "And end one",
+        find: Tools::kill,
+    },
+    Tool {
+        words: &["port", "ports"],
+        name: "Ports",
+        detail: "Which program listens on which",
+        find: Tools::ports,
+    },
+    Tool {
+        words: &["weather"],
+        name: "Weather",
+        detail: "In a place, now and this week",
+        find: Tools::weather,
+    },
+    Tool {
+        words: &["define", "meaning"],
+        name: "Dictionary",
+        detail: "What an English word means",
+        find: Tools::define,
+    },
+    Tool {
+        words: &["translate"],
+        name: "Translate",
+        detail: "translate tr good morning: opens Google Translate",
+        find: Tools::translate,
+    },
+];
+
+/// Something that is asked for beside the drawing, and kept once it came.
+struct Later<T> {
+    asked: HashMap<String, std::sync::mpsc::Receiver<Result<T, String>>>,
+    known: HashMap<String, (Result<T, String>, Instant)>,
+    /// What is being typed, and since when: it is asked for once the
+    /// typing rests.
+    typing: Option<(String, Instant)>,
+}
+
+/// How long the typing rests before something is asked of the network.
+const RESTS: Duration = Duration::from_millis(450);
+
+impl<T> Default for Later<T> {
+    fn default() -> Self {
+        Self {
+            asked: HashMap::new(),
+            known: HashMap::new(),
+            typing: None,
+        }
+    }
+}
+
+impl<T: Send + 'static> Later<T> {
+    /// What is known by this name, none older than `lasts`; asked for
+    /// where nothing is.
+    fn get(
+        &mut self,
+        key: &str,
+        rest: Duration,
+        lasts: Duration,
+        ask: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Option<&Result<T, String>> {
+        let old = self
+            .known
+            .get(key)
+            .is_some_and(|(_, at)| at.elapsed() > lasts);
+        if old && !self.asked.contains_key(key)
+            || !self.known.contains_key(key) && !self.asked.contains_key(key)
+        {
+            let since = match &self.typing {
+                Some((typed, since)) if typed == key => *since,
+                _ => {
+                    self.typing = Some((key.to_string(), Instant::now()));
+                    Instant::now()
+                }
+            };
+            if since.elapsed() >= rest {
+                self.typing = None;
+                let (tell, told) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tell.send(ask());
+                });
+                self.asked.insert(key.to_string(), told);
+            }
+        }
+        self.known.get(key).map(|(known, _)| known)
+    }
+
+    /// Whether something came, or is to be asked for now.
+    fn hear(&mut self) -> bool {
+        let known = &mut self.known;
+        let before = self.asked.len();
+        self.asked.retain(|key, told| {
+            let came = match told.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(_) => Err("It fell over".to_string()),
+                Ok(came) => came,
+            };
+            known.insert(key.clone(), (came, Instant::now()));
+            false
+        });
+        before != self.asked.len()
+            || self
+                .typing
+                .as_ref()
+                .is_some_and(|(_, since)| since.elapsed() >= RESTS)
+    }
+
+    fn waits(&self) -> bool {
+        !self.asked.is_empty() || self.typing.is_some()
+    }
+}
+
+/// Where things are, and what is allowed.
+#[derive(Debug, Clone, Default)]
+pub struct Setting {
+    pub home: PathBuf,
+    pub downloads: PathBuf,
+    /// Where the person's scripts and snippets are.
+    pub config: PathBuf,
+    /// Where the rates are kept.
+    pub cache: PathBuf,
+    pub places: files::Where,
+    /// Other machines may be asked.
+    pub online: bool,
+    /// The gap between windows.
+    pub gap: i32,
+    /// The addresses of calendars.
+    pub calendars: Vec<String>,
+}
+
+/// What is to come, and the people one knows.
+#[derive(Default)]
+struct Days {
+    events: Vec<Event>,
+    people: Vec<Person>,
+    /// Calendars that could not be read, and why.
+    not: Vec<String>,
+}
+
+/// Where windows stood before they were put somewhere, by their numbers.
+static BEFORE: LazyLock<Mutex<HashMap<u64, Frame>>> = LazyLock::new(Default::default);
+
+impl Setting {
+    /// Where things usually are: the person's own folders, and those that
+    /// are named besides (`~` is the home).
+    pub fn usual(config: PathBuf, cache: PathBuf, folders: &[String], ignored: &[String]) -> Self {
+        let home = dirs::home_dir().unwrap_or_default();
+        let named = folders
+            .iter()
+            .map(|folder| folder.trim())
+            .filter(|folder| !folder.is_empty());
+        let named = named.map(|folder| match folder.strip_prefix('~') {
+            Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+            None => PathBuf::from(folder),
+        });
+        // (The folders people keep things in go before the rest of the
+        // home: they are found though the home holds more than is kept.)
+        let own = [
+            dirs::desktop_dir(),
+            dirs::download_dir(),
+            dirs::document_dir(),
+        ];
+        let places = files::Where {
+            folders: own
+                .into_iter()
+                .flatten()
+                .chain(named)
+                .chain([home.clone()])
+                .collect(),
+            ignored: ignored.to_vec(),
+        };
+        Self {
+            downloads: dirs::download_dir().unwrap_or_else(|| home.join("Downloads")),
+            home,
+            config,
+            cache,
+            places,
+            ..Default::default()
+        }
+    }
+}
+
+/// The files, once for the whole program: they are found while the
+/// launcher is closed as well.
+#[derive(Default)]
+struct Index {
+    places: std::sync::Arc<Vec<files::Place>>,
+    of: files::Where,
+    at: Option<Instant>,
+    walking: bool,
+    /// Counted up each time the files are other ones.
+    round: u64,
+}
+
+static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(Default::default);
+
+/// How old the list of files may be before it is made anew.
+const FILES_LAST: Duration = Duration::from_secs(300);
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Look for the files, unless that was done just now for the same places.
+fn look_for_files(of: &files::Where, again: bool) {
+    let mut index = held(&INDEX);
+    let new = index.at.is_some_and(|at| at.elapsed() < FILES_LAST) && index.of == *of;
+    if index.walking || new && !again {
+        return;
+    }
+    index.walking = true;
+    let of = of.clone();
+    std::thread::spawn(move || {
+        let places = files::walk(&of, &AtomicBool::new(false));
+        log::debug!("{} files and folders are known", places.len());
+        let mut index = held(&INDEX);
+        index.places = std::sync::Arc::new(places);
+        index.of = of;
+        index.at = Some(Instant::now());
+        index.walking = false;
+        index.round += 1;
+    });
+}
+
+/// Since when the stopwatch runs.
+static WATCH: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The answers that were copied, the last first: what was asked, and what
+/// it came to. Kept while the program runs.
+static SUMS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// An answer was copied.
+pub fn remember_sum(question: &str, answer: &str) {
+    let mut sums = held(&SUMS);
+    let one = (question.to_string(), answer.to_string());
+    sums.retain(|known| *known != one);
+    sums.insert(0, one);
+    sums.truncate(50);
+}
+
+static TIMERS: LazyLock<(Mutex<Timers>, Condvar)> = LazyLock::new(Default::default);
+
+/// Read the timers that were kept, and tell each one when it is due, for as
+/// long as the program runs.
+pub fn watch_timers(file: PathBuf, tell: impl Fn(Timer) + Send + 'static) {
+    *held(&TIMERS.0) = Timers::load(&file);
+    std::thread::spawn(move || {
+        let mut timers = held(&TIMERS.0);
+        loop {
+            let now = jiff::Timestamp::now().as_second();
+            let due = timers.due(now);
+            if !due.is_empty() {
+                drop(timers);
+                due.into_iter().for_each(&tell);
+                timers = held(&TIMERS.0);
+                continue;
+            }
+            // (Not longer than a minute at once: the machine may have slept,
+            // and the clock may be put on.)
+            let rest = timers.next(now).unwrap_or(3600).clamp(1, 60) as u64;
+            timers = if timers.all.is_empty() {
+                TIMERS
+                    .1
+                    .wait(timers)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            } else {
+                let waited = TIMERS.1.wait_timeout(timers, Duration::from_secs(rest));
+                waited.unwrap_or_else(|poisoned| poisoned.into_inner()).0
+            };
+        }
+    });
+}
+
+fn change_timers(change: impl FnOnce(&mut Timers)) {
+    change(&mut held(&TIMERS.0));
+    TIMERS.1.notify_all();
+}
+
+pub fn snippets_file(config: &Path) -> PathBuf {
+    config.join("snippets.json")
+}
+
+pub fn notes_file(config: &Path) -> PathBuf {
+    config.join("notes.md")
+}
+
+pub fn layouts_file(config: &Path) -> PathBuf {
+    config.join("window-layouts.json")
+}
+
+/// The texts that were copied and are kept.
+pub fn kept_file(config: &Path) -> PathBuf {
+    config.join("kept-copies.json")
+}
+
+pub fn scripts_folder(config: &Path) -> PathBuf {
+    config.join("scripts")
+}
+
+impl Job {
+    /// Do it: this takes as long as it takes, and is not for the thread
+    /// that draws.
+    pub fn run(self, setting: &Setting) -> Result<Told, String> {
+        let file = snippets_file(&setting.config);
+        match self {
+            Job::Machine(what) => machine::carry_out(what)?,
+            Job::Script(script, arguments) => {
+                let said = scripts::run(&script, &arguments)?;
+                return Ok(match script.mode {
+                    _ if said.is_empty() => Told::Nothing,
+                    Mode::Silent => Told::Nothing,
+                    Mode::Full => Told::Say(script.title, said),
+                    Mode::Copy => Told::Copy(said),
+                    Mode::Compact => {
+                        Told::Say(script.title, said.lines().last().unwrap_or("").to_string())
+                    }
+                });
+            }
+            Job::End {
+                process,
+                name,
+                force,
+            } => processes::end(process, &name, force)?,
+            Job::ToBin(path) => {
+                machine::to_bin(&path)?;
+                look_for_files(&setting.places, true);
+            }
+            Job::Show(path) => machine::show(&path)?,
+            Job::KeepSnippet(snippet) => {
+                let mut all = snippets::load(&file).map_err(|error| error.to_string())?;
+                all.retain(|known| known.keyword.is_empty() || known.keyword != snippet.keyword);
+                let name = snippet.name.clone();
+                all.push(snippet);
+                snippets::save(&file, &all).map_err(|error| error.to_string())?;
+                return Ok(Told::Say("Snippet kept".to_string(), name));
+            }
+            Job::ForgetSnippet(snippet) => {
+                let mut all = snippets::load(&file).map_err(|error| error.to_string())?;
+                all.retain(|known| *known != snippet);
+                snippets::save(&file, &all).map_err(|error| error.to_string())?;
+            }
+            Job::StartTimer(timer) => {
+                let left = timer.left(jiff::Timestamp::now().as_second());
+                let says = format!("{} in {}", timer.label, timers::shown(left));
+                change_timers(|timers| timers.start(timer));
+                return Ok(Told::Say("Timer".to_string(), says));
+            }
+            Job::PauseTimer(id) => {
+                change_timers(|timers| timers.pause(id, jiff::Timestamp::now().as_second()))
+            }
+            Job::StopTimer(id) => change_timers(|timers| timers.remove(id)),
+            Job::LookAgain => look_for_files(&setting.places, true),
+            Job::Connect(host) => spots::connect(&host)?,
+            Job::KeepNote(text) => {
+                notes::add(&notes_file(&setting.config), &text)
+                    .map_err(|error| error.to_string())?;
+                return Ok(Told::Say("Note kept".to_string(), text));
+            }
+            Job::ForgetNote(note) => notes::forget(&notes_file(&setting.config), &note)
+                .map_err(|error| error.to_string())?,
+            Job::KeepCopy(text, kept) => copies::keep(&kept_file(&setting.config), &text, kept)
+                .map_err(|error| error.to_string())?,
+            Job::Import(from) => {
+                let found = imports::read(&from)?;
+                let mut all = snippets::load(&file).map_err(|error| error.to_string())?;
+                let before = all.len();
+                // (One's own word stays one's own.)
+                for one in found {
+                    let known = all.iter().any(|known| {
+                        *known == one || !one.keyword.is_empty() && known.keyword == one.keyword
+                    });
+                    if !known {
+                        all.push(one);
+                    }
+                }
+                let new = all.len() - before;
+                snippets::save(&file, &all).map_err(|error| error.to_string())?;
+                return Ok(Told::Say(
+                    "Snippets".to_string(),
+                    format!("{new} are new; those whose word was taken were left"),
+                ));
+            }
+            Job::KeepLayout(name, windows) => {
+                let told = windows.as_ref().map(|windows| windows.len());
+                layouts::keep(&layouts_file(&setting.config), &name, windows)
+                    .map_err(|error| error.to_string())?;
+                return Ok(match told {
+                    Some(count) => Told::Say(
+                        format!("Layout {name}"),
+                        format!("{count} windows are kept"),
+                    ),
+                    None => Told::Nothing,
+                });
+            }
+            Job::Speed => {
+                let (down, up) = web::speed()?;
+                return Ok(Told::Say(
+                    "Speed of the connection".to_string(),
+                    format!("{down:.0} Mbit/s down, {up:.0} Mbit/s up"),
+                ));
+            }
+            Job::Watch => {
+                let mut watch = held(&WATCH);
+                return Ok(match watch.take() {
+                    Some(since) => Told::Say("Stopwatch".to_string(), lasted(since.elapsed())),
+                    None => {
+                        *watch = Some(Instant::now());
+                        Told::Nothing
+                    }
+                });
+            }
+        }
+        Ok(Told::Nothing)
+    }
+}
+
+/// The tools of one launcher, while it is open.
+#[derive(Default)]
+pub struct Tools {
+    setting: Setting,
+    /// What was copied last.
+    copied: String,
+    /// What the window manager says of its displays.
+    wm: Value,
+    scripts: Vec<Script>,
+    snippets: Vec<Snippet>,
+    running: Later<(Vec<Process>, Vec<Listener>)>,
+    pages: Later<Vec<Answer>>,
+    rates: Later<web::Rates>,
+    spots: Later<Spots>,
+    notes: Vec<Note>,
+    kept: Vec<String>,
+    days: Later<Days>,
+    room: Later<Vec<space::Taken>>,
+    round: u64,
+}
+
+const LISTED: usize = 200;
+
+impl Tools {
+    pub fn new(setting: Setting, copied: String, wm: Value) -> Self {
+        look_for_files(&setting.places, false);
+        let snippets = snippets::load(&snippets_file(&setting.config)).unwrap_or_else(|error| {
+            log::warn!("the snippets cannot be read: {error}");
+            Vec::new()
+        });
+        Self {
+            notes: notes::load(&notes_file(&setting.config)),
+            kept: copies::load(&kept_file(&setting.config)).unwrap_or_else(|error| {
+                log::warn!("the kept texts cannot be read: {error}");
+                Vec::new()
+            }),
+            scripts: scripts::of_folder(&scripts_folder(&setting.config)),
+            snippets,
+            copied,
+            wm,
+            setting,
+            ..Default::default()
+        }
+    }
+
+    pub fn setting(&self) -> &Setting {
+        &self.setting
+    }
+
+    /// Whether there is more to show than before.
+    pub fn hear(&mut self) -> bool {
+        let round = held(&INDEX).round;
+        let files = std::mem::replace(&mut self.round, round) != round;
+        // (Each is asked: none is left waiting for the others.)
+        let heard = [
+            self.running.hear(),
+            self.pages.hear(),
+            self.rates.hear(),
+            self.spots.hear(),
+            self.days.hear(),
+            self.room.hear(),
+        ];
+        files || heard.contains(&true)
+    }
+
+    pub fn waits(&self) -> bool {
+        self.running.waits()
+            || self.pages.waits()
+            || self.rates.waits()
+            || self.spots.waits()
+            || self.days.waits()
+            || self.room.waits()
+            || held(&INDEX).walking
+    }
+
+    /// The tool whose word is typed first, and what comes after it.
+    fn led<'a>(&self, typed: &'a str) -> Option<(&'static Tool, &'a str)> {
+        let typed = typed.trim_start();
+        let (word, rest) = typed.split_once(char::is_whitespace)?;
+        let tool = TOOLS.iter().find(|tool| {
+            tool.words
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(word))
+        })?;
+        Some((tool, rest.trim()))
+    }
+
+    /// What a tool finds, where one is asked; none: nothing is a tool's.
+    pub fn asked(&mut self, typed: &str) -> Option<Vec<Found>> {
+        let begun = typed.trim_start();
+        // (`/` and a word lists what can be typed: a path there has a second
+        // stroke.)
+        let is_path = begun.starts_with('~')
+            || begun.starts_with('/') && begun[1..].contains('/')
+            || matches!(begun.get(1..3), Some(":\\" | ":/"));
+        if is_path {
+            let found = files::beside(begun, &self.setting.home, LISTED);
+            if !found.is_empty() {
+                return Some(
+                    found
+                        .iter()
+                        .map(|place| self.of_place(place, true))
+                        .collect(),
+                );
+            }
+        }
+        let (tool, rest) = self.led(typed)?;
+        Some((tool.find)(self, rest))
+    }
+
+    /// What is said without being asked: the answers to what is typed, to
+    /// stand before the programs.
+    pub fn first(&mut self, typed: &str, now: &ZonedDateTime) -> Vec<Found> {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        if let Some(timer) = timers::read(typed, now) {
+            let left = timer.left(now.timestamp().as_second());
+            let at = jiff::Timestamp::from_second(timer.due)
+                .map(|due| {
+                    due.to_zoned_datetime(now.time_zone().clone())
+                        .strftime("%H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            return vec![Found::new(
+                format!("{} in {}", timer.label, timers::shown(left)),
+                format!("Start it: told at {at}"),
+                Sign::Clock,
+                Act::Do(Job::StartTimer(timer)),
+            )];
+        }
+        if let Some((value, from, to)) = web::exchange(typed).filter(|_| self.setting.online) {
+            let file = self.setting.cache.join("rates.json");
+            let hour = Duration::from_secs(3600);
+            let rates = self
+                .rates
+                .get("rates", Duration::ZERO, hour, move || web::rates(&file));
+            return match rates {
+                Some(Ok(rates)) => web::exchanged(rates, value, &from, &to)
+                    .map(|answer| Found::of_answer(&answer, Sign::Text))
+                    .into_iter()
+                    .collect(),
+                Some(Err(why)) => vec![Found::new(
+                    why.clone(),
+                    "The rates are not there",
+                    Sign::Web,
+                    Act::Nothing,
+                )],
+                None => vec![asking("What money is worth today")],
+            };
+        }
+        if let Some(share) = web::share(typed).filter(|_| self.setting.online) {
+            return self.page(&share.clone(), move || web::price(&share));
+        }
+        if let Some(address) = addresses::address(typed) {
+            if typed.contains("://") {
+                let mut found = vec![to_open(&address)];
+                let answers = crate::answers(typed, now);
+                found.extend(
+                    answers
+                        .iter()
+                        .map(|answer| Found::of_answer(answer, Sign::Text)),
+                );
+                return found;
+            }
+        }
+        crate::answers(typed, now)
+            .iter()
+            .map(|answer| Found::of_answer(answer, Sign::Text))
+            .collect()
+    }
+
+    /// What is found by a name without a tool's word, to stand after the
+    /// programs.
+    pub fn after(&mut self, typed: &str) -> Vec<Found> {
+        let typed = typed.trim();
+        let mut found = Vec::new();
+        if typed.is_empty() {
+            return found;
+        }
+        let lower = typed.to_lowercase();
+        // A snippet by its very word goes before everything else here.
+        found.extend(
+            self.snippets
+                .iter()
+                .filter(|snippet| {
+                    !snippet.keyword.is_empty() && snippet.keyword.to_lowercase() == lower
+                })
+                .map(|snippet| self.of_snippet(snippet, "")),
+        );
+        found.extend(
+            addresses::address(typed)
+                .filter(|_| !typed.contains("://"))
+                .map(|address| to_open(&address)),
+        );
+        found.extend(
+            TOOLS
+                .iter()
+                .filter(|tool| {
+                    lower.chars().count() >= 2
+                        && (tool.words.iter().any(|word| word.starts_with(&lower))
+                            || tool.name.to_lowercase().starts_with(&lower))
+                })
+                .map(of_tool),
+        );
+        if lower.chars().count() < 3 {
+            return found;
+        }
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        let named = |text: &str| {
+            let text = text.to_lowercase();
+            words.iter().all(|word| {
+                text.split(|c: char| !c.is_alphanumeric())
+                    .any(|part| part.starts_with(word))
+            })
+        };
+        found.extend(
+            self.scripts
+                .iter()
+                .filter(|script| {
+                    named(&script.title)
+                        || script.keywords.split([' ', ',']).any(|word| word == lower)
+                })
+                .take(4)
+                .map(of_script),
+        );
+        found.extend(
+            self.commands()
+                .into_iter()
+                .filter(|command| named(&command.title))
+                .take(4),
+        );
+        for (kind, sign) in [
+            (
+                Self::known_projects as fn(&mut Self) -> &[Spot],
+                Sign::Folder,
+            ),
+            (Self::known_hosts, Sign::Program),
+            (Self::known_bookmarks, Sign::Web),
+        ] {
+            found.extend(
+                spots::find(kind(self), typed)
+                    .into_iter()
+                    .filter(|spot| named(&spot.name))
+                    .take(2)
+                    .map(|spot| of_spot(spot, sign.clone())),
+            );
+        }
+        found.extend(
+            spots::SETTINGS
+                .iter()
+                .filter(|(name, _)| named(name))
+                .take(2)
+                .map(|(name, page)| of_setting(name, page)),
+        );
+        let index = held(&INDEX).places.clone();
+        found.extend(
+            files::find(&index, typed, 3)
+                .into_iter()
+                .map(|place| self.of_place(place, false)),
+        );
+        found
+    }
+
+    /// What the machine can be told, all of it.
+    pub fn commands(&self) -> Vec<Found> {
+        let mut all: Vec<Found> = Do::all()
+            .map(|(what, name, detail)| Found {
+                sure: what.is_final(),
+                ..Found::new(name, detail, Sign::Machine, Act::Do(Job::Machine(what)))
+            })
+            .collect();
+        for (name, detail, end) in [
+            ("Sleep", "The machine sleeps", "sleep"),
+            (
+                "Restart",
+                "Every program ends, and the machine starts anew",
+                "restart",
+            ),
+            (
+                "Shut down",
+                "Every program ends, and the machine is off",
+                "shut_down",
+            ),
+        ] {
+            all.push(Found {
+                sure: end != "sleep",
+                ..Found::new(name, detail, Sign::Machine, Act::End(end))
+            });
+        }
+        all.push(Found::new(
+            "Keep awake",
+            "No sleep and no dark display, until told again",
+            Sign::Machine,
+            Act::Awake,
+        ));
+        let bin = if cfg!(windows) {
+            "shell:RecycleBinFolder".to_string()
+        } else if cfg!(target_os = "macos") {
+            self.setting.home.join(".Trash").display().to_string()
+        } else {
+            "trash:///".to_string()
+        };
+        all.push(Found::new(
+            "Open the bin",
+            "What was thrown away",
+            Sign::Folder,
+            Act::Open(bin),
+        ));
+        if let Some(path) = files::latest_download(&self.setting.downloads) {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let mut found = self.of_place(&files::Place::of(path), false);
+            found.title = "Latest download".to_string();
+            found.detail = name;
+            all.push(found);
+        }
+        let windows = self.windows();
+        if !windows.is_empty() {
+            let close = |all: bool| {
+                let closed = windows.iter().filter(|(_, _, focused)| all || !focused);
+                Act::Dispatch(
+                    closed
+                        .map(|(id, ..)| json!({"command": "close_window", "selector": handle(*id)}))
+                        .collect(),
+                )
+            };
+            all.push(Found {
+                sure: true,
+                ..Found::new(
+                    "Close every window",
+                    "Each is asked to close",
+                    Sign::Window,
+                    close(true),
+                )
+            });
+            all.push(Found {
+                sure: true,
+                ..Found::new(
+                    "Close every other window",
+                    "All but the one in use",
+                    Sign::Window,
+                    close(false),
+                )
+            });
+        }
+        all.push(Found::new(
+            "Look for files again",
+            "The list of files is made anew",
+            Sign::File,
+            Act::Do(Job::LookAgain),
+        ));
+        all
+    }
+
+    /// The windows: number, place, and whether it is the one in use.
+    fn windows(&self) -> Vec<(u64, Frame, bool)> {
+        let monitors = self.wm["monitors"].as_array().into_iter().flatten();
+        monitors
+            .flat_map(|monitor| monitor["workspaces"].as_array().into_iter().flatten())
+            .flat_map(|workspace| {
+                workspace["detailed_windows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+            })
+            .filter(|window| window["is_border_window"] != true)
+            .filter_map(|window| {
+                Some((
+                    window["window_id"].as_u64()?,
+                    frame_of(&window["position"], &window["size"])?,
+                    window["is_focused"] == true,
+                ))
+            })
+            .collect()
+    }
+
+    /// Those windows with the program and the title of each.
+    fn named_windows(&self) -> Vec<(u64, String, String)> {
+        let mut found = Vec::new();
+        for monitor in self.wm["monitors"].as_array().into_iter().flatten() {
+            for workspace in monitor["workspaces"].as_array().into_iter().flatten() {
+                let windows = workspace["detailed_windows"].as_array();
+                for window in windows.into_iter().flatten() {
+                    let text = |name: &str| window[name].as_str().unwrap_or("").to_string();
+                    if let (Some(id), true) = (
+                        window["window_id"].as_u64(),
+                        window["is_border_window"] != true,
+                    ) {
+                        found.push((id, text("class"), text("title")));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Something was chosen: where the windows it moves stood is known, to
+    /// put them there again.
+    pub fn chosen(&self, act: &Act) {
+        let Act::Dispatch(commands) = act else {
+            return;
+        };
+        let windows = self.windows();
+        let mut before = held(&BEFORE);
+        for command in commands
+            .iter()
+            .filter(|command| command["command"] == "move_window")
+        {
+            let id = command["selector"]["value"].as_u64();
+            if let Some((id, frame, _)) = windows.iter().find(|(one, ..)| Some(*one) == id) {
+                before.insert(*id, *frame);
+            }
+        }
+        before.retain(|id, _| windows.iter().any(|(one, ..)| one == id));
+    }
+
+    /// `save work`, `layout work`: where every window stands.
+    fn layouts(&self, typed: &str) -> Option<Vec<Found>> {
+        let (word, name) = typed.split_once(' ').unwrap_or((typed, ""));
+        let name = name.trim();
+        match word {
+            "save" if name.is_empty() => Some(vec![Found::new(
+                "Keep where the windows stand",
+                "Type a name for it",
+                Sign::Window,
+                Act::Nothing,
+            )]),
+            "save" => {
+                let frames = self.windows();
+                let stood: Vec<Stood> = self
+                    .named_windows()
+                    .into_iter()
+                    .filter_map(|(id, class, title)| {
+                        let (_, frame, _) = frames.iter().find(|(one, ..)| *one == id)?;
+                        Some(Stood {
+                            class,
+                            title,
+                            x: frame.x,
+                            y: frame.y,
+                            width: frame.width,
+                            height: frame.height,
+                        })
+                    })
+                    .collect();
+                Some(vec![Found::new(
+                    format!("Keep it as {name}"),
+                    format!("Where {} windows stand", stood.len()),
+                    Sign::Window,
+                    Act::Do(Job::KeepLayout(name.to_string(), Some(stood))),
+                )])
+            }
+            "layout" | "layouts" => {
+                let all: Layouts = layouts::load(&layouts_file(&self.setting.config))
+                    .unwrap_or_else(|error| {
+                        log::warn!("the layouts cannot be read: {error}");
+                        Layouts::new()
+                    });
+                let open = self.named_windows();
+                let found: Vec<Found> = all
+                    .iter()
+                    .filter(|(known, _)| known.to_lowercase().contains(&name.to_lowercase()))
+                    .map(|(known, stood)| {
+                        let to = layouts::matched(stood, &open);
+                        Found {
+                            more: vec![(
+                                "Forget this layout".to_string(),
+                                Act::Do(Job::KeepLayout(known.clone(), None)),
+                            )],
+                            ..Found::new(
+                                known.clone(),
+                                format!("{} of its {} windows are open", to.len(), stood.len()),
+                                Sign::Window,
+                                Act::Dispatch(
+                                    to.into_iter().flat_map(|(id, to)| put(id, to)).collect(),
+                                ),
+                            )
+                        }
+                    })
+                    .collect();
+                Some(if found.is_empty() {
+                    vec![Found::new(
+                        "No layout is kept",
+                        "window save, and a name, keeps where the windows stand",
+                        Sign::Window,
+                        Act::Nothing,
+                    )]
+                } else {
+                    found
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn quit(&mut self, typed: &str) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        let mut programs: Vec<(String, Vec<u64>, String)> = Vec::new();
+        for (id, class, title) in self.named_windows() {
+            if class.is_empty() {
+                continue;
+            }
+            match programs.iter_mut().find(|(known, ..)| *known == class) {
+                Some((_, ids, _)) => ids.push(id),
+                None => programs.push((class, vec![id], title)),
+            }
+        }
+        programs
+            .into_iter()
+            .filter(|(class, _, title)| format!("{class} {title}").to_lowercase().contains(&lower))
+            .map(|(class, ids, title)| {
+                let close = ids
+                    .iter()
+                    .map(|id| json!({"command": "close_window", "selector": handle(*id)}));
+                let detail = match ids.len() {
+                    1 => title,
+                    many => format!("{many} windows"),
+                };
+                Found::new(class, detail, Sign::Window, Act::Dispatch(close.collect()))
+            })
+            .collect()
+    }
+
+    fn speed(&mut self, _: &str) -> Vec<Found> {
+        match self.may_ask("speed", "") {
+            Ok(_) => vec![Found::new(
+                "Measure the connection",
+                "Up to 35 MB, with speed.cloudflare.com; a notification says what it is",
+                Sign::Web,
+                Act::Do(Job::Speed),
+            )],
+            Err(why) => why,
+        }
+    }
+
+    fn space(&mut self, typed: &str) -> Vec<Found> {
+        let home = self.setting.home.clone();
+        let folder = match typed.strip_prefix('~') {
+            _ if typed.is_empty() => home,
+            Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+            None => PathBuf::from(typed),
+        };
+        if !folder.is_absolute() || !folder.is_dir() {
+            return vec![Found::new(
+                "Type a folder after it",
+                "space ~/Downloads",
+                Sign::Folder,
+                Act::Nothing,
+            )];
+        }
+        let lasts = Duration::from_secs(300);
+        let of = folder.clone();
+        let taken = self
+            .room
+            .get(&folder.display().to_string(), RESTS, lasts, move || {
+                space::of(&of).map_err(|error| error.to_string())
+            });
+        match taken {
+            None => vec![asking("What is in it is counted")],
+            Some(Err(why)) => vec![Found::new(why.clone(), "", Sign::Folder, Act::Nothing)],
+            Some(Ok(taken)) => {
+                let taken: Vec<space::Taken> = taken.iter().take(LISTED).cloned().collect();
+                let all: u64 = taken.iter().map(|one| one.bytes).sum();
+                taken
+                    .iter()
+                    .map(|one| {
+                        let mut found = self.of_place(&files::Place::of(one.path.clone()), false);
+                        found.detail = format!(
+                            "{}{}  \u{b7}  {} %",
+                            if one.more { "more than " } else { "" },
+                            processes::size(one.bytes),
+                            (one.bytes * 100).checked_div(all).unwrap_or(0),
+                        );
+                        if one.folder {
+                            found.act = Act::Type(format!("space {}", one.path.display()));
+                        }
+                        found
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    fn days(&mut self) -> Option<&Days> {
+        let config = self.setting.config.clone();
+        let addresses = if self.setting.online {
+            self.setting.calendars.clone()
+        } else {
+            Vec::new()
+        };
+        let lasts = Duration::from_secs(900);
+        let known = self.days.get("days", Duration::ZERO, lasts, move || {
+            let now = ZonedDateTime::now();
+            let mut days = Days::default();
+            for text in agenda::texts(&config.join("calendars"), "ics") {
+                days.events.extend(agenda::events(&text, &now, 60));
+            }
+            for address in addresses.iter().filter(|one| !one.trim().is_empty()) {
+                match web::calendar(address) {
+                    Ok(text) => days.events.extend(agenda::events(&text, &now, 60)),
+                    // (Not the address: it may hold a key.)
+                    Err(why) => days.not.push(why),
+                }
+            }
+            days.events.sort_by_key(|event| event.begins.timestamp());
+            for text in agenda::texts(&config.join("contacts"), "vcf") {
+                days.people.extend(agenda::people(&text));
+            }
+            Ok(days)
+        });
+        known.and_then(|known| known.as_ref().ok())
+    }
+
+    fn agenda(&mut self, typed: &str) -> Vec<Found> {
+        let words = typed.to_lowercase();
+        let folder = self.setting.config.join("calendars").display().to_string();
+        let Some(days) = self.days() else {
+            return vec![asking("The calendars are read")];
+        };
+        let now = ZonedDateTime::now();
+        let today = now.date();
+        let mut lines: Vec<(jiff::civil::Date, Found)> = days
+            .events
+            .iter()
+            .map(|event| {
+                let mut detail = agenda::when(event, &now);
+                if !event.place.is_empty() {
+                    detail = format!("{detail}  \u{b7}  {}", event.place);
+                }
+                let mut found = Found::new(
+                    event.title.clone(),
+                    detail.clone(),
+                    Sign::Clock,
+                    Act::Copy(format!("{}: {detail}", event.title)),
+                );
+                if let Some(joins) = &event.joins {
+                    found.detail = format!("{detail}  \u{b7}  Enter joins it");
+                    found.act = Act::Open(joins.clone());
+                    found.more = vec![
+                        ("Join".to_string(), Act::Open(joins.clone())),
+                        ("Copy its address".to_string(), Act::Copy(joins.clone())),
+                    ];
+                }
+                (event.begins.date().max(today), found)
+            })
+            .collect();
+        lines.extend(days.people.iter().filter_map(|person| {
+            let day = agenda::next_birthday(person, today)?;
+            (day <= today.checked_add(jiff::Span::new().days(60)).ok()?).then(|| {
+                let of = Event {
+                    title: String::new(),
+                    begins: day
+                        .to_zoned_datetime(now.time_zone().clone())
+                        .unwrap_or_else(|_| now.clone()),
+                    all_day: true,
+                    place: String::new(),
+                    joins: None,
+                };
+                let found = Found::new(
+                    format!("{}'s birthday", person.name),
+                    agenda::when(&of, &now),
+                    Sign::Clock,
+                    Act::Copy(person.name.clone()),
+                );
+                (day, found)
+            })
+        }));
+        lines.sort_by_key(|(day, _)| *day);
+        let mut found: Vec<Found> = lines
+            .into_iter()
+            .map(|(_, line)| line)
+            .filter(|line| {
+                let text = format!("{} {}", line.title, line.detail).to_lowercase();
+                words.split_whitespace().all(|word| text.contains(word))
+            })
+            .take(LISTED)
+            .collect();
+        found.extend(days.not.iter().map(|why| {
+            Found::new(
+                "A calendar could not be read",
+                why.clone(),
+                Sign::Web,
+                Act::Nothing,
+            )
+        }));
+        if found.is_empty() && words.is_empty() {
+            found.push(Found::new(
+                "Nothing is to come",
+                format!("Calendars (.ics) are read from {folder}, and from desktop.shell.launcher.calendars"),
+                Sign::Clock,
+                Act::Copy(folder),
+            ));
+        }
+        found
+    }
+
+    fn people(&mut self, typed: &str) -> Vec<Found> {
+        let words = typed.to_lowercase();
+        let folder = self.setting.config.join("contacts").display().to_string();
+        let Some(days) = self.days() else {
+            return vec![asking("The cards are read")];
+        };
+        if days.people.is_empty() {
+            return vec![Found::new(
+                "Nobody is known",
+                format!("Put cards (.vcf) into {folder}"),
+                Sign::Text,
+                Act::Copy(folder),
+            )];
+        }
+        days.people
+            .iter()
+            .filter(|person| {
+                let all = format!("{} {}", person.name, person.mail.join(" ")).to_lowercase();
+                words.split_whitespace().all(|word| all.contains(word))
+            })
+            .take(LISTED)
+            .map(|person| {
+                let mut more = Vec::new();
+                for mail in &person.mail {
+                    more.push((
+                        format!("Write to {mail}"),
+                        Act::Open(format!("mailto:{mail}")),
+                    ));
+                    more.push((format!("Copy {mail}"), Act::Copy(mail.clone())));
+                }
+                for phone in &person.phone {
+                    more.push((format!("Copy {phone}"), Act::Copy(phone.clone())));
+                }
+                let of: Vec<&str> = person
+                    .mail
+                    .iter()
+                    .chain(&person.phone)
+                    .map(String::as_str)
+                    .collect();
+                let first = of.first().map_or(person.name.as_str(), |first| first);
+                Found {
+                    more,
+                    ..Found::new(
+                        person.name.clone(),
+                        of.join("  \u{b7}  "),
+                        Sign::Text,
+                        Act::Copy(first.to_string()),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    fn window(&mut self, typed: &str) -> Vec<Found> {
+        if let Some(found) = self.layouts(typed) {
+            return found;
+        }
+        let Some((id, window, _)) = self.windows().into_iter().find(|(.., focused)| *focused)
+        else {
+            return vec![Found::new(
+                "No window is in use",
+                "Go to one, and open the launcher again",
+                Sign::Window,
+                Act::Nothing,
+            )];
+        };
+        let rooms: Vec<Frame> = self.wm["monitors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|monitor| frame_of(&monitor["work_position"], &monitor["work_size"]))
+            .collect();
+        let on = frames::display_of(window, &rooms);
+        let words = typed.to_lowercase();
+        let before = held(&BEFORE).get(&id).copied();
+        let before = before
+            .filter(|before| *before != window && "as it was before".contains(&words))
+            .map(|to| {
+                Found::new(
+                    "As it was before",
+                    format!("{} \u{d7} {}", to.width, to.height),
+                    Sign::Window,
+                    Act::Dispatch(put(id, to)),
+                )
+            });
+        let places = frames::names()
+            .filter(|name| {
+                words
+                    .split_whitespace()
+                    .all(|word| name.to_lowercase().contains(word))
+            })
+            .filter_map(|name| {
+                let to = frames::placed(name, window, &rooms, on, self.setting.gap)?;
+                Some(Found::new(
+                    name,
+                    format!("{} \u{d7} {}", to.width, to.height),
+                    Sign::Window,
+                    Act::Dispatch(put(id, to)),
+                ))
+            });
+        before.into_iter().chain(places).collect()
+    }
+
+    fn of_place(&self, place: &files::Place, typed: bool) -> Found {
+        let path = place.path.display().to_string();
+        let name = place
+            .path
+            .file_name()
+            .map_or(path.clone(), |name| name.to_string_lossy().into_owned());
+        let folder = place.path.parent().map_or(String::new(), |folder| {
+            match folder.strip_prefix(&self.setting.home) {
+                Ok(rest) if !self.setting.home.as_os_str().is_empty() => {
+                    Path::new("~").join(rest).display().to_string()
+                }
+                _ => folder.display().to_string(),
+            }
+        });
+        let mut more = vec![
+            ("Open".to_string(), Act::Open(path.clone())),
+            (
+                "Show in its folder".to_string(),
+                Act::Do(Job::Show(place.path.clone())),
+            ),
+            ("Copy its path".to_string(), Act::Copy(path.clone())),
+            ("Copy its name".to_string(), Act::Copy(name.clone())),
+            (
+                "Put into the bin".to_string(),
+                Act::Do(Job::ToBin(place.path.clone())),
+            ),
+        ];
+        // A folder on the way to something is gone into.
+        let into = format!("{path}{}", std::path::MAIN_SEPARATOR);
+        let act = if typed && place.folder {
+            Act::Type(into)
+        } else {
+            if place.folder {
+                more.insert(1, ("What is in it".to_string(), Act::Type(into)));
+            }
+            Act::Open(path)
+        };
+        Found {
+            more,
+            ..Found::new(
+                name,
+                folder,
+                if place.folder {
+                    Sign::Folder
+                } else {
+                    Sign::File
+                },
+                act,
+            )
+        }
+    }
+
+    fn files(&mut self, typed: &str) -> Vec<Found> {
+        let index = held(&INDEX).places.clone();
+        if index.is_empty() && held(&INDEX).walking {
+            return vec![asking("Files and folders are looked for")];
+        }
+        files::find(&index, typed, LISTED)
+            .into_iter()
+            .map(|place| self.of_place(place, false))
+            .collect()
+    }
+
+    fn emoji(&mut self, typed: &str) -> Vec<Found> {
+        emoji::find(typed)
+            .into_iter()
+            .take(LISTED)
+            .map(|one| Found {
+                more: emoji::TONES
+                    .iter()
+                    .map(|(name, tone)| (name, emoji::toned(one.emoji, *tone)))
+                    .filter(|(_, toned)| toned != one.emoji)
+                    .map(|(name, toned)| (format!("{toned}   {name}"), Act::Copy(toned)))
+                    .collect(),
+                ..Found::new(
+                    one.name,
+                    "",
+                    Sign::Emoji(one.emoji.to_string()),
+                    Act::Copy(one.emoji.to_string()),
+                )
+            })
+            .collect()
+    }
+
+    fn of_snippet(&self, snippet: &Snippet, rest: &str) -> Found {
+        let asked = snippets::arguments(&snippet.text);
+        let given = scripts::split(rest, asked.len());
+        let missing = asked
+            .iter()
+            .skip(given.len())
+            .find(|argument| argument.default.is_none());
+        let by = if snippet.keyword.is_empty() {
+            &snippet.name
+        } else {
+            &snippet.keyword
+        };
+        let title = if snippet.name.is_empty() {
+            snippet.keyword.clone()
+        } else {
+            snippet.name.clone()
+        };
+        let mut found = match missing {
+            Some(argument) => Found::new(
+                title,
+                format!("Then type: {}", argument.name),
+                Sign::Text,
+                Act::Type(format!(
+                    "snip {by} {}",
+                    given
+                        .iter()
+                        .map(|word| format!("{word} "))
+                        .collect::<String>()
+                )),
+            ),
+            None => {
+                let arguments: Vec<(String, String)> = asked
+                    .into_iter()
+                    .map(|argument| argument.name)
+                    .zip(given)
+                    .collect();
+                let (text, _) = snippets::filled(
+                    &snippet.text,
+                    &snippets::Fill {
+                        now: &ZonedDateTime::now(),
+                        clipboard: &self.copied,
+                        selection: "",
+                        arguments: &arguments,
+                    },
+                );
+                Found::new(title, text::one_line(&text), Sign::Text, Act::Copy(text))
+            }
+        };
+        found.more = vec![(
+            "Forget this snippet".to_string(),
+            Act::Do(Job::ForgetSnippet(snippet.clone())),
+        )];
+        found
+    }
+
+    fn spots(&mut self) -> Option<&Spots> {
+        let home = self.setting.home.clone();
+        let lasts = Duration::from_secs(600);
+        self.spots
+            .get("spots", Duration::ZERO, lasts, move || {
+                Ok(spots::read(&home))
+            })
+            .and_then(|known| known.as_ref().ok())
+    }
+
+    fn known_projects(&mut self) -> &[Spot] {
+        self.spots().map_or(&[], |spots| &spots.projects)
+    }
+
+    fn known_hosts(&mut self) -> &[Spot] {
+        self.spots().map_or(&[], |spots| &spots.hosts)
+    }
+
+    fn known_bookmarks(&mut self) -> &[Spot] {
+        self.spots().map_or(&[], |spots| &spots.bookmarks)
+    }
+
+    fn projects(&mut self, typed: &str) -> Vec<Found> {
+        let found = spots::find(self.known_projects(), typed);
+        let found = found.into_iter().take(LISTED);
+        found.map(|spot| of_spot(spot, Sign::Folder)).collect()
+    }
+
+    fn bookmarks(&mut self, typed: &str) -> Vec<Found> {
+        let found = spots::find(self.known_bookmarks(), typed);
+        let found = found.into_iter().take(LISTED);
+        found.map(|spot| of_spot(spot, Sign::Web)).collect()
+    }
+
+    fn hosts(&mut self, typed: &str) -> Vec<Found> {
+        let mut found: Vec<Found> = spots::find(self.known_hosts(), typed)
+            .into_iter()
+            .map(|spot| of_spot(spot, Sign::Program))
+            .collect();
+        // One that is not in the configuration: `ssh me@box`.
+        if spots::is_host(typed) && !found.iter().any(|known| known.title == typed) {
+            found.push(Found::new(
+                typed,
+                "ssh, as it is typed",
+                Sign::Program,
+                Act::Do(Job::Connect(typed.to_string())),
+            ));
+        }
+        found
+    }
+
+    fn settings(&mut self, typed: &str) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        spots::SETTINGS
+            .iter()
+            .filter(|(name, _)| {
+                let name = name.to_lowercase();
+                lower.split_whitespace().all(|word| name.contains(word))
+            })
+            .map(|(name, page)| of_setting(name, page))
+            .collect()
+    }
+
+    fn notes(&mut self, typed: &str) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        let mut found: Vec<Found> = self
+            .notes
+            .iter()
+            .filter(|note| {
+                let text = note.text.to_lowercase();
+                lower.split_whitespace().all(|word| text.contains(word))
+            })
+            .take(LISTED)
+            .map(|note| Found {
+                more: vec![(
+                    "Take this note out".to_string(),
+                    Act::Do(Job::ForgetNote(note.clone())),
+                )],
+                ..Found::new(
+                    text::one_line(&note.text),
+                    "",
+                    Sign::Text,
+                    Act::Copy(note.text.clone()),
+                )
+            })
+            .collect();
+        if typed.is_empty() {
+            if !found.is_empty() {
+                let file = notes_file(&self.setting.config).display().to_string();
+                found.push(Found::new(
+                    "Open the notes",
+                    file.clone(),
+                    Sign::File,
+                    Act::Open(file),
+                ));
+            }
+        } else {
+            found.insert(
+                0,
+                Found::new(
+                    typed,
+                    "Keep it as a note",
+                    Sign::Text,
+                    Act::Do(Job::KeepNote(typed.to_string())),
+                ),
+            );
+        }
+        found
+    }
+
+    fn sums(&mut self, typed: &str) -> Vec<Found> {
+        held(&SUMS)
+            .iter()
+            .filter(|(question, answer)| question.contains(typed) || answer.contains(typed))
+            .map(|(question, answer)| {
+                Found::new(
+                    answer.clone(),
+                    question.clone(),
+                    Sign::Text,
+                    Act::Copy(answer.clone()),
+                )
+            })
+            .collect()
+    }
+
+    fn stopwatch(&mut self, _: &str) -> Vec<Found> {
+        let (title, detail) = match *held(&WATCH) {
+            Some(since) => (
+                lasted(since.elapsed()),
+                "Stop it, and be told how long it was",
+            ),
+            None => (
+                "Start the stopwatch".to_string(),
+                "It runs while this is closed",
+            ),
+        };
+        vec![Found::new(title, detail, Sign::Clock, Act::Do(Job::Watch))]
+    }
+
+    /// The texts that were copied, for what is typed after the `:`: of one
+    /// kind (`: links`), or every one that has the words.
+    pub fn copies(&self, copied: &[String], typed: &str) -> Vec<Found> {
+        let (kind, words) = copies::asked(typed);
+        let words = words.to_lowercase();
+        let kept = |text: &String| self.kept.contains(text);
+        let mut found: Vec<Found> = copied
+            .iter()
+            .chain(self.kept.iter().filter(|text| !copied.contains(text)))
+            .enumerate()
+            .filter(|(_, text)| match kind {
+                Some("kept") => kept(text),
+                Some(kind) => copies::is(kind, text),
+                None => true,
+            })
+            .filter(|(_, text)| {
+                let text = text.to_lowercase();
+                words.split_whitespace().all(|word| text.contains(word))
+            })
+            .map(|(at, text)| {
+                let is_kept = kept(text);
+                let mut more = vec![(
+                    if is_kept {
+                        "No longer keep it"
+                    } else {
+                        "Keep it"
+                    }
+                    .to_string(),
+                    Act::Do(Job::KeepCopy(text.clone(), !is_kept)),
+                )];
+                if (1..copied.len()).contains(&at) {
+                    let together: Vec<&str> =
+                        copied[..=at].iter().rev().map(String::as_str).collect();
+                    more.push((
+                        format!("Copy it with the {at} copied after it"),
+                        Act::Copy(together.join("\n")),
+                    ));
+                }
+                if text.lines().count() > 1 {
+                    more.push((
+                        "Copy it as one line".to_string(),
+                        Act::Copy(text::one_line(text)),
+                    ));
+                }
+                if at < copied.len() {
+                    more.push(("Forget it".to_string(), Act::Forget(Some(text.clone()))));
+                }
+                let shown = text::one_line(text);
+                let cut: String = shown.chars().take(70).collect();
+                let long = if cut.len() < shown.len() {
+                    "\u{2026}"
+                } else {
+                    ""
+                };
+                Found {
+                    more,
+                    ..Found::new(
+                        format!("{cut}{long}"),
+                        format!(
+                            "{}  \u{b7}  {} letters",
+                            if is_kept {
+                                "Kept"
+                            } else {
+                                "Put back on the clipboard"
+                            },
+                            text.chars().count()
+                        ),
+                        Sign::Copied,
+                        Act::Copy(text.clone()),
+                    )
+                }
+            })
+            .collect();
+        if typed.trim().is_empty() && copied.len() > 1 {
+            found.push(Found {
+                sure: true,
+                ..Found::new(
+                    "Forget all that was copied",
+                    "But for what is kept",
+                    Sign::Copied,
+                    Act::Forget(None),
+                )
+            });
+        }
+        found
+    }
+
+    fn snips(&mut self, typed: &str) -> Vec<Found> {
+        // `import ~/Downloads/snippets.json`: those of another program.
+        if let Some(rest) = typed.strip_prefix("import") {
+            let rest = rest.trim();
+            let found = files::beside(rest, &self.setting.home, LISTED);
+            let mut lines: Vec<Found> = found
+                .into_iter()
+                .filter_map(|place| {
+                    let path = place.path.display().to_string();
+                    let kind = place.path.extension().unwrap_or_default();
+                    let name = place.path.file_name()?.to_string_lossy().into_owned();
+                    if place.folder {
+                        let into = format!("snip import {path}{}", std::path::MAIN_SEPARATOR);
+                        Some(Found::new(
+                            name,
+                            "Go into it",
+                            Sign::Folder,
+                            Act::Type(into),
+                        ))
+                    } else if ["json", "yml", "yaml", "csv"]
+                        .iter()
+                        .any(|one| kind == *one)
+                    {
+                        let act = Act::Do(Job::Import(place.path.clone()));
+                        Some(Found::new(name, "Take its snippets in", Sign::File, act))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if lines.is_empty() {
+                lines.push(Found::new(
+                    "Type the file after it",
+                    "What Raycast writes out (.json), Espanso's (.yml), or a table (.csv)",
+                    Sign::Text,
+                    Act::Nothing,
+                ));
+            }
+            return lines;
+        }
+        // `add ;sig My signature`: what was copied last, kept.
+        if let Some(rest) = typed
+            .strip_prefix("add")
+            .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+        {
+            let (keyword, name) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+            if keyword.is_empty() || self.copied.is_empty() {
+                return vec![Found::new(
+                    "Keep what was copied last",
+                    "Copy a text, then: snip add, a word for it, and its name",
+                    Sign::Text,
+                    Act::Nothing,
+                )];
+            }
+            let snippet = Snippet {
+                keyword: keyword.to_string(),
+                name: if name.trim().is_empty() {
+                    keyword.to_string()
+                } else {
+                    name.trim().to_string()
+                },
+                text: self.copied.clone(),
+            };
+            return vec![Found::new(
+                format!("Keep it as {}", snippet.name),
+                text::one_line(&self.copied),
+                Sign::Text,
+                Act::Do(Job::KeepSnippet(snippet)),
+            )];
+        }
+        // One by its word, and what it asks for after it.
+        let lower = typed.to_lowercase();
+        for snippet in &self.snippets {
+            for by in [&snippet.keyword, &snippet.name] {
+                let by = by.to_lowercase();
+                if by.is_empty() || snippets::arguments(&snippet.text).is_empty() {
+                    continue;
+                }
+                if let Some(rest) = lower.strip_prefix(&by).filter(|rest| rest.starts_with(' ')) {
+                    let rest = typed.get(typed.len() - rest.len()..).unwrap_or("");
+                    return vec![self.of_snippet(snippet, rest)];
+                }
+            }
+        }
+        snippets::find(&self.snippets, typed)
+            .into_iter()
+            .map(|snippet| self.of_snippet(snippet, ""))
+            .collect()
+    }
+
+    fn text(&mut self, typed: &str) -> Vec<Found> {
+        let (text, says) = if typed.is_empty() {
+            (self.copied.as_str(), "copied")
+        } else {
+            (typed, "typed")
+        };
+        if text.is_empty() || text.len() > inspect::LONGEST {
+            return vec![Found::new(
+                "Nothing was copied",
+                "Type a text after it, or copy one",
+                Sign::Text,
+                Act::Nothing,
+            )];
+        }
+        text::written(text)
+            .into_iter()
+            .map(|(name, written)| {
+                let title = text::one_line(&written)
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
+                Found::new(
+                    title,
+                    format!("{name}, of what was {says}"),
+                    Sign::Text,
+                    Act::Copy(written),
+                )
+            })
+            .collect()
+    }
+
+    fn run(&mut self, typed: &str) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        for script in self
+            .scripts
+            .iter()
+            .filter(|script| !script.arguments.is_empty())
+        {
+            let rest = lower.strip_prefix(&script.title.to_lowercase());
+            if let Some(rest) = rest.filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+                let rest = typed.get(typed.len() - rest.len()..).unwrap_or("");
+                let given = scripts::split(rest, script.arguments.len());
+                let missing = script
+                    .arguments
+                    .iter()
+                    .skip(given.len())
+                    .find(|(_, optional)| !optional);
+                return vec![match missing {
+                    Some((name, _)) => Found::new(
+                        script.title.clone(),
+                        format!("Then type: {name}"),
+                        Sign::Script,
+                        Act::Nothing,
+                    ),
+                    None => Found::new(
+                        script.title.clone(),
+                        if given.is_empty() {
+                            script.detail.clone()
+                        } else {
+                            given.join("  \u{b7}  ")
+                        },
+                        Sign::Script,
+                        Act::Do(Job::Script(script.clone(), given)),
+                    ),
+                }];
+            }
+        }
+        let folder = scripts_folder(&self.setting.config);
+        if self.scripts.is_empty() {
+            return vec![Found::new(
+                "No scripts yet",
+                format!(
+                    "Put one with a line \"# @gevrek.title Name\" into {}",
+                    folder.display()
+                ),
+                Sign::Script,
+                Act::Copy(folder.display().to_string()),
+            )];
+        }
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        self.scripts
+            .iter()
+            .filter(|script| {
+                let all = format!("{} {} {}", script.title, script.detail, script.keywords)
+                    .to_lowercase();
+                words.iter().all(|word| all.contains(word))
+            })
+            .map(of_script)
+            .collect()
+    }
+
+    fn timers(&mut self, _typed: &str) -> Vec<Found> {
+        let now = jiff::Timestamp::now().as_second();
+        let all = held(&TIMERS.0).all.clone();
+        if all.is_empty() {
+            return vec![Found::new(
+                "No timer runs",
+                "timer 12m tea  \u{b7}  alarm 7:30  \u{b7}  remind me to call at 3pm",
+                Sign::Clock,
+                Act::Type("timer ".to_string()),
+            )];
+        }
+        all.into_iter()
+            .map(|timer| {
+                let stopped = timer.paused.is_some();
+                Found {
+                    more: vec![(
+                        "Take it away".to_string(),
+                        Act::Do(Job::StopTimer(timer.id)),
+                    )],
+                    ..Found::new(
+                        format!("{}   {}", timers::shown(timer.left(now)), timer.label),
+                        if stopped {
+                            "Stopped: let it go on"
+                        } else {
+                            "Runs: stop it for now"
+                        },
+                        Sign::Clock,
+                        Act::Do(Job::PauseTimer(timer.id)),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    fn what_runs(&mut self) -> Option<(Vec<Process>, Vec<Listener>)> {
+        let known = self
+            .running
+            .get("all", Duration::ZERO, Duration::from_secs(5), || {
+                let running = processes::running();
+                let listening = processes::listening(&running);
+                Ok((running, listening))
+            });
+        known.and_then(|known| known.as_ref().ok()).cloned()
+    }
+
+    fn kill(&mut self, typed: &str) -> Vec<Found> {
+        let Some((running, _)) = self.what_runs() else {
+            return vec![asking("The programs that run")];
+        };
+        let typed = typed.to_lowercase();
+        running
+            .iter()
+            .filter(|process| {
+                process.name.to_lowercase().contains(&typed) || process.id.to_string() == typed
+            })
+            .take(LISTED)
+            .map(|process| {
+                of_process(
+                    process.id,
+                    &process.name,
+                    &process.name,
+                    format!(
+                        "{}  \u{b7}  number {}",
+                        processes::size(process.memory),
+                        process.id
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    fn ports(&mut self, typed: &str) -> Vec<Found> {
+        let Some((_, listening)) = self.what_runs() else {
+            return vec![asking("The ports that are listened on")];
+        };
+        let typed = typed.trim_start_matches(':').to_lowercase();
+        listening
+            .iter()
+            .filter(|one| {
+                one.port.to_string().starts_with(&typed) || one.name.to_lowercase().contains(&typed)
+            })
+            .take(LISTED)
+            .map(|one| {
+                of_process(
+                    one.process,
+                    &one.name,
+                    &format!("{}   {}", one.port, one.name),
+                    format!("Listens there  \u{b7}  number {}", one.process),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether what is shown changes by itself.
+    pub fn ticks(&self, typed: &str) -> bool {
+        self.led(typed)
+            .is_some_and(|(tool, _)| match tool.words[0] {
+                "timers" => !held(&TIMERS.0).all.is_empty(),
+                "stopwatch" => held(&WATCH).is_some(),
+                _ => false,
+            })
+    }
+
+    fn page(
+        &mut self,
+        key: &str,
+        ask: impl FnOnce() -> Result<Vec<Answer>, String> + Send + 'static,
+    ) -> Vec<Found> {
+        match self.pages.get(key, RESTS, Duration::from_secs(900), ask) {
+            Some(Ok(lines)) => lines
+                .iter()
+                .map(|line| Found::of_answer(line, Sign::Web))
+                .collect(),
+            Some(Err(why)) => vec![Found::new(why.clone(), "", Sign::Web, Act::Nothing)],
+            None => vec![asking("It is asked for")],
+        }
+    }
+
+    /// What is typed after a word that asks other machines; else why not.
+    fn may_ask(&self, typed: &str, what: &str) -> Result<String, Vec<Found>> {
+        let (title, detail) = match () {
+            _ if !self.setting.online => (
+                "Nothing is asked of other machines",
+                "desktop.shell.launcher.online turns it on",
+            ),
+            _ if typed.is_empty() => (what, "What is typed after it is sent there"),
+            _ => return Ok(typed.to_string()),
+        };
+        Err(vec![Found::new(title, detail, Sign::Web, Act::Nothing)])
+    }
+
+    fn weather(&mut self, typed: &str) -> Vec<Found> {
+        match self.may_ask(typed, "Type a place: asked of open-meteo.com") {
+            Ok(place) => self.page(&format!("weather {place}"), move || web::weather(&place)),
+            Err(why) => why,
+        }
+    }
+
+    fn define(&mut self, typed: &str) -> Vec<Found> {
+        match self.may_ask(typed, "Type a word: asked of en.wiktionary.org") {
+            Ok(word) => self.page(&format!("define {word}"), move || web::meanings(&word)),
+            Err(why) => why,
+        }
+    }
+
+    fn translate(&mut self, typed: &str) -> Vec<Found> {
+        let (to, said) = typed.split_once(' ').unwrap_or((typed, ""));
+        let said = if said.trim().is_empty() {
+            self.copied.as_str()
+        } else {
+            said.trim()
+        };
+        let language = (2..=5).contains(&to.len())
+            && to
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-');
+        if !language || said.is_empty() {
+            return vec![Found::new(
+                "Type a language and a text",
+                "translate tr good morning; without a text, what was copied last",
+                Sign::Web,
+                Act::Nothing,
+            )];
+        }
+        // (An address holds only so much.)
+        let said: String = said.chars().take(1500).collect();
+        vec![Found::new(
+            text::one_line(&said),
+            format!("Translate to {to} in the browser"),
+            Sign::Web,
+            Act::Open(format!(
+                "https://translate.google.com/?sl=auto&tl={to}&op=translate&text={}",
+                text::address_encoded(&said)
+            )),
+        )]
+    }
+}
+
+fn handle(id: u64) -> Value {
+    json!({"kind": "handle", "value": id})
+}
+
+/// The commands that put a window somewhere.
+fn put(id: u64, to: Frame) -> Vec<Value> {
+    vec![
+        json!({"command": "move_window", "selector": handle(id), "x": to.x, "y": to.y, "relative": false}),
+        json!({"command": "resize_window", "selector": handle(id), "width": to.width, "height": to.height, "relative": false}),
+    ]
+}
+
+fn frame_of(position: &Value, size: &Value) -> Option<Frame> {
+    let number = |value: &Value| Some(value.as_i64()? as i32);
+    Some(Frame {
+        // (A nought may be left out.)
+        x: number(&position["x"]).unwrap_or(0),
+        y: number(&position["y"]).unwrap_or(0),
+        width: number(&size["width"])?,
+        height: number(&size["height"])?,
+    })
+}
+
+fn asking(what: &str) -> Found {
+    Found::new("One moment\u{2026}", what, Sign::Clock, Act::Nothing)
+}
+
+fn to_open(address: &str) -> Found {
+    Found {
+        more: vec![(
+            "Copy the address".to_string(),
+            Act::Copy(address.to_string()),
+        )],
+        ..Found::new(
+            address,
+            "Open in the browser",
+            Sign::Web,
+            Act::Open(address.to_string()),
+        )
+    }
+}
+
+pub fn of_tool(tool: &Tool) -> Found {
+    let word = tool.words[0];
+    Found::new(
+        format!("{word}   {}", tool.name),
+        tool.detail,
+        Sign::Program,
+        Act::Type(format!("{word} ")),
+    )
+}
+
+fn of_script(script: &Script) -> Found {
+    let act = if script.arguments.is_empty() {
+        Act::Do(Job::Script(script.clone(), Vec::new()))
+    } else {
+        Act::Type(format!("run {} ", script.title))
+    };
+    let path = script.path.display().to_string();
+    Found {
+        more: vec![
+            (
+                "Show in its folder".to_string(),
+                Act::Do(Job::Show(script.path.clone())),
+            ),
+            ("Copy its path".to_string(), Act::Copy(path)),
+        ],
+        ..Found::new(
+            script.title.clone(),
+            if script.detail.is_empty() {
+                "Script"
+            } else {
+                &script.detail
+            },
+            Sign::Script,
+            act,
+        )
+    }
+}
+
+fn of_process(id: u32, name: &str, title: &str, detail: String) -> Found {
+    let end = |force| {
+        Act::Do(Job::End {
+            process: id,
+            name: name.to_string(),
+            force,
+        })
+    };
+    Found {
+        sure: true,
+        more: vec![
+            ("Ask it to end".to_string(), end(false)),
+            ("End it at once".to_string(), end(true)),
+            ("Copy its number".to_string(), Act::Copy(id.to_string())),
+        ],
+        ..Found::new(title, detail, Sign::Program, end(false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools() -> Tools {
+        let wm = json!({"monitors": [{
+            "work_position": {"x": 0, "y": 40}, "work_size": {"width": 1000, "height": 600},
+            "workspaces": [{"detailed_windows": [
+                {"window_id": 7, "is_focused": true, "position": {"x": 10, "y": 50}, "size": {"width": 300, "height": 200}},
+                {"window_id": 8, "is_focused": false, "position": {"x": 0, "y": 0}, "size": {"width": 300, "height": 200}}
+            ]}]
+        }]});
+        Tools {
+            copied: "Hello There".to_string(),
+            wm,
+            snippets: vec![
+                Snippet {
+                    keyword: ";hi".into(),
+                    name: "Greeting".into(),
+                    text: "Dear {argument name=\"Who\"}".into(),
+                },
+                Snippet {
+                    keyword: ";sig".into(),
+                    name: "Signature".into(),
+                    text: "Best".into(),
+                },
+            ],
+            scripts: vec![Script {
+                title: "Lights off".into(),
+                arguments: vec![("Room".into(), false)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn titles(found: &[Found]) -> Vec<&str> {
+        found.iter().map(|one| one.title.as_str()).collect()
+    }
+
+    #[test]
+    fn every_tool_is_found_by_words_of_its_own() {
+        let mut seen = std::collections::HashSet::new();
+        for tool in TOOLS {
+            for word in tool.words {
+                assert!(seen.insert(word), "{word} twice");
+            }
+        }
+        let mut tools = tools();
+        assert!(tools.asked("emoji party").is_some());
+        assert!(tools.asked("Emoji party").is_some());
+        // Not yet: the word alone may be a program's name.
+        assert!(tools.asked("emoji").is_none());
+        assert!(tools.asked("nothing here").is_none());
+        assert_eq!(tools.after("emo")[0].act, Act::Type("emoji ".into()));
+    }
+
+    #[test]
+    fn a_window_is_told_where_to_go() {
+        let found = tools().asked("window left half").unwrap();
+        assert_eq!(titles(&found), ["Left half"]);
+        let Act::Dispatch(commands) = &found[0].act else {
+            panic!()
+        };
+        assert_eq!(commands[0]["x"], 0);
+        assert_eq!(commands[0]["y"], 40);
+        assert_eq!(commands[1]["width"], 500);
+        assert_eq!(
+            commands[1]["selector"],
+            json!({"kind": "handle", "value": 7})
+        );
+        let mut none = Tools::default();
+        assert_eq!(none.asked("window left").unwrap()[0].act, Act::Nothing);
+    }
+
+    #[test]
+    fn closing_every_other_window_leaves_the_one_in_use() {
+        let all = tools().commands();
+        let others = all
+            .iter()
+            .find(|one| one.title == "Close every other window")
+            .unwrap();
+        assert!(others.sure);
+        let Act::Dispatch(commands) = &others.act else {
+            panic!()
+        };
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["selector"]["value"], 8);
+    }
+
+    #[test]
+    fn a_snippet_asks_for_what_it_needs() {
+        let mut tools = tools();
+        assert_eq!(tools.after(";sig")[0].act, Act::Copy("Best".into()));
+        assert_eq!(
+            tools.asked("snip ;hi").unwrap()[0].act,
+            Act::Type("snip ;hi ".into())
+        );
+        assert_eq!(
+            tools.asked("snip ;hi Ada Lovelace").unwrap()[0].act,
+            Act::Copy("Dear Ada Lovelace".into())
+        );
+        let Act::Do(Job::KeepSnippet(kept)) =
+            tools.asked("snip add ;x My text").unwrap()[0].act.clone()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (
+                kept.keyword.as_str(),
+                kept.name.as_str(),
+                kept.text.as_str()
+            ),
+            (";x", "My text", "Hello There")
+        );
+    }
+
+    #[test]
+    fn a_script_is_run_once_it_has_what_it_needs() {
+        let mut tools = tools();
+        assert_eq!(
+            tools.after("lights")[0].act,
+            Act::Type("run Lights off ".into())
+        );
+        assert_eq!(tools.asked("run lights off").unwrap()[0].act, Act::Nothing);
+        let found = tools.asked("run Lights off living room").unwrap();
+        let Act::Do(Job::Script(_, arguments)) = &found[0].act else {
+            panic!()
+        };
+        assert_eq!(arguments, &["living room"]);
+    }
+
+    #[test]
+    fn text_is_what_is_typed_or_else_what_was_copied() {
+        let mut tools = tools();
+        assert_eq!(
+            tools.asked("text ").unwrap()[0].act,
+            Act::Copy("HELLO THERE".into())
+        );
+        assert_eq!(
+            tools.asked("text abc").unwrap()[0].act,
+            Act::Copy("ABC".into())
+        );
+    }
+
+    #[test]
+    fn nothing_is_asked_of_other_machines_unless_they_may_be() {
+        let mut tools = tools();
+        for typed in ["weather oslo", "define calm"] {
+            assert_eq!(tools.asked(typed).unwrap()[0].act, Act::Nothing);
+        }
+        assert!(tools
+            .first("100 usd to eur", &ZonedDateTime::now())
+            .is_empty());
+        assert!(tools.first("$AAPL", &ZonedDateTime::now()).is_empty());
+        assert!(!tools.pages.waits() && !tools.rates.waits() && !tools.days.waits());
+    }
+
+    #[test]
+    fn a_page_is_asked_for_once_the_typing_rests() {
+        let mut later: Later<u8> = Later::default();
+        let (rest, lasts) = (Duration::from_millis(30), Duration::from_secs(9));
+        assert!(later
+            .get("os", rest, lasts, || panic!("too early"))
+            .is_none());
+        assert!(later
+            .get("oslo", rest, lasts, || panic!("too early"))
+            .is_none());
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(later.get("oslo", rest, lasts, || Ok(7)).is_none());
+        for _ in 0..200 {
+            if later.hear() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            later.get("oslo", rest, lasts, || panic!("it is known")),
+            Some(&Ok(7))
+        );
+        assert!(!later.waits());
+    }
+
+    #[test]
+    fn an_address_that_is_whole_goes_first_and_a_name_after_the_programs() {
+        let mut tools = tools();
+        let now = ZonedDateTime::now();
+        assert_eq!(
+            tools.first("https://a.org/x", &now)[0].act,
+            Act::Open("https://a.org/x".into())
+        );
+        assert!(tools.first("github.com", &now).is_empty());
+        assert_eq!(
+            tools.after("github.com")[0].act,
+            Act::Open("https://github.com".into())
+        );
+    }
+
+    #[test]
+    fn how_long_it_lasted_is_said_shortly() {
+        assert_eq!(lasted(Duration::from_millis(4_260)), "4.2 s");
+        assert_eq!(lasted(Duration::from_millis(64_200)), "1:04.2");
+        assert_eq!(lasted(Duration::from_secs(3_725)), "1:02:05");
+    }
+
+    #[test]
+    fn a_note_is_offered_as_it_is_typed_and_a_machine_that_is_not_known() {
+        let mut tools = Tools::default();
+        let found = tools.asked("note buy milk").unwrap();
+        assert_eq!(found[0].act, Act::Do(Job::KeepNote("buy milk".to_string())));
+        assert!(tools.asked("notes ").unwrap().is_empty());
+        let found = tools.asked("ssh me@box").unwrap();
+        assert_eq!(
+            found.last().unwrap().act,
+            Act::Do(Job::Connect("me@box".to_string()))
+        );
+        // Nothing that would be an option of ssh's.
+        assert!(tools.asked("ssh -oProxyCommand=x").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_was_copied_is_found_again() {
+        remember_sum("12 * 12", "144");
+        let found = Tools::default().asked("sums 144").unwrap();
+        assert_eq!(found[0].act, Act::Copy("144".to_string()));
+    }
+
+    #[test]
+    fn snippets_of_another_program_are_taken_in_and_ones_own_words_stay() {
+        let folder = std::env::temp_dir().join(format!("gevrek-import-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let setting = Setting {
+            config: folder.clone(),
+            ..Default::default()
+        };
+        let from = folder.join("theirs.csv");
+        std::fs::write(&from, "name,text,keyword\nMine,theirs,;a\nNew,new,;b\n").unwrap();
+        let own = Snippet {
+            keyword: ";a".to_string(),
+            name: "Mine".to_string(),
+            text: "mine".to_string(),
+        };
+        Job::KeepSnippet(own).run(&setting).unwrap();
+        for _ in 0..2 {
+            Job::Import(from.clone()).run(&setting).unwrap();
+        }
+        let all = snippets::load(&snippets_file(&folder)).unwrap();
+        let texts: Vec<_> = all.iter().map(|one| one.text.as_str()).collect();
+        assert_eq!(texts, ["mine", "new"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A window manager with one display and two windows, the first in use.
+    fn desk(x: i32) -> Value {
+        json!({"monitors": [{
+            "work_position": {"x": 0, "y": 0},
+            "work_size": {"width": 1000, "height": 800},
+            "workspaces": [{"detailed_windows": [
+                {"window_id": 4_001, "class": "edit", "title": "a.txt", "is_focused": true,
+                 "position": {"x": x, "y": 20}, "size": {"width": 300, "height": 200}},
+                {"window_id": 4_002, "class": "mail", "title": "Inbox",
+                 "position": {"x": 500, "y": 0}, "size": {"width": 400, "height": 400}},
+            ]}],
+        }]})
+    }
+
+    #[test]
+    fn a_window_goes_back_to_where_it_stood() {
+        let mut tools = Tools::new(Setting::default(), String::new(), desk(10));
+        let half = tools.asked("window left half").unwrap().remove(0);
+        assert_ne!(half.title, "As it was before");
+        tools.chosen(&half.act);
+        let mut tools = Tools::new(Setting::default(), String::new(), desk(0));
+        let back = tools.asked("window ").unwrap().remove(0);
+        assert_eq!(back.title, "As it was before");
+        let Act::Dispatch(commands) = back.act else {
+            panic!("it moves the window");
+        };
+        assert_eq!(
+            (&commands[0]["x"], &commands[0]["y"]),
+            (&json!(10), &json!(20))
+        );
+    }
+
+    #[test]
+    fn a_layout_is_kept_under_a_name_and_a_program_is_quit_whole() {
+        let folder = std::env::temp_dir().join(format!("gevrek-desk-{}", std::process::id()));
+        let setting = Setting {
+            config: folder.clone(),
+            ..Default::default()
+        };
+        let mut tools = Tools::new(setting.clone(), String::new(), desk(10));
+        assert_eq!(tools.asked("window layout").unwrap()[0].act, Act::Nothing);
+        let Act::Do(job) = tools.asked("window save work").unwrap().remove(0).act else {
+            panic!("it is kept");
+        };
+        job.run(&setting).unwrap();
+        let mut tools = Tools::new(setting, String::new(), desk(700));
+        let Act::Dispatch(commands) = tools.asked("window layout wo").unwrap().remove(0).act else {
+            panic!("it moves the windows");
+        };
+        assert_eq!(commands.len(), 4);
+        assert_eq!(commands[0]["x"], 10);
+        let quit = tools.asked("quit mai").unwrap();
+        assert_eq!(quit.len(), 1);
+        assert_eq!(
+            quit[0].act,
+            Act::Dispatch(vec![
+                json!({"command": "close_window", "selector": handle(4_002)})
+            ])
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Ask again until it came.
+    fn waited(tools: &mut Tools, typed: &str) -> Vec<Found> {
+        let begun = Instant::now();
+        loop {
+            tools.hear();
+            let found = tools.asked(typed).unwrap();
+            if !found.iter().any(|one| one.title.starts_with("One moment")) {
+                return found;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(20), "it never came");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn the_agenda_and_the_people_are_read_from_their_folders() {
+        let folder = std::env::temp_dir().join(format!("gevrek-days-{}", std::process::id()));
+        let setting = Setting {
+            config: folder.clone(),
+            home: folder.clone(),
+            ..Default::default()
+        };
+        for name in ["calendars", "contacts"] {
+            std::fs::create_dir_all(folder.join(name)).unwrap();
+        }
+        let soon = ZonedDateTime::now()
+            .checked_add(jiff::Span::new().hours(30))
+            .unwrap();
+        let event = format!(
+            "BEGIN:VEVENT\nSUMMARY:Review\nDTSTART:{}\nLOCATION:https://meet.google.com/abc-defg-hij\nEND:VEVENT\n",
+            soon.strftime("%Y%m%dT%H%M%S")
+        );
+        std::fs::write(folder.join("calendars").join("a.ics"), event).unwrap();
+        let card = "BEGIN:VCARD\nFN:Ada Example\nEMAIL:ada@example.org\nEND:VCARD\n";
+        std::fs::write(folder.join("contacts").join("a.vcf"), card).unwrap();
+        let mut tools = Tools::new(setting, String::new(), Value::Null);
+        let found = waited(&mut tools, "agenda review");
+        assert_eq!(
+            found[0].act,
+            Act::Open("https://meet.google.com/abc-defg-hij".to_string())
+        );
+        let found = waited(&mut tools, "contact ada");
+        assert_eq!(found[0].act, Act::Copy("ada@example.org".to_string()));
+        let found = waited(&mut tools, "space ~");
+        assert_eq!(found.len(), 2, "{found:?}");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

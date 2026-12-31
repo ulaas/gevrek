@@ -22,15 +22,98 @@ use std::sync::{Arc, Mutex};
 pub const REMEMBERED: usize = 30;
 pub const LONGEST: usize = 100_000;
 
+/// What a person says of what is remembered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rules {
+    pub remembered: usize,
+    /// A text with one of these in it is not remembered.
+    pub not: Vec<String>,
+    /// What looks like a key or a token is remembered as well.
+    pub secrets: bool,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            remembered: REMEMBERED,
+            not: Vec::new(),
+            secrets: false,
+        }
+    }
+}
+
+static RULES: Mutex<Option<Rules>> = Mutex::new(None);
+
+/// By these from now on.
+pub fn set_rules(rules: Rules) {
+    *RULES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(rules);
+}
+
+pub fn rules() -> Rules {
+    let rules = RULES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    rules.clone().unwrap_or_default()
+}
+
+impl Rules {
+    /// Whether a text may be remembered.
+    pub fn allow(&self, text: &str) -> bool {
+        let lower = text.to_lowercase();
+        let named = self.not.iter().map(|word| word.trim().to_lowercase());
+        (self.secrets || !looks_secret(text))
+            && !named
+                .filter(|word| !word.is_empty())
+                .any(|word| lower.contains(&word))
+    }
+}
+
+/// Whether a text is a key or a token, by how the services that give them
+/// out begin theirs.
+pub fn looks_secret(text: &str) -> bool {
+    const BEGIN: &[&str] = &[
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "github_pat_",
+        "glpat-",
+        "sk-",
+        "sk_live_",
+        "rk_live_",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "AKIA",
+        "ASIA",
+        "AIza",
+        "npm_",
+        "pypi-",
+        "hf_",
+        "dop_v1_",
+    ];
+    let text = text.trim();
+    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    text.len() >= 20
+        && !text.contains(char::is_whitespace)
+        && text.contains(|letter: char| letter.is_ascii_digit())
+        && BEGIN.iter().any(|begin| text.starts_with(begin))
+}
+
 /// Take a text into the list of what was copied: at the front, once, and
 /// only if it is worth it (something other than blanks, not enormous).
 pub fn remember(texts: &mut Vec<String>, text: &str) {
-    if text.trim().is_empty() || text.len() > LONGEST {
+    let rules = rules();
+    if text.trim().is_empty() || text.len() > LONGEST || !rules.allow(text) {
         return;
     }
     texts.retain(|known| known != text);
     texts.insert(0, text.to_string());
-    texts.truncate(REMEMBERED);
+    texts.truncate(rules.remembered);
 }
 
 /// The keeper, as the shell holds it.
@@ -108,6 +191,14 @@ impl Keeper {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Know one text no longer, or (none named) none at all.
+    pub fn forget(&self, text: Option<&str>) {
+        self.texts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|known| text.is_some_and(|text| text != known));
     }
 
     /// Make `text` what is on the clipboard.
@@ -351,6 +442,25 @@ mod windows_keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_looks_like_a_key_or_was_named_is_not_remembered() {
+        let rules = Rules::default();
+        // (Made up here, and put together so that no file has one whole.)
+        let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ");
+        assert!(!rules.allow(&token));
+        assert!(!rules.allow("-----BEGIN RSA PRIVATE KEY-----\nabc"));
+        assert!(rules.allow("sk-ate park at 10"));
+        assert!(rules.allow("a plain text of more than twenty letters 1"));
+        let own = Rules {
+            not: vec![" Payroll ".to_string(), String::new()],
+            secrets: true,
+            ..Default::default()
+        };
+        assert!(own.allow(&token));
+        assert!(!own.allow("the payroll of May"));
+        assert!(own.allow("anything else"));
+    }
 
     #[test]
     fn what_was_copied_is_remembered_once_and_the_newest_first() {

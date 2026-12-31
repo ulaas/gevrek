@@ -262,6 +262,32 @@ pub struct LauncherProfile {
     pub search_with: String,
     /// Short names of your own for programs and gevrek's commands.
     pub aliases: Vec<LauncherAlias>,
+    /// Programs that stand first while nothing is typed, in this order (by
+    /// their names).
+    pub favourites: Vec<String>,
+    /// Programs that are not listed (by their names).
+    pub hidden: Vec<String>,
+    /// How many texts that were copied are remembered (after a `:`).
+    #[schemars(range(min = 1, max = 1000))]
+    pub copies: u32,
+    /// A text with one of these in it is not remembered.
+    pub copies_not: Vec<String>,
+    /// What looks like a key or a token is remembered as well.
+    pub copies_secrets: bool,
+    /// Folders whose files are found besides those of your home (`~` is
+    /// your home).
+    pub folders: Vec<String>,
+    /// Files and folders that are not found: a name (`secret`), or a
+    /// pattern (`*.tmp`, `work/*/old`).
+    pub ignored: Vec<String>,
+    /// Addresses of calendars (`https://…/basic.ics`) whose events are
+    /// found with `agenda`, besides those of `calendars` in gevrek's folder.
+    pub calendars: Vec<String>,
+    /// Other machines may be asked for what a money is worth, and for the
+    /// weather, a word or a share when you type the word for it
+    /// (`weather oslo`), and for the calendars above. Nothing else that is
+    /// typed is sent anywhere.
+    pub online: bool,
     /// Keys this version does not know: kept, and written back as they were.
     #[serde(flatten)]
     pub extra: crate::Extra,
@@ -297,6 +323,15 @@ impl Default for LauncherProfile {
             ],
             search_with: "g".to_string(),
             aliases: Vec::new(),
+            favourites: Vec::new(),
+            hidden: Vec::new(),
+            copies: 30,
+            copies_not: Vec::new(),
+            copies_secrets: false,
+            folders: Vec::new(),
+            ignored: Vec::new(),
+            calendars: Vec::new(),
+            online: true,
             extra: Default::default(),
         }
     }

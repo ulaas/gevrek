@@ -15,6 +15,7 @@
 //! drawn on, gives it the icons, and carries out what was chosen.
 
 use crate::answers;
+use gevrek_launch::tools::{self, Act, Found, Sign, Tools};
 use gevrek_model::settings::LauncherProfile;
 use gevrek_system::apps::App;
 use gevrek_ui::theme;
@@ -54,6 +55,25 @@ pub struct Entry {
     pub sign: Option<&'static str>,
     /// The application has a window open.
     pub running: bool,
+    /// What one of the tools does when it is chosen, where that is none of
+    /// the above.
+    pub act: Option<Act>,
+    /// A sign of its own, in place of an icon (an emoji).
+    pub glyph: String,
+    /// It cannot be taken back: chosen twice.
+    pub sure: bool,
+}
+
+impl Entry {
+    /// What choosing it does, by what a tool says.
+    fn does(&mut self, act: Act) {
+        match act {
+            Act::Copy(text) => self.copy = Some(text),
+            Act::Type(text) => self.types = Some(text),
+            Act::Open(place) => self.open = Some(place),
+            act => self.act = Some(act),
+        }
+    }
 }
 
 /// An application to start over the session's bus, or one of the things
@@ -268,7 +288,6 @@ enum Hit {
     App(usize),
     Window(usize),
     Action(usize, usize),
-    Clipboard(usize),
     Command(usize),
     /// What was typed is a question the launcher answers itself.
     Answer,
@@ -280,6 +299,12 @@ enum Hit {
     Remote(usize),
     /// The link that is offered for whatever is typed.
     Search(usize),
+    /// Something the tools found.
+    Found(usize),
+    /// One of the other things that can be done with what a tool found.
+    Other(usize),
+    /// A tool, by its word.
+    Tool(usize),
     /// A mark that can be typed, or (after them) a link's word, or (after
     /// those) a machine's name.
     Help(usize),
@@ -302,6 +327,12 @@ struct Results {
     actions: Option<String>,
     hits: Vec<Hit>,
     answer: Option<answers::Answer>,
+    /// What the tools found: `Hit::Found` counts in it.
+    found: Vec<Found>,
+    /// How many of them stand before the programs.
+    first: usize,
+    /// A tool was asked by its word: only what it found is listed.
+    led: bool,
     offset: usize,
     wheel: f32,
     visible: Option<Arc<[Entry]>>,
@@ -335,6 +366,14 @@ pub struct Launcher {
     pub on_row: Option<usize>,
     /// The other machines, and their programs.
     remote: crate::remote_windows::Programs,
+    tools: Tools,
+    /// What a tool found, whose other actions are listed in place of
+    /// everything else, and where it stood in the list.
+    others_of: Option<(Found, usize)>,
+    /// The line that was chosen once and wants to be chosen again.
+    armed: Option<Entry>,
+    /// When the lines were made, for those that change by themselves.
+    made: std::time::Instant,
 }
 
 /// How many lines are shown.
@@ -493,7 +532,34 @@ impl Launcher {
             on_row: None,
             remote: Default::default(),
             tint: None,
+            tools: Tools::default(),
+            others_of: None,
+            armed: None,
+            made: std::time::Instant::now(),
         }
+    }
+
+    /// With the tools, which are told what was copied last and what the
+    /// window manager says of its displays and windows.
+    pub fn with_tools(mut self, wm: Option<&Value>, gap: i32) -> Self {
+        let mut setting = tools::Setting::usual(
+            gevrek_model::paths::config_dir(),
+            gevrek_model::paths::cache_dir(),
+            &self.profile.folders,
+            &self.profile.ignored,
+        );
+        setting.online = self.profile.online;
+        setting.gap = gap;
+        setting.calendars = self.profile.calendars.clone();
+        let copied = self.copied.first().cloned().unwrap_or_default();
+        self.tools = Tools::new(setting, copied, wm.cloned().unwrap_or_default());
+        self.invalidate();
+        self
+    }
+
+    /// Where the tools' things are, for what is done beside the drawing.
+    pub fn setting(&self) -> tools::Setting {
+        self.tools.setting().clone()
     }
 
     /// With what the configuration says of the launcher.
@@ -655,6 +721,17 @@ impl Launcher {
     /// any. Returns whether it has.
     pub fn open_actions(&mut self) -> bool {
         let chosen = self.entries().get(self.chosen).cloned();
+        let at = self.results.offset + self.chosen;
+        if let Some(Hit::Found(index)) = self.results.hits.get(at).copied() {
+            let found = self.results.found[index].clone();
+            if found.more.is_empty() {
+                return false;
+            }
+            self.others_of = Some((found, at));
+            self.results.query = None;
+            self.refresh();
+            return true;
+        }
         match chosen
             .filter(|entry| entry.more)
             .and_then(|entry| entry.app)
@@ -671,6 +748,13 @@ impl Launcher {
     /// Back from an application's actions to the list. Returns whether
     /// actions were listed.
     pub fn close_actions(&mut self) -> bool {
+        self.armed = None;
+        if let Some((_, at)) = self.others_of.take() {
+            self.results.query = None;
+            self.refresh();
+            self.select(at);
+            return true;
+        }
         match self.actions_of.take() {
             Some(app) => {
                 // The choice is on that application again.
@@ -696,6 +780,9 @@ impl Launcher {
     }
 
     fn matches(&self) -> Vec<Hit> {
+        if let Some((found, _)) = &self.others_of {
+            return (0..found.more.len()).map(Hit::Other).collect();
+        }
         if let Some(index) = self
             .actions_of
             .as_ref()
@@ -734,16 +821,21 @@ impl Launcher {
                 .enumerate()
                 .filter(|(_, text)| text.to_lowercase().contains(&asked))
                 .map(|(n, _)| Hit::Help(n))
+                .chain(
+                    tools::TOOLS
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, tool)| {
+                            format!("{} {}", tool.words[0], tool.name)
+                                .to_lowercase()
+                                .contains(&asked)
+                        })
+                        .map(|(n, _)| Hit::Tool(n)),
+                )
                 .collect();
         }
         if typed.starts_with(':') {
-            return self
-                .copied
-                .iter()
-                .enumerate()
-                .filter(|(_, text)| contains(text))
-                .map(|(n, _)| Hit::Clipboard(n))
-                .collect();
+            return self.found_hits().collect();
         }
         if typed.starts_with('>') {
             return COMMANDS
@@ -753,6 +845,7 @@ impl Launcher {
                     query.is_empty() || contains(&format!("{} {}", entry.title, entry.detail))
                 })
                 .map(|(n, _)| Hit::Command(n))
+                .chain(self.found_hits())
                 .collect();
         }
         // A machine is named: its programs, and nothing of this one.
@@ -789,11 +882,58 @@ impl Launcher {
             })
             .collect();
         apps.sort_unstable();
+        let windows: Vec<Hit> = windows.take(3).collect();
+        // Nothing is called so: what is one slip of the finger away.
+        if apps.is_empty()
+            && !self.results.led
+            && windows.is_empty()
+            && self.commands_named(&query).next().is_none()
+        {
+            let near = self.apps.iter().enumerate();
+            apps.extend(
+                near.filter(|(_, app)| search.is_near(app))
+                    .map(|(index, app)| (std::cmp::Reverse(0), app.name.to_lowercase(), index)),
+            );
+        }
+        let of = |list: &[String], index: usize| {
+            let app = &self.apps[index];
+            list.iter().any(|name| {
+                let name = plain(name);
+                name == app.name.to_lowercase() || name == app.id.to_lowercase()
+            })
+        };
+        apps.retain(|(.., index)| !of(&self.profile.hidden, *index));
+        if typed.is_empty() {
+            // (In the order they are named.)
+            let names = &self.profile.favourites;
+            apps.sort_by_key(|(.., index)| {
+                names
+                    .iter()
+                    .position(|name| of(std::slice::from_ref(name), *index))
+                    .unwrap_or(names.len())
+            });
+        }
+        // A tool was asked: what it found, after the programs that are
+        // called so ("text editor" is one, though `text` is a tool).
+        if self.results.led {
+            let link = self.link_of(typed).map(|(link, _)| Hit::Link(link));
+            let named = apps
+                .into_iter()
+                .filter(|(_, _, n)| {
+                    search
+                        .rank(&self.apps[*n])
+                        .is_some_and(|(score, _)| score >= 700)
+                })
+                .take(3)
+                .map(|(_, _, n)| Hit::App(n));
+            return named.chain(link).chain(self.found_hits()).collect();
+        }
         let mut hits: Vec<_> = apps.into_iter().map(|(_, _, n)| Hit::App(n)).collect();
         if !typed.is_empty() {
             let at = hits.len().min(1);
-            hits.splice(at..at, windows.take(3));
+            hits.splice(at..at, windows);
             hits.extend(self.commands_named(&query).map(Hit::Command));
+            hits.extend(self.found_hits().skip(self.results.first));
             // A link's word was typed: before all that merely contains
             // it, after an application that is called so.
             if let Some((link, _)) = self.link_of(typed) {
@@ -813,11 +953,90 @@ impl Launcher {
                 hits.retain(|hit| *hit != meant);
                 hits.insert(0, meant);
             }
-            if self.results.answer.is_some() {
+            if self.results.first > 0 {
+                // (A word alone may be a program's name first: "orange" is
+                // a colour, and Orange a program.)
+                let word = typed.chars().all(char::is_alphabetic);
+                let at = usize::from(named && word);
+                hits.splice(at..at, self.found_hits().take(self.results.first));
+            } else if self.results.answer.is_some() {
                 hits.insert(0, Hit::Answer);
             }
         }
         hits
+    }
+
+    fn found_hits(&self) -> impl Iterator<Item = Hit> {
+        (0..self.results.found.len()).map(Hit::Found)
+    }
+
+    /// Ask the tools for what is typed: what they found, how much of it
+    /// stands first, and whether one was asked by its word.
+    fn ask_tools(&mut self) -> (Vec<Found>, usize, bool) {
+        let typed = self.typed.trim_start().to_string();
+        // (Another machine's programs, and the lists behind a mark, are
+        // nobody else's.)
+        if self.actions_of.is_some()
+            || self.others_of.is_some()
+            || self.remote.named(&typed).is_some()
+            || typed.starts_with('@')
+        {
+            return Default::default();
+        }
+        if let Some(words) = typed.strip_prefix(':') {
+            return (self.tools.copies(&self.copied, words), 0, false);
+        }
+        if let Some(words) = typed.strip_prefix('>') {
+            let words = words.trim().to_lowercase();
+            let mut all = self.tools.commands();
+            all.retain(|one| {
+                let text = format!("{} {}", one.title, one.detail).to_lowercase();
+                words.split_whitespace().all(|word| text.contains(word))
+            });
+            return (all, 0, false);
+        }
+        if let Some(found) = self.tools.asked(&typed) {
+            return (found, 0, true);
+        }
+        if typed.is_empty() || typed.starts_with('/') {
+            return Default::default();
+        }
+        let mut found = if self.profile.answers {
+            self.tools.first(&typed, &jiff::ZonedDateTime::now())
+        } else {
+            Vec::new()
+        };
+        let first = found.len();
+        found.extend(self.tools.after(&typed));
+        (found, first, false)
+    }
+
+    fn entry_of_found(&self, found: &Found) -> Entry {
+        use theme::icons;
+        let mut entry = Entry {
+            title: found.title.clone(),
+            detail: found.detail.clone(),
+            more: !found.more.is_empty(),
+            sure: found.sure,
+            sign: Some(match &found.sign {
+                Sign::Text | Sign::Emoji(_) => icons::FILE_TEXT,
+                Sign::File => icons::FILE,
+                Sign::Folder => icons::FOLDER,
+                Sign::Script => icons::SCROLL,
+                Sign::Clock => icons::CLOCK_COUNTDOWN,
+                Sign::Web => icons::GLOBE,
+                Sign::Program => icons::CPU,
+                Sign::Machine => icons::DESKTOP,
+                Sign::Window => icons::APP_WINDOW,
+                Sign::Copied => icons::CLIPBOARD_TEXT,
+            }),
+            ..Default::default()
+        };
+        if let Sign::Emoji(emoji) = &found.sign {
+            entry.glyph.clone_from(emoji);
+        }
+        entry.does(found.act.clone());
+        entry
     }
 
     /// gevrek's commands for what is typed without a `>`: a few, each
@@ -847,6 +1066,21 @@ impl Launcher {
         match hit {
             Hit::App(i) => self.entry_of(&self.apps[i]),
             Hit::Command(i) => COMMANDS[i].clone(),
+            Hit::Found(i) => self.entry_of_found(&self.results.found[i]),
+            Hit::Tool(i) => self.entry_of_found(&tools::of_tool(&tools::TOOLS[i])),
+            Hit::Other(i) => {
+                let Some((found, _)) = &self.others_of else {
+                    return Entry::default();
+                };
+                let (name, act) = &found.more[i];
+                self.entry_of_found(&Found {
+                    title: name.clone(),
+                    detail: found.title.clone(),
+                    sign: found.sign.clone(),
+                    act: act.clone(),
+                    ..Default::default()
+                })
+            }
             Hit::Answer => {
                 let answer = self.results.answer.clone();
                 let answer = answer.unwrap_or(answers::Answer {
@@ -936,21 +1170,6 @@ impl Launcher {
                     ..Default::default()
                 }
             }
-            Hit::Clipboard(i) => {
-                let text = &self.copied[i];
-                Entry {
-                    title: one_line(text, 70),
-                    detail: format!(
-                        "Put back on the clipboard  \u{b7}  {} letters",
-                        text.chars().count()
-                    ),
-                    command: Value::Null,
-                    app: None,
-                    icon: String::new(),
-                    copy: Some(text.clone()),
-                    ..Default::default()
-                }
-            }
             Hit::Action(i, n) => {
                 let app = &self.apps[i];
                 let action = &app.actions[n];
@@ -988,12 +1207,27 @@ impl Launcher {
             // (Its programs are there: the list is made again.)
             self.results.query = None;
         }
+        // What came late, and what changes by itself: made again, the
+        // choice where it was.
+        let mut same = None;
+        let later = self.tools.hear()
+            || self.tools.ticks(&self.typed)
+                && self.made.elapsed() >= std::time::Duration::from_secs(1);
+        if later && self.results.query.as_deref() == Some(self.typed.as_str()) {
+            same = Some(self.results.offset + self.chosen);
+            self.results.query = None;
+        }
         if self.results.query.as_deref() == Some(self.typed.as_str())
             && self.results.actions == self.actions_of
         {
             return;
         }
+        self.made = std::time::Instant::now();
+        let (found, first, led) = self.ask_tools();
         self.results = Results {
+            found,
+            first,
+            led,
             query: Some(self.typed.clone()),
             actions: self.actions_of.clone(),
             answer: (self.profile.answers && self.actions_of.is_none())
@@ -1003,6 +1237,9 @@ impl Launcher {
         };
         self.results.hits = self.matches();
         self.chosen = 0;
+        if let Some(at) = same {
+            self.select(at);
+        }
     }
 
     fn select(&mut self, at: usize) {
@@ -1059,7 +1296,9 @@ fn fallback_icon(
     tint: Option<egui::Color32>,
 ) {
     use theme::icons;
-    let (symbol, colour) = if let Some(sign) = entry.sign {
+    let (symbol, colour) = if !entry.glyph.is_empty() {
+        (entry.glyph.clone(), palette.text)
+    } else if let Some(sign) = entry.sign {
         (sign.to_owned(), palette.blue)
     } else if entry.copy.is_some() {
         (icons::COPY.to_owned(), palette.purple)
@@ -1095,6 +1334,73 @@ fn fallback_icon(
     );
 }
 
+/// The answers that stand in the list: what was asked, and what it is.
+fn answers_of(launcher: &Launcher) -> Vec<(String, String)> {
+    let results = &launcher.results;
+    let sum = results.answer.iter();
+    let sum = sum.map(|answer| (answer.question.clone(), answer.text.clone()));
+    let found = results.found[..results.first].iter();
+    let found = found.filter_map(|found| match &found.act {
+        Act::Copy(text) => Some((found.detail.clone(), text.clone())),
+        _ => None,
+    });
+    sum.chain(found).collect()
+}
+
+/// What a tool has to say once it did what was chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// A title and a text; `stays`: until the person has seen it.
+    Say {
+        title: String,
+        text: String,
+        stays: bool,
+    },
+    /// A text for the clipboard.
+    Copy(String),
+}
+
+/// Remember what is copied by what the settings say.
+pub fn remember_by(profile: &LauncherProfile) {
+    gevrek_system::clipboard::set_rules(gevrek_system::clipboard::Rules {
+        remembered: profile.copies.clamp(1, 1000) as usize,
+        not: profile.copies_not.clone(),
+        secrets: profile.copies_secrets,
+    });
+}
+
+/// Do what a tool said, beside the drawing, and tell what came of it.
+pub fn work(job: tools::Job, setting: tools::Setting, tell: impl FnOnce(News) + Send + 'static) {
+    std::thread::spawn(move || {
+        let said = |title: String, text: String| News::Say {
+            title,
+            text,
+            stays: false,
+        };
+        match job.run(&setting) {
+            Ok(tools::Told::Nothing) => {}
+            Ok(tools::Told::Say(title, text)) => tell(said(title, text)),
+            Ok(tools::Told::Copy(text)) => tell(News::Copy(text)),
+            Err(why) => {
+                log::warn!("the launcher's tools: {why}");
+                tell(said("That did not work".to_string(), why));
+            }
+        }
+    });
+}
+
+/// Tell of every timer when it is due, for as long as the shell runs.
+pub fn watch_timers(tell: impl Fn(News) + Send + 'static) {
+    let file = gevrek_model::paths::state_dir().join("timers.json");
+    tools::watch_timers(file, move |timer| {
+        tell(News::Say {
+            title: timer.label,
+            text: "It is time".to_string(),
+            stays: true,
+        });
+    });
+}
+
 /// What the launcher's drawing says was asked for.
 #[derive(Debug, Default)]
 pub struct Asked {
@@ -1112,6 +1418,45 @@ pub struct Asked {
     /// be started with an administrator's rights (Windows asks first).
     /// Only where that can be done: on Windows, for an application.
     pub elevated: bool,
+    /// A line that copies was chosen with Ctrl+Enter: pasted at once into
+    /// the window that gets the keyboard back.
+    pub paste: bool,
+}
+
+/// Paste what was just put on the clipboard into the window that has the
+/// keyboard once the launcher is gone. `tell` hears why not.
+pub fn paste_soon(tell: impl FnOnce(News) + Send + 'static) {
+    use std::time::Duration;
+    std::thread::spawn(move || {
+        // (The launcher goes, the window has the keyboard again, and the
+        // clipboard is the new one.)
+        std::thread::sleep(Duration::from_millis(250));
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            // The Ctrl of Ctrl+Enter is let go first.
+            for _ in 0..40 {
+                if !gevrek_system::every_key::modifier_held() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            gevrek_system::every_key::press_chord(&[0x11, 0x56]);
+            drop(tell);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let done = std::process::Command::new("wtype")
+                .args(["-M", "ctrl", "v", "-m", "ctrl"])
+                .status();
+            if !done.is_ok_and(|status| status.success()) {
+                tell(News::Say {
+                    title: "It is on the clipboard".to_string(),
+                    text: "To paste it at once, wtype has to be installed".to_string(),
+                    stays: false,
+                });
+            }
+        }
+    });
 }
 
 /// The command that starts the same program inside gamescope, filling
@@ -1176,7 +1521,10 @@ pub fn draw(
             launcher.on_row = tabbed(launcher.on_row, row_len, false);
         }
     }
-    if launcher.remote.waits() {
+    if launcher.tools.ticks(&launcher.typed) {
+        context.request_repaint_after(std::time::Duration::from_secs(1));
+    }
+    if launcher.remote.waits() || launcher.tools.waits() {
         context.request_repaint_after(std::time::Duration::from_millis(150));
     }
     launcher.on_row = launcher.on_row.filter(|at| *at < row_len);
@@ -1210,7 +1558,9 @@ pub fn draw(
             .get(launcher.chosen)
             .is_some_and(|entry| entry.more)
         && pressed(egui::Key::ArrowRight);
-    if launcher.actions_of.is_some() && pressed(egui::Key::ArrowLeft) {
+    if (launcher.actions_of.is_some() || launcher.others_of.is_some())
+        && pressed(egui::Key::ArrowLeft)
+    {
         launcher.close_actions();
     }
     // Reserve navigation and submission before TextEdit sees them, but
@@ -1221,8 +1571,8 @@ pub fn draw(
     let previous = pressed(egui::Key::PageUp);
     let gamescope =
         context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter));
-    let elevated = cfg!(windows)
-        && context.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+    let ctrl_enter =
+        context.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
     let enter = pressed(egui::Key::Enter);
     egui::CentralPanel::default()
         .frame(
@@ -1263,6 +1613,8 @@ pub fn draw(
                 .inner;
             if field.changed() {
                 launcher.actions_of = None;
+                launcher.others_of = None;
+                launcher.armed = None;
                 launcher.on_row = None;
             } else if right {
                 launcher.open_actions();
@@ -1417,15 +1769,17 @@ pub fn draw(
                 launcher.turn_page(page);
             }
             let entries = launcher.entries();
-            let listed = launcher.actions_of.is_none();
-            if (enter || gamescope || elevated) && !asked.close && asked.run.is_none() {
+            let listed = launcher.actions_of.is_none() && launcher.others_of.is_none();
+            if (enter || gamescope || ctrl_enter) && !asked.close && asked.run.is_none() {
                 asked.run = match launcher.on_row {
                     Some(at) if at < recent.len() => Some(recent[at].clone()),
                     Some(at) => Some(fixed[at - recent.len()].1.clone()),
                     None => entries.get(launcher.chosen).cloned(),
                 };
                 asked.in_gamescope = gamescope;
-                asked.elevated = elevated && asked.run.is_some();
+                let copies = asked.run.as_ref().map(|entry| entry.copy.is_some());
+                asked.elevated = cfg!(windows) && ctrl_enter && copies == Some(false);
+                asked.paste = ctrl_enter && copies == Some(true);
                 if listed && launcher.on_row.is_none() {
                     asked.typed.clone_from(&launcher.typed);
                 }
@@ -1519,8 +1873,12 @@ pub fn draw(
                     ui.painter().text(
                         rect.right_center() - egui::vec2(14.0, 0.0),
                         egui::Align2::RIGHT_CENTER,
-                        if entry.copy.is_some() {
+                        if launcher.armed.as_ref() == Some(entry) {
+                            "Enter again"
+                        } else if entry.copy.is_some() {
                             "Copy"
+                        } else if entry.act == Some(Act::Nothing) {
+                            ""
                         } else {
                             "Enter"
                         },
@@ -1596,6 +1954,33 @@ pub fn draw(
                     ui.add(egui::Label::new(egui::RichText::new(tip).color(palette.muted)).wrap());
                 });
             }
+            // An answer that is copied is found again (`sums`), and where a
+            // window stood.
+            if let Some(entry) = &asked.run {
+                if let Some(act) = &entry.act {
+                    launcher.tools.chosen(act);
+                }
+                let answers = answers_of(launcher);
+                if let Some((question, text)) = answers
+                    .into_iter()
+                    .find(|(_, text)| entry.copy.as_ref() == Some(text))
+                {
+                    tools::remember_sum(&question, &text);
+                }
+            }
+            // A line that only tells something does nothing, and one that
+            // cannot be taken back is chosen twice.
+            if let Some(entry) = asked
+                .run
+                .take_if(|entry| entry.act == Some(Act::Nothing) || entry.sure)
+            {
+                if entry.sure && launcher.armed.as_ref() == Some(&entry) {
+                    asked.run = Some(entry);
+                } else {
+                    launcher.armed = entry.sure.then_some(entry);
+                    context.request_repaint();
+                }
+            }
             // A line that only says what to type: into the field with it,
             // the cursor after it.
             let types = asked.run.as_ref().and_then(|entry| entry.types.clone());
@@ -1630,6 +2015,45 @@ pub fn start_command(app: &App, terminal: &str) -> Value {
     serde_json::json!({"command": "exec", "program": program, "args": args})
 }
 
+/// What the shell can be told to do, but for what makes sense only from a
+/// key: the launcher itself, the switcher that a key holds open, and the
+/// steps of the tutorial.
+fn shell_actions() -> impl Iterator<Item = Entry> {
+    use gevrek_model::command::ShellAction;
+    ShellAction::ALL
+        .into_iter()
+        .filter(|action| {
+            !matches!(
+                action,
+                ShellAction::Launcher
+                    | ShellAction::WindowSwitcher
+                    | ShellAction::TutorialNext
+                    | ShellAction::TutorialBack
+                    | ShellAction::TutorialLeave
+            )
+        })
+        .map(|action| {
+            let (title, detail) = match action {
+                ShellAction::Tutorial => (
+                    "Tutorial",
+                    "Learn gevrek by doing: begin, or go on where it was left",
+                ),
+                ShellAction::Welcome => (
+                    "Welcome",
+                    "The window of the first start: the setup and the tour",
+                ),
+                _ => (action.display_name(), ""),
+            };
+            Entry {
+                title: title.to_string(),
+                detail: detail.to_string(),
+                command: serde_json::json!({"command": "shell", "action": action}),
+                sure: action == ShellAction::Logout,
+                ..Default::default()
+            }
+        })
+}
+
 /// Everything gevrek can be told to do that needs nothing said with it.
 static COMMANDS: LazyLock<Vec<Entry>> = LazyLock::new(commands);
 
@@ -1659,31 +2083,9 @@ fn commands() -> Vec<Entry> {
             copy: None,
             ..Default::default()
         })
-        // The tutorial and the welcome: found by their names, whatever
-        // keys a person has for them.
-        .chain(
-            [
-                (
-                    "Tutorial",
-                    "Learn gevrek by doing: begin, or go on where it was left",
-                    "tutorial",
-                ),
-                (
-                    "Welcome",
-                    "The window of the first start: the setup and the tour",
-                    "welcome",
-                ),
-            ]
-            .map(|(title, detail, action)| Entry {
-                title: title.to_string(),
-                detail: detail.to_string(),
-                command: serde_json::json!({"command": "shell", "action": action}),
-                app: None,
-                icon: String::new(),
-                copy: None,
-                ..Default::default()
-            }),
-        )
+        // What the shell does: found by its name, whatever keys a person
+        // has for it.
+        .chain(shell_actions())
         .collect()
 }
 
@@ -2098,7 +2500,10 @@ mod tests {
             ["Workspace overview"]
         );
         assert_eq!(titles(&mut launcher, "workspace")[0], "Workspace Tool");
-        assert!(titles(&mut launcher, "quit").is_empty());
+        // (A tool's word is offered: it is only put into the field.)
+        launcher.typed = "quit".to_string();
+        let entries = launcher.entries();
+        assert!(entries.iter().all(|entry| entry.types.is_some()));
         assert!(titles(&mut launcher, "close").is_empty());
         assert!(!titles(&mut launcher, "> quit").is_empty());
     }
@@ -2141,6 +2546,155 @@ mod tests {
         assert_eq!(many.learned.picks.len(), PICKS);
         assert_eq!(many.learned.picks[0].typed, format!("text {}", PICKS + 4));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_program_called_so_goes_before_what_a_tool_finds() {
+        let mut launcher = configured(vec![
+            app("Text Editor", &["edit"], false),
+            app("Orange", &["orange"], false),
+        ]);
+        let found = titles(&mut launcher, "text ed");
+        assert_eq!(found[..2], ["Text Editor", "ED"]);
+        // A colour's name is a program's first; its sign is only a colour's.
+        assert_eq!(titles(&mut launcher, "orange")[..2], ["Orange", "#FFA500"]);
+        assert_eq!(titles(&mut launcher, "#ffa500")[0], "#FFA500");
+        assert_eq!(titles(&mut launcher, "255 in hex")[0], "0xff");
+        // A day, and not a sum of its numbers.
+        assert_eq!(
+            titles(&mut launcher, "2027-03-15 - 2027-01-01")[0],
+            "73 days"
+        );
+    }
+
+    #[test]
+    fn a_tool_is_listed_with_what_can_be_typed_and_puts_its_word_there() {
+        let mut launcher = configured(Vec::new());
+        launcher.typed = "/emoji".to_string();
+        assert_eq!(launcher.entries()[0].types.as_deref(), Some("emoji "));
+        launcher.typed = "emoji partying face".to_string();
+        let entries = launcher.entries();
+        assert_eq!(entries[0].glyph, "\u{1F973}");
+        assert_eq!(entries[0].copy.as_deref(), Some("\u{1F973}"));
+    }
+
+    #[test]
+    fn what_else_can_be_done_is_listed_and_left_again() {
+        let mut launcher = configured(Vec::new());
+        assert!(!titles(&mut launcher, "emoji thumbs up").is_empty());
+        assert!(launcher.entries()[0].more);
+        assert!(launcher.open_actions());
+        let tones = launcher.entries();
+        assert_eq!(tones.len(), 5);
+        assert_eq!(tones[0].copy.as_deref(), Some("\u{1F44D}\u{1F3FB}"));
+        assert!(launcher.close_actions());
+        assert_eq!(launcher.entries()[0].copy.as_deref(), Some("\u{1F44D}"));
+        assert!(!launcher.close_actions());
+    }
+
+    #[test]
+    fn the_shells_own_actions_are_commands_but_those_of_a_key_are_not() {
+        let mut launcher = Launcher::new(Vec::new(), "");
+        assert_eq!(
+            titles(&mut launcher, "> lock the screen"),
+            ["Lock the screen"]
+        );
+        assert_eq!(titles(&mut launcher, "night li")[0], "Night light");
+        assert!(titles(&mut launcher, "> window switcher").is_empty());
+        launcher.typed = "> log out".to_string();
+        assert!(launcher.entries()[0].sure);
+    }
+
+    /// Enter, as a person presses it, on the first line of what is typed.
+    fn entered(launcher: &mut Launcher, times: usize) -> Vec<Option<Entry>> {
+        let context = egui::Context::default();
+        let settings = gevrek_ui::Settings::default();
+        theme::install_fonts(&context, false);
+        let palette = settings.resolve(egui::Theme::Dark, egui::Color32::WHITE);
+        (0..times)
+            .map(|_| {
+                let mut run = None;
+                let input = egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    let asked = draw(ui, &palette, launcher, "", &mut |_, _| None);
+                    run = run.take().or(asked.run);
+                });
+                output.textures_delta.clear();
+                run
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_cannot_be_taken_back_is_chosen_twice() {
+        let mut launcher = Launcher::new(Vec::new(), "");
+        launcher.typed = "> empty the bin".to_string();
+        let runs = entered(&mut launcher, 2);
+        assert!(runs[0].is_none(), "{runs:?}");
+        assert!(runs[1].as_ref().is_some_and(|entry| entry.act.is_some()));
+        // Another line in between: the first is asked for again.
+        launcher.armed = None;
+        launcher.typed = "> sleep".to_string();
+        assert!(entered(&mut launcher, 1)[0].is_some());
+        // What only tells something is not carried out.
+        launcher.typed = "weather ".to_string();
+        assert!(entered(&mut launcher, 2).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_program_is_first_hidden_or_found_in_spite_of_a_slip() {
+        let mut launcher = Launcher::new(
+            vec![
+                app("Alpha", &["a"], false),
+                app("Firefox", &["f"], false),
+                app("Zulu", &["z"], false),
+            ],
+            "",
+        )
+        .configured(LauncherProfile {
+            favourites: vec!["zulu".to_string()],
+            hidden: vec!["Alpha".to_string()],
+            ..Default::default()
+        });
+        assert_eq!(titles(&mut launcher, "")[..2], ["Zulu", "Firefox"]);
+        assert!(!titles(&mut launcher, "alpha").contains(&"Alpha".to_string()));
+        assert_eq!(titles(&mut launcher, "fierfox")[0], "Firefox");
+        // A slip is only looked for where nothing is called so.
+        assert_eq!(titles(&mut launcher, "zulu")[0], "Zulu");
+    }
+
+    #[test]
+    fn what_was_copied_is_listed_by_its_kind_and_can_be_forgotten() {
+        let copied = ["https://example.org", "two\nlines", "#40e0d0"];
+        let mut launcher = Launcher::new(Vec::new(), "")
+            .with_copied(copied.iter().map(|text| text.to_string()).collect());
+        assert_eq!(titles(&mut launcher, ": links"), ["https://example.org"]);
+        assert_eq!(titles(&mut launcher, ":colours"), ["#40e0d0"]);
+        assert_eq!(titles(&mut launcher, ": two")[0], "two lines");
+        assert!(launcher.open_actions());
+        let more = launcher.entries();
+        let of = |title: &str| more.iter().find(|entry| entry.title.starts_with(title));
+        assert!(of("Keep it").is_some());
+        assert_eq!(
+            of("Copy it with the 1").unwrap().copy.as_deref(),
+            Some("two\nlines\nhttps://example.org")
+        );
+        assert_eq!(
+            of("Forget it").unwrap().act,
+            Some(Act::Forget(Some("two\nlines".to_string())))
+        );
+        launcher.close_actions();
+        titles(&mut launcher, ":");
+        assert!(launcher.entries().last().unwrap().sure);
     }
 
     #[test]
@@ -2267,7 +2821,8 @@ mod tests {
         ]);
         launcher.typed = ":".to_string();
         let entries = launcher.entries();
-        assert_eq!(entries.len(), 2);
+        // (And the line that forgets them.)
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].copy.as_deref(), Some("the newest text"));
         assert_eq!(entries[1].title, "an address: 12 Quince Lane");
         launcher.typed = ": quince".to_string();

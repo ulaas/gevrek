@@ -19,6 +19,8 @@
 
 pub mod app_colours;
 pub mod apps;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod awake;
 pub mod badges;
 pub mod bluetooth;
 pub mod brightness;

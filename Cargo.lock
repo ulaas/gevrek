@@ -2101,6 +2101,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gevrek-launch"
+version = "0.8.7"
+dependencies = [
+ "dirs",
+ "getrandom 0.4.4",
+ "jiff",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gevrek-link"
 version = "0.8.7"
 dependencies = [
@@ -2298,6 +2310,7 @@ dependencies = [
  "futures-util",
  "gbm",
  "gevrek-build",
+ "gevrek-launch",
  "gevrek-link",
  "gevrek-logging",
  "gevrek-model",

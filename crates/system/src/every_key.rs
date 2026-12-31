@@ -211,6 +211,8 @@ mod macos {
     /// space bar, after which a click chooses the window.
     pub fn press_chord(keys: &[u16]) {
         match keys {
+            // Ctrl+V: Command+V here.
+            [0x11, 0x56] => stroke(0x09, COMMAND),
             [0x12, 0x2C] => {
                 stroke(0x15, COMMAND | SHIFT);
                 std::thread::sleep(std::time::Duration::from_millis(150));

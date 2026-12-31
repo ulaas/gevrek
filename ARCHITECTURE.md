@@ -195,6 +195,9 @@ gevrek/
 │   ├── system/                # What the shell asks of the system: sound,
 │   │                          # networks, battery, clipboard, icons, the
 │   │                          # desktop's files
+│   ├── launch/                # What the launcher finds and does besides
+│   │                          # starting programs (files, emoji, snippets,
+│   │                          # timers, calendars ...), without drawing
 │   ├── shell/                 # gevrek-shell: panel, launcher, control
 │   │                          # centre, notifications, zones, the
 │   │                          # tutorial's card

@@ -24,6 +24,12 @@ gevrek's programs carry the fonts that egui carries
 **emoji-icon-font** (MIT). Where the system has a font of its own for the
 interface, gevrek reads that from the system and carries no copy of it.
 
+## Data in the programs
+
+The launcher's list of emoji with the words they are found by
+(`crates/launch/data/emoji.txt`) is taken from **Switchblade** (MIT,
+Copyright (c) 2026 Anomaly).
+
 ## Its own marks
 
 The gevrek logo, icons and boot pictures under `assets/` and `resources/`

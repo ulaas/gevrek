@@ -1,0 +1,75 @@
+//! What the launcher finds and does besides starting programs.
+//!
+//! Nothing here draws, and what is worked out is worked out from what is
+//! handed in: each part is tested without a desktop. The shell shows what
+//! comes of it and carries out what is chosen.
+
+pub mod addresses;
+pub mod agenda;
+pub mod colour;
+pub mod copies;
+pub mod dates;
+pub mod emoji;
+pub mod files;
+pub mod frames;
+pub mod imports;
+pub mod inspect;
+pub mod layouts;
+pub mod machine;
+pub mod notes;
+pub mod numbers;
+pub mod processes;
+pub mod scripts;
+pub mod snippets;
+pub mod space;
+pub mod spots;
+pub mod text;
+pub mod timers;
+pub mod tools;
+pub mod web;
+
+/// An answer to what was typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The answer, as it is shown and as it is copied.
+    pub text: String,
+    /// What was understood, so that a misreading can be seen.
+    pub question: String,
+}
+
+impl Answer {
+    pub(crate) fn new(text: impl Into<String>, question: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            question: question.into(),
+        }
+    }
+}
+
+/// Every answer to `typed`, the best first; none where it is no question.
+pub fn answers(typed: &str, now: &jiff::ZonedDateTime) -> Vec<Answer> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.len() > inspect::LONGEST {
+        return Vec::new();
+    }
+    let colours = colour::answers(typed);
+    if !colours.is_empty() {
+        return colours;
+    }
+    if let Some(answer) = numbers::answer(typed).or_else(|| dates::answer(typed, now)) {
+        return vec![answer];
+    }
+    inspect::inspect(typed, now)
+}
+
+/// Without a window of its own: Windows opens a console for a program that
+/// wants one.
+pub(crate) fn quiet(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}

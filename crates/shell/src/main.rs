@@ -224,6 +224,8 @@ mod linux {
         Icon,
         /// A program of another machine did not start, and why.
         NotStarted(String),
+        /// What one of the launcher's tools has to say.
+        Tool(crate::launcher::News),
         /// What a panel's later modules show is another (`extras`).
         Extra(crate::extras::News),
         /// What is playing, as a panel shows it: one line of it, and
@@ -515,6 +517,8 @@ mod linux {
         /// Keeps the screen awake while an application asks through the
         /// portal; made when the first one asks.
         awake: Option<crate::inhibit::Awake>,
+        /// The launcher was told to keep the machine awake.
+        kept_awake: bool,
         /// A wallpaper an application asked for, until the running
         /// configuration has come to be changed.
         wanted_wallpaper: Option<std::path::PathBuf>,
@@ -719,6 +723,7 @@ mod linux {
             ring: None,
             facts: gevrek_tutorial::Facts::default(),
             awake: None,
+            kept_awake: false,
             recording: None,
             region_for: RegionFor::Keep,
             region_output: None,
@@ -909,6 +914,12 @@ mod linux {
             state.link.host_zones();
             state.link.publish_zones(Default::default());
         }
+        {
+            let sender = shell.sender();
+            crate::launcher::watch_timers(move |news| {
+                sender.send(Message::Tool(news));
+            });
+        }
         // `--launcher` goes through the same door as the key does.
         let mut open_first = args.launcher;
         if open_first {
@@ -1019,6 +1030,18 @@ mod linux {
                     }
                     Message::NotStarted(problem) => {
                         tell(&listening, "Not started", &problem, control)
+                    }
+                    Message::Tool(crate::launcher::News::Say { title, text, stays }) => tell_for(
+                        &listening,
+                        &title,
+                        &text,
+                        if stays { 0 } else { -1 },
+                        control,
+                    ),
+                    Message::Tool(crate::launcher::News::Copy(text)) => {
+                        if let Some(clipboard) = &listening.borrow().clipboard {
+                            clipboard.put(&text);
+                        }
                     }
                     Message::Extra(news) => {
                         let mut state = listening.borrow_mut();
@@ -1414,6 +1437,7 @@ mod linux {
                 }
                 Event::Configuration(config, revision) => {
                     log::debug!("the configuration of revision {revision} is taken in");
+                    crate::launcher::remember_by(&config.desktop.shell.launcher);
                     state.borrow_mut().running = Some(((*config).clone(), revision));
                     {
                         let mut state = state.borrow_mut();
@@ -4499,12 +4523,24 @@ mod linux {
     }
 
     fn tell(state: &Rc<RefCell<State>>, summary: &str, body: &str, control: &mut Control) {
+        tell_for(state, summary, body, -1, control);
+    }
+
+    /// The same; `stay_ms`: how long it stays (0: until it is pressed;
+    /// less: the usual time).
+    fn tell_for(
+        state: &Rc<RefCell<State>>,
+        summary: &str,
+        body: &str,
+        stay_ms: i32,
+        control: &mut Control,
+    ) {
         // (For the usual time, `desktop.shell.notifications.stay_seconds`,
         // as on Windows: it stayed five seconds whatever was set.)
         state
             .borrow_mut()
             .notes
-            .tell("gevrek", summary, body, -1, Instant::now());
+            .tell("gevrek", summary, body, stay_ms, Instant::now());
         show_notes(state, control);
     }
 
@@ -5626,6 +5662,7 @@ mod linux {
             base_revision: revision,
             client_id: "gevrek-shell".to_string(),
         });
+        crate::launcher::remember_by(&changed.desktop.shell.launcher);
         state.running = Some((changed, revision));
     }
 
@@ -6539,6 +6576,83 @@ mod linux {
         }
     }
 
+    /// Do what one of the launcher's tools said.
+    fn carry_out_act(
+        state: &mut State,
+        act: gevrek_launch::tools::Act,
+        setting: gevrek_launch::tools::Setting,
+    ) {
+        use crate::launcher::News;
+        use gevrek_launch::tools::Act;
+        let sender = state.verdicts.clone();
+        let say = |title: &str, text: &str| {
+            if let Some(sender) = &sender {
+                sender.send(Message::Tool(News::Say {
+                    title: title.to_string(),
+                    text: text.to_string(),
+                    stays: false,
+                }));
+            }
+        };
+        match act {
+            Act::Dispatch(commands) => {
+                for command in commands {
+                    state.link.send(Request::Dispatch(command.to_string()));
+                }
+            }
+            Act::End(end) => {
+                let choice = match end {
+                    "sleep" => crate::power::Choice::Suspend,
+                    "restart" => crate::power::Choice::Restart,
+                    _ => crate::power::Choice::ShutDown,
+                };
+                if let Err(why) = crate::power::ask_machine(choice) {
+                    say(choice.words(), &why);
+                }
+            }
+            Act::Awake => {
+                state.kept_awake = !state.kept_awake;
+                if state.awake.is_none() && state.kept_awake {
+                    match crate::inhibit::start() {
+                        Ok(awake) => state.awake = Some(awake),
+                        Err(error) => {
+                            state.kept_awake = false;
+                            say("Keep awake", &error.to_string());
+                            return;
+                        }
+                    }
+                }
+                if let Some(awake) = state.awake.as_mut() {
+                    awake.set("the launcher", state.kept_awake);
+                }
+                let says = if state.kept_awake {
+                    "No sleep and no dark display, until you choose it again"
+                } else {
+                    "The machine may sleep again"
+                };
+                say("Keep awake", says);
+            }
+            Act::Forget(text) => {
+                if let Some(clipboard) = &state.clipboard {
+                    clipboard
+                        .history
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .forget(text.as_deref());
+                }
+            }
+            Act::Do(job) => {
+                if let Some(sender) = state.verdicts.clone() {
+                    crate::launcher::work(job, setting, move |news| {
+                        sender.send(Message::Tool(news));
+                    });
+                }
+            }
+            // (The rest are a line's own: `Entry::does`.)
+            _ => {}
+        }
+    }
+
     fn toggle_launcher(state: &Rc<RefCell<State>>, output: Option<String>, control: &mut Control) {
         let open = state.borrow_mut().launcher.take();
         if let Some((id, _)) = open {
@@ -6651,6 +6765,10 @@ mod linux {
                         entry.activate = None;
                     }
                 }
+                if let Some(act) = entry.act.take() {
+                    let setting = state.launcher.as_ref().map(|(_, open)| open.setting());
+                    carry_out_act(state, act, setting.unwrap_or_default());
+                }
                 if let Some(address) = &entry.open {
                     let start = crate::pins::Start::Open(address.clone());
                     start_pinned(state, start, shown_on.as_deref());
@@ -6695,6 +6813,11 @@ mod linux {
                         }
                     }
                 }
+                if let (true, Some(sender)) = (asked.paste, state.verdicts.clone()) {
+                    crate::launcher::paste_soon(move |news| {
+                        sender.send(Message::Tool(news));
+                    });
+                }
                 if let Some(app) = &entry.app {
                     let path = crate::launcher::usage_file();
                     crate::launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
@@ -6723,6 +6846,10 @@ mod linux {
             .as_ref()
             .map(|(config, _)| config.desktop.shell.launcher.clone())
             .unwrap_or_default();
+        let gap = state
+            .running
+            .as_ref()
+            .map_or(0, |(config, _)| config.desktop.layouts.gaps_in);
         let launcher = Launcher::new(apps, &terminal)
             .configured(profile)
             .with_machines(crate::remote_windows::Programs::of_known_machines())
@@ -6743,7 +6870,8 @@ mod linux {
                             .to_vec()
                     })
                     .unwrap_or_default(),
-            );
+            )
+            .with_tools(state.wm.as_ref(), gap);
         state.launcher = Some((id, launcher));
     }
 }

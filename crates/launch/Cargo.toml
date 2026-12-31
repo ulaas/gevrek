@@ -1,0 +1,16 @@
+[package]
+name = "gevrek-launch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What gevrek's launcher finds and does besides starting programs: answers, text, emoji, snippets, files, scripts. No drawing."
+
+[dependencies]
+dirs = { workspace = true }
+jiff = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Passwords and names made up for the person: from the system's own source.
+getrandom = "0.4.4"

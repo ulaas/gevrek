@@ -28,8 +28,7 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
 };
 
-/// How many texts are remembered, and how long one may be.
-pub const REMEMBERED: usize = 30;
+/// How long a text may be to be remembered.
 const LONGEST: usize = 256 * 1024;
 /// How large a picture may be to be kept.
 const LARGEST_PICTURE: usize = 32 * 1024 * 1024;
@@ -54,12 +53,20 @@ pub struct History(Vec<String>);
 impl History {
     /// Take a text in: at the front, once, and only if it is worth it.
     pub fn remember(&mut self, text: &str) {
-        if text.trim().is_empty() || text.len() > LONGEST {
+        let rules = gevrek_system::clipboard::rules();
+        if text.trim().is_empty() || text.len() > LONGEST || !rules.allow(text) {
             return;
         }
         self.0.retain(|known| known != text);
         self.0.insert(0, text.to_string());
-        self.0.truncate(REMEMBERED);
+        self.0.truncate(rules.remembered);
+    }
+
+    /// Know one text no longer, or (none named) none at all.
+    pub fn forget(&mut self, text: Option<&str>) {
+        self.0
+            .retain(|known| text.is_some_and(|text| text != known));
+        self.save();
     }
 
     pub fn texts(&self) -> &[String] {
@@ -631,6 +638,7 @@ ignore!(ZwlrDataControlManagerV1, ());
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gevrek_system::clipboard::REMEMBERED;
 
     #[test]
     fn a_text_is_read_before_a_picture_and_a_secret_not_at_all() {

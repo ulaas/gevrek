@@ -146,6 +146,8 @@ enum Message {
     /// An application that was to be started beside the shell was not:
     /// what to tell the person.
     NotStarted(String),
+    /// What one of the launcher's tools has to say.
+    Tool(launcher::News),
     /// What a panel's later modules show is another (`extras`).
     Extra(crate::extras::News),
     /// What the sound has (its devices, the programs that play) is other
@@ -290,6 +292,8 @@ struct State {
     /// The window manager's state as it last said it (for a window a
     /// command names by its handle).
     wm: Option<serde_json::Value>,
+    /// The machine is kept awake, as the launcher was told.
+    awake: Option<gevrek_system::awake::Awake>,
     /// The modifiers held, as the window manager last told; those of the
     /// keys that go to the taskbar's buttons by their numbers; the
     /// taskbars' buttons by their numbers, as each panel drew them; and
@@ -496,6 +500,7 @@ pub fn run() -> anyhow::Result<()> {
         task_order: Vec::new(),
         pins: RefCell::new(crate::pins::Board::load()),
         wm: None,
+        awake: None,
         held: Default::default(),
         number_keys: Vec::new(),
         lively: Default::default(),
@@ -614,6 +619,12 @@ pub fn run() -> anyhow::Result<()> {
     }
     // The applications are there when the launcher is first asked for.
     read_apps(&state);
+    {
+        let sender = shell.sender();
+        launcher::watch_timers(move |news| {
+            sender.send(Message::Tool(news));
+        });
+    }
     // `--launcher` goes through the same door as the key does.
     if args.launcher {
         shell.sender().send(Message::Launcher);
@@ -688,6 +699,14 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
         Message::NotStarted(problem) => tell(&state, "Not started", &problem, -1, control),
+        Message::Tool(launcher::News::Say { title, text, stays }) => {
+            tell(&state, &title, &text, if stays { 0 } else { -1 }, control)
+        }
+        Message::Tool(launcher::News::Copy(text)) => {
+            if let Some(clipboard) = &state.borrow().clipboard {
+                clipboard.put(&text);
+            }
+        }
         Message::Extra(news) => {
             let mut state = state.borrow_mut();
             match news {
@@ -1460,6 +1479,7 @@ fn apply_configuration(state: &mut State, changed: Box<gevrek_model::Config>) {
         base_revision: state.revision,
         client_id: "gevrek-shell".to_string(),
     });
+    launcher::remember_by(&changed.desktop.shell.launcher);
     state.config = Some(changed);
 }
 
@@ -3085,6 +3105,68 @@ fn toggle_overview(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     state.link.send(Request::State);
 }
 
+/// Do what one of the launcher's tools said.
+fn carry_out_act(
+    state: &mut State,
+    act: Option<gevrek_launch::tools::Act>,
+    setting: gevrek_launch::tools::Setting,
+) {
+    use gevrek_launch::tools::Act;
+    let say = |title: &str, text: String| {
+        state.sender.send(Message::Tool(launcher::News::Say {
+            title: title.to_string(),
+            text,
+            stays: false,
+        }));
+    };
+    match act {
+        Some(Act::Dispatch(commands)) => {
+            for command in commands {
+                state.link.send(Request::Dispatch(command.to_string()));
+            }
+        }
+        Some(Act::End(end)) => {
+            let choice = match end {
+                "sleep" => Choice::Suspend,
+                "restart" => Choice::Restart,
+                _ => Choice::ShutDown,
+            };
+            if let Err(why) = carry_out(choice) {
+                say(choice.words(), why);
+            }
+        }
+        Some(Act::Awake) => {
+            if state.awake.take().is_some() {
+                say("Keep awake", "The machine may sleep again".to_string());
+                return;
+            }
+            match gevrek_system::awake::keep() {
+                Ok(awake) => {
+                    say(
+                        "Keep awake",
+                        "No sleep and no dark display, until you choose it again".to_string(),
+                    );
+                    state.awake = Some(awake);
+                }
+                Err(why) => say("Keep awake", why),
+            }
+        }
+        Some(Act::Forget(text)) => {
+            if let Some(clipboard) = &state.clipboard {
+                clipboard.forget(text.as_deref());
+            }
+        }
+        Some(Act::Do(job)) => {
+            let sender = state.sender.clone();
+            launcher::work(job, setting, move |news| {
+                sender.send(Message::Tool(news));
+            });
+        }
+        // (The rest are a line's own: `Entry::does`.)
+        _ => {}
+    }
+}
+
 /// Open the launcher, or close it when it is open.
 fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     let open = state.borrow_mut().launcher.take();
@@ -3215,7 +3297,12 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
             if let (None, Some(_), Some(expect)) = (&entry.copy, app, &expect) {
                 state.link.send(Request::Dispatch(expect.clone()));
             }
+            let setting = launcher.setting();
             match (&entry.copy, app) {
+                // What one of the tools does.
+                (None, None) if entry.act.is_some() => {
+                    carry_out_act(state, entry.act.clone(), setting)
+                }
                 // With an administrator's rights: Windows asks first.
                 // (Started beside the shell: Windows takes its time to
                 // find what a shortcut means, and waits for its question
@@ -3280,6 +3367,12 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
                         .send(Request::Dispatch(entry.command.to_string())),
                 },
             }
+            if asked.paste {
+                let sender = state.sender.clone();
+                launcher::paste_soon(move |news| {
+                    sender.send(Message::Tool(news));
+                });
+            }
             if let Some(app) = &entry.app {
                 let path = launcher::usage_file();
                 launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
@@ -3300,6 +3393,10 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
             .as_ref()
             .map(|config| config.desktop.shell.launcher.clone())
             .unwrap_or_default();
+        let gap = state
+            .config
+            .as_ref()
+            .map_or(0, |config| config.desktop.layouts.gaps_in);
         // Applications are started here, none in a terminal: no word for one.
         let launcher = Launcher::new(state.apps.clone(), "")
             .configured(profile)
@@ -3315,7 +3412,8 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
                     .as_ref()
                     .map(|clipboard| clipboard.copied())
                     .unwrap_or_default(),
-            );
+            )
+            .with_tools(state.wm.as_ref(), gap);
         state.launcher = Some((id, launcher));
     }
     // What was installed since is there the next time, or in a moment.
@@ -3447,6 +3545,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     state.bars = bars;
                     watch_extras(&mut state);
                     state.keys = Some(gevrek_model::shortcuts::shortcuts_of(&config));
+                    launcher::remember_by(&config.desktop.shell.launcher);
                     state.config = Some(config.clone());
                     give_colours(&mut state);
                     state.night_light = config.desktop.night_light.enabled;

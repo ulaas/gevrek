@@ -55,7 +55,8 @@ its Wayland compositor.
 - A panel on every display: workspaces, the open windows, a tray, the
   clock, sound, network, battery
 - A launcher that finds programs, windows, gevrek's own commands and what you
-  copied, answers sums, units and times, and searches the web
+  copied, answers sums, units and times, and searches the web; with tools
+  for files, emoji, snippets, notes, timers, window layouts and more
 - A control centre for sound, wireless, bluetooth, brightness, the night
   light and what is playing
 - Notifications, on-screen displays for volume and brightness, a window

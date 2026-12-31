@@ -53,6 +53,7 @@ const PLACES: &[(&str, Hint)] = &[
     // before there were several: no panel's number was offered by them,
     // and the height had the range of any height, from nothing.)
     ("/desktop/shell/panels/0/height", of(20.0, 64.0, 1.0, "px")),
+    ("/desktop/shell/launcher/copies", of(1.0, 1000.0, 10.0, "")),
     ("/desktop/shell/shadow/strength", of(0.0, 255.0, 5.0, "")),
     ("/desktop/shell/screen_corners", of(0.0, 64.0, 1.0, "px")),
     ("/desktop/shell/panels/0/margin", of(0.0, 32.0, 1.0, "px")),

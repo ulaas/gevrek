@@ -1,7 +1,8 @@
 //! What the launcher answers by itself: a sum (`2*(3+4)`, `20% off 150`),
 //! a measure in another unit (`72 f to c`), a time somewhere else (`3pm
 //! pst in est`, `time in tokyo`). Everything is worked out here, on this
-//! machine: nothing that is typed is sent anywhere.
+//! machine: nothing that is typed is sent anywhere. (What other machines
+//! are asked, money and the weather among it, is `gevrek_launch::web`'s.)
 //!
 //! A text is only answered where all of it is understood. "7 zip" or
 //! "code 2" is no question, and the name of a program stays one.

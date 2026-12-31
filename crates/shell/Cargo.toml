@@ -17,6 +17,8 @@ gevrek-ui = { path = "../ui" }
 gevrek-build = { path = "../build" }
 gevrek-shellkit = { path = "../shellkit" }
 gevrek-system = { path = "../system" }
+# What the launcher finds and does besides starting programs.
+gevrek-launch = { path = "../launch" }
 # The picture of what is playing, and on Linux the wallpaper for the
 # frosted surfaces: whatever kind it is.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }

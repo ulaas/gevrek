@@ -473,9 +473,20 @@ and becomes a test item in section 1 until it is seen.
       tests): ranked by use and by what was chosen for the same letters, a
       calculator with units and times, `/` for what can be typed, links and
       a web search, short names, a dot under what is open.
-- [ ] **any** The launcher: a picker for scripts.
-- [ ] **any** The clipboard's history kept encrypted; a password
-      manager's copies left out of it.
+- [x] **any** The launcher: a picker for scripts (`run`).
+- [ ] **person** The launcher's tools (`crates/launch`, built 2027-01-01,
+      held by tests), seen on a desktop: above all what tests do not
+      reach, pasting with Ctrl+Enter, `ssh` in a terminal, sleep and the
+      like, keeping awake.
+- [ ] **any** The rest of what Switchblade's launcher does: snippets that
+      put themselves in while one types; pictures and formatted text among
+      what was copied; reading text off the screen; a colour picker in the
+      launcher; GIFs; a calculator's past over a restart; menu items; recent
+      files' previews; keys of their own for single lines; extensions and
+      sandboxed plugins; a server for assistants (MCP), addresses of its own
+      (`gevrek://`) and a command line for the tools; the camera.
+- [ ] **any** The clipboard's history kept encrypted. (A password
+      manager's copies are left out of it, and what looks like a key.)
 - [ ] **any** A surface waits a moment for its icons before it is shown.
 - [ ] **any** The first state read is no change.
 - [ ] **any** A page saying what gevrek is not.
@@ -696,3 +707,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-10 | Fedora | The studio's Default applications page: the common kinds and every type, chosen in `mimeapps.list` on Linux, through Windows' own chooser on Windows (it lets no program set a default), through LaunchServices on macOS; items in 1e, 3 and 4 | Tests and clippy pass natively; Windows and macOS type-checked and linted |
 | 2026-12-29 | Windows 11 | Faults found while the engine was compared with another writing of it, in `crates/engine`. A window that was out of sight stayed so on a workspace that is shown: a tab behind another that was made to float (alone, or with its whole workspace), the next tab of a group whose front one was moved away, a tab that took the keyboard, a floating window that joined a group, a window a graph or a scratchpad gave to the workspace, a floating window of a display that came back. `focus_next` left two tabs of a group in sight; `focus_direction` could give the keyboard to a tab behind another; a refused `focus_monitor_workspace` changed the display worked on; tiling one window where all have to float took its place on top and among the others; a workspace made by a command where the configuration gives the display none had the built-in borders and tab strip | Each held by a test; the runs of chance look at what is in sight now (2040 runs clean). Tests and clippy pass on Windows; not seen on a running desktop |
 | 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |
+| 2027-01-01 | Windows 11 | The launcher's tools, after Switchblade's, in a crate of their own (`crates/launch`): files, emoji, snippets and their import, notes, scripts, timers, calendars and contacts, window places and layouts, programs and ports, folder sizes, machines, projects, bookmarks, system settings, colours, dates and the like, and what other machines are asked (money, weather, words, shares, speed); copied texts by kind, kept and forgotten; slips of the finger; pasting at once; the shell's actions among the commands | Tests and clippy pass on Windows and in WSL; macOS type-checked. Not seen on a running desktop |

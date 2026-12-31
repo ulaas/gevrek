@@ -789,16 +789,58 @@ under an application's icon says that it has a window open.
 | `/` | Everything that can be typed first; Enter puts it into the field |
 | `@ budget` | Open windows |
 | `> overview` | gevrek's commands. Most are found without the `>` too, from three letters on; those that quit gevrek or close something need it |
-| `: address` | What was copied lately |
+| `: address` | What was copied lately; `: links`, `: colours`, `: mail`, `: numbers`, `: files`, `: code` and `: kept` list one kind |
 | `2*(3+4)`, `20% off 150` | The answer; Enter copies it |
 | `72 f to c`, `5 km in miles` | The same in another unit |
 | `3pm pst in est`, `time in tokyo` | The time there |
 | `gh smithay` | A link (GitHub's search), opened with the words after its own |
 
-Answers are worked out on this machine. A link is opened in the browser, and
-only when its line is chosen; what is typed is sent nowhere before that. The
+Colours (`#40e0d0`), numbers in another base (`255 in hex`), days (`in 3
+weeks`, `2027-03-15 - 2027-01-01`), web tokens, JSON, network ranges and `cron`
+lines are answered as well. Answers are worked out on this machine, but for
+money (below). A link is opened in the browser, and only when its line is
+chosen; what is typed is sent nowhere before that. The
 last line offers what was typed to one of the links, Google as it is at
 first. So where nothing else answers, Enter searches the web for it.
+
+A tool is asked by its word, with what it is to find after it:
+
+| Typed | What it does |
+|---|---|
+| `files report` | Files and folders by name; `~/Doc` or `C:\Us` goes on along a path |
+| `space ~/Downloads` | What takes the room in a folder, the largest first |
+| `emoji party` | Emoji by name; Right has the skin tones |
+| `text hello world` | The text in another case, style or code; alone, of what was copied last |
+| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`), Espanso (`.yml`) or a table (`.csv`) |
+| `note buy milk`, `notes` | Keeps a note, finds them again (`notes.md` in gevrek's configuration folder) |
+| `run` | Scripts of your own, from `scripts` in the same folder |
+| `timer 12m tea`, `alarm 7:30`, `remind me to call at 3pm` | Told when it is due; `timers` lists them, `stopwatch` measures |
+| `agenda` | What is to come, with the meeting to join: the `.ics` files in `calendars`, and the addresses in the settings |
+| `contact ada` | People from the `.vcf` files in `contacts`; their birthdays are in the agenda |
+| `window left half` | Puts the window in use there. `window save work` keeps where all windows stand, `window layout work` puts them there again |
+| `quit mail` | Asks every window of a program to close |
+| `kill`, `port 8080` | Programs that run and what listens on a port, to end one |
+| `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser, pages of the system's settings |
+| `sums` | Answers that were copied lately |
+| `100 usd in eur`, `weather oslo`, `define word`, `$AAPL`, `speed` | Asked of other machines, see below |
+| `translate tr good morning` | Opens Google Translate |
+
+Many are found by name without the word, after the programs. A line that
+cannot be taken back (emptying the bin, shutting down) wants Enter twice.
+Ctrl+Enter on a line that copies pastes it at once into the window that was
+in use (on Linux with `wtype`, where that is installed). Right shows what
+else can be done with a line: show a file in its folder, keep or forget a
+copied text, copy several together.
+
+What looks like a key or a token is not remembered when it is copied, nor
+what a password manager marks.
+
+**What is asked of other machines.** Money (`100 usd in eur`: only the rates
+are fetched, from Coinbase or open.er-api.com, not what was typed), the
+weather (open-meteo.com), words (en.wiktionary.org) and shares (Yahoo) are
+asked for what was typed after their word; `speed` moves up to 35 MB to and
+from Cloudflare; calendars are fetched from the addresses you give. With
+`"online": false` none of it is asked.
 
 The launcher learns: what is chosen for the same letters again and again
 comes first for them. That is kept on this machine only, in
@@ -814,7 +856,16 @@ state folder.
     { "keyword": "mdn", "name": "MDN", "address": "https://developer.mozilla.org/search?q={query}" }
   ],
   "search_with": "mdn",
-  "aliases": [{ "alias": "ff", "opens": "Firefox" }]
+  "aliases": [{ "alias": "ff", "opens": "Firefox" }],
+  "favourites": ["Firefox"],
+  "hidden": ["Character Map"],
+  "copies": 30,
+  "copies_not": ["payroll"],
+  "copies_secrets": false,
+  "folders": ["D:/work"],
+  "ignored": ["*.tmp"],
+  "calendars": [],
+  "online": true
 }
 ```
 
@@ -822,7 +873,11 @@ state folder.
 `map`). An address needs its scheme (`https://`, or a program's own such as
 `obsidian://`). `search_with` is the keyword of the link on the last line;
 empty, there is none. An alias opens an installed program by its name, or one
-of gevrek's commands by the name it has after a `>`.
+of gevrek's commands by the name it has after a `>`. `favourites` stand first
+while nothing is typed, and what is `hidden` is not listed. `copies` is how
+many copied texts are remembered; one with a word of `copies_not` in it is
+not. `folders` are looked through for files besides your home, but for what
+is `ignored`.
 
 Use `@` to browse open windows alone. For example, `@ budget` finds
 windows whose title or application class contains “budget”. Type `>` by

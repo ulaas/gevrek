@@ -846,7 +846,16 @@
           }
         ],
         "search_with": "g",
-        "aliases": []
+        "aliases": [],
+        "favourites": [],
+        "hidden": [],
+        "copies": 30,
+        "copies_not": [],
+        "copies_secrets": false,
+        "folders": [],
+        "ignored": [],
+        "calendars": [],
+        "online": true
       }
     },
     "input": {
