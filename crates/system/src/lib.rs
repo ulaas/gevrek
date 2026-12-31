@@ -39,6 +39,7 @@ pub mod playing;
 pub mod power_profile;
 pub mod priority;
 pub mod privacy;
+pub mod processes;
 pub mod recent;
 pub mod remote_clients;
 pub mod remote_secret;

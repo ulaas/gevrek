@@ -89,6 +89,7 @@ fn published() -> OverlayData {
         keyboard_layout: None,
         frames: Vec::new(),
         remote: Default::default(),
+        statuses: Vec::new(),
     }
 }
 

@@ -862,6 +862,19 @@ hold Shift and press Left or Right for a finer adjustment.
 The cross on a row removes that entry from history. An active search
 replaces **Clear all** with **Clear search**, keeping hidden entries safe.
 
+**What a program is doing.** `gevrek status working "Compiling" --progress
+37` says so, from any terminal or script; the states are `working`,
+`waiting`, `done` and `error`, and `gevrek status clear` takes it away. It
+belongs to the window it was said in, and goes with it. `waiting` has the
+window ask for attention, as a program does that wants you to look: its
+button on the panel and its workspace show it. `done` and `error` are there
+until you come back to the window. `gevrek state` lists what is said, and
+`gevrek log --json` tells of each change (`status.changed`). Several at once
+in one window need a name each (`--id tests`). Where a program has all of its
+windows in one process, as Windows Terminal does, and another of them has the
+keyboard, say which it is with `--window` and the id `gevrek state --json`
+lists. (`gevrek status` alone still says which parts of gevrek run.)
+
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;
 what other programs send stays there. Two things arrive:

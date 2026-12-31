@@ -38,6 +38,7 @@ pub fn dispatch_command_to_proto(
         | DispatchCommand::OutputTrial { .. }
         | DispatchCommand::Shell { .. }
         | DispatchCommand::Notify { .. }
+        | DispatchCommand::ProgramStatus { .. }
         | DispatchCommand::AppShortcut { .. }
         | DispatchCommand::Zones { .. }
         | DispatchCommand::Pins { .. }

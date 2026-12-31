@@ -276,8 +276,31 @@ enum Commands {
         component: String,
     },
 
-    /// Show status of Gevrek components
-    Status,
+    /// Say what a program is doing: `gevrek status working "Compiling"
+    /// --progress 37`. Without a state: which parts of gevrek run
+    ///
+    /// The status is shown with the window it was said in, until something
+    /// else is said there or the window closes. `waiting` has the window
+    /// ask for attention; `done` and `error` go once the window is come
+    /// back to.
+    Status {
+        /// `working`, `waiting`, `done`, `error`, or `clear` to take it away
+        state: Option<gevrek_model::command::ProgramState>,
+        /// A few words
+        #[arg(default_value = "")]
+        text: String,
+        /// How far it is, from 0 to 100
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100), requires = "state")]
+        progress: Option<u8>,
+        /// A name for this status, where a window is to have several
+        #[arg(long, default_value = "", requires = "state")]
+        id: String,
+        /// The window it is of, by the id `gevrek state --json` lists; needed
+        /// where a program has all of its windows in one process and
+        /// another of them has the keyboard (Windows Terminal)
+        #[arg(long, requires = "state")]
+        window: Option<u64>,
+    },
 
     /// Query window manager state
     State {
@@ -2752,6 +2775,25 @@ async fn show_state(address: &str) -> Result<()> {
     if state.desktop_shown {
         println!("Desktop: shown (the windows are out of sight until `gevrek show-desktop off`)");
     }
+    for status in &state.statuses {
+        println!(
+            "Status: {}{}{}{}",
+            status.state,
+            status
+                .progress
+                .map(|progress| format!(" {progress}%"))
+                .unwrap_or_default(),
+            if status.text.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", status.text)
+            },
+            match status.window_id {
+                Some(window) => format!(" (window {window})"),
+                None => format!(" ({})", status.id),
+            }
+        );
+    }
     println!(
         "Animations: {} · {} active",
         if state.animations_enabled {
@@ -4309,6 +4351,19 @@ async fn zones_run(
     Ok(Ok(()))
 }
 
+/// Send a program's status. Nothing is printed: it is said from within
+/// scripts, among their own output.
+async fn say_status(address: &str, command: &gevrek_model::command::DispatchCommand) -> Result<()> {
+    let mut client = WMClient::connect(address.to_string()).await?;
+    let response = client
+        .dispatch_command(serde_json::to_string(command)?)
+        .await?;
+    match response.error {
+        Some(error) if !response.success => Err(anyhow!("{error}")),
+        _ => Ok(()),
+    }
+}
+
 async fn run_json_command(
     address: &str,
     command: &gevrek_model::command::DispatchCommand,
@@ -4822,8 +4877,28 @@ async fn run() -> Result<()> {
             }
         }
 
-        Commands::Status => {
+        Commands::Status { state: None, .. } => {
             show_status();
+        }
+        Commands::Status {
+            state: Some(state),
+            text,
+            progress,
+            id,
+            window,
+        } => {
+            say_status(
+                &cli.address,
+                &gevrek_model::command::DispatchCommand::ProgramStatus {
+                    state,
+                    text,
+                    progress,
+                    id,
+                    window,
+                    processes: gevrek_system::processes::ancestors(),
+                },
+            )
+            .await?;
         }
 
         Commands::State { json: true } => {

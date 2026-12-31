@@ -19,6 +19,7 @@ use gevrek_engine::testing::FakeDesktop;
 use gevrek_engine::tile_swap::TileSwapper;
 use gevrek_model::command::{DispatchCommand, ShellAction};
 use gevrek_model::config::Config;
+use gevrek_model::layout::LayoutType;
 use gevrek_model::settings::{BindingDevice, BindingProfile, BindingTrigger};
 use std::sync::{Arc, Mutex};
 
@@ -494,6 +495,57 @@ fn every_command_settles_the_desktop() {
     host.run_command(DispatchCommand::ToggleStackbar).unwrap();
     let _ = host.run_command(DispatchCommand::PickWindow);
     assert_eq!(host.settled, before + 2);
+}
+
+#[test]
+fn a_program_that_waits_has_its_window_ask_for_attention() {
+    let mut host = TestHost::new(Config::new());
+    host.core
+        .monitor_manager
+        .create_workspace(OUTPUT, "1".to_string(), LayoutType::BSP)
+        .unwrap();
+    host.core.monitor_manager.focus_workspace_at(OUTPUT, 0);
+    let mut open = |title: &str| {
+        let id = host.desktop.open(title, "terminal.exe");
+        host.core
+            .handle_window_event(
+                &mut host.desktop,
+                gevrek_engine::events::WindowEvent::Created(id),
+            )
+            .unwrap();
+        host.core.flush_pending_layouts(&mut host.desktop).unwrap();
+        id
+    };
+    let (build, notes) = (open("build"), open("notes"));
+    // (The fake desktop's windows are of the process of their own number.)
+    let say = |state: &str| -> DispatchCommand {
+        serde_json::from_value(serde_json::json!({
+            "command": "program_status", "state": state, "text": "Deploy?",
+            "processes": [999_999, build.0],
+        }))
+        .unwrap()
+    };
+    let urgent = |host: &mut TestHost| -> Vec<_> {
+        host.publish_state(None);
+        let data = host.published();
+        let windows = &data.monitors[0].workspace.detailed_windows;
+        let urgent = windows.iter().filter(|window| window.is_urgent);
+        urgent.map(|window| window.handle).collect()
+    };
+    host.run_command(say("working")).unwrap();
+    assert!(urgent(&mut host).is_empty());
+    host.run_command(say("waiting")).unwrap();
+    host.run_command(say("waiting")).unwrap();
+    assert_eq!(host.told(RuntimeEventKind::StatusChanged), 2);
+    assert_eq!(urgent(&mut host), [build]);
+    let statuses = host.published().statuses;
+    assert_eq!((statuses.len(), statuses[0].window), (1, Some(build)));
+    assert_ne!(build, notes);
+
+    host.run_command(say("clear")).unwrap();
+    assert!(urgent(&mut host).is_empty());
+    assert!(host.published().statuses.is_empty());
+    assert_eq!(host.told(RuntimeEventKind::StatusChanged), 3);
 }
 
 #[test]

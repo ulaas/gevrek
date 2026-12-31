@@ -552,6 +552,77 @@ Either system:
       case lowers both texts first; the state made into JSON at the asking
       end; a reload's plan; checking a configuration.
 
+### 2f. Status, the Space layout and terminals (with beacon)
+
+Decided on 2027-01-01, after a look through ratspace. gevrek keeps no
+terminal of its own: beacon owns the shells, their sessions and what is
+in them, gevrek the windows and what wants the person. gevrek talks to
+beacon through `beacon ctl` and its JSON only, never its inner protocol,
+so each works without the other. Beacon's half is in beacon's own
+`ROADMAP.md`, under the same phases. Sizes: S, M, L.
+
+**Phase 1: what runs, and what needs you**
+
+- [ ] **any** (M) 1.4 Program status: `gevrek status working "Compiling"
+      --progress 37`, for any terminal or script; states working,
+      waiting, done and error. Told with its window (`--window` where
+      several windows are of one process, as Windows Terminal's are),
+      and gone with it. *(Built 2027-01-01; a waiting one has its window
+      ask for attention, which the panel shows already. Left: seen on a
+      running desktop, on Windows and on Linux. A beacon shell kept by
+      its daemon has no window above it: its status has none until 1.5.)*
+- [ ] **any** (S-M) 1.5 A panel module with what runs and what waits,
+      from `gevrek status` and from beacon (`beacon ctl watch`).
+- [ ] **any** (S) 1.6 A command and a key that go to what needs the
+      person (a window that asks for attention, a status or a beacon pane
+      that waits), and back to where they were.
+- [ ] **any** (S-M) 1.7 `gevrek ask "Deploy?" && deploy.sh`: a question
+      answered on a card, its answer the exit code. The question goes
+      when the program that asked does.
+- [ ] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
+      make one.
+
+**Phase 2: small ones, in any order**
+
+- [ ] **any** (S) 2.1 Live custom modules: a program that keeps running
+      and writes a line for each change, with colour and presses, beside
+      the one that is run again and again.
+- [ ] **any** (S) 2.2 An emoji and symbol picker.
+- [ ] **any** (S) 2.3 Beacon among the programs that follow the theme's
+      colours.
+
+**Phase 3: the Space layout**
+
+A workspace whose windows stand on a canvas larger than the display, with
+one camera on one display. Windows are real at full size; zoomed out they
+are live pictures, as in the overview.
+
+- [ ] **W** (S) 3.1 Tried first, in a program of its own: are the live
+      pictures of windows off the screen kept up to date, and does moving
+      many windows at once stay smooth? 3.2 to 3.4 on Windows follow from
+      the answer.
+- [ ] **any** (L) 3.2 The layout: canvas, camera, placing, focus by
+      direction, positions kept.
+- [ ] **any** (M) 3.3 Super+O zooms out to where the windows really are.
+- [ ] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
+- [ ] **any** (M) 3.5 Snapping, tidying up, a small map.
+
+**Phase 4: nothing is lost**
+
+- [ ] **any** (L) 4.4 Saved workflows: programs, folders, layout, beacon
+      sessions and places on a canvas, opened again under a name. After
+      3.2 and beacon's 4.1.
+
+**Phase 5: automation and remote**
+
+- [ ] **any** (M-L) 5.1 More triggers for automations: a file changed, a
+      command finished, the battery, a notification, a session waiting.
+- [ ] **any** (M each) 5.2 Remote windows: files carried, notifications,
+      the delay shown, a pairing code.
+- [ ] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
+      gevrek (with beacon).
+- [ ] **any** (M-L) 5.5 Dictation.
+
 ---
 
 ## 3. Waiting for Windows
@@ -696,3 +767,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-10 | Fedora | The studio's Default applications page: the common kinds and every type, chosen in `mimeapps.list` on Linux, through Windows' own chooser on Windows (it lets no program set a default), through LaunchServices on macOS; items in 1e, 3 and 4 | Tests and clippy pass natively; Windows and macOS type-checked and linted |
 | 2026-12-29 | Windows 11 | Faults found while the engine was compared with another writing of it, in `crates/engine`. A window that was out of sight stayed so on a workspace that is shown: a tab behind another that was made to float (alone, or with its whole workspace), the next tab of a group whose front one was moved away, a tab that took the keyboard, a floating window that joined a group, a window a graph or a scratchpad gave to the workspace, a floating window of a display that came back. `focus_next` left two tabs of a group in sight; `focus_direction` could give the keyboard to a tab behind another; a refused `focus_monitor_workspace` changed the display worked on; tiling one window where all have to float took its place on top and among the others; a workspace made by a command where the configuration gives the display none had the built-in borders and tab strip | Each held by a test; the runs of chance look at what is in sight now (2040 runs clean). Tests and clippy pass on Windows; not seen on a running desktop |
 | 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |
+| 2027-01-01 | Windows 11 | Section 2f (status, the Space layout and terminals, with beacon) from a look through ratspace; its 1.4: `gevrek status`, `status.changed`, `statuses` in the state | Tests and clippy pass on Windows; clippy passes in WSL for the crates touched and what stands on them, and the process lookup is tested there. macOS type-checked. Not seen on a running desktop. On the branch `phase-1-status` |

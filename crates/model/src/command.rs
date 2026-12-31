@@ -776,6 +776,31 @@ pub enum DispatchCommand {
         #[serde(default)]
         text: String,
     },
+    /// What a program says it is doing (`gevrek status`): shown with its
+    /// window until it says something else, or the window goes. One that
+    /// waits has its window ask for attention. Subscribers are told
+    /// (`status.changed`).
+    ProgramStatus {
+        state: ProgramState,
+        #[serde(default)]
+        text: String,
+        /// How far it is, from 0 to 100, where it can say.
+        #[serde(default)]
+        progress: Option<u8>,
+        /// Which status it is, where a window has several: the next one
+        /// with the same name takes its place. Without one, a window (or a
+        /// program that has none) has one status.
+        #[serde(default)]
+        id: String,
+        /// The window it is of, by the id `gevrek state` lists. Without
+        /// one it is found by `processes`.
+        #[serde(default)]
+        window: Option<u64>,
+        /// The processes the program runs in, the nearest first: the first
+        /// of them that has a window is whose status it is.
+        #[serde(default)]
+        processes: Vec<u32>,
+    },
     /// A value for the shell's on-screen display (`gevrek shell osd`): a
     /// few words, and a level from 0 to 100 where there is one. Told and
     /// carried out as [`DispatchCommand::Notify`] is, with the action `osd`.
@@ -1030,6 +1055,7 @@ impl DispatchCommand {
             } => "Take the new display settings back",
             Self::Shell { action } => action.display_name(),
             Self::Notify { .. } => "Show a notification",
+            Self::ProgramStatus { .. } => "Say what a program is doing",
             Self::Osd { .. } => "Show a value on the screen",
             Self::NightLightPreview { .. } => "Show a colour temperature for a moment",
             Self::AppShortcut { .. } => "An application's own shortcut",
@@ -1661,6 +1687,49 @@ pub fn pins_base(list: &str) -> Option<&str> {
 /// The action `shell.command` names for something asked of the pins
 /// (`DispatchCommand::Pins`); the action itself is the field `json`.
 pub const SHELL_PINS: &str = "pins";
+
+/// How a program that says so stands (`DispatchCommand::ProgramStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramState {
+    Working,
+    /// It needs the person.
+    Waiting,
+    Done,
+    Error,
+    /// It has nothing more to say: its status is taken away.
+    Clear,
+}
+
+impl ProgramState {
+    /// The word for it, as commands and events write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Error => "error",
+            Self::Clear => "clear",
+        }
+    }
+}
+
+impl std::str::FromStr for ProgramState {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        [
+            Self::Working,
+            Self::Waiting,
+            Self::Done,
+            Self::Error,
+            Self::Clear,
+        ]
+        .into_iter()
+        .find(|state| state.word() == word)
+        .ok_or_else(|| format!("{word}: working, waiting, done, error or clear"))
+    }
+}
 
 /// What to do with display settings that are on trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -945,6 +945,8 @@ pub fn follows(kind: &str) -> bool {
         || kind.starts_with("output.")
         || kind.starts_with("keyboard.")
         || kind.starts_with("notices.")
+        // (A program that waits has its window ask for attention.)
+        || kind.starts_with("status.")
         || matches!(
             kind,
             "window.created"

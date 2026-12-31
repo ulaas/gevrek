@@ -107,6 +107,9 @@ name = "gevrek-elevated"
 path = "src/bin/elevated.rs"
 
 [dependencies]
+# The system's own idle times, which `gevrek health` reports, and the
+# processes a script runs in (`gevrek status`).
+gevrek-system = { path = "crates/system" }
 gevrek-protocol = { path = "crates/protocol" }
 gevrek-model = { path = "crates/model" }
 gevrek-schema = { path = "crates/schema" }
@@ -133,8 +136,6 @@ clap = { workspace = true }
 # handling of the CLI. On Linux the WM is gevrek-wl (crates/backend-smithay).
 [target.'cfg(windows)'.dependencies]
 gevrek-win32 = { path = "crates/backend-win32" }
-# The system's own idle times, which `gevrek health` reports.
-gevrek-system = { path = "crates/system" }
 windows = { workspace = true }
 
 # The macOS backend: gevrek-wm on macOS.

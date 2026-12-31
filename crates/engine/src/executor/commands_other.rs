@@ -34,6 +34,7 @@ impl Executor {
             | DispatchCommand::OutputTrial { .. }
             | DispatchCommand::Shell { .. }
             | DispatchCommand::Notify { .. }
+            | DispatchCommand::ProgramStatus { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }
             | DispatchCommand::Pins { .. }

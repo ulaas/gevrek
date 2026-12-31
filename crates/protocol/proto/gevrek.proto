@@ -666,6 +666,22 @@ message WMState {
   // The desktop is shown: the windows of the shown workspaces are out of
   // sight until it ends (`show_desktop`).
   bool desktop_shown = 24;
+  // What programs say they are doing, in the order they began to.
+  repeated ProgramStatus statuses = 25;
+}
+
+// What a program says it is doing (`gevrek status`). Capability:
+// "program_status_v1".
+message ProgramStatus {
+  string id = 1;
+  // "working", "waiting" (for the person), "done" or "error".
+  string state = 2;
+  string text = 3;
+  // From 0 to 100.
+  optional uint32 progress = 4;
+  optional uint64 window_id = 5;
+  // Since when it is in this state.
+  int64 since_ms = 6;
 }
 
 // Stable external extension event envelope. Event names and field keys are
@@ -847,6 +863,8 @@ message OverlayDataResponse {
   repeated DisplayFrames frames = 18;
   // The remote desktop: whether it listens, and who looks.
   RemoteDesktopState remote = 19;
+  // What programs say they are doing, in the order they began to.
+  repeated ProgramStatus statuses = 20;
 }
 
 // The remote desktop (`desktop.remote`), as its program last said it is.

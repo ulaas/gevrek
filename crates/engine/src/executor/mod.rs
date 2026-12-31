@@ -220,6 +220,11 @@ pub enum RuntimeEventKind {
     /// focus that was refused) or no longer (`false`: it was given the
     /// focus, or its program said so). The window is the event's own.
     WindowAttention,
+    /// A program says something else of what it does
+    /// (`DispatchCommand::ProgramStatus`), or its status went: `id`,
+    /// `state` (`clear` for one that went), `text`, and `progress` where
+    /// it says one. The window is the event's own, where it has one.
+    StatusChanged,
 }
 
 impl RuntimeEventKind {
@@ -266,13 +271,14 @@ impl RuntimeEventKind {
             Self::DesktopHidden => "desktop.hidden",
             Self::KeysHeld => "keys.held",
             Self::WindowAttention => "window.attention",
+            Self::StatusChanged => "status.changed",
         }
     }
 }
 
 impl RuntimeEventKind {
     /// Every kind, for lists and tests.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::RuntimeStarted,
         Self::RuntimeStopping,
         Self::ConfigurationReloaded,
@@ -314,6 +320,7 @@ impl RuntimeEventKind {
         Self::DesktopHidden,
         Self::KeysHeld,
         Self::WindowAttention,
+        Self::StatusChanged,
     ];
 
     /// The event subscribers are told of for a window event of the

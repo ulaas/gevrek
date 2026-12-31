@@ -25,6 +25,7 @@
 //! - [`bindings`]: which keys are live, by which id, and what a key that
 //!   hit them does.
 //! - [`published`]: the state the clients read.
+//! - [`statuses`]: what programs say they are doing.
 //!
 //! What a backend cannot do is said by a hook's default, not left out:
 //! a system that has no picker of windows answers `pick_window` with an
@@ -35,6 +36,7 @@ pub mod commands;
 pub mod configuration;
 pub mod published;
 pub mod reload;
+pub mod statuses;
 #[cfg(test)]
 mod tests;
 
@@ -93,6 +95,8 @@ pub struct HostState {
     /// The outputs as last published, to tell subscribers what changed.
     /// The notices last told of, to tell when they are others.
     pub notices_told: Vec<gevrek_engine::overlay_data::Notice>,
+    /// What programs say they are doing.
+    pub statuses: statuses::Statuses,
     /// Something was told, or done, since the state was last published:
     /// it is published again at the end of the pass (who hears of a change
     /// asks for the state at once, and is to get the state after it).
@@ -118,6 +122,7 @@ impl Default for HostState {
             remote: Default::default(),
             workspace_hooks_fired: HashSet::new(),
             notices_told: Vec::new(),
+            statuses: Default::default(),
             state_stale: Cell::new(false),
             last_published: std::time::Instant::now(),
         }
