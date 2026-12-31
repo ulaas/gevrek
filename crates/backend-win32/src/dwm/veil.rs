@@ -1,5 +1,5 @@
-//! A window that opens on another display than the one with the keyboard
-//! is not seen there.
+//! A window that opens somewhere else than where it belongs is not seen
+//! there.
 //!
 //! Windows opens a program's window where the program last had one, on
 //! whichever display that was, and gevrek brings a window that is to be
@@ -14,6 +14,10 @@
 //! where it belongs. One that is left where it opened (a dialog, a window
 //! that floats, one no rule takes) is uncloaked in that same pass, a few
 //! thousandths of a second after it opened.
+//!
+//! Where gevrek brings windows in with a movement of its own (`opening`),
+//! that goes for the display with the keyboard as well: the window was
+//! seen where its program put it, and then came in somewhere else.
 //!
 //! Whatever happens to the pass, no window stays cloaked: each is
 //! uncloaked when `LONGEST` is over, and all of them when the window
@@ -74,6 +78,8 @@ pub struct Opening {
     /// The display it is on, and the one with the keyboard (0: not known).
     pub on: isize,
     pub keyboard: isize,
+    /// gevrek brings windows in with a movement of its own.
+    pub brought_in: bool,
     /// The primary mouse button is held: a window that opens then is
     /// one the person pulls out of another (a tab), and is seen.
     pub button_down: bool,
@@ -87,11 +93,11 @@ const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 /// Whether a window that opens so is cloaked until it is placed: a
 /// program's own window with a title bar (what is tiled; a menu, a hint,
 /// a dialog of another window are not), on another display than the one
-/// with the keyboard.
+/// with the keyboard, or on any where gevrek brings it in.
 pub fn is_veiled_as_it_opens(opening: Opening) -> bool {
     opening.keyboard != 0
         && opening.on != 0
-        && opening.on != opening.keyboard
+        && (opening.on != opening.keyboard || opening.brought_in)
         && opening.style & WS_CAPTION == WS_CAPTION
         && opening.style & WS_CHILD == 0
         && opening.extended & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == 0
@@ -123,6 +129,7 @@ pub unsafe fn window_opens(hwnd: HWND) {
         cloaked: cloaked != 0,
         on: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize,
         keyboard: KEYBOARD_DISPLAY.load(Ordering::Relaxed),
+        brought_in: super::opening::brought_in(),
         button_down: GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0,
     };
     if !is_veiled_as_it_opens(opening) {
@@ -132,7 +139,7 @@ pub unsafe fn window_opens(hwnd: HWND) {
     // where it opens, as before.)
     if cloak(hwnd, true) {
         log::debug!(
-            "{hwnd:?} opens on another display than the keyboard's: not seen until it is placed"
+            "{hwnd:?} opens somewhere else than where it belongs: not seen until it is placed"
         );
         veiled().push(Veiled {
             window: hwnd.0 as isize,
@@ -220,12 +227,22 @@ mod tests {
         cloaked: false,
         on: 2,
         keyboard: 1,
+        brought_in: false,
         button_down: false,
     };
 
     #[test]
     fn a_programs_window_that_opens_on_another_display_is_not_seen_there() {
         assert!(is_veiled_as_it_opens(APP));
+    }
+
+    #[test]
+    fn a_window_gevrek_brings_in_is_not_seen_before_on_any_display() {
+        assert!(is_veiled_as_it_opens(Opening {
+            on: 1,
+            brought_in: true,
+            ..APP
+        }));
     }
 
     #[test]

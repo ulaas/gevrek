@@ -1116,8 +1116,17 @@ impl Runtime {
                     self.apply_appearance_to_window(handle);
                     // (Of gevrek's own windows only: a menu keeps the way
                     // its program lets it appear.)
+                    // One that was told to do without as it was made
+                    // (`opening`) has them again where that was for its
+                    // opening only.
+                    let told = {
+                        use crate::dwm::HwndExt;
+                        crate::dwm::opening::take(handle.to_hwnd())
+                    };
                     if self.transitions_off && !self.window_manager.should_ignore_window(handle) {
                         self.window_manager.set_system_transitions(handle, true);
+                    } else if told {
+                        self.window_manager.set_system_transitions(handle, false);
                     }
                 }
 
@@ -1283,6 +1292,10 @@ impl Runtime {
             // belongs now, and is seen; the next one that opens is
             // measured against the display that has the keyboard now.
             crate::dwm::veil::pass_ended();
+            crate::dwm::opening::configure(
+                self.window_manager.brings_windows_in(),
+                self.transitions_off,
+            );
             crate::dwm::veil::set_keyboard_display(
                 self.core
                     .executor

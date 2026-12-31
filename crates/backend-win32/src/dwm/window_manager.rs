@@ -4330,7 +4330,6 @@ impl WindowManager {
         start: crate::dwm::container::Rect,
         target: crate::dwm::container::Rect,
         duration_ms: u32,
-        now: Instant,
     ) -> bool {
         self.end_stand_in(handle);
         let hwnd = handle.to_hwnd();
@@ -4381,6 +4380,10 @@ impl WindowManager {
             start.width,
             start.height,
         );
+        // (Its program has laid the window out by now, which may have taken
+        // it a while: the way in begins here. Counted from before, much of
+        // it was over, or all, by the time the first of it was seen.)
+        let now = Instant::now();
         if !self
             .animation_scheduler
             .schedule_explicit_rect(handle, start, target, duration_ms, now)
@@ -5203,7 +5206,7 @@ impl WindowManager {
             }
             WindowTransitionStyle::Slide => {
                 let start = animation_styles::offset_rect(target, -target.width / 3, 0);
-                if self.enter_by_stand_in(handle, start, target, 0, now) {
+                if self.enter_by_stand_in(handle, start, target, 0) {
                     return Ok(true);
                 }
                 self.batch_move_resize(&[(handle, start)])?;
@@ -5220,7 +5223,7 @@ impl WindowManager {
             }
             WindowTransitionStyle::Scale => {
                 let start = animation_styles::centered_scaled_rect(target, 20);
-                if self.enter_by_stand_in(handle, start, target, 0, now) {
+                if self.enter_by_stand_in(handle, start, target, 0) {
                     return Ok(true);
                 }
                 self.batch_move_resize(&[(handle, start)])?;
@@ -5297,7 +5300,7 @@ impl WindowManager {
             }
             Some(_) if !self.animation_scheduler.moves(TransitionScope::Explicit) => Ok(false),
             Some(start) => {
-                if self.enter_by_stand_in(handle, start, target, duration_ms, now) {
+                if self.enter_by_stand_in(handle, start, target, duration_ms) {
                     return Ok(true);
                 }
                 self.batch_move_resize(&[(handle, start)])?;
@@ -7115,17 +7118,17 @@ impl WindowManager {
     /// it, or on again. Off where the taskbar is put away: a window then
     /// flew to a taskbar nobody sees.
     pub fn set_system_transitions(&self, handle: WindowHandle, off: bool) {
-        // (The attribute's number: DWMWA_TRANSITIONS_FORCEDISABLED.)
-        let value: i32 = i32::from(off);
         // SAFETY: a plain attribute of a window; one that is gone has none.
         unsafe {
-            let _ = super::reach::dwm_set_window_attribute(
-                handle.to_hwnd(),
-                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(3),
-                (&value as *const i32).cast(),
-                std::mem::size_of::<i32>() as u32,
-            );
+            super::opening::set_transitions_off(handle.to_hwnd(), off);
         }
+    }
+
+    /// Whether a window that opens comes in with a movement of gevrek's.
+    pub fn brings_windows_in(&self) -> bool {
+        self.animation_scheduler
+            .scope_enabled(TransitionScope::Explicit)
+            && self.animation_scheduler.profile().window_enter_style != WindowTransitionStyle::None
     }
 
     /// The same for every window gevrek knows.

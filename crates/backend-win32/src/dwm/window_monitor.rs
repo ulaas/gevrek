@@ -452,6 +452,13 @@ unsafe extern "system" fn win_event_proc(
     if hwnd.is_invalid() {
         return;
     }
+    // (Before it is shown, and told to nobody else: see `opening`.)
+    if event == EVENT_OBJECT_CREATE {
+        if is_window_level_event(_id_object, _id_child) {
+            super::opening::window_made(hwnd);
+        }
+        return;
+    }
     // What nothing is made of below (a sound, a menu, the capture of the
     // mouse: the ranges that are listened to hold more than is used) is
     // let go before anything is asked about its window.
@@ -527,6 +534,7 @@ unsafe extern "system" fn win_event_proc(
             // For an already managed window this is a no-op `Created`.
             EVENT_OBJECT_UNCLOAKED => vec![WindowEvent::Created(handle)],
             EVENT_OBJECT_DESTROY => {
+                super::opening::take(hwnd);
                 LAST_WINDOW_GEOMETRY.with(|rects| {
                     rects.borrow_mut().remove(&handle);
                 });

@@ -8,6 +8,7 @@ mod composed;
 pub mod hidden_journal;
 pub mod hwnd_map;
 pub mod monitor;
+pub mod opening;
 mod overview;
 pub mod reach;
 mod stand_in;
