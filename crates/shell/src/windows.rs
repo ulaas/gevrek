@@ -196,6 +196,8 @@ enum Menu {
     Privacy,
     /// The windows of other machines.
     RemoteWindows,
+    /// What programs do.
+    Programs,
     /// The system's own tools (the other button on the launcher's
     /// button): what the other button on Windows' Start button offers.
     Launcher,
@@ -324,6 +326,8 @@ struct State {
     gpu: Option<gevrek_system::gpu::Gpu>,
     /// How many windows of other machines are shown here.
     remote_windows: usize,
+    /// What the panes of the terminal beacon do.
+    beacon: Vec<crate::programs::Program>,
     custom: HashMap<String, String>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
@@ -509,6 +513,7 @@ pub fn run() -> anyhow::Result<()> {
         load: None,
         gpu: None,
         remote_windows: 0,
+        beacon: Vec::new(),
         custom: HashMap::new(),
         extras_watch: None,
         said_notes: String::new(),
@@ -694,6 +699,7 @@ pub fn run() -> anyhow::Result<()> {
                 crate::extras::News::Load(load) => state.load = load,
                 crate::extras::News::Gpu(gpu) => state.gpu = gpu,
                 crate::extras::News::Remote(count) => state.remote_windows = count,
+                crate::extras::News::Programs(panes) => state.beacon = panes,
                 crate::extras::News::Custom(panel, Some(line)) => {
                     state.custom.insert(panel, line);
                 }
@@ -1720,6 +1726,9 @@ fn watch_extras(state: &mut State) {
     }
     if !wanted.remote {
         state.remote_windows = 0;
+    }
+    if !wanted.programs {
+        state.beacon = Vec::new();
     }
     if !wanted.gpu {
         state.gpu = None;
@@ -4074,6 +4083,7 @@ fn draw_panel(
             keyboard: None,
             extras: &panel::Extras {
                 remote: state.remote_windows,
+                programs: crate::programs::all(state.wm.as_ref(), &state.beacon),
                 ..panel::extras_of(
                     state.load,
                     state.gpu,
@@ -4500,6 +4510,7 @@ fn draw_panel(
         .or(asked
             .remote_menu
             .map(|anchor| (Menu::RemoteWindows, anchor)))
+        .or(asked.programs_menu.map(|anchor| (Menu::Programs, anchor)))
         .or(asked.launcher_menu.map(|anchor| (Menu::Launcher, anchor)));
     // Another workspace is asked for: the menu was for this one.
     if let (Some((id, _)), true, None) = (open, asked.show.is_some(), wanted) {
@@ -4542,6 +4553,7 @@ fn draw_panel(
         | Menu::Calendar
         | Menu::Privacy
         | Menu::RemoteWindows
+        | Menu::Programs
         | Menu::Launcher
         | Menu::Panel => {
             let kind = match which {
@@ -4602,6 +4614,13 @@ fn draw_panel(
                 }
                 Menu::Calendar => crate::panel_menus::Menu::Calendar,
                 Menu::RemoteWindows => crate::panel_menus::Menu::RemoteWindows,
+                Menu::Programs => {
+                    let state = shared.borrow();
+                    crate::panel_menus::Menu::Programs(crate::programs::all(
+                        state.wm.as_ref(),
+                        &state.beacon,
+                    ))
+                }
                 Menu::Privacy => crate::panel_menus::Menu::Privacy(panel::in_use_shown(
                     &shared.borrow().system.privacy,
                     false,

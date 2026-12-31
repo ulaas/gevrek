@@ -413,6 +413,7 @@ many more as you add. Each panel has:
   `load` (processor and memory), `gpu` (the graphics card: how busy, how
   full its memory and, on Linux, how warm), `remote_windows` (windows of
   other machines, to be shown here and hidden: [REMOTE.md](REMOTE.md)),
+  `programs` (what programs are doing, below),
   `custom` (words of your own,
   or the first line a program of yours writes: the panel's `custom`),
   `spacer` and `separator`; a module more than once as a copy (below);
@@ -874,6 +875,15 @@ in one window need a name each (`--id tests`). Where a program has all of its
 windows in one process, as Windows Terminal does, and another of them has the
 keyboard, say which it is with `--window` and the id `gevrek state --json`
 lists. (`gevrek status` alone still says which parts of gevrek run.)
+
+The panel's module `programs` (add it in the studio's "Panels") shows the
+one of them that wants you most and how many more there are, and nothing
+while there are none; a press lists them, and a press on a line goes there.
+The panes of the terminal beacon are among them by themselves, from version
+1.0.9 on and where its sessions are kept (`[session] persist`): a command
+that has run for three seconds, and whatever asks for attention. A session
+no window shows is opened. In a shell of beacon's, `gevrek status` is of its
+pane.
 
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;

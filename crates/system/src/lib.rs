@@ -20,6 +20,7 @@
 pub mod app_colours;
 pub mod apps;
 pub mod badges;
+pub mod beacon;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;

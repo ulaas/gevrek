@@ -570,9 +570,11 @@ so each works without the other. Beacon's half is in beacon's own
       and gone with it. *(Built 2027-01-01; a waiting one has its window
       ask for attention, which the panel shows already. Left: seen on a
       running desktop, on Windows and on Linux. A beacon shell kept by
-      its daemon has no window above it: its status has none until 1.5.)*
+      its daemon has no window above it: beacon is asked for it.)*
 - [ ] **any** (S-M) 1.5 A panel module with what runs and what waits,
-      from `gevrek status` and from beacon (`beacon ctl watch`).
+      from `gevrek status` and from beacon (`beacon ctl watch`). *(Built
+      2027-01-01: `programs`. Left: seen on a running desktop, on Windows
+      and on Linux, with beacon 1.0.9.)*
 - [ ] **any** (S) 1.6 A command and a key that go to what needs the
       person (a window that asks for attention, a status or a beacon pane
       that waits), and back to where they were.
@@ -768,3 +770,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-29 | Windows 11 | Faults found while the engine was compared with another writing of it, in `crates/engine`. A window that was out of sight stayed so on a workspace that is shown: a tab behind another that was made to float (alone, or with its whole workspace), the next tab of a group whose front one was moved away, a tab that took the keyboard, a floating window that joined a group, a window a graph or a scratchpad gave to the workspace, a floating window of a display that came back. `focus_next` left two tabs of a group in sight; `focus_direction` could give the keyboard to a tab behind another; a refused `focus_monitor_workspace` changed the display worked on; tiling one window where all have to float took its place on top and among the others; a workspace made by a command where the configuration gives the display none had the built-in borders and tab strip | Each held by a test; the runs of chance look at what is in sight now (2040 runs clean). Tests and clippy pass on Windows; not seen on a running desktop |
 | 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |
 | 2027-01-01 | Windows 11 | Section 2f (status, the Space layout and terminals, with beacon) from a look through ratspace; its 1.4: `gevrek status`, `status.changed`, `statuses` in the state | Tests and clippy pass on Windows; clippy passes in WSL for the crates touched and what stands on them, and the process lookup is tested there. macOS type-checked. Not seen on a running desktop. On the branch `phase-1-status` |
+| 2027-01-01 | Windows 11 | 2f, 1.5: the panel's module `programs` and its list; `gevrek status` in a shell of beacon's | On the branch `phase-1-status`. Drawn to pictures, not seen on a running desktop |

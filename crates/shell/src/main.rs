@@ -78,6 +78,7 @@ mod power;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod panel_menus;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod programs;
 mod remote_windows;
 // The programs pinned to the panels, the same on every system; each
 // system's half starts them.
@@ -359,6 +360,8 @@ mod linux {
         Privacy,
         /// The windows of other machines.
         RemoteWindows,
+        /// What programs do.
+        Programs,
     }
 
     /// What the surfaces share.
@@ -442,6 +445,8 @@ mod linux {
         gpu: Option<gevrek_system::gpu::Gpu>,
         /// How many windows of other machines are shown here.
         remote_windows: usize,
+        /// What the panes of the terminal beacon do.
+        beacon: Vec<crate::programs::Program>,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -682,6 +687,7 @@ mod linux {
             load: None,
             gpu: None,
             remote_windows: 0,
+            beacon: Vec::new(),
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -1026,6 +1032,7 @@ mod linux {
                             crate::extras::News::Load(load) => state.load = load,
                             crate::extras::News::Gpu(gpu) => state.gpu = gpu,
                             crate::extras::News::Remote(count) => state.remote_windows = count,
+                            crate::extras::News::Programs(panes) => state.beacon = panes,
                             crate::extras::News::Custom(panel, Some(line)) => {
                                 state.custom.insert(panel, line);
                             }
@@ -1729,6 +1736,9 @@ mod linux {
         if !wanted.remote {
             state.remote_windows = 0;
         }
+        if !wanted.programs {
+            state.beacon = Vec::new();
+        }
         if !wanted.gpu {
             state.gpu = None;
         }
@@ -2176,6 +2186,7 @@ mod linux {
                 keyboard: keyboard.as_ref(),
                 extras: &crate::panel::Extras {
                     remote: state.remote_windows,
+                    programs: crate::programs::all(state.wm.as_ref(), &state.beacon),
                     ..crate::panel::extras_of(
                         state.load,
                         state.gpu,
@@ -2469,7 +2480,8 @@ mod linux {
             .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)))
             .or(asked
                 .remote_menu
-                .map(|anchor| (Menu::RemoteWindows, anchor)));
+                .map(|anchor| (Menu::RemoteWindows, anchor)))
+            .or(asked.programs_menu.map(|anchor| (Menu::Programs, anchor)));
         // (The windows a button of the taskbar lists, as they are now.)
         let listed = asked
             .task_menu
@@ -2694,6 +2706,13 @@ mod linux {
             Menu::Panel => crate::panel_menus::Menu::Panel(Box::new(bar.clone())),
             Menu::Calendar => crate::panel_menus::Menu::Calendar,
             Menu::RemoteWindows => crate::panel_menus::Menu::RemoteWindows,
+            Menu::Programs => {
+                let state = shared.borrow();
+                crate::panel_menus::Menu::Programs(crate::programs::all(
+                    state.wm.as_ref(),
+                    &state.beacon,
+                ))
+            }
             Menu::Privacy => {
                 let state = shared.borrow();
                 crate::panel_menus::Menu::Privacy(crate::panel::in_use_shown(

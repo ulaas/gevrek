@@ -4887,6 +4887,16 @@ async fn run() -> Result<()> {
             id,
             window,
         } => {
+            // A shell beacon's daemon keeps has no window above it: the
+            // windows are asked of beacon, and the pane is the status' name.
+            let mut processes = gevrek_system::processes::ancestors();
+            let mut id = id;
+            if let Some(pane) = gevrek_system::beacon::pane_here().filter(|_| window.is_none()) {
+                processes.extend(gevrek_system::beacon::windows_showing(pane));
+                if id.is_empty() {
+                    id = format!("beacon:{pane}");
+                }
+            }
             say_status(
                 &cli.address,
                 &gevrek_model::command::DispatchCommand::ProgramStatus {
@@ -4895,7 +4905,7 @@ async fn run() -> Result<()> {
                     progress,
                     id,
                     window,
-                    processes: gevrek_system::processes::ancestors(),
+                    processes,
                 },
             )
             .await?;

@@ -2290,6 +2290,8 @@ pub struct Extras {
     pub custom: std::collections::BTreeMap<String, String>,
     /// How many windows of other machines are shown here.
     pub remote: usize,
+    /// What programs are doing, the ones that want the person first.
+    pub programs: Vec<crate::programs::Program>,
 }
 
 /// What the module of what is playing asks of the player.
@@ -2402,6 +2404,8 @@ pub struct Asked {
     pub notices: Option<egui::Rect>,
     /// The remote windows were pressed: list them next to this rectangle.
     pub remote_menu: Option<egui::Rect>,
+    /// What programs do was pressed: list them next to this rectangle.
+    pub programs_menu: Option<egui::Rect>,
     /// A button that opens something of the shell's was pressed.
     pub pressed: Option<PanelModule>,
     /// The other button was pressed on the launcher's button: the menu
@@ -5777,6 +5781,23 @@ fn draw_module(
                 asked.remote_menu = Some(button.rect);
             }
         }
+        PanelModule::Programs => {
+            let face = crate::programs::face(&shown.extras.programs, ink.short());
+            if let Some((sign, said, colour, hint)) = face {
+                let button = cell(
+                    ui,
+                    ink,
+                    &Cell {
+                        pressed: true,
+                        ..says(Sign::Font(sign), Some(&said), colour.unwrap_or(text))
+                    },
+                )
+                .hint(hint);
+                if button.clicked() {
+                    asked.programs_menu = Some(button.rect);
+                }
+            }
+        }
         PanelModule::Media => {
             if let Some((line, playing)) = &shown.extras.playing {
                 // What is on, cut to what a panel has room for; a press
@@ -6545,6 +6566,7 @@ pub fn extras_of(
             })
             .collect(),
         remote: 0,
+        programs: Vec::new(),
     }
 }
 
@@ -12764,6 +12786,7 @@ mod tests {
             playing: Some(("A piece — by someone".to_string(), true)),
             custom: [("custom".to_string(), "21 °C".to_string())].into(),
             remote: 0,
+            programs: Vec::new(),
         };
         let (pieces, asked) = drawn(&bar, &extras);
         assert_eq!(pieces, 3);
@@ -15243,6 +15266,7 @@ mod tests {
             playing: Some(("Gymnopédie No. 1 — Erik Satie".to_string(), true)),
             custom: [("custom".to_string(), "21 °C".to_string())].into(),
             remote: 2,
+            programs: crate::programs::tests::some(),
         };
         if said("GEVREK_LOOK_EXTRAS").is_some() {
             bar.left = vec![
@@ -15256,6 +15280,7 @@ mod tests {
                 PanelModule::Load,
                 PanelModule::Gpu,
                 PanelModule::RemoteWindows,
+                PanelModule::Programs,
                 PanelModule::Separator,
                 PanelModule::Sound,
                 PanelModule::Clock,

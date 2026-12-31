@@ -1460,6 +1460,10 @@ pub enum PanelModule {
     /// Windows of other machines that run gevrek: how many are shown here; a
     /// press lists those that are open there, to be shown and hidden.
     RemoteWindows,
+    /// What programs are doing (`gevrek status`, and the panes of the
+    /// terminal beacon): the one that wants you most, and how many more; a
+    /// press lists them, to go to. Nothing where nothing runs.
+    Programs,
     /// Words of the person's own, or the first line a program of theirs
     /// writes (the panel's `custom`).
     Custom,
@@ -1496,6 +1500,7 @@ impl PanelModule {
             Self::Load,
             Self::Gpu,
             Self::RemoteWindows,
+            Self::Programs,
             Self::Custom,
         ]
     }

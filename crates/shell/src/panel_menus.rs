@@ -86,6 +86,8 @@ pub enum Menu {
     Privacy(gevrek_system::privacy::InUse),
     /// The windows of other machines, to be shown here and hidden.
     RemoteWindows,
+    /// What programs do, as it was when the module was pressed.
+    Programs(Vec<crate::programs::Program>),
 }
 
 /// The look of the shell on a menu's surface: its fonts once, its colours
@@ -287,6 +289,22 @@ pub fn open<S: PanelShell>(
                     return Flow::Close;
                 }
                 Flow::Continue
+            })
+        }
+        Menu::Programs(programs) => {
+            if programs.is_empty() {
+                return None;
+            }
+            let size = crate::programs::size(programs.len());
+            control.popup(panel, anchor, size, move |ui, _| {
+                let _held = &alive;
+                let shell = state.borrow();
+                let palette = begin!(ui, shell);
+                let Some(chosen) = crate::programs::list(ui, &palette, &programs) else {
+                    return Flow::Continue;
+                };
+                crate::programs::go(&programs[chosen].place, |command| shell.dispatch(command));
+                Flow::Close
             })
         }
         Menu::Calendar => {
