@@ -497,8 +497,12 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         )))
     }
 
-    fn own_maximize_taken_back(&mut self, id: crate::dwm::WindowHandle) -> Option<bool> {
-        WindowManager::own_maximize_taken_back(self, id)
+    fn own_maximize_taken_back(
+        &mut self,
+        id: crate::dwm::WindowHandle,
+        goes_on: bool,
+    ) -> Option<bool> {
+        WindowManager::own_maximize_taken_back(self, id, goes_on)
     }
 
     fn untrack_window(&mut self, id: crate::dwm::WindowHandle) {

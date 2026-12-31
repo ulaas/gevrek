@@ -104,9 +104,6 @@ pub struct Runtime {
     display_trial: Option<DisplayTrial>,
     /// Windows' taskbar, put away where the configuration asks for it.
     taskbar: crate::taskbar::Taskbar,
-    /// Windows' own movement of windows is switched off (while the
-    /// taskbar is put away: `WindowManager::set_system_transitions`).
-    transitions_off: bool,
     /// What `desktop.outputs` asks for and Windows does not take.
     display_refused: Option<String>,
     /// The displays' own settings from before `desktop.outputs` changed
@@ -189,9 +186,10 @@ impl Drop for Runtime {
             given_back("the windows cut at a display's edge", || {
                 wm.cut_at_displays(&[])
             });
-            given_back("the system's own window movements", || {
-                wm.set_system_transitions_for_all(false)
-            });
+            given_back(
+                "the system's own window movements",
+                crate::dwm::opening::give_all_back,
+            );
             crate::windows_key::configure(false, false);
         }
         let restored = crate::dwm::hidden_journal::emergency_restore();
@@ -455,7 +453,6 @@ impl Runtime {
             wallpaper: Default::default(),
             display_trial: None,
             taskbar: Default::default(),
-            transitions_off: false,
             display_refused: None,
             displays_own: Vec::new(),
             scales_own: std::collections::HashMap::new(),
@@ -519,6 +516,9 @@ impl Runtime {
         self.window_manager.refresh_window_list()?;
         let window_count = self.window_manager.get_all_windows().len();
         log::info!("Found {} existing windows", window_count);
+        // (gevrek moves the windows from now on, and Windows does not as
+        // well: `opening`.)
+        self.window_manager.still_all_windows();
 
         // Minimized windows stay minimized: they are adopted when restored
         // (no forced SW_RESTORE at startup).
@@ -826,13 +826,6 @@ impl Runtime {
                 let hide = self.config.desktop.platform.windows.hide_taskbar
                     && self.core.monitor_manager.bar_is_kept(&self.window_manager);
                 self.taskbar.follow(hide);
-                // (A window that is minimised then does not fly to the
-                // taskbar nobody sees.)
-                if self.transitions_off != self.taskbar.is_hidden() {
-                    self.transitions_off = self.taskbar.is_hidden();
-                    self.window_manager
-                        .set_system_transitions_for_all(self.transitions_off);
-                }
                 if crate::dwm::monitor::set_taskbar_hidden(self.taskbar.is_hidden()) {
                     // Its strip is room for windows, or no longer.
                     self.display_change_pending = Some(std::time::Instant::now());
@@ -1117,13 +1110,13 @@ impl Runtime {
                     // (Of gevrek's own windows only: a menu keeps the way
                     // its program lets it appear.)
                     // One that was told to do without as it was made
-                    // (`opening`) has them again where that was for its
-                    // opening only.
+                    // (`opening`) has them again where gevrek leaves it
+                    // alone.
                     let told = {
                         use crate::dwm::HwndExt;
                         crate::dwm::opening::take(handle.to_hwnd())
                     };
-                    if self.transitions_off && !self.window_manager.should_ignore_window(handle) {
+                    if !self.window_manager.should_ignore_window(handle) {
                         self.window_manager.set_system_transitions(handle, true);
                     } else if told {
                         self.window_manager.set_system_transitions(handle, false);
@@ -1292,10 +1285,7 @@ impl Runtime {
             // belongs now, and is seen; the next one that opens is
             // measured against the display that has the keyboard now.
             crate::dwm::veil::pass_ended();
-            crate::dwm::opening::configure(
-                self.window_manager.brings_windows_in(),
-                self.transitions_off,
-            );
+            crate::dwm::opening::configure(self.window_manager.brings_windows_in());
             crate::dwm::veil::set_keyboard_display(
                 self.core
                     .executor
@@ -1618,7 +1608,7 @@ impl Runtime {
             self.wallpaper.give_back(desktop);
         }
         // Windows moves the windows its own way again.
-        self.window_manager.set_system_transitions_for_all(false);
+        crate::dwm::opening::give_all_back();
         // And Windows its taskbar, and its key.
         crate::windows_key::configure(false, false);
         self.taskbar.restore();

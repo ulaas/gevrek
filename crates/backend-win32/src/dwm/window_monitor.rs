@@ -534,7 +534,7 @@ unsafe extern "system" fn win_event_proc(
             // For an already managed window this is a no-op `Created`.
             EVENT_OBJECT_UNCLOAKED => vec![WindowEvent::Created(handle)],
             EVENT_OBJECT_DESTROY => {
-                super::opening::take(hwnd);
+                super::opening::gone(hwnd);
                 LAST_WINDOW_GEOMETRY.with(|rects| {
                     rects.borrow_mut().remove(&handle);
                 });
@@ -607,6 +607,10 @@ unsafe extern "system" fn win_event_proc(
             0x0017 => {
                 // EVENT_SYSTEM_MINIMIZEEND - Window is being restored from minimized state
                 log::info!("🔼 Window restored: {:?}", hwnd);
+                // (Not seen before it is where it belongs now.)
+                if !super::hidden_journal::is_hidden(handle) {
+                    super::veil::window_returns(hwnd);
+                }
                 vec![WindowEvent::Restored(handle)]
             }
             _ => Vec::new(),

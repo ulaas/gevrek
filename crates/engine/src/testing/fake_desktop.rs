@@ -589,7 +589,7 @@ impl Desktop for FakeDesktop {
         WindowHandle(raw)
     }
 
-    fn own_maximize_taken_back(&mut self, id: WindowHandle) -> Option<bool> {
+    fn own_maximize_taken_back(&mut self, id: WindowHandle, _goes_on: bool) -> Option<bool> {
         let window = self.windows.get_mut(&id)?;
         if !window.system_maximized {
             return None;

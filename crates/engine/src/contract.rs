@@ -559,7 +559,11 @@ pub trait Desktop: WindowQueries {
     /// maximized it, or the desktop has no maximizing of its own beside
     /// gevrek's. (The system's way knows nothing of the room gevrek keeps
     /// for a panel, and a window in it is no window to move.)
-    fn own_maximize_taken_back(&mut self, _id: WindowId) -> Option<bool> {
+    ///
+    /// `goes_on`: where it is to be maximized as gevrek does it, that
+    /// follows at once, and the window may stay as large as it is until
+    /// then instead of being seen small in between.
+    fn own_maximize_taken_back(&mut self, _id: WindowId, _goes_on: bool) -> Option<bool> {
         None
     }
     /// Stop tracking a window that is gone.

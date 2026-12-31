@@ -19,6 +19,10 @@
 //! that goes for the display with the keyboard as well: the window was
 //! seen where its program put it, and then came in somewhere else.
 //!
+//! And for one that comes back from being minimised (`window_returns`): it
+//! was there at once where it had been, solid, and then set out from there
+//! to the place the layout has for it now.
+//!
 //! Whatever happens to the pass, no window stays cloaked: each is
 //! uncloaked when `LONGEST` is over, and all of them when the window
 //! manager ends.
@@ -114,6 +118,36 @@ pub fn is_veiled_as_it_opens(opening: Opening) -> bool {
 /// Plain questions about a window that may be gone, and one request to
 /// the compositor about it.
 pub unsafe fn window_opens(hwnd: HWND) {
+    let opening = look_at(hwnd);
+    if is_veiled_as_it_opens(opening) {
+        log::debug!(
+            "{hwnd:?} opens somewhere else than where it belongs: not seen until it is placed"
+        );
+        put_veil_on(hwnd);
+    }
+}
+
+/// A window comes back from being minimised: cloak it until it is placed,
+/// where one that opens would be.
+///
+/// # Safety
+/// As `window_opens`.
+pub unsafe fn window_returns(hwnd: HWND) {
+    // (Nobody pulls a minimised window out of another: a button that is
+    // held is the press that brought it back.)
+    let returning = Opening {
+        button_down: false,
+        ..look_at(hwnd)
+    };
+    if is_veiled_as_it_opens(returning) {
+        log::debug!("{hwnd:?} comes back: not seen until it is placed");
+        put_veil_on(hwnd);
+    }
+}
+
+/// # Safety
+/// Plain questions about a window that may be gone.
+unsafe fn look_at(hwnd: HWND) -> Opening {
     let mut cloaked = 0u32;
     let _ = DwmGetWindowAttribute(
         hwnd,
@@ -121,7 +155,7 @@ pub unsafe fn window_opens(hwnd: HWND) {
         &mut cloaked as *mut u32 as *mut _,
         std::mem::size_of::<u32>() as u32,
     );
-    let opening = Opening {
+    Opening {
         style: GetWindowLongW(hwnd, GWL_STYLE) as u32,
         extended: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
         owned: GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid()),
@@ -131,16 +165,15 @@ pub unsafe fn window_opens(hwnd: HWND) {
         keyboard: KEYBOARD_DISPLAY.load(Ordering::Relaxed),
         brought_in: super::opening::brought_in(),
         button_down: GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0,
-    };
-    if !is_veiled_as_it_opens(opening) {
-        return;
     }
+}
+
+/// # Safety
+/// One request to the compositor about a window that may be gone.
+unsafe fn put_veil_on(hwnd: HWND) {
     // (Refused for a window of a program with more rights: it is seen
     // where it opens, as before.)
     if cloak(hwnd, true) {
-        log::debug!(
-            "{hwnd:?} opens somewhere else than where it belongs: not seen until it is placed"
-        );
         veiled().push(Veiled {
             window: hwnd.0 as isize,
             since: Instant::now(),

@@ -886,7 +886,7 @@ impl Executor {
         // a window like any other here: only what the person maximizes
         // is maximized.)
         self.window_state.get_mut(window).taken_at = Some(std::time::Instant::now());
-        let _ = window_manager.own_maximize_taken_back(window);
+        let _ = window_manager.own_maximize_taken_back(window, false);
         if first {
             self.apply_initial_window_rules(window_manager, monitor_manager, window)?;
         }

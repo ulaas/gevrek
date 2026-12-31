@@ -163,7 +163,6 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
         wallpaper: crate::wallpaper::Wallpaper::nowhere(),
         display_trial: None,
         taskbar: Default::default(),
-        transitions_off: false,
         display_refused: None,
         displays_own: Vec::new(),
         scales_own: std::collections::HashMap::new(),

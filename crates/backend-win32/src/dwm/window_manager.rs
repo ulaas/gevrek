@@ -815,6 +815,14 @@ pub struct WindowManager {
     /// seen to have left it yet, and when they were asked
     /// (`own_maximize_taken_back`).
     unzooming: HashMap<WindowHandle, Instant>,
+    /// Where the windows go back to that left Windows' own maximizing as
+    /// large as they were in it, to be maximized as gevrek does it at
+    /// once (`unzoomed_in_place`, taken by `maximize_window`).
+    unzoomed_from: HashMap<WindowHandle, crate::dwm::container::Rect>,
+    /// The windows that faded out with their workspace and were asked to
+    /// hide: how solid each is once it is hidden, and when that is no
+    /// longer waited for (`solid_once_hidden`).
+    solid_later: HashMap<WindowHandle, (u8, Instant)>,
     /// Windows whose title bar (`WS_CAPTION`) Gevrek removed, keyed to the
     /// original style so it can be restored exactly.
     title_bar_hidden: HashMap<WindowHandle, i32>,
@@ -897,6 +905,11 @@ struct Filled {
     /// The room it was given; `None` before it was given one.
     at: Option<crate::dwm::container::Rect>,
 }
+
+/// How long a window that faded out is waited for to hide before it is
+/// solid again all the same (one that Windows does not let be hidden is
+/// not to stay on the screen unseen).
+const HIDDEN_AT_THE_LATEST: Duration = Duration::from_secs(2);
 
 /// How long a window asked to leave Windows' own maximizing is not asked
 /// again while it is still seen in it (a program that is busy carries the
@@ -1069,6 +1082,8 @@ impl WindowManager {
             fullscreen_windows: HashMap::new(),
             filled: RefCell::new(HashMap::new()),
             unzooming: HashMap::new(),
+            unzoomed_from: HashMap::new(),
+            solid_later: HashMap::new(),
             title_bar_hidden: HashMap::new(),
             window_alphas: HashMap::new(),
             gevrek_layered_windows: HashSet::new(),
@@ -1120,6 +1135,8 @@ impl WindowManager {
             fullscreen_windows: HashMap::new(),
             filled: RefCell::new(HashMap::new()),
             unzooming: HashMap::new(),
+            unzoomed_from: HashMap::new(),
+            solid_later: HashMap::new(),
             title_bar_hidden: HashMap::new(),
             window_alphas: HashMap::new(),
             gevrek_layered_windows: HashSet::new(),
@@ -2054,6 +2071,8 @@ impl WindowManager {
         self.fullscreen_windows.remove(&handle);
         self.let_go_of_fill(handle);
         self.unzooming.remove(&handle);
+        self.unzoomed_from.remove(&handle);
+        self.solid_later.remove(&handle);
         self.window_alphas.remove(&handle);
         self.window_border_colors.remove(&handle);
         self.window_caption_colors.remove(&handle);
@@ -2140,25 +2159,19 @@ impl WindowManager {
         let mut cut = self.cut.borrow_mut();
         let mut plain_frame = self.plain_frame.borrow_mut();
         // Whether the system draws the window's frame (its title bar):
-        // as the window's style says, or not at all. The bar the system
+        // as the configuration or a rule has it (the window's shadow is
+        // the same setting: `set_window_shadow_policy`), or not at all.
+        // The bar the system
         // draws is not cut by a window's shape (seen on Windows 11: it
         // stays on the display beside); the plain one a window gets
         // without it is.
-        let system_frame = |hwnd: HWND, drawn: bool| {
+        let system_frame = |window: WindowHandle, drawn: bool| {
             let policy = if drawn {
-                DWMNCRP_USEWINDOWSTYLE
+                self.window_shadow_policy(window)
             } else {
-                DWMNCRP_DISABLED
+                ShadowPolicy::Disabled
             };
-            // SAFETY: a value of the kind the attribute takes, and its size.
-            unsafe {
-                let _ = super::reach::dwm_set_window_attribute(
-                    hwnd,
-                    DWMWA_NCRENDERING_POLICY,
-                    &policy as *const _ as *const core::ffi::c_void,
-                    std::mem::size_of_val(&policy) as u32,
-                );
-            }
+            set_frame_rendering(window.to_hwnd(), policy);
         };
         // Whether a window has a title bar the system draws: what it
         // draws in itself begins well below its top.
@@ -2223,7 +2236,7 @@ impl WindowManager {
             cut.remove(&window);
             shape(window.to_hwnd(), None);
             if plain_frame.remove(&window) {
-                system_frame(window.to_hwnd(), true);
+                system_frame(window, true);
             }
             if let Some(border) = self.border_windows.get(&window) {
                 shape(border.border_hwnd.to_hwnd(), None);
@@ -2264,11 +2277,11 @@ impl WindowManager {
             // (Before the shape: the frame's change takes a shape away.)
             if part.is_some() && !plain_frame.contains(window) && has_title_bar(hwnd) {
                 plain_frame.insert(*window);
-                system_frame(hwnd, false);
+                system_frame(*window, false);
             }
             shape(hwnd, part);
             if part.is_none() && plain_frame.remove(window) {
-                system_frame(hwnd, true);
+                system_frame(*window, true);
             }
             if let Some(border) = self.border_windows.get(window) {
                 let border = border.border_hwnd.to_hwnd();
@@ -2369,9 +2382,53 @@ impl WindowManager {
                     // (It stays in sight: put there now, as every window is.)
                     let _ = self.batch_move_resize(&[(handle, home)]);
                 }
-                if let Some(alpha) = alpha {
-                    let _ = self.set_window_alpha(handle, alpha);
+                match alpha {
+                    Some(alpha) if hide => {
+                        self.solid_later
+                            .insert(handle, (alpha, Instant::now() + HIDDEN_AT_THE_LATEST));
+                        self.window_alphas.insert(handle, alpha);
+                    }
+                    Some(alpha) => {
+                        let _ = self.set_window_alpha(handle, alpha);
+                    }
+                    None => {}
                 }
+            }
+        }
+    }
+
+    /// The windows that faded out with their workspace are as solid as
+    /// they were, once they are hidden.
+    ///
+    /// A window is hidden by a message it answers when it gets to it, and
+    /// is solid the moment that is asked: a program that was busy had its
+    /// window seen again, whole, over the workspace that came.
+    fn solid_once_hidden(&mut self, now: Instant) {
+        let due: Vec<WindowHandle> = self
+            .solid_later
+            .iter()
+            .filter(|(handle, (_, latest))| {
+                // SAFETY: a plain question about a window that may be gone.
+                *latest <= now || !unsafe { IsWindowVisible(handle.to_hwnd()) }.as_bool()
+            })
+            .map(|(handle, _)| *handle)
+            .collect();
+        for handle in due {
+            self.solid_again(handle);
+        }
+    }
+
+    /// A window that waits to be hidden to be solid again is so now.
+    ///
+    /// (One whose program does not answer cannot be made so: it is asked
+    /// again with the next pass, and not forgotten unseen.)
+    fn solid_again(&mut self, handle: WindowHandle) {
+        if is_hung(handle.to_hwnd()) {
+            return;
+        }
+        if let Some((alpha, _)) = self.solid_later.remove(&handle) {
+            if let Err(error) = self.set_window_alpha(handle, alpha) {
+                log::debug!("{handle:?} is not as solid as it was: {error:#}");
             }
         }
     }
@@ -2767,6 +2824,7 @@ impl WindowManager {
     pub fn show_window(&mut self, handle: WindowHandle) -> Result<()> {
         // (One that was on its way out is where it belongs again.)
         self.stop_going_out(handle, false);
+        self.solid_again(handle);
         self.put_back_where_it_belongs(handle);
         // Forget the window even when it is gone, so the journal never keeps
         // dead handles. A window hidden by a cloak path (e.g. the graph's
@@ -2834,6 +2892,8 @@ impl WindowManager {
         let list = hidden.entry(owner).or_default();
         for hwnd in owned {
             let handle = WindowHandle::from_hwnd(hwnd);
+            // (Gone at once, not fading where it stood: `opening`.)
+            self.set_system_transitions(handle, true);
             // (Posted to the window's own thread; a window that is gone
             // meanwhile takes no harm.)
             super::reach::show_window_async(hwnd, SW_HIDE);
@@ -2919,6 +2979,7 @@ impl WindowManager {
             .iter()
             .find(|(_, list)| list.contains(&with))
             .map_or(with, |(key, _)| *key);
+        self.set_system_transitions(handle, true);
         super::reach::show_window_async(hwnd, SW_HIDE);
         super::hidden_journal::record_hidden(handle, false);
         let list = hidden.entry(key).or_default();
@@ -3017,7 +3078,14 @@ impl WindowManager {
                 show_window_nonblocking(hwnd, SW_RESTORE);
             }
         }
-        self.filled.borrow_mut().entry(handle).or_default();
+        let from = self.unzoomed_from.remove(&handle);
+        let mut filled = self.filled.borrow_mut();
+        let filled = filled.entry(handle).or_default();
+        // (One that is still as large as Windows had made it goes back to
+        // where it was before that.)
+        if from.is_some() {
+            filled.restore = from;
+        }
         Ok(())
     }
 
@@ -3036,8 +3104,7 @@ impl WindowManager {
         let Some(filled) = self.let_go_of_fill(handle) else {
             return Ok(());
         };
-        // (One that never got its room is where it was already.)
-        if let (Some(restore), Some(_)) = (filled.restore, filled.at) {
+        if let Some(restore) = filled.restore {
             if !self.is_window_fullscreen(handle) {
                 self.move_for_fill(handle, restore);
             }
@@ -3208,7 +3275,10 @@ impl WindowManager {
     /// it; `Some(false)`: it was so already, and the press meant that it
     /// is to be so no longer. `None`: Windows has not maximized it, or it
     /// was asked to leave that a moment ago and has not got to it.
-    pub fn own_maximize_taken_back(&mut self, handle: WindowHandle) -> Option<bool> {
+    ///
+    /// `goes_on`: `maximize_window` follows at once where it is to be
+    /// maximized, and the window stays as large as it is until then.
+    pub fn own_maximize_taken_back(&mut self, handle: WindowHandle, goes_on: bool) -> Option<bool> {
         let hwnd = handle.to_hwnd();
         // SAFETY: plain questions about a window that may be gone.
         let zoomed = unsafe { IsWindow(Some(hwnd)).as_bool() && IsZoomed(hwnd).as_bool() };
@@ -3239,6 +3309,14 @@ impl WindowManager {
         {
             return None;
         }
+        let wanted = !self.filled.borrow().contains_key(&handle);
+        if goes_on && wanted {
+            if let Some(from) = self.unzoomed_in_place(handle) {
+                self.unzoomed_from.insert(handle, from);
+                self.unzooming.remove(&handle);
+                return Some(true);
+            }
+        }
         show_window_nonblocking(hwnd, SW_RESTORE);
         // SAFETY: a plain question.
         if unsafe { IsZoomed(hwnd) }.as_bool() {
@@ -3246,7 +3324,83 @@ impl WindowManager {
         } else {
             self.unzooming.remove(&handle);
         }
-        Some(!self.filled.borrow().contains_key(&handle))
+        Some(wanted)
+    }
+
+    /// Take a window out of Windows' own maximizing without its getting
+    /// smaller: it stands as a plain window where it stood maximized.
+    /// Where it was before that, as it is seen; `None` where it could not
+    /// be done so (nothing was changed then, or `SW_RESTORE` does the
+    /// rest).
+    ///
+    /// Asked to leave it the plain way, a window that is to be maximized
+    /// as gevrek does it was large, then small for a moment, then grew to
+    /// nearly the size it had had.
+    fn unzoomed_in_place(&self, handle: WindowHandle) -> Option<crate::dwm::container::Rect> {
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        let hwnd = handle.to_hwnd();
+        // (The placement is sent, and waits for an answer; and a window of
+        // a program with more rights takes none from here.)
+        if is_hung(hwnd) || crate::elevated::window_is_beyond_reach(hwnd.0 as isize) {
+            return None;
+        }
+        let seen = self.get_window_rect(handle).ok()?;
+        // SAFETY: plain questions and one request about a window that may
+        // be gone; what is filled in is ours, and says how large it is.
+        let (normal, across, down) = unsafe {
+            let mut placement = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            GetWindowPlacement(hwnd, &mut placement).ok()?;
+            let mut display = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut display,
+            )
+            .as_bool()
+            {
+                return None;
+            }
+            // (A placement is counted from the corner of the display's
+            // work area. A tool window's is not, and is none of these.)
+            let across = display.rcWork.left - display.rcMonitor.left;
+            let down = display.rcWork.top - display.rcMonitor.top;
+            let normal = placement.rcNormalPosition;
+            if normal.right <= normal.left || normal.bottom <= normal.top {
+                return None;
+            }
+            placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+            placement.flags = Default::default();
+            placement.rcNormalPosition = RECT {
+                left: seen.x - across,
+                top: seen.y - down,
+                right: seen.x + seen.width - across,
+                bottom: seen.y + seen.height - down,
+            };
+            SetWindowPlacement(hwnd, &placement).ok()?;
+            if IsZoomed(hwnd).as_bool() {
+                // (It did not take it: it is to go back to where it was.)
+                placement.rcNormalPosition = normal;
+                let _ = SetWindowPlacement(hwnd, &placement);
+                return None;
+            }
+            (normal, across, down)
+        };
+        // (Without the edges Windows does not draw, which are a plain
+        // window's now.)
+        let (left, top, right, bottom) = self.get_window_frame_offsets(hwnd);
+        Some(crate::dwm::container::Rect::new(
+            normal.left + across + left,
+            normal.top + down + top,
+            (normal.right - normal.left - left - right).max(1),
+            (normal.bottom - normal.top - top - bottom).max(1),
+        ))
     }
 
     /// Remove minimize and maximize buttons from a window's title bar
@@ -3510,6 +3664,7 @@ impl WindowManager {
             self.end_stand_in(handle);
         }
         self.stand_ins.sweep();
+        self.solid_later.clear();
         let handles = self
             .gevrek_layered_windows
             .iter()
@@ -3538,6 +3693,12 @@ impl WindowManager {
         if self.stand_ins.has(handle) {
             let part = self.seen_part(handle.to_hwnd()).unwrap_or_default();
             self.stand_ins.set_alpha(handle, alpha, part);
+            self.window_alphas.insert(handle, alpha);
+            return Ok(());
+        }
+        // One that faded out stays unseen until it is hidden.
+        if let Some((later, _)) = self.solid_later.get_mut(&handle) {
+            *later = alpha;
             self.window_alphas.insert(handle, alpha);
             return Ok(());
         }
@@ -3635,20 +3796,11 @@ impl WindowManager {
                 return Ok(false);
             }
 
-            // DWMNCRENDERINGPOLICY: use-window-style=0, disabled=1, enabled=2.
-            // DWMWA_NCRENDERING_POLICY is attribute 2 on every supported DWM.
-            let value: i32 = match policy {
-                ShadowPolicy::Default => 0,
-                ShadowPolicy::Disabled => 1,
-                ShadowPolicy::Enabled => 2,
-            };
-            let applied = super::reach::dwm_set_window_attribute(
-                hwnd,
-                DWMWINDOWATTRIBUTE(2),
-                &value as *const _ as *const _,
-                std::mem::size_of::<i32>() as u32,
-            )
-            .is_ok();
+            // (One cut at its display's edge goes without the system's
+            // frame until it is whole again, and has this then: given to
+            // it now, its title bar was drawn on the display beside.)
+            let applied =
+                self.plain_frame.borrow().contains(&handle) || set_frame_rendering(hwnd, policy);
             if applied {
                 self.window_shadows.insert(handle, policy);
             }
@@ -5491,6 +5643,7 @@ impl WindowManager {
         }
         self.undo_cancelled_exits(now);
         self.finish_going_out(now);
+        self.solid_once_hidden(now);
         self.settle_stand_ins();
         self.settle_resting_effects();
         self.borders_around_nothing_go();
@@ -7068,8 +7221,7 @@ impl WindowManager {
     /// Minimise a window as gevrek does it: it fades where it stands (as
     /// a window that is closed does, where windows have a way out), and is
     /// minimised when it is gone. Windows' own way, the window flying to
-    /// its button on the taskbar, is for a desktop with that taskbar
-    /// (`set_system_transitions`).
+    /// its button on the taskbar, is switched off (`opening`).
     pub fn minimize_window(&mut self, handle: WindowHandle) -> Result<()> {
         if !self.window_exists(handle) {
             anyhow::bail!("Window {:?} no longer exists", handle);
@@ -7115,8 +7267,8 @@ impl WindowManager {
 
     /// Windows' own movement of a window (flying to the taskbar when it is
     /// minimised and back, growing when it is maximised) switched off for
-    /// it, or on again. Off where the taskbar is put away: a window then
-    /// flew to a taskbar nobody sees.
+    /// it, or on again. Off for every window gevrek manages or hides:
+    /// it moves them, and both at once were seen (`opening`).
     pub fn set_system_transitions(&self, handle: WindowHandle, off: bool) {
         // SAFETY: a plain attribute of a window; one that is gone has none.
         unsafe {
@@ -7131,10 +7283,11 @@ impl WindowManager {
             && self.animation_scheduler.profile().window_enter_style != WindowTransitionStyle::None
     }
 
-    /// The same for every window gevrek knows.
-    pub fn set_system_transitions_for_all(&self, off: bool) {
+    /// Every window gevrek knows does without Windows' own movements
+    /// (until `opening::give_all_back`).
+    pub fn still_all_windows(&self) {
         for handle in self.windows.keys() {
-            self.set_system_transitions(*handle, off);
+            self.set_system_transitions(*handle, true);
         }
     }
 
@@ -8303,6 +8456,27 @@ fn move_must_be_posted(hwnd: HWND) -> bool {
     }
     POSTED_MOVES.with(|moves| moves.borrow_mut().remove(&key));
     false
+}
+
+/// Whether the system draws a window's frame, and with it the window's
+/// shadow and its title bar.
+fn set_frame_rendering(hwnd: HWND, policy: ShadowPolicy) -> bool {
+    let policy = match policy {
+        ShadowPolicy::Default => DWMNCRP_USEWINDOWSTYLE,
+        ShadowPolicy::Disabled => DWMNCRP_DISABLED,
+        ShadowPolicy::Enabled => DWMNCRP_ENABLED,
+    };
+    // SAFETY: a value of the kind the attribute takes, and its size. A
+    // window that is gone takes none.
+    unsafe {
+        super::reach::dwm_set_window_attribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            &policy as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&policy) as u32,
+        )
+        .is_ok()
+    }
 }
 
 /// How a minimized window is brought back. Without the keyboard
@@ -10427,10 +10601,184 @@ mod exit_animation_tests {
         messages_are_heard();
         assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
         // (Windows had not maximized it: there is nothing to take back.)
-        assert_eq!(window_manager.own_maximize_taken_back(window), None);
+        assert_eq!(window_manager.own_maximize_taken_back(window, true), None);
         // SAFETY: the window this test made, destroyed once.
         unsafe {
             let _ = DestroyWindow(HWND(window.0 as _));
+        }
+    }
+
+    /// A plain window with a title bar, on the display and not seen there
+    /// (cloaked), without the keyboard.
+    fn titled_window_not_seen(place: Rect) -> WindowHandle {
+        use super::*;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
+        };
+        // SAFETY: a window of a class of the system's, made and destroyed
+        // by the test.
+        let window = unsafe {
+            WindowHandle::from_hwnd(
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE,
+                    windows::core::w!("Static"),
+                    windows::core::w!("gevrek test"),
+                    WS_OVERLAPPEDWINDOW,
+                    place.x,
+                    place.y,
+                    place.width,
+                    place.height,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        cloak(window, true);
+        // SAFETY: a plain call on the window made above.
+        unsafe {
+            let _ = ShowWindow(window.to_hwnd(), SW_SHOWNA);
+        }
+        window
+    }
+
+    /// A window Windows maximized that is to be maximized as gevrek does
+    /// it stays as large as it is until it has its room, and still goes
+    /// back to where it was before; one that is not is small again.
+    #[test]
+    fn a_window_taken_out_of_the_systems_maximizing_is_not_small_in_between() {
+        use super::*;
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let mut window_manager = WindowManager::new();
+        let window = titled_window_not_seen(Rect::new(120, 90, 600, 400));
+        let hwnd = window.to_hwnd();
+        let home = window_manager.get_window_rect(window).unwrap();
+        let maximize = || {
+            // SAFETY: a plain call on the window made above.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+                assert!(IsZoomed(hwnd).as_bool());
+            }
+        };
+        maximize();
+        let large = window_manager.get_window_rect(window).unwrap();
+        assert!(large.width > home.width && large.height > home.height);
+
+        assert_eq!(
+            window_manager.own_maximize_taken_back(window, true),
+            Some(true)
+        );
+        // SAFETY: a plain question.
+        assert!(!unsafe { IsZoomed(hwnd) }.as_bool());
+        let between = window_manager.get_window_rect(window).unwrap();
+        assert!(
+            (large.width - between.width).abs() <= 40
+                && (large.height - between.height).abs() <= 40,
+            "{large:?}, then {between:?}"
+        );
+        window_manager.maximize_window(window).unwrap();
+        let room = Rect::new(large.x, large.y + 40, large.width, large.height - 40);
+        assert!(window_manager.fill(window, room));
+        motions_are_over(&mut window_manager);
+        window_manager.unmaximize_window(window).unwrap();
+        motions_are_over(&mut window_manager);
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
+
+        // (Its program opened it so: it is as it was at once.)
+        maximize();
+        assert_eq!(
+            window_manager.own_maximize_taken_back(window, false),
+            Some(true)
+        );
+        assert_eq!(window_manager.get_window_rect(window).unwrap(), home);
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// A window that faded out with its workspace is not solid again
+    /// before it is hidden.
+    #[test]
+    fn a_window_that_faded_out_stays_unseen_until_it_is_hidden() {
+        use super::*;
+        let _alone = crate::runtime::test_support::alone_with_the_journal();
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let mut window_manager = WindowManager::new();
+        let window = shown_window_out_of_sight();
+        let home = window_manager.get_window_rect(window).unwrap();
+        window_manager.set_window_alpha(window, 0).unwrap();
+        let now = Instant::now();
+        window_manager
+            .going_out
+            .leaving
+            .insert(window, (home, Some(200), now));
+
+        // Asked to hide, and its program has not got to it.
+        window_manager.finish_going_out(now);
+        window_manager.solid_once_hidden(now);
+        assert!(is_shown(window));
+        assert_eq!(layered_alpha(window), Some(0));
+        // (What it is asked to be meanwhile, it is afterwards.)
+        window_manager.set_window_alpha(window, 180).unwrap();
+        assert_eq!(layered_alpha(window), Some(0));
+
+        messages_are_heard();
+        assert!(!is_shown(window));
+        window_manager.solid_once_hidden(now);
+        assert_eq!(layered_alpha(window), Some(180));
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(window.to_hwnd());
+        }
+    }
+
+    /// A window cut at its display's edge goes without the system's frame
+    /// whatever is asked of its shadow meanwhile, and has what was asked
+    /// once it is whole.
+    #[test]
+    fn a_cut_windows_frame_stays_away_and_its_shadow_is_kept_for_later() {
+        use super::*;
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let drawn = |window: WindowHandle| {
+            let mut drawn = windows::core::BOOL(0);
+            // SAFETY: a plain question; the answer is ours, of the size told.
+            unsafe {
+                DwmGetWindowAttribute(
+                    window.to_hwnd(),
+                    DWMWINDOWATTRIBUTE(1), // DWMWA_NCRENDERING_ENABLED
+                    &mut drawn as *mut _ as *mut _,
+                    std::mem::size_of_val(&drawn) as u32,
+                )
+                .unwrap();
+            }
+            drawn.as_bool()
+        };
+        let mut window_manager = WindowManager::new();
+        let window = titled_window_not_seen(Rect::new(120, 90, 600, 400));
+        assert!(drawn(window));
+        let half = [(window, (0, 0, 400, 2000))];
+        window_manager.cut_at_displays(&half);
+        assert!(!drawn(window), "cut, without the system's frame");
+
+        window_manager
+            .set_window_shadow_policy(window, ShadowPolicy::Default)
+            .unwrap();
+        assert!(!drawn(window), "the configuration was read again");
+        window_manager
+            .set_window_shadow_policy(window, ShadowPolicy::Disabled)
+            .unwrap();
+        window_manager.cut_at_displays(&[]);
+        assert!(!drawn(window), "whole, and without a shadow as asked");
+        window_manager
+            .set_window_shadow_policy(window, ShadowPolicy::Default)
+            .unwrap();
+        assert!(drawn(window));
+        // SAFETY: the window this test made, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(window.to_hwnd());
         }
     }
 

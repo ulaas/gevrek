@@ -30,14 +30,14 @@ impl Executor {
         // moved. One in no workspace at all, a scratchpad or one gevrek
         // leaves alone, is the system's to maximize.)
         if let Some((monitor, _)) = monitor_manager.find_window(handle) {
-            if let Some(wanted) = window_manager.own_maximize_taken_back(handle) {
-                // (Just taken in: its program opened it so. It is a
-                // window like any other, in its tile or where it floats.)
-                let opens_so = self
-                    .window_state
-                    .get(handle)
-                    .taken_at
-                    .is_some_and(|at| at.elapsed() < OPENS_MAXIMIZED_WITHIN);
+            // (Just taken in: its program opened it so. It is a window
+            // like any other, in its tile or where it floats.)
+            let opens_so = self
+                .window_state
+                .get(handle)
+                .taken_at
+                .is_some_and(|at| at.elapsed() < OPENS_MAXIMIZED_WITHIN);
+            if let Some(wanted) = window_manager.own_maximize_taken_back(handle, !opens_so) {
                 if wanted && opens_so {
                     log::debug!("{handle:?} opened maximized: it is taken as any other window");
                     self.mark_layout_dirty(monitor);
@@ -113,7 +113,7 @@ impl Executor {
         if settled.is_some() {
             // (One that comes back maximized the system's way is taken
             // out of that; one gevrek maximized comes back as it was.)
-            let _ = window_manager.own_maximize_taken_back(handle);
+            let _ = window_manager.own_maximize_taken_back(handle, false);
             try_effect(
                 window_manager,
                 Effect::Border {
