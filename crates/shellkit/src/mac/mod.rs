@@ -1701,12 +1701,20 @@ extern "C" fn pass_now(_timer: *const c_void, _info: *mut c_void) {
     PASSING.with(|passing| passing.set(false));
 }
 
-/// A timer, sixty times a second in every mode of the run loop (AppKit's
-/// drag runs in its own), while a drag out is under way.
+/// A timer, as often as the fastest display shows a frame, in every mode of
+/// the run loop (AppKit's drag runs in its own), while a drag out is under
+/// way.
 struct DuringDrag(*const c_void);
 
 impl DuringDrag {
-    fn new() -> Self {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let fastest = NSScreen::screens(mtm)
+            .iter()
+            .map(|screen| screen.maximumFramesPerSecond())
+            .max()
+            .filter(|hertz| *hertz > 0)
+            .unwrap_or(60);
+        let frame = 1.0 / fastest as f64;
         let mut context = TimerContext {
             version: 0,
             info: std::ptr::null_mut(),
@@ -1719,8 +1727,8 @@ impl DuringDrag {
         unsafe {
             let timer = CFRunLoopTimerCreate(
                 std::ptr::null(),
-                CFAbsoluteTimeGetCurrent() + 1.0 / 60.0,
-                1.0 / 60.0,
+                CFAbsoluteTimeGetCurrent() + frame,
+                frame,
                 0,
                 0,
                 pass_now,
@@ -1850,7 +1858,7 @@ impl<M: 'static> Shell<M> {
             // own pass is made from inside that loop meanwhile, by a timer
             // that is there only while the drag is.
             if drag::dragging_out() && during.is_none() {
-                during = Some(DuringDrag::new());
+                during = Some(DuringDrag::new(self.host.mtm));
             }
             {
                 let (host, messages) = (&mut self.host, &self.messages);

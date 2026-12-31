@@ -41,6 +41,8 @@ const SIDE: f32 = 340.0;
 const LIT: Duration = Duration::from_millis(1600);
 /// A node that failed stays lit longer: there is something to read.
 const LIT_FAILED: Duration = Duration::from_secs(8);
+/// It fades in the last of so many parts of that time.
+const FAILED_FADES: f32 = 4.0;
 /// A node that began and never said it ended is not lit for ever.
 const LIT_RUNNING: Duration = Duration::from_secs(10);
 const NOTICE: Duration = Duration::from_secs(4);
@@ -1188,9 +1190,17 @@ impl GraphPage {
             self.notice = None;
         }
         // Lit nodes fade, and a notice goes away, without the pointer moving.
-        if !self.runs.is_empty() {
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-        } else if notice.is_some() {
+        // (At the display's pace while one fades; one that is evenly lit
+        // is drawn again when that ends.)
+        if let Some(wait) = self
+            .runs
+            .values()
+            .map(|run| changes_in(&run.state, run.since.elapsed()))
+            .min()
+        {
+            ui.ctx().request_repaint_after(wait);
+        }
+        if notice.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
     }
@@ -1260,7 +1270,7 @@ impl GraphPage {
                 // Strong for most of its time, then it goes.
                 RunState::Failed(_) => (
                     theme::readable(palette.error, colours::sheet(palette), 3.0),
-                    ((1.0 - age) * 4.0).clamp(0.0, 1.0),
+                    ((1.0 - age) * FAILED_FADES).clamp(0.0, 1.0),
                 ),
             }
         });
@@ -1853,6 +1863,17 @@ fn lit_for(state: &RunState) -> Duration {
     }
 }
 
+/// How long a node that has been lit for `age` looks as it does now:
+/// nothing while it fades.
+fn changes_in(state: &RunState, age: Duration) -> Duration {
+    let even = match state {
+        RunState::Running => LIT_RUNNING,
+        RunState::Done => Duration::ZERO,
+        RunState::Failed(_) => LIT_FAILED - LIT_FAILED.div_f32(FAILED_FADES),
+    };
+    even.saturating_sub(age)
+}
+
 /// The settings of a node, drawn by the form at their place in the
 /// document: whatever the model gives a node, it has its control here.
 /// Returns whether the node has any.
@@ -2071,6 +2092,16 @@ fn summary(node_type: &NodeType) -> Option<String> {
 mod tests {
     use super::*;
     use gevrek_model::Config;
+
+    #[test]
+    fn a_lit_node_is_drawn_at_the_displays_pace_only_while_it_fades() {
+        let second = Duration::from_secs(1);
+        assert_eq!(changes_in(&RunState::Done, Duration::ZERO), Duration::ZERO);
+        assert_eq!(changes_in(&RunState::Running, second), second * 9);
+        let failed = RunState::Failed(String::new());
+        assert_eq!(changes_in(&failed, second), second * 5);
+        assert_eq!(changes_in(&failed, second * 7), Duration::ZERO);
+    }
 
     #[test]
     fn the_list_finds_nodes_by_any_of_their_words() {

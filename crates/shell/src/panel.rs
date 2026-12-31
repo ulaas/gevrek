@@ -1392,8 +1392,9 @@ pub const HIDDEN_STRIP: f32 = 3.0;
 /// How long a panel takes to slide out of sight, or back.
 pub const SLIDE: std::time::Duration = std::time::Duration::from_millis(160);
 
-/// While a panel slides it is drawn again this often.
-const SLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+/// While a panel slides it is drawn again at once: the display sets the
+/// pace, as each frame waits until the one before is shown.
+const SLIDE_FRAME: std::time::Duration = std::time::Duration::ZERO;
 
 /// Whether a panel that is out of sight at times is in sight now.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -12380,8 +12381,9 @@ mod tests {
         assert!(hiding.step(PanelHide::Always, false, false, false, start).0);
         assert_eq!(hiding.slide(after(300)), 0.0);
         // The wait is over: it slides, in sight until it is out.
+        // (Drawn at the display's own pace meanwhile.)
         let (shown, again) = hiding.step(PanelHide::Always, false, false, false, after(700));
-        assert!(shown && again.is_some());
+        assert!(shown && again == Some(std::time::Duration::ZERO));
         assert_eq!(hiding.slide(after(700)), 0.0);
         let half = hiding.slide(after(780));
         assert!((half - 0.5).abs() < 0.01, "{half}");

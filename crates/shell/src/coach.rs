@@ -457,9 +457,10 @@ pub fn draw(ui: &mut egui::Ui, palette: &theme::Palette, view: &View<'_>) -> Vec
                 });
             });
         });
-    if moving || view.state == StepState::Done {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
+    // (A step that is done stands still: who shows the card looks at it
+    // again a few times a second.)
+    if moving {
+        ui.ctx().request_repaint();
     }
     asked
 }

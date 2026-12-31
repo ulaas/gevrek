@@ -348,8 +348,7 @@ impl Welcome {
             );
         });
         if !still {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
+            ui.ctx().request_repaint();
         }
     }
 
