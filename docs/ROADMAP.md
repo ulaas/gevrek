@@ -744,8 +744,9 @@ for a pass of their own. Sizes as in 2f.
       a field is not told apart from others (`crates/system/src/typing.rs`).
       *(Built 2027-01-01. Left: seen in a browser, and in a program that
       draws its fields itself.)*
-- [ ] **W** (M) G3 `menu` finds what is in a menu a program draws itself;
-      now only the menu's title (`crates/system/src/controls.rs`).
+- [x] **W** (M) G3 `menu` finds what is in a menu a program draws itself
+      *(2027-01-01)*: its title is chosen, the menu is opened, read and
+      closed, and its items are listed (`crates/system/src/controls.rs`).
 
 **Small, in any order**
 

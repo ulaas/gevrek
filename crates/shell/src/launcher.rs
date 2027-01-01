@@ -1899,6 +1899,19 @@ fn system() -> tools::System {
         };
         gevrek_system::controls::press(window.id, &control)
     }
+    #[cfg(windows)]
+    fn within(
+        window: &tools::Window,
+        menu: &tools::Pressed,
+    ) -> Result<Vec<tools::Pressed>, String> {
+        let title = menu.path.first().ok_or("It has no name")?;
+        gevrek_system::controls::within(window.id, title).map(pressed)
+    }
+    // (Elsewhere no menu is listed by its title alone.)
+    #[cfg(not(windows))]
+    fn within(_: &tools::Window, _: &tools::Pressed) -> Result<Vec<tools::Pressed>, String> {
+        Err("What is in it cannot be read here".to_string())
+    }
     #[cfg(target_os = "linux")]
     use crate::accessible::{menu, press, tabs};
     // (macOS' windows are not asked.)
@@ -1939,6 +1952,7 @@ fn system() -> tools::System {
         menu,
         tabs,
         press,
+        within,
         program,
         sessions,
         is_session: gevrek_system::beacon::is_session,

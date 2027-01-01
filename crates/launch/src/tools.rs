@@ -129,6 +129,34 @@ impl Pressed {
     /// The kind of no thing in a window: pressed, it lets programs say what
     /// they have, which they do not do by themselves.
     pub const ALLOW: u8 = 255;
+    /// The kind of a menu that the program draws itself, and of its items.
+    pub const DRAWN: u8 = 1;
+
+    /// A menu whose items are not known, by its title alone.
+    fn is_closed(&self) -> bool {
+        self.kind == Self::DRAWN && self.path.len() == 1
+    }
+}
+
+/// What was read in a menu of a window's, and when.
+struct Read {
+    window: u64,
+    title: String,
+    items: Vec<Pressed>,
+    at: Instant,
+}
+
+/// The menus that were opened to be read. (Kept here: the launcher is made
+/// anew each time it opens, as it does to show them.)
+static READ: std::sync::Mutex<Vec<Read>> = std::sync::Mutex::new(Vec::new());
+
+/// How long it counts: the items may be others later.
+const READ_FOR: Duration = Duration::from_secs(300);
+
+fn read_menus() -> std::sync::MutexGuard<'static, Vec<Read>> {
+    let mut all = READ.lock().unwrap_or_else(|error| error.into_inner());
+    all.retain(|one| one.at.elapsed() < READ_FOR);
+    all
 }
 
 /// One of them, as it is now.
@@ -190,6 +218,9 @@ pub struct System {
     pub tabs: fn(&Window) -> Vec<Pressed>,
     /// Press one of them in that window.
     pub press: fn(&Window, &Pressed) -> Result<(), String>,
+    /// What is in a menu that the window's program draws itself: it is
+    /// opened for it, read and closed. Nothing: it stays open.
+    pub within: fn(&Window, &Pressed) -> Result<Vec<Pressed>, String>,
     /// The file of a program that runs.
     pub program: fn(u32) -> Option<PathBuf>,
     /// Beacon's sessions. `None`: beacon does not say.
@@ -226,6 +257,8 @@ pub enum Job {
     Restart(u32, String),
     /// Something in a window is pressed.
     Press(Window, Pressed),
+    /// A menu of a window's is opened to be read, and its items listed.
+    Within(Window, Pressed),
     /// A program is taken off, by its own way.
     TakeOff(String),
     /// A file is opened with a program that is chosen then (Windows).
@@ -989,6 +1022,28 @@ impl Job {
             Job::Press(window, what) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
                 (system.press)(&window, &what)?;
+            }
+            Job::Within(window, what) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                // (The launcher goes first, and the window gets the keyboard.)
+                std::thread::sleep(Duration::from_millis(250));
+                let items = (system.within)(&window, &what)?;
+                if items.is_empty() {
+                    return Ok(Told::Nothing);
+                }
+                let title = what.path.join(" ");
+                let typed = format!("menu {title} ");
+                let mut all = read_menus();
+                all.retain(|one| (one.window, &one.title) != (window.id, &title));
+                all.push(Read {
+                    window: window.id,
+                    title,
+                    items,
+                    at: Instant::now(),
+                });
+                return Ok(Told::Dispatch(
+                    json!({"command": "launcher", "typed": typed}),
+                ));
             }
             Job::TakeOff(how) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
@@ -2083,7 +2138,18 @@ impl Tools {
         if found.is_empty() {
             return vec![Found::new(none, "", Sign::Window, Act::Nothing)];
         }
-        let found = found.clone();
+        let mut found = found.clone();
+        // (What was read of a menu stands before its title.)
+        for read in read_menus().iter() {
+            let is = |(window, one): &(Window, Pressed)| {
+                window.id == read.window && one.is_closed() && one.path[0] == read.title
+            };
+            if let Some(at) = found.iter().position(is) {
+                let window = found[at].0.clone();
+                let items = read.items.iter().map(|one| (window.clone(), one.clone()));
+                found.splice(at..at, items.collect::<Vec<_>>());
+            }
+        }
         // (Asked of every window, and answered by the session for all.)
         if let Some((window, one)) = found.iter().find(|(_, one)| one.kind == Pressed::ALLOW) {
             if found.iter().all(|(_, one)| one.kind == Pressed::ALLOW) {
@@ -2115,7 +2181,14 @@ impl Tools {
                     false => format!("{detail}  \u{b7}  {}", one.keys),
                 };
                 let to = json!({"command": "focus_window", "selector": handle(window.id)});
-                let (name, press) = (name.clone(), Act::Do(Job::Press(window, one)));
+                let name = name.clone();
+                let (detail, press) = match one.is_closed() {
+                    true => (
+                        "Opens it to list what is in it".to_string(),
+                        Act::Do(Job::Within(window, one)),
+                    ),
+                    false => (detail, Act::Do(Job::Press(window, one))),
+                };
                 let act = Act::All(vec![Act::Dispatch(vec![to]), press]);
                 Some(Found::new(name, detail, Sign::Window, act))
             })
@@ -4040,6 +4113,65 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_a_program_draws_itself_is_opened_to_be_read() {
+        let mut tools = tools();
+        let drawn = |path: &[&str]| Pressed {
+            kind: Pressed::DRAWN,
+            path: path.iter().map(|one| one.to_string()).collect(),
+            keys: String::new(),
+        };
+        tools.setting.system = Some(System {
+            menu: |_| {
+                let one = |name: &str| Pressed {
+                    kind: Pressed::DRAWN,
+                    path: vec![name.to_string()],
+                    keys: String::new(),
+                };
+                vec![one("File"), one("Edit")]
+            },
+            within: |_, menu| {
+                let title = menu.path[0].clone();
+                Ok(vec![Pressed {
+                    kind: Pressed::DRAWN,
+                    path: vec![title, "Save".to_string()],
+                    keys: "Ctrl+S".to_string(),
+                }])
+            },
+            ..a_system()
+        });
+        // (A window no other test has: what was read is kept for all.)
+        let window = json!({"window_id": 9_301, "title": "One", "is_focused": true,
+            "position": {"x": 0, "y": 0}, "size": {"width": 300, "height": 200}});
+        tools.wm = json!({"monitors": [{"workspaces": [{"detailed_windows": [window]}]}]});
+        let found = waited(&mut tools, "menu file");
+        assert_eq!(titles(&found), ["File"]);
+        let Act::All(acts) = &found[0].act else {
+            panic!("{found:?}");
+        };
+        let Act::Do(job @ Job::Within(..)) = &acts[1] else {
+            panic!("{acts:?}");
+        };
+        let Ok(Told::Dispatch(command)) = job.clone().run(&tools.setting) else {
+            panic!("the launcher does not come back");
+        };
+        assert_eq!(command["typed"], "menu File ");
+        let found = waited(&mut tools, "menu File ");
+        assert_eq!(titles(&found), ["Save", "File"]);
+        assert!(found[0].detail.starts_with("File") && found[0].detail.ends_with("Ctrl+S"));
+        let Act::All(acts) = &found[0].act else {
+            panic!("{found:?}");
+        };
+        let Act::Do(Job::Press(_, one)) = &acts[1] else {
+            panic!("{acts:?}");
+        };
+        assert_eq!(one.path, drawn(&["File", "Save"]).path);
+        assert_eq!(
+            titles(&waited(&mut tools, "menu ")),
+            ["Save", "File", "Edit"]
+        );
+    }
+
+    #[test]
     fn each_window_has_its_own_menus_and_programs_may_have_to_be_let_speak() {
         let mut tools = tools();
         let window = |id: u64, used| {
@@ -4107,6 +4239,7 @@ mod tests {
             },
             tabs: |_| Vec::new(),
             press: |_, _| Ok(()),
+            within: |_, _| Ok(Vec::new()),
             program: |_| None,
             sessions: || {
                 let one = |name: &str, windows: &[u32], shells: &[&str]| Session {

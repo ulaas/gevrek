@@ -35,6 +35,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **What is in a menu on Windows.** In `menu`, a menu that a program draws
+  itself can be chosen to list what is in it.
 - **Snippets while you type on Linux.** With `expand` on, a snippet's word
   becomes its text in any program; and a key pressed twice opens the launcher
   (`double_tap`).
