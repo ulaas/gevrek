@@ -785,6 +785,9 @@ pub enum DispatchCommand {
         title: String,
         #[serde(default)]
         text: String,
+        /// Whose it is, where it is another machine's.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        from: String,
     },
     /// A question the shell shows on a card until it is answered (`gevrek
     /// confirm`). Asked again with the same `id` it is the same question. What
@@ -1903,10 +1906,11 @@ impl DispatchCommand {
     pub fn shell_fields(&self) -> Option<Vec<(String, String)>> {
         let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
         match self {
-            Self::Notify { title, text } => Some(vec![
+            Self::Notify { title, text, from } => Some(vec![
                 pair("action", "notify"),
                 pair("title", title),
                 pair("text", text),
+                pair("from", from),
             ]),
             Self::Ask {
                 id,
@@ -2154,7 +2158,8 @@ mod command_line_tests {
             notify,
             DispatchCommand::Notify {
                 title: "Done".to_string(),
-                text: String::new()
+                text: String::new(),
+                from: String::new(),
             }
         );
         let fields = notify.shell_fields().expect("told to the shell");

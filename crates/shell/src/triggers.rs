@@ -3,8 +3,9 @@
 //! window manager. Only what a node of the graph is for is looked at.
 
 use crate::programs;
-use gevrek_model::graph::{NodeGraph, NodeType};
+use gevrek_model::graph::NodeType;
 use gevrek_model::happening::{watched_path, Happening};
+use gevrek_model::Config;
 use gevrek_system::beacon;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,9 +24,14 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    pub fn of(graph: &NodeGraph) -> Self {
-        let mut wanted = Self::default();
-        for node in graph.nodes.values() {
+    pub fn of(config: &Config) -> Self {
+        let mut wanted = Self {
+            // (Another machine that shows windows of this one hears of them
+            // by way of the window manager.)
+            notifications: config.desktop.remote.tells_of_notifications(),
+            ..Self::default()
+        };
+        for node in config.node_graph.nodes.values() {
             match &node.node_type {
                 NodeType::OnFileChanged { path } => wanted.files.extend(watched_path(path)),
                 NodeType::OnBattery { .. } => wanted.battery = true,
@@ -71,8 +77,8 @@ impl Triggers {
     }
 
     /// The configuration is this one now.
-    pub fn follow(&mut self, graph: &NodeGraph, mut tell: impl FnMut(String) + Send + 'static) {
-        let wanted = Wanted::of(graph);
+    pub fn follow(&mut self, config: &Config, mut tell: impl FnMut(String) + Send + 'static) {
+        let wanted = Wanted::of(config);
         if wanted == self.wanted {
             return;
         }
@@ -276,19 +282,23 @@ mod tests {
 
     #[test]
     fn only_what_the_graph_has_a_node_for_is_looked_at() {
-        let mut graph = NodeGraph::new();
-        assert_eq!(Wanted::of(&graph), Wanted::default());
+        let mut config = Config::new();
+        config.node_graph = gevrek_model::graph::NodeGraph::new();
+        let mut other = config.clone();
+        assert_eq!(Wanted::of(&config), Wanted::default());
         let (tell, told) = std::sync::mpsc::channel();
         let file = std::env::temp_dir().join(format!("gevrek-trigger-{}", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let at = |path: &Path| NodeType::OnFileChanged {
             path: path.display().to_string(),
         };
-        graph.add_node(at(&file), [0.0, 0.0]);
-        graph.add_node(at(Path::new("nowhere in particular")), [0.0, 0.0]);
+        config.node_graph.add_node(at(&file), [0.0, 0.0]);
+        config
+            .node_graph
+            .add_node(at(Path::new("nowhere in particular")), [0.0, 0.0]);
         let mut triggers = Triggers::default();
         assert!(triggers.notified("a", "b", "c").is_none());
-        triggers.follow(&graph, move |command| drop(tell.send(command)));
+        triggers.follow(&config, move |command| drop(tell.send(command)));
         assert_eq!(triggers.wanted.files.len(), 1);
         std::thread::sleep(Duration::from_millis(400));
         std::fs::write(&file, "new").unwrap();
@@ -299,12 +309,11 @@ mod tests {
         assert_eq!(said["what"]["path"], file.display().to_string());
         std::fs::remove_file(&file).unwrap();
         // The thread, and what it tells by, end with the last such node.
-        let mut other = NodeGraph::new();
         let words = NodeType::OnNotification {
             app: String::new(),
             text: String::new(),
         };
-        other.add_node(words, [0.0, 0.0]);
+        other.node_graph.add_node(words, [0.0, 0.0]);
         triggers.follow(&other, |_| {});
         assert!(triggers.stop.is_none());
         assert!(triggers
@@ -312,6 +321,14 @@ mod tests {
             .unwrap()
             .contains("notification"));
         while told.recv_timeout(Duration::from_secs(5)).is_ok() {}
+
+        // Another machine hears of them, where it may.
+        other.node_graph = gevrek_model::graph::NodeGraph::new();
+        assert!(!Wanted::of(&other).notifications);
+        (other.desktop.remote.enabled, other.desktop.remote.windows) = (true, true);
+        assert!(Wanted::of(&other).notifications);
+        other.desktop.remote.notifications = false;
+        assert!(!Wanted::of(&other).notifications);
     }
 
     #[test]

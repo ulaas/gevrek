@@ -6,16 +6,18 @@
 //!
 //! - [`machines`]: the machines that are known, each with its certificate.
 //! - [`line`]: the way to one, and signing in. [`control`]: its windows and
-//!   programs.
+//!   programs. [`carry`]: files. [`notes`]: its notifications.
 //! - [`picture`]: what is sent, made into pixels. [`viewer`]: the messages of
 //!   one window. [`window`]: the window here. [`keys`]: its keys.
 
 #![cfg(any(windows, target_os = "linux"))]
 
+pub mod carry;
 pub mod control;
 pub mod keys;
 pub mod line;
 pub mod machines;
+pub mod notes;
 pub mod picture;
 pub mod viewer;
 pub mod window;

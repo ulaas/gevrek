@@ -12,7 +12,9 @@ use crate::screen::{locked, Screen};
 use crate::session::{self, Manners, View};
 use crate::{clients, programs, system, Input};
 use anyhow::{anyhow, bail, Result};
-use gevrek_model::remote::{RemoteAsk, RemoteTell, WINDOWS_NAME, WINDOW_NAME};
+use gevrek_model::remote::{
+    RemoteAsk, RemoteTell, FILES_NAME, NOTES_NAME, PAIR_NAME, WINDOWS_NAME, WINDOW_NAME,
+};
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,17 +30,22 @@ const MOST_ASKED: usize = 64 << 10;
 pub enum Asked {
     List,
     One(u64),
+    Files,
+    Notes,
 }
 
 /// `None`: the displays, whatever the name.
 pub fn asked(name: &str) -> Option<Asked> {
-    if name == WINDOWS_NAME {
-        return Some(Asked::List);
+    match name {
+        WINDOWS_NAME | PAIR_NAME => return Some(Asked::List),
+        FILES_NAME => return Some(Asked::Files),
+        NOTES_NAME => return Some(Asked::Notes),
+        _ => {}
     }
     name.strip_prefix(WINDOW_NAME)?.parse().ok().map(Asked::One)
 }
 
-fn tell(writer: &mut Writer, what: &RemoteTell) -> Result<()> {
+pub fn tell(writer: &mut Writer, what: &RemoteTell) -> Result<()> {
     let mut line = serde_json::to_vec(what)?;
     line.push(b'\n');
     Ok(writer.send(&line)?)

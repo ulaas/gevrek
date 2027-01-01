@@ -990,6 +990,18 @@ fn lost_keyboard(context: &egui::Context, had: &mut bool) -> bool {
 /// Say something of gevrek's own as a notification. `stay_ms`: how long
 /// it stays (0: until it is pressed; less: the usual time).
 fn tell(state: &Rc<RefCell<State>>, title: &str, text: &str, stay_ms: i32, control: &mut Control) {
+    note(state, "gevrek", title, text, stay_ms, control);
+}
+
+/// The same, of `from`: gevrek, or another machine.
+fn note(
+    state: &Rc<RefCell<State>>,
+    from: &str,
+    title: &str,
+    text: &str,
+    stay_ms: i32,
+    control: &mut Control,
+) {
     {
         let mut state = state.borrow_mut();
         // Heard, where that is set and the user is not to be left
@@ -1002,11 +1014,12 @@ fn tell(state: &Rc<RefCell<State>>, title: &str, text: &str, stay_ms: i32, contr
         ) {
             gevrek_system::sound::play_event(None);
         }
-        state
-            .notes
-            .tell("gevrek", title, text, stay_ms, Instant::now());
+        state.notes.tell(from, title, text, stay_ms, Instant::now());
         keep_notes(&state.notes);
-        if let Some(command) = state.triggers.notified("gevrek", title, text) {
+        // (Not another machine's: it may show this one's, and they would go
+        // round for ever.)
+        let own = (from == "gevrek").then(|| state.triggers.notified(from, title, text));
+        if let Some(command) = own.flatten() {
             state.link.send(Request::Dispatch(command));
         }
     }
@@ -2307,8 +2320,11 @@ fn shell_action(
         // Something asked of the pinned programs.
         gevrek_model::command::SHELL_PINS => pins_asked(state, fields, control),
         // Said with a command (`gevrek notify`, `gevrek shell osd`).
-        "notify" => tell(
+        "notify" => note(
             state,
+            field("from")
+                .filter(|from| !from.is_empty())
+                .unwrap_or("gevrek"),
             field("title").unwrap_or_default(),
             field("text").unwrap_or_default(),
             -1,
@@ -3785,9 +3801,9 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     state.bars = bars;
                     watch_extras(&mut state);
                     let tell = state.link.teller();
-                    state.triggers.follow(&config.node_graph, move |command| {
-                        tell(Request::Dispatch(command))
-                    });
+                    state
+                        .triggers
+                        .follow(&config, move |command| tell(Request::Dispatch(command)));
                     state.keys = Some(gevrek_model::shortcuts::shortcuts_of(&config));
                     launcher::remember_by(&config.desktop.shell.launcher);
                     keys_by(&state, &config.desktop.shell.launcher);

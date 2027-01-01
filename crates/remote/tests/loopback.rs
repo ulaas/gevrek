@@ -99,6 +99,7 @@ fn server(view: View) -> Server {
                     identity: &identity,
                     allow_unencrypted: true,
                     client: &|_| None,
+                    pair: &|_| None,
                     admit: &|_, _| Ok(()),
                     password: PASSWORD,
                 };

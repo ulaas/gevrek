@@ -17,6 +17,7 @@ gevrek-logging = { path = "../logging" }
 # What gevrek here is asked to do for a window that is shown elsewhere.
 gevrek-link = { path = "../link" }
 gevrek-protocol = { path = "../protocol" }
+dirs = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }

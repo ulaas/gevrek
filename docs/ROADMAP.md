@@ -714,8 +714,10 @@ are live pictures, as in the overview.
       command finished, the battery, a notification, a session waiting.
       *(2027-01-01: five nodes of the graph. On Windows only gevrek's own
       notifications: others are told to packaged programs alone.)*
-- [ ] **any** (M each) 5.2 Remote windows: files carried, notifications,
-      the delay shown, a pairing code.
+- [x] **any** (M each) 5.2 Remote windows: files carried, notifications,
+      the delay shown, a pairing code. *(2027-01-01. Left: seen between two
+      machines; files dropped on a window on Wayland, which its library
+      does not tell of.)*
 - [ ] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
       gevrek (with beacon).
 - [ ] **any** (M-L) 5.5 Dictation.

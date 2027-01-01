@@ -28,6 +28,7 @@ input, and `desktop.remote.enabled` in the configuration switches it on.
 | `clipboard` | What is copied on one side can be pasted on the other | `true` |
 | `max_fps` | At most this many pictures a second | `60` |
 | `windows` | gevrek on another machine may show single windows of this one, and start programs here | `false` |
+| `notifications` | gevrek on another machine that shows windows of this one shows its notifications too | `true` |
 | `reach` | Who is let to the door: `this_machine`, `local_network`, `anywhere` | `local_network` |
 | `port` | The port with all displays | `5900` |
 | `display_ports` | One more port for each display, after the first | `false` |
@@ -53,8 +54,14 @@ so until the last one of that sort has gone. (`gevrek remote windows`,
 
 On the machine whose windows are to be shown: switch the remote desktop on, and
 "Windows" with it. On the one that shows them: gevrek studio, page "Remote
-desktop", "Add a machine". It asks for the address, shows the certificate's
-fingerprint to be compared with the page there, and asks for the password.
+desktop", "Add a machine". It asks for the address, and then either
+
+- for the **code** that "Add by a code" shows on the page of the other machine:
+  eight letters, of use once and for five minutes. Nothing has to be compared
+  and no password typed: each side shows that it knows the code without saying
+  it, so nobody in between has use of it; or
+- it shows the certificate's fingerprint, to be compared with the page there, and
+  asks for the password.
 
 Then:
 
@@ -69,12 +76,16 @@ The same in a terminal:
 
 ```sh
 gevrek remote add desk 192.168.1.20   # asks for the fingerprint and the password
+gevrek remote pair                    # there: shows a code
+gevrek remote add desk 192.168.1.20 --code   # here: asks for it, nothing else
 gevrek remote windows desk            # what is open there
 gevrek remote open desk mail          # by its number, or a part of its title
 gevrek remote programs desk
 gevrek remote start desk firefox      # starts it there and shows it here
 gevrek remote hide desk mail          # hides it here
 gevrek remote close desk mail         # closes the program's window there
+gevrek remote send desk notes.pdf site/      # into its folder for downloads
+gevrek remote get desk ~/report.pdf   # into the one here, or --into a folder
 
 gevrek remote machines                # those that are known
 gevrek remote try desk                # whether it answers and lets this one in
@@ -88,6 +99,16 @@ gevrek remote forget desk             # here, and this machine there
   shows it again.
 - The window there is made as large as the one here. Where gevrek there had it
   tiled, it floats meanwhile.
+- **Files** that are dropped on the window here go to the other machine, into
+  its folder for downloads; the title says how far they are, and a notification
+  where they are. Nothing there is written over. (On Wayland a window of this
+  kind is not told of what is dropped on it: `gevrek remote send` there.)
+- **Notifications** that arrive there are shown here too while a window of that
+  machine is. (From Windows these are gevrek's own, `gevrek notify`: the system
+  keeps other programs' to itself. Those that came from a third machine are not
+  passed on.)
+- Behind the title stands how long the line takes there and back, where that is
+  felt (from 30 milliseconds on).
 - When the line goes, the window stays and comes back by itself.
 - A machine that shows another certificate later is told nothing. If it was set
   up anew, add it again (the key on its line in gevrek studio).
@@ -104,7 +125,7 @@ its own, kept where the remote desktop's password is, and stands on the page
 
 - switched off and on again,
 - renamed,
-- removed: it then has to be added again, with the password.
+- removed: it then has to be added again.
 
 All of it is felt at once, also by windows that are being shown. Another
 password changes nothing for clients that were added; whoever came by the old
@@ -143,4 +164,4 @@ What is not there yet:
   typing into windows of programs that run as an administrator. Windows keeps
   those from every ordinary program.
 - **macOS:** it is not there. macOS has its own, under Sharing.
-- There is no sound, and no files are carried.
+- There is no sound. Files are carried by gevrek, not for a VNC viewer.

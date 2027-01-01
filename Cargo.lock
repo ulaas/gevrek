@@ -2260,6 +2260,7 @@ version = "0.8.7"
 dependencies = [
  "anyhow",
  "des",
+ "dirs",
  "embed-resource",
  "flate2",
  "gevrek-link",

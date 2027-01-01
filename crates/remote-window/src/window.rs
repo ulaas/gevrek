@@ -5,18 +5,22 @@ use crate::keys;
 use crate::machines::Machine;
 use crate::picture::Picture;
 use crate::viewer::{self, Clipboard, News, Out};
+use crate::{carry, notes};
 use anyhow::{anyhow, Result};
 use gevrek_remote::screen::{locked, Rect};
 use gevrek_system::remote_windows::{Shown, LOOK};
 use softbuffer::{Context, Surface};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
+use winit::event_loop::{
+    ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+};
 use winit::keyboard::PhysicalKey;
 use winit::window::{CustomCursor, Window, WindowId};
 
@@ -49,6 +53,13 @@ struct App {
     clipboard: Arc<Clipboard>,
     out: Option<Out>,
     title: String,
+    /// What is said behind its title: a slow line, files on their way.
+    delay: Option<Duration>,
+    carried: Option<u8>,
+    titled: String,
+    /// Files that are being dropped, until the last of them is told of.
+    dropped: Vec<PathBuf>,
+    proxy: EventLoopProxy<News>,
     sizes: Sizes,
     /// All of it is drawn at the next chance.
     whole: bool,
@@ -88,6 +99,12 @@ pub fn show(name: &str, machine: Machine, window: u64, here: Shown) -> Result<()
                 });
             })?;
     }
+    {
+        let name = name.to_string();
+        std::thread::Builder::new()
+            .name("gevrek-remote-notes".to_string())
+            .spawn(move || notes::follow(&name))?;
+    }
     let here = Arc::new(here);
     {
         let (here, proxy) = (Arc::clone(&here), event_loop.create_proxy());
@@ -123,6 +140,11 @@ impl App {
             clipboard,
             out: None,
             title: String::new(),
+            delay: None,
+            carried: None,
+            titled: String::new(),
+            dropped: Vec::new(),
+            proxy: event_loop.create_proxy(),
             sizes: Sizes::default(),
             whole: true,
             scale: 1.0,
@@ -185,7 +207,14 @@ impl App {
 
     fn full_title(&self) -> String {
         if self.out.is_some() {
-            format!("{} ({})", self.title, self.machine)
+            let mut behind = self.machine.clone();
+            if let Some(delay) = self.delay.and_then(slow) {
+                behind.push_str(&format!(", {delay} ms"));
+            }
+            if let Some(percent) = self.carried {
+                behind.push_str(&format!(", sending {percent} %"));
+            }
+            format!("{} ({behind})", self.title)
         } else {
             format!(
                 "{} ({}: not reached, trying again)",
@@ -194,9 +223,45 @@ impl App {
         }
     }
 
-    fn retitle(&self) {
-        if let Some(shown) = &self.shown {
-            shown.window.set_title(&self.full_title());
+    fn retitle(&mut self) {
+        let title = self.full_title();
+        if let Some(shown) = self.shown.as_ref().filter(|_| title != self.titled) {
+            shown.window.set_title(&title);
+            self.titled = title;
+        }
+    }
+
+    /// Send what was dropped here to the other machine, beside the window.
+    fn carry(&mut self, paths: Vec<PathBuf>) {
+        let (name, proxy) = (self.machine.clone(), self.proxy.clone());
+        let started = std::thread::Builder::new()
+            .name("gevrek-remote-carry".to_string())
+            .spawn(move || {
+                let whole: u64 = paths.iter().map(|path| carry::size(path)).sum();
+                let say = |percent| {
+                    let _ = proxy.send_event(News::Carried(percent));
+                };
+                say(Some(0));
+                let (mut went, mut said) = (0, 0);
+                let sent = carry::send(&name, &paths, &mut |count| {
+                    went += count;
+                    let now = (went * 100).checked_div(whole).unwrap_or(100).min(100) as u8;
+                    if now != said {
+                        said = now;
+                        say(Some(now));
+                    }
+                });
+                say(None);
+                match sent {
+                    Ok(places) => notes::show(&name, "", "Files arrived", &places.join("\n")),
+                    Err(error) => {
+                        log::warn!("files were not sent to {name}: {error:#}");
+                        notes::show(&name, "", "Files were not sent", &format!("{error:#}"));
+                    }
+                }
+            });
+        if let Err(error) = started {
+            log::error!("files are not sent: {error}");
         }
     }
 
@@ -364,6 +429,12 @@ impl App {
     }
 }
 
+/// A delay that is felt, in milliseconds; not to the last of them, which are
+/// others each time.
+fn slow(delay: Duration) -> Option<u128> {
+    (delay >= Duration::from_millis(30)).then(|| (delay.as_millis() + 5) / 10 * 10)
+}
+
 /// How large a picture is drawn: as it is, or smaller where it does not fit
 /// and will not become so.
 fn fit(picture: (usize, usize), window: (u32, u32), settled: bool) -> f64 {
@@ -447,6 +518,10 @@ impl ApplicationHandler<News> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.dropped.is_empty() {
+            let paths = std::mem::take(&mut self.dropped);
+            self.carry(paths);
+        }
         event_loop.set_control_flow(match self.next_look() {
             Some(time) => ControlFlow::WaitUntil(time),
             None => ControlFlow::Wait,
@@ -496,8 +571,18 @@ impl ApplicationHandler<News> for App {
                     Err(error) => log::debug!("a pointer cannot be shown: {error}"),
                 }
             }
+            News::Delay(delay) => {
+                // (One that is slow for once is not a slow line.)
+                self.delay = Some(self.delay.map_or(delay, |known| (known * 2 + delay) / 3));
+                self.retitle();
+            }
+            News::Carried(percent) => {
+                self.carried = percent;
+                self.retitle();
+            }
             News::Lost => {
                 self.out = None;
+                self.delay = None;
                 self.retitle();
             }
             News::Over(why) => {
@@ -529,6 +614,7 @@ impl ApplicationHandler<News> for App {
                 self.hide(size.width == 0 || size.height == 0);
                 self.resized(size);
             }
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Occluded(hidden) => self.hide(hidden),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
@@ -707,6 +793,16 @@ mod tests {
         });
         let drawn = is_done.recv_timeout(Duration::from_secs(10));
         assert_eq!(drawn.expect("it is drawn"), 2);
+    }
+
+    #[test]
+    fn a_delay_is_told_of_where_it_is_felt() {
+        let said = |ms| slow(Duration::from_millis(ms));
+        assert_eq!((said(3), said(29)), (None, None));
+        assert_eq!(
+            (said(30), said(44), said(147)),
+            (Some(30), Some(40), Some(150))
+        );
     }
 
     #[test]

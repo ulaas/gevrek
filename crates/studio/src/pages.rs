@@ -368,7 +368,7 @@ impl Page {
             card(
                 "What a viewer may do",
                 "/desktop/remote",
-                Only(&["view_only", "clipboard", "windows"]),
+                Only(&["view_only", "clipboard", "windows", "notifications"]),
             ),
         ];
         const LAYOUT: &[Card] = &[card(
@@ -571,7 +571,13 @@ impl Page {
             card(
                 "What a viewer may do",
                 "/desktop/remote",
-                Show::Only(&["view_only", "clipboard", "windows", "max_fps"]),
+                Show::Only(&[
+                    "view_only",
+                    "clipboard",
+                    "windows",
+                    "notifications",
+                    "max_fps",
+                ]),
             ),
             card(
                 "How it is reached",

@@ -51,6 +51,7 @@ pub mod processes;
 pub mod read_picture;
 pub mod recent;
 pub mod remote_clients;
+pub mod remote_pairing;
 pub mod remote_secret;
 pub mod remote_windows;
 pub mod session;

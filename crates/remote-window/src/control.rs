@@ -1,10 +1,13 @@
 //! What is said about a machine's windows and programs: lines of JSON.
 
-use crate::line::sign_in;
+use crate::line::{sign_in, NotLetIn, Reached};
 use crate::machines::{self, Machine};
 use anyhow::{bail, Context, Result};
-use gevrek_model::remote::{RemoteAsk, RemoteProgram, RemoteTell, RemoteWindow, WINDOWS_NAME};
+use gevrek_model::remote::{
+    RemoteAsk, RemoteProgram, RemoteTell, RemoteWindow, PAIR_NAME, WINDOWS_NAME,
+};
 use gevrek_remote::line::{Reader, Writer};
+use gevrek_remote::pairing;
 use gevrek_remote::session::machine_name;
 use std::io::{BufRead, BufReader, Read};
 use std::time::{Duration, Instant};
@@ -21,11 +24,35 @@ pub struct Control {
 impl Control {
     pub fn new(machine: &Machine) -> Result<Self> {
         let (reader, writer) = sign_in(machine, WINDOWS_NAME)?;
+        Self::on(reader, writer, None)
+    }
+
+    /// To a machine that is not known yet, by the code that is shown there.
+    /// Each side shows that it knows the code: no password is asked for, and
+    /// no fingerprint has to be compared.
+    pub fn pair(reached: Reached, code: &str) -> Result<Self> {
+        let (said, shared) = pairing::come(code, &reached.fingerprint)?;
+        let (reader, writer) = reached.sign_in(PAIR_NAME, &said)?;
+        Self::on(reader, writer, Some(&shared))
+    }
+
+    fn on(reader: Reader, writer: Writer, paired: Option<&pairing::Shared>) -> Result<Self> {
         let mut control = Self {
             reader: BufReader::new(reader),
             writer,
             windows: Vec::new(),
         };
+        if let Some(shared) = paired {
+            let knows = match control.hear()? {
+                RemoteTell::Paired { proof } => shared.is_there(&proof),
+                _ => false,
+            };
+            if !knows {
+                let why = "What answers there does not know the code: it is another machine. \
+                           Nothing was said to it";
+                return Err(NotLetIn(why.to_string()).into());
+            }
+        }
         control.until(|tell| matches!(tell, RemoteTell::Windows { .. }).then_some(()))?;
         Ok(control)
     }

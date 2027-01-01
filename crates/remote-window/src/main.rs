@@ -19,9 +19,10 @@ mod program {
     use gevrek_model::remote::{RemoteProgram, RemoteTell, RemoteWindow, CLIENT_IS_GONE};
     use gevrek_remote_window::control::Control;
     use gevrek_remote_window::machines::{self, Machine};
-    use gevrek_remote_window::{line, window};
-    use gevrek_system::remote_windows;
+    use gevrek_remote_window::{carry, line, window};
+    use gevrek_system::{remote_pairing, remote_windows};
     use std::io::{IsTerminal, Write};
+    use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
@@ -46,7 +47,14 @@ mod program {
             /// asked whether the one that is seen is right
             #[arg(long)]
             fingerprint: Option<String>,
+            /// By a pairing code, which is asked for: neither the password
+            /// nor the fingerprint is needed then
+            #[arg(long, conflicts_with = "fingerprint")]
+            code: bool,
         },
+        /// Make up a code by which another machine can add this one: of use
+        /// once, for five minutes
+        Pair,
         /// The fingerprint of the certificate a machine shows
         Fingerprint { address: String },
         /// Whether a known machine answers and lets this one in
@@ -87,6 +95,22 @@ mod program {
             /// Its id, or its name
             program: String,
         },
+        /// Send files and folders there, into its folder for downloads. (Files
+        /// that are dropped on a window of it go there as well)
+        Send {
+            name: String,
+            #[arg(required = true)]
+            files: Vec<PathBuf>,
+        },
+        /// Fetch a file or a folder from there
+        Get {
+            name: String,
+            /// From the root on, or from `~`, the home there
+            path: String,
+            /// In place of the folder for downloads
+            #[arg(long)]
+            into: Option<PathBuf>,
+        },
         /// Tell of its windows, a line of JSON whenever that changes, for as
         /// long as somebody holds this program's input
         #[command(hide = true)]
@@ -100,8 +124,38 @@ mod program {
             What::Add {
                 name,
                 address,
+                fingerprint: _,
+                code: true,
+            } => pair(&name, address),
+            What::Add {
+                name,
+                address,
                 fingerprint,
+                code: false,
             } => add(&name, address, fingerprint),
+            What::Pair => {
+                let code = remote_pairing::make().context("no code can be made up")?;
+                println!(
+                    "{code}\n\nOf use once, for five minutes. On the other machine:\n\n  \
+                     gevrek remote add <name> <this machine's address> --code\n\nThe remote \
+                     desktop has to be on here, and \"Windows\" with it."
+                );
+                Ok(())
+            }
+            What::Send { name, files } => {
+                let whole = files.iter().map(|path| carry::size(path)).sum();
+                let places = carry::send(&name, &files, &mut progress(whole))?;
+                for place in places {
+                    println!("{place}");
+                }
+                Ok(())
+            }
+            What::Get { name, path, into } => {
+                for place in carry::get(&name, &path, into, &mut |_| {})? {
+                    println!("{}", place.display());
+                }
+                Ok(())
+            }
             What::Machines => {
                 let names = machines::names();
                 if names.is_empty() {
@@ -272,13 +326,63 @@ mod program {
         Ok(())
     }
 
+    /// How far it is, where somebody looks.
+    fn progress(whole: u64) -> impl FnMut(u64) {
+        let (mut went, mut said) = (0, 0);
+        let seen = std::io::stderr().is_terminal();
+        move |count| {
+            went += count;
+            let now = (went * 100).checked_div(whole).unwrap_or(100).min(100);
+            if seen && now != said {
+                said = now;
+                eprint!("\r{now} %{}", if now == 100 { "\n" } else { "" });
+            }
+        }
+    }
+
+    /// The machine at that address is not known by another name.
+    fn is_new(name: &str, reached: &line::Reached) -> Result<()> {
+        match machines::with_fingerprint(&reached.fingerprint) {
+            Some(known) if known != name => bail!("That machine is known already, as {known}"),
+            _ => Ok(()),
+        }
+    }
+
+    fn pair(name: &str, address: String) -> Result<()> {
+        machines::check_name(name)?;
+        if std::io::stdin().is_terminal() {
+            print!("The code that is shown there: ");
+            std::io::stdout().flush()?;
+        }
+        #[cfg(windows)]
+        let _lines = Lines::on();
+        let mut code = String::new();
+        std::io::stdin().read_line(&mut code)?;
+        let reached = line::reach(&address)?;
+        is_new(name, &reached)?;
+        let before = machines::get(name).ok();
+        let mut machine = Machine {
+            address,
+            fingerprint: reached.fingerprint.clone(),
+            password: String::new(),
+        };
+        let mut control = Control::pair(reached, code.trim())?;
+        let same = before.filter(|one| one.has_key() && one.fingerprint == machine.fingerprint);
+        if !control.introduce(&mut machine, same.map(|one| one.password))? {
+            bail!("It knows the code, and gave this machine no key");
+        }
+        machines::keep(name, &machine)?;
+        println!(
+            "{name} is known now: {} windows are open there",
+            control.windows.len()
+        );
+        Ok(())
+    }
+
     fn add(name: &str, address: String, fingerprint: Option<String>) -> Result<()> {
         machines::check_name(name)?;
         let reached = line::reach(&address)?;
-        let known = machines::with_fingerprint(&reached.fingerprint);
-        if let Some(known) = known.filter(|known| known != name) {
-            bail!("That machine is known already, as {known}");
-        }
+        is_new(name, &reached)?;
         let before = machines::get(name).ok();
         match fingerprint {
             Some(known) if !known.trim().eq_ignore_ascii_case(&reached.fingerprint) => bail!(

@@ -1447,7 +1447,13 @@ mod linux {
                             };
                             if said == "notify" {
                                 let title = field("title").unwrap_or_default();
-                                tell(state, title, field("text").unwrap_or_default(), control);
+                                let text = field("text").unwrap_or_default();
+                                match field("from").filter(|from| !from.is_empty()) {
+                                    Some(from) => {
+                                        note(state, from, title, text, -1, control);
+                                    }
+                                    None => tell(state, title, text, control),
+                                }
                             } else {
                                 let osd =
                                     Osd::said(field("text").unwrap_or_default(), field("level"));
@@ -1517,9 +1523,9 @@ mod linux {
                         state.bars = config.desktop.shell.panels.clone();
                         watch_extras(&mut state);
                         let tell = state.link.teller();
-                        state.triggers.follow(&config.node_graph, move |command| {
-                            tell(Request::Dispatch(command))
-                        });
+                        state
+                            .triggers
+                            .follow(&config, move |command| tell(Request::Dispatch(command)));
                         // The icons of older programs, carried over to the
                         // tray or no longer, as the configuration has it now.
                         let wanted = crate::tray::older_wanted(
@@ -4595,18 +4601,30 @@ mod linux {
         stay_ms: i32,
         control: &mut Control,
     ) {
-        // (For the usual time, `desktop.shell.notifications.stay_seconds`,
-        // as on Windows: it stayed five seconds whatever was set.)
-        state
-            .borrow_mut()
-            .notes
-            .tell("gevrek", summary, body, stay_ms, Instant::now());
         {
             let state = state.borrow();
             if let Some(command) = state.triggers.notified("gevrek", summary, body) {
                 state.link.send(Request::Dispatch(command));
             }
         }
+        note(state, "gevrek", summary, body, stay_ms, control);
+    }
+
+    /// The same, of `from`: gevrek, or another machine.
+    fn note(
+        state: &Rc<RefCell<State>>,
+        from: &str,
+        summary: &str,
+        body: &str,
+        stay_ms: i32,
+        control: &mut Control,
+    ) {
+        // (For the usual time, `desktop.shell.notifications.stay_seconds`,
+        // as on Windows: it stayed five seconds whatever was set.)
+        state
+            .borrow_mut()
+            .notes
+            .tell(from, summary, body, stay_ms, Instant::now());
         show_notes(state, control);
     }
 

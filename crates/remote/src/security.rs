@@ -12,7 +12,7 @@ use crate::line::{encrypt, Reader, Writer};
 use crate::screen::locked;
 use anyhow::{bail, Context, Result};
 use des::cipher::{Array, BlockCipherEncrypt, KeyInit};
-use gevrek_model::remote::RemoteReach;
+use gevrek_model::remote::{RemoteReach, CODE_IS_WRONG, PAIR_NAME};
 use gevrek_system::remote_clients::{counted, Client};
 use gevrek_system::remote_secret;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
@@ -189,6 +189,8 @@ pub struct Rules<'a> {
     /// Whose key this is, given where the password would be: a client's.
     /// `None`: it is no key. `Err`: it lets nobody in, and why.
     pub client: &'a WhoseKey<'a>,
+    /// What one that comes by a pairing code is answered, where it is right.
+    pub pair: &'a dyn Fn(&[u8]) -> Option<String>,
     /// Asked once the password or the key was right, with the name it signed
     /// in by. `Err`: it is not let in all the same, and is told why.
     pub admit: &'a MayCome<'a>,
@@ -203,6 +205,8 @@ pub struct Came {
     pub name: String,
     /// The machine that was added and is this one.
     pub client: Option<Client>,
+    /// It came by a pairing code, and is to be told this.
+    pub paired: Option<String>,
 }
 
 /// What a certificate is known by.
@@ -213,6 +217,12 @@ pub fn fingerprint(certificate: &[u8]) -> String {
         .map(|byte| format!("{byte:02X}"))
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// The digest in a fingerprint.
+pub fn fingerprint_bytes(fingerprint: &str) -> Option<Vec<u8>> {
+    let byte = |part: &str| u8::from_str_radix(part, 16).ok();
+    fingerprint.trim().split(':').map(byte).collect()
 }
 
 /// Say hello and check the password.
@@ -280,7 +290,12 @@ pub fn let_in(reader: &mut Reader, writer: &mut Writer, rules: &Rules) -> Result
             // names ask for something else than the displays.)
             let name = String::from_utf8_lossy(&reader.block(name, 1024)?).into_owned();
             let password = reader.block(password, 1024)?;
+            let paired = (name == PAIR_NAME).then(|| (rules.pair)(&password));
             let given = match (rules.client)(&password) {
+                _ if paired.is_some() => match &paired {
+                    Some(Some(_)) => Given::Code,
+                    _ => Given::NoCode,
+                },
                 Some(Ok(client)) => Given::Key(client),
                 Some(Err(why)) => Given::NoKey(why),
                 None if same(&password, rules.password.as_bytes()) => Given::Password,
@@ -291,6 +306,7 @@ pub fn let_in(reader: &mut Reader, writer: &mut Writer, rules: &Rules) -> Result
                 encrypted: true,
                 name,
                 client,
+                paired: paired.flatten(),
             })
         }
         _ => bail!("the viewer chose what was not offered"),
@@ -332,6 +348,9 @@ enum Given {
     Key(Client),
     /// A key that is of no use (any more), and why.
     NoKey(String),
+    /// The pairing code, or what is none.
+    Code,
+    NoCode,
     Wrong,
 }
 
@@ -363,7 +382,7 @@ fn answer(
         writer.send(&message)
     };
     let client = match given {
-        Given::Password => None,
+        Given::Password | Given::Code => None,
         Given::Key(client) => Some(client),
         // (A moment, so that guessing is slow on one connection too. A key
         // is too long to be guessed: nobody has to wait for longer for one
@@ -373,9 +392,13 @@ fn answer(
             refuse(&why)?;
             bail!("it is not let in: {why}");
         }
-        Given::Wrong => {
+        Given::Wrong | Given::NoCode => {
             std::thread::sleep(Duration::from_secs(1));
-            refuse("The password is wrong")?;
+            refuse(if matches!(given, Given::NoCode) {
+                CODE_IS_WRONG
+            } else {
+                "The password is wrong"
+            })?;
             return Err(WrongPassword.into());
         }
     };

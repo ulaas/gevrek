@@ -10,7 +10,7 @@
 
 use egui::{RichText, Ui};
 use gevrek_system::remote_clients::{self, Book, Client};
-use gevrek_system::remote_windows;
+use gevrek_system::{remote_pairing, remote_windows};
 use gevrek_ui::theme::{self, icons, Palette};
 use gevrek_ui::widgets;
 use serde_json::Value;
@@ -170,9 +170,57 @@ pub struct Clients {
     kept: Kept,
     open: Open,
     error: Option<String>,
+    /// The pairing code that is of use now, for how many seconds still, and
+    /// when that was looked at.
+    code: Option<(String, u64)>,
+    code_looked: Option<Instant>,
 }
 
 impl Clients {
+    /// A code by which another machine adds itself.
+    fn pairing(&mut self, ui: &mut Ui, palette: &Palette) {
+        if self
+            .code_looked
+            .is_none_or(|looked| looked.elapsed() > LOOK)
+        {
+            self.code_looked = Some(Instant::now());
+            self.code = remote_pairing::current();
+        }
+        let Some((code, left)) = self.code.clone() else {
+            if widgets::secondary_button(ui, "Add by a code")
+                .on_hover_text(
+                    "A code is shown here that is typed on the other machine, in place of the \
+                     password and the fingerprint",
+                )
+                .clicked()
+            {
+                self.error = remote_pairing::make()
+                    .err()
+                    .map(|error| format!("No code can be made up: {error}"));
+                self.code_looked = None;
+            }
+            return;
+        };
+        ui.ctx().request_repaint_after(LOOK);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(code).monospace().size(22.0));
+            let left = format!("{}:{:02}", left / 60, left % 60);
+            ui.label(RichText::new(left).color(palette.muted));
+            if widgets::text_button(ui, "", "Cancel").clicked() {
+                self.error = remote_pairing::end()
+                    .err()
+                    .map(|error| format!("The code is of use still: {error}"));
+                self.code_looked = None;
+            }
+        });
+        small(
+            ui,
+            palette.muted,
+            "Type it on the other machine: gevrek studio, this same page, \"Add a machine\". It \
+             is of use once.",
+        );
+    }
+
     fn change(&mut self, how: impl FnOnce(&mut Book)) {
         self.error = self.kept.change(how).err();
     }
@@ -231,7 +279,7 @@ impl Clients {
             let text = if shared {
                 "No machine was added yet. On the other one: gevrek studio, this same page, \
                  \"Machines\", or in a terminal: gevrek remote add. It needs this machine's \
-                 address and password."
+                 address, and a code that is shown here or the password."
             } else {
                 "gevrek on another machine can show single windows of this one. Switch \
                  \"Windows\" on below to allow it; the machines that were added are listed here."
@@ -251,6 +299,10 @@ impl Clients {
                     "None of them is let in now: \"Windows\" is switched off below.",
                 );
             }
+            ui.add_space(6.0);
+        }
+        if shared {
+            self.pairing(ui, &palette);
             ui.add_space(6.0);
         }
         let connected = connected(viewers);
@@ -398,6 +450,8 @@ struct Adding {
     fingerprint: Option<String>,
     name: String,
     password: String,
+    /// The code that is shown there, in place of the two before.
+    code: String,
     /// It is known already, by this name, and is set up anew.
     again: bool,
 }
@@ -693,6 +747,44 @@ impl Machines {
                     widgets::busy(ui);
                 }
             });
+            let mut pair = false;
+            ui.horizontal(|ui| {
+                label(ui, "Its code");
+                ui.add(
+                    egui::TextEdit::singleline(&mut adding.code)
+                        .hint_text("K7QF-2MXD")
+                        .desired_width(120.0),
+                )
+                .on_hover_text(
+                    "From \"Add by a code\" on the page Remote desktop there. Without one: Look, \
+                     and then its fingerprint and its password.",
+                );
+                if adding.code.trim().is_empty() {
+                    return;
+                }
+                if !adding.again {
+                    if adding.name.is_empty() {
+                        adding.name = name_of(&adding.address);
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut adding.name)
+                            .hint_text("A name for it here")
+                            .desired_width(140.0),
+                    );
+                }
+                let named = adding.again || refused(&adding.name, &self.known.list, None).is_none();
+                let fine = free
+                    && named
+                    && !adding.address.trim().is_empty()
+                    && remote_pairing::plain(&adding.code).len() == 8;
+                pair = widgets::primary_button(ui, fine, "Add").clicked();
+            });
+            if pair {
+                let (name, code) = (adding.name.clone(), adding.code.trim().to_string());
+                let address = adding.address.trim().to_string();
+                self.begin(Work::Add, &["add", &name, &address, "--code"], &code);
+                return;
+            }
             small(
                 ui,
                 palette.muted,

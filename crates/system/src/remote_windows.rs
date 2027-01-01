@@ -136,6 +136,18 @@ pub fn hide_all(machine: &str) {
     }
 }
 
+/// Be the one program that hears of a machine's notifications, for as long as
+/// what is returned is there. `None`: another is.
+pub fn alone(machine: &str) -> io::Result<Option<File>> {
+    std::fs::create_dir_all(folder())?;
+    let held = File::create(folder().join(format!("notes-{machine}.lock")))?;
+    match held.try_lock() {
+        Ok(()) => Ok(Some(held)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 fn programs_file(machine: &str) -> PathBuf {
     folder().join(format!("programs-{machine}.json"))
 }

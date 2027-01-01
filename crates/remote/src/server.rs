@@ -3,13 +3,14 @@
 use crate::screen::{locked, Screen};
 use crate::security::{self, Came, Guard, Identity, Rules, WrongPassword};
 use crate::session::{self, machine_name, Manners, View};
-use crate::{clients, line, system, windows};
+use crate::{clients, files, line, notes, pairing, system, windows};
 use anyhow::{Context, Result};
 use gevrek_model::remote::{
-    RemoteConfig, RemoteReach, RemoteState, RemoteStatus, RemoteViewer, CLIENT_IS_DISMISSED,
-    DESKTOP_IS_SHOWN, MOST_DISPLAYS, WINDOWS_ARE_SHOWN,
+    RemoteConfig, RemoteReach, RemoteState, RemoteStatus, RemoteTell, RemoteViewer,
+    CLIENT_IS_DISMISSED, DESKTOP_IS_SHOWN, MOST_DISPLAYS, WINDOWS_ARE_SHOWN,
 };
 use gevrek_system::remote_clients::{self, Client};
+use gevrek_system::remote_pairing;
 use gevrek_system::remote_secret;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -550,6 +551,7 @@ impl Desk {
                     allow_unencrypted,
                     password: &password,
                     client: &clients::of_key,
+                    pair: &|given| pairing::of_code(given, &self.identity.fingerprint),
                     admit: &|name, client| self.admit(number, peer, name, client),
                 };
                 security::let_in(&mut reader, &mut writer, &rules)
@@ -559,6 +561,7 @@ impl Desk {
             encrypted,
             name,
             client,
+            paired,
         } = match came_in {
             Ok(came) => came,
             Err(error) => {
@@ -569,6 +572,14 @@ impl Desk {
             }
         };
         self.guard.was_right(peer);
+        if let Some(proof) = paired {
+            // (Of two that come by one code at the same time, one.)
+            if !remote_pairing::end().context("the code cannot be taken back")? {
+                anyhow::bail!("the code was used a moment ago");
+            }
+            log::info!("{peer} came by the pairing code");
+            windows::tell(&mut writer, &RemoteTell::Paired { proof })?;
+        }
         let who = windows::Who {
             client: client.as_ref().map(|client| client.id.clone()),
             address: peer,
@@ -580,6 +591,8 @@ impl Desk {
         let asked = windows::asked(&name);
         let shows = match &view {
             _ if asked == Some(windows::Asked::List) => "the list of windows".to_string(),
+            _ if asked == Some(windows::Asked::Files) => "files".to_string(),
+            _ if asked == Some(windows::Asked::Notes) => "the notifications".to_string(),
             _ if asked.is_some() => "one window".to_string(),
             View::Window => "one window".to_string(),
             View::All => "all displays".to_string(),
@@ -614,6 +627,14 @@ impl Desk {
             }
             Some(windows::Asked::One(window)) => {
                 return windows::show_one(reader, writer, window, &self.manners);
+            }
+            Some(windows::Asked::Files) => {
+                let view_only = locked(&self.manners).view_only;
+                return files::serve(reader, writer, view_only, &files::downloads()?);
+            }
+            Some(windows::Asked::Notes) => {
+                let may = || locked(&self.config).tells_of_notifications();
+                return notes::tell_of_them(reader, writer, may);
             }
             None => {}
         }

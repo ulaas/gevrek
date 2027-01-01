@@ -229,6 +229,21 @@ pub trait Commands: WmHost {
                 }
                 Ok(())
             }
+            DispatchCommand::Happened { what } => {
+                if let gevrek_model::happening::Happening::Notification { app, title, text } = &what
+                {
+                    let said = [("app", app), ("title", title), ("text", text)]
+                        .map(|(name, value)| (name.to_string(), value.clone()));
+                    self.host()
+                        .emit(RuntimeEventKind::NotificationArrived, None, said);
+                }
+                let parts = self.parts();
+                parts.core.executor.clear_state();
+                parts
+                    .core
+                    .dispatch(parts.desktop, DispatchCommand::Happened { what })?;
+                Ok(())
+            }
             DispatchCommand::Answer { id, answer } => {
                 self.host().emit(
                     RuntimeEventKind::AskAnswered,

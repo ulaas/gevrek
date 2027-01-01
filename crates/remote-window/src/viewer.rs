@@ -56,6 +56,11 @@ pub enum News {
     Cursor(Option<Cursor>),
     /// The line went, and is tried again.
     Lost,
+    /// So long it takes there and back.
+    Delay(Duration),
+    /// How far files are on their way there, in percent. `None`: they are
+    /// there.
+    Carried(Option<u8>),
     /// It ends: the window there is gone, or why it cannot be shown.
     Over(Option<String>),
     /// Something was copied here.
@@ -136,9 +141,14 @@ fn point(x: u16, y: u16, buttons: u16) -> Vec<u8> {
     message
 }
 
-fn write(mut writer: Writer, said: &Receiver<Say>) {
+/// When the other side was asked what it has not answered yet.
+type Asked = Arc<Mutex<Option<Instant>>>;
+
+fn write(mut writer: Writer, said: &Receiver<Say>, waits: &Asked) {
     let mut bytes = Vec::new();
-    let mut asked = Instant::now();
+    let now = Instant::now();
+    // (For the first time soon: how long it takes is shown.)
+    let mut asked = now.checked_sub(THERE * 4 / 5).unwrap_or(now);
     loop {
         bytes.clear();
         match said.recv_timeout(THERE.saturating_sub(asked.elapsed())) {
@@ -150,6 +160,7 @@ fn write(mut writer: Writer, said: &Receiver<Say>) {
         // stands still is answered with nothing.)
         if asked.elapsed() >= THERE {
             asked = Instant::now();
+            locked(waits).get_or_insert(asked);
             // "Send this back."
             bytes.extend([248, 0, 0, 0, 0x80, 0, 0, 0, 0]);
         }
@@ -348,16 +359,30 @@ fn one(
 
     let (say, said) = std::sync::mpsc::channel();
     let out = Out(say);
+    let waits = Asked::default();
     std::thread::Builder::new()
         .name("gevrek-remote-say".to_string())
-        .spawn(move || write(writer, &said))?;
+        .spawn({
+            let waits = Arc::clone(&waits);
+            move || write(writer, &said, &waits)
+        })?;
     *connected = true;
     // (What it was offered before the line went, it is offered again.)
     clipboard.offered.store(0, Ordering::SeqCst);
     decoder.picture.show_in(&mut locked(shown));
     tell(News::Title(title));
     tell(News::Connected(out.clone()));
-    let result = listen(&mut reader, &mut decoder, &out, shown, clipboard, tell);
+    let result = listen(&mut reader, &mut decoder, &out, shown, clipboard, |news| {
+        // (The answer to what was asked is a delay once it is known since when.)
+        match news {
+            News::Delay(_) => {
+                if let Some(asked) = locked(&waits).take() {
+                    tell(News::Delay(asked.elapsed()));
+                }
+            }
+            news => tell(news),
+        }
+    });
     reader.close();
     result
 }
@@ -373,7 +398,7 @@ fn listen(
     out: &Out,
     shown: &Mutex<Picture>,
     clipboard: &Clipboard,
-    tell: &impl Fn(News),
+    tell: impl Fn(News),
 ) -> Result<()> {
     reader.patience(Some(PATIENCE))?;
     loop {
@@ -381,7 +406,7 @@ fn listen(
             0 => {
                 reader.u8()?;
                 for _ in 0..reader.u16()? {
-                    part(reader, decoder, tell)?;
+                    part(reader, decoder, &tell)?;
                 }
                 decoder.finish()?;
                 if !decoder.picture.changed.is_empty() {
@@ -411,6 +436,8 @@ fn listen(
                     answer.push(length);
                     answer.extend(payload);
                     out.bytes(answer);
+                } else {
+                    tell(News::Delay(Duration::ZERO));
                 }
             }
             other => bail!("the other machine says something that is not known here: {other}"),
@@ -493,7 +520,7 @@ mod tests {
         let (_, writer) = gevrek_remote::line::halves(line).unwrap();
         let (mut reader, _) = gevrek_remote::line::halves(listener.accept().unwrap().0).unwrap();
         let (say, said) = std::sync::mpsc::channel();
-        std::thread::spawn(move || write(writer, &said));
+        std::thread::spawn(move || write(writer, &said, &Asked::default()));
         let out = Out(say);
         let began = Instant::now();
         std::thread::spawn(move || {

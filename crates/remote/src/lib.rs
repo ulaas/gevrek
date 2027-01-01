@@ -19,7 +19,8 @@
 //!   [`clients`]: the machines that have a key of their own.
 //! - [`server`]: the ports, and what the window manager is told.
 //! - [`windows`]: single windows, for gevrek on another machine;
-//!   [`programs`]: what it can start here. [`wm`]: the gevrek of this one.
+//!   [`files`], [`notes`]: what it is given besides. [`pairing`]: added by
+//!   a code. [`programs`]: what it can start here. [`wm`]: the gevrek of this one.
 //! - `win` and `linux`: the displays, the keyboard, the mouse and the
 //!   clipboard of each. Nothing is captured while nobody looks.
 
@@ -29,7 +30,10 @@
 pub mod clients;
 pub mod clipboard;
 pub mod encode;
+pub mod files;
 pub mod line;
+pub mod notes;
+pub mod pairing;
 pub mod programs;
 pub mod screen;
 pub mod security;

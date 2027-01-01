@@ -4136,7 +4136,14 @@ async fn mcp(address: &str) -> Result<()> {
                 serde_json::to_string(&ask_tools(address, &text).await).map_err(|e| e.to_string())
             }
             Asked::Launcher { typed, run } => send(DispatchCommand::Launcher { typed, run }).await,
-            Asked::Notify { title, text } => send(DispatchCommand::Notify { title, text }).await,
+            Asked::Notify { title, text } => {
+                send(DispatchCommand::Notify {
+                    title,
+                    text,
+                    from: String::new(),
+                })
+                .await
+            }
             Asked::Snippets => snippets::load(&file)
                 .map_err(|error| error.to_string())
                 .and_then(|all| serde_json::to_string(&all).map_err(|error| error.to_string())),
@@ -4952,6 +4959,7 @@ async fn notify_quietly(address: &str, title: &str, text: &str) {
     let command = gevrek_model::command::DispatchCommand::Notify {
         title: title.to_string(),
         text: text.to_string(),
+        from: String::new(),
     };
     match (
         WMClient::connect(address.to_string()).await,
@@ -5456,7 +5464,11 @@ async fn run() -> Result<()> {
         Commands::Notify { title, text } => {
             run_json_command(
                 &cli.address,
-                &gevrek_model::command::DispatchCommand::Notify { title, text },
+                &gevrek_model::command::DispatchCommand::Notify {
+                    title,
+                    text,
+                    from: String::new(),
+                },
             )
             .await?;
         }

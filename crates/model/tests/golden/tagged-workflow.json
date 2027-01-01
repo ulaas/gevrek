@@ -1275,7 +1275,8 @@
       "allow_unencrypted": false,
       "clipboard": true,
       "max_fps": 60,
-      "windows": false
+      "windows": false,
+      "notifications": true
     },
     "cursor": {
       "set": "molasses",

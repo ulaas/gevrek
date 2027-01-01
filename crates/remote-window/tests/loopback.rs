@@ -103,6 +103,7 @@ impl There {
                     password: PASSWORD,
                     allow_unencrypted: false,
                     client: &|_| None,
+                    pair: &|_| None,
                     admit: &|_, _| refuses.lock().unwrap().clone().map_or(Ok(()), Err),
                 };
                 let Ok(came) = let_in(&mut reader, &mut writer, &rules) else {
@@ -307,4 +308,55 @@ fn a_machine_that_is_another_one_is_not_told_the_password() {
     machine.password = "another password".to_string();
     let why = Here::new(&machine).next(over);
     assert!(why.contains("does not let"), "{why}");
+}
+
+/// Each side shows that it knows the code. One that only says it does, or
+/// lets everybody in, is not taken for the machine that is meant.
+#[test]
+fn a_machine_is_paired_by_a_code_that_both_know() {
+    use gevrek_model::remote::{RemoteTell, CODE_IS_WRONG};
+    use gevrek_remote::{pairing, windows};
+    use gevrek_remote_window::control::Control;
+    use gevrek_remote_window::line::reach;
+    const CODE: &str = "K7QF-2MXD";
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let there = std::thread::spawn(move || {
+        let (certificate, key) = Identity::make().unwrap();
+        let identity = Identity::of(certificate, key).unwrap();
+        for honest in [true, true, false] {
+            let (mut reader, mut writer) = line::halves(listener.accept().unwrap().0).unwrap();
+            let rules = Rules {
+                identity: &identity,
+                password: PASSWORD,
+                allow_unencrypted: false,
+                client: &|_| None,
+                pair: &|given| {
+                    if honest {
+                        pairing::answer(given, CODE, &identity.fingerprint)
+                    } else {
+                        Some("00".repeat(32))
+                    }
+                },
+                admit: &|_, _| Ok(()),
+            };
+            let Ok(came) = let_in(&mut reader, &mut writer, &rules) else {
+                continue;
+            };
+            let proof = came.paired.expect("it came by the code");
+            windows::tell(&mut writer, &RemoteTell::Paired { proof }).unwrap();
+            let windows = Vec::new();
+            let _ = windows::tell(&mut writer, &RemoteTell::Windows { windows });
+            // (Until it goes.)
+            let _ = reader.skip(1);
+        }
+    });
+    let pair = |code| Control::pair(reach(&address).unwrap(), code).map(drop);
+    pair("k7qf2mxd").unwrap();
+    let why = pair("K7QF-2MXE").unwrap_err();
+    assert!(why.to_string().ends_with(CODE_IS_WRONG), "{why:#}");
+    let why = pair(CODE).unwrap_err();
+    assert!(why.to_string().contains("another machine"), "{why:#}");
+    there.join().unwrap();
 }

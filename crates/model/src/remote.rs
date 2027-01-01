@@ -58,6 +58,9 @@ pub struct RemoteConfig {
     /// its own. Only over an encrypted connection, with the password, and not
     /// while somebody is shown the whole desktop.
     pub windows: bool,
+    /// gevrek on another machine that shows windows of this one shows the
+    /// notifications that arrive here as well.
+    pub notifications: bool,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -76,12 +79,18 @@ impl Default for RemoteConfig {
             clipboard: true,
             max_fps: 60,
             windows: false,
+            notifications: true,
             extra: Default::default(),
         }
     }
 }
 
 impl RemoteConfig {
+    /// Whether another machine may hear of the notifications here.
+    pub fn tells_of_notifications(&self) -> bool {
+        self.enabled && self.windows && self.notifications
+    }
+
     /// What cannot be right, as `(path, message)`.
     pub fn problems(&self) -> Vec<(String, String)> {
         let mut problems = Vec::new();
@@ -111,6 +120,14 @@ impl RemoteConfig {
 pub const WINDOWS_NAME: &str = "gevrek-windows";
 /// With a window's number behind it: to see that window alone, as VNC.
 pub const WINDOW_NAME: &str = "gevrek-window:";
+/// To be added by a pairing code: as [`WINDOWS_NAME`], after a first line that
+/// shows that the machine there knows the code too
+/// ([`RemoteTell::Paired`]).
+pub const PAIR_NAME: &str = "gevrek-pair";
+/// To give files or fetch them ([`Carried`]).
+pub const FILES_NAME: &str = "gevrek-files";
+/// To hear of the notifications ([`RemoteTell::Notified`]).
+pub const NOTES_NAME: &str = "gevrek-notes";
 
 /// Why nobody is let in for the other thing while one goes on: a machine
 /// shows its whole desktop or single windows of it, never both, and whoever
@@ -120,6 +137,10 @@ pub const DESKTOP_IS_SHOWN: &str = "Its whole desktop is being shown now. \
      Single windows of it can be shown once nobody is connected to it";
 pub const WINDOWS_ARE_SHOWN: &str = "Single windows of it are being shown now. \
      The whole desktop can be shown once nobody is connected to it";
+
+/// Why nobody is added by a code.
+pub const CODE_IS_WRONG: &str = "The code is not the one that is shown there now. \
+     Each is of use once, and for five minutes";
 
 /// What a client's own key begins with, where a password would stand.
 pub const CLIENT_KEY: &str = "gevrek-key:";
@@ -186,8 +207,52 @@ pub enum RemoteTell {
     Introduced { key: String },
     /// The answer to [`RemoteAsk::Leave`].
     Left,
+    /// To one that came by a pairing code: this machine knows it as well.
+    Paired { proof: String },
+    /// A notification arrived.
+    Notified {
+        app: String,
+        title: String,
+        text: String,
+    },
+    /// Nothing new: said now and then, so that a line that went is noticed.
+    There,
     /// What was asked is not done, and why, as a sentence.
     Refused { why: String },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What is said about files that are carried: a line of JSON for each, a
+/// file's bytes right behind its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "carried", rename_all = "snake_case")]
+pub enum Carried {
+    /// The machine there waits for what comes next.
+    Ready,
+    /// Files follow.
+    Give,
+    /// A file or a folder is wanted.
+    Want {
+        path: String,
+    },
+    /// A folder, and what is in it after it (`site`, `site/index.html`).
+    Folder {
+        name: String,
+    },
+    File {
+        name: String,
+        size: u64,
+    },
+    /// That was all.
+    Done,
+    /// All of it arrived; where it is.
+    Taken {
+        places: Vec<String>,
+    },
+    Refused {
+        why: String,
+    },
     #[serde(other)]
     Unknown,
 }

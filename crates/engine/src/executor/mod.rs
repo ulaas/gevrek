@@ -228,6 +228,9 @@ pub enum RuntimeEventKind {
     /// Something came of a question (`DispatchCommand::Ask`): `id`, and
     /// `answer` (`shown`, `yes` or `no`).
     AskAnswered,
+    /// A notification arrived (`DispatchCommand::Happened`): `app`, `title`
+    /// and `text`.
+    NotificationArrived,
 }
 
 impl RuntimeEventKind {
@@ -276,13 +279,14 @@ impl RuntimeEventKind {
             Self::WindowAttention => "window.attention",
             Self::StatusChanged => "status.changed",
             Self::AskAnswered => "ask.answered",
+            Self::NotificationArrived => "notification.arrived",
         }
     }
 }
 
 impl RuntimeEventKind {
     /// Every kind, for lists and tests.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::RuntimeStarted,
         Self::RuntimeStopping,
         Self::ConfigurationReloaded,
@@ -326,6 +330,7 @@ impl RuntimeEventKind {
         Self::WindowAttention,
         Self::StatusChanged,
         Self::AskAnswered,
+        Self::NotificationArrived,
     ];
 
     /// The event subscribers are told of for a window event of the
