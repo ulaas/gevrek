@@ -85,8 +85,16 @@ on the hardware, and how to log into it. What a working session needs:
   test-support`; `cargo xtask bench --keep` keeps this machine's times,
   and `cargo xtask bench` fails where a case takes a tenth longer.
 
+- After a new dependency: `python scripts/third-party-notices.py`.
+- From Windows: clippy for the whole workspace there, Linux through
+  `scripts/wsl-cargo.sh` without `gevrek-win32` (`-j 3` where WSL runs out
+  of memory), and `scripts/check-macos.sh`.
+
 **Seeing a change**
 
+- The launcher without a desktop: `cargo test -p gevrek-shell
+  the_launcher_is_drawn_to_be_looked_at -- --ignored`, with the picture's
+  place in `GEVREK_LOOK_OUT` and what is typed in `GEVREK_LOOK_QUERY`.
 - `scripts/run-nested.sh`: the window manager, the panel, the studio and
   a terminal in one 1920x1080 window of the desktop you are on. The
   configuration is `target/nested/config.json` (the example Aurora the
@@ -489,11 +497,7 @@ and becomes a test item in section 1 until it is seen.
       choosing a part of the screen and a colour, changing the sound's
       device, a browser's tabs, a program taken off or started again, two
       taps of a key and Caps Lock as four keys, confetti, `gevrek links on`.
-- [ ] **any** What is left of it: sandboxed plugins (WebAssembly; whose code
-      runs, with which rights, is to be decided first), the camera in the
-      launcher itself, cards under the empty field (the next meeting, a
-      timer, the weather), formatted text put back on Linux and macOS, menu
-      items and tabs there, files dragged out of the launcher, `.rayconfig`.
+- What is left of it has a section of its own, 2g.
 - [x] **any** The clipboard's history kept encrypted (Windows; elsewhere in
       files only the person can read).
 - [ ] **any** A surface waits a moment for its icons before it is shown.
@@ -650,6 +654,78 @@ are live pictures, as in the overview.
       gevrek (with beacon).
 - [ ] **any** (M-L) 5.5 Dictation.
 
+### 2g. The launcher: what is left after Switchblade's
+
+Written down on 2027-01-01, when the launcher's tools (2c) were merged.
+"Switchblade's" paths are in its own source. What only macOS lacks is in
+section 4. Nothing of it stands before 2f's phase 1; the faults come first,
+the small ones go beside 2f's phase 2, the large ones wait for a decision or
+for a pass of their own. Sizes as in 2f.
+
+**Faults**
+
+- [ ] **any** (S) G1 A tool that has an answer is not followed by files that
+      match loosely: `gevrek ask "72 f to c"` prints the degrees and then
+      files with those letters somewhere in their names. (Seen 2027-01-01.)
+- [ ] **W** (S-M) G2 Snippets are not put in where a password is typed: such
+      a field is not told apart from others (`crates/system/src/typing.rs`).
+- [ ] **W** (M) G3 `menu` finds what is in a menu a program draws itself;
+      now only the menu's title (`crates/system/src/controls.rs`).
+
+**Small, in any order**
+
+- [ ] **any** (S) G4 A half goes on across the displays when asked for
+      again; now it goes through a half, two thirds and a third.
+- [ ] **any** (S) G5 Hiding a program's windows, and showing them again.
+- [ ] **W** (S) G6 Caps Lock as four keys: another key instead of it,
+      without Shift, and what a tap alone does
+      (`crates/system/src/hyper.rs`).
+- [ ] **any** (M) G7 `shots` finds a picture of the screen by the words in
+      it, not only by its file's name (`words` in `read_picture.rs`).
+- [ ] **any** (S-M) G8 GIFs move in the list; GIPHY as a second source.
+- [ ] **any** (M) G9 Files dragged out of the launcher.
+- [ ] **any** (S-M) G10 `.rayconfig` files read by the import.
+- [ ] **any** (S-M) G11 Emoji put together: up to six in a row kept under a
+      name, found as any emoji is and copied whole. Switchblade's:
+      `src/emoji/emoji_combos.blood`.
+- [ ] **any** (S) G12 A page with what is new. gevrek keeps no list of
+      changes yet: that comes first ("0.7.0 for people", section 6).
+- [ ] **any** (S) G13 A page on keeping the settings the same on several
+      machines: which files may go into a repository, which hold something
+      private and which never leave the machine. Switchblade syncs nothing
+      itself either, it has such a page (`docs/SYNC.md`).
+
+**What works on Windows and not on Linux**
+
+- [ ] **L** (M) G14 Menu items and tabs (`controls.rs`).
+- [ ] **L** (M) G15 Snippets while one types, and a modifier pressed twice:
+      both need the compositor to tell (`typing.rs`, `hyper.rs`). Four keys
+      on Caps Lock are there by `caps:hyper`.
+- [ ] **L** (S-M) G16 Formatted text put back on the clipboard, and
+      `copies_not_from`.
+- [ ] **L** (M) G17 `uninstall`, and "Open with…".
+- [ ] **L** (S) G18 Newer emoji drawn: the system's font of them has no
+      outlines. (The same on macOS.)
+
+**Large**
+
+- [ ] **any** (M) G19 Cards under the empty field: what is next, the
+      weather, the clipboard, a timer, what plays, a share's price. Most of
+      the data is in the tools already. Switchblade's: `src/widgets`.
+- [ ] **any** (L) G20 The camera in the launcher: a live picture, mirrored,
+      a photo, QR codes read as they are held up (`codes` in
+      `read_picture.rs` reads them). Now `Camera` opens the system's program
+      on Windows and macOS. Switchblade's: `src/camera`.
+- [ ] **person** G21 Plugins in WebAssembly, decided: whether at all, what
+      they may reach, and whether they are Switchblade's (its `schema = 2`,
+      `plugin_abi = 1`, CBOR) or of a kind of gevrek's own.
+- [ ] **any** (L) G22 Plugins, after G21: a runtime such as `wasmi`, limits
+      on memory and work, a question when one is installed, `ext install`,
+      `list` and `remove`, secrets and storage, then views, answers in the
+      list and cards (after G19). Now `crates/launch/src/packs.rs` has
+      `schema = 1` only. Switchblade's: `docs/PLUGINS.md`, `libs/plugin`,
+      `plugins/`.
+
 ---
 
 ## 3. Waiting for Windows
@@ -724,6 +800,16 @@ work.
 - [ ] **person, M** The studio's Default applications: a browser picked
       is asked for by macOS and then opens links; a picture viewer picked
       for `public.png` opens PNG files.
+- The launcher (section 2g) on macOS:
+  - [ ] **M** What needs a permission gevrek does not ask for yet, decided
+        and built together: snippets while one types, a modifier pressed
+        twice and Caps Lock as four keys, menu items and tabs.
+  - [ ] **M** Formatted text put back on the clipboard, `copies_not_from`.
+  - [ ] **M** "Open with…", and `uninstall`, with the files a program
+        leaves behind, as Switchblade does there.
+  - [ ] **M** The colour picker.
+  - [ ] **M** `gevrek links`: macOS hands addresses only to an application
+        in a bundle.
 - [ ] **M** macOS in the release workflow: built, signed with a Developer
       ID and notarized on a macOS runner (the secrets are the person's).
 - [ ] **person** What plays on macOS: MediaRemote answers only Apple's
@@ -800,3 +886,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2027-01-01 | Windows 11 | 2f, 1.5: the panel's module `programs` and its list; `gevrek status` in a shell of beacon's | Drawn to pictures, not seen on a running desktop |
 | 2027-01-01 | Windows 11 | 2f, 1.6: `gevrek shell next_waiting`, Super+Shift+N | Its steps are tested; not seen on a running desktop |
 | 2027-01-01 | Windows 11 | 2f, 1.7: `gevrek confirm` | 1.4 to 1.7 were tried on Linux (WSL, `--backend headless`) with the real shell and terminals; that found a status of a workspace out of sight not asking for attention, mended. Not seen on Windows |
+| 2027-01-01 | Windows 11 | 2f's 1.4 to 1.7 and the launcher's tools are on `main` together (`d8ce360`); what is left of the launcher written down as section 2g, macOS' part of it in section 4 | Only this file changed |
