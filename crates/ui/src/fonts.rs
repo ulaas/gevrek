@@ -247,15 +247,16 @@ pub fn install(ctx: &egui::Context, settings: &Settings, area: Option<Area>) {
                 .push("symbols".to_owned());
         }
     }
-    // The newer emoji, in the launcher, which lists them all: in one colour,
-    // from Windows' own font. (The others' have pictures and no outlines.)
+    // The system's emoji, in their colours, in the launcher, which lists them
+    // all: before the symbol font, which has the older ones, in one colour.
     if area == Some(Area::Launcher) {
         if let Some(bytes) = emoji_font() {
             let name = "emoji".to_owned();
             let data = egui::FontData::from_static(bytes);
             fonts.font_data.insert(name.clone(), data.into());
-            let behind = fonts.families.entry(FontFamily::Proportional).or_default();
-            behind.push(name);
+            let all = fonts.families.entry(FontFamily::Proportional).or_default();
+            let symbols = all.iter().position(|one| one == "symbols");
+            all.insert(symbols.unwrap_or(all.len()), name);
         }
     }
     // (Families of their own are added over these again, by `with_families`.)
@@ -263,12 +264,36 @@ pub fn install(ctx: &egui::Context, settings: &Settings, area: Option<Area>) {
     ctx.set_fonts(fonts);
 }
 
+/// The system's font of emoji.
+#[cfg(windows)]
 fn emoji_font() -> Option<&'static [u8]> {
-    if !cfg!(windows) {
-        return None;
-    }
     let root = std::env::var_os("SystemRoot")?;
     file(&Path::new(&root).join("Fonts").join("seguiemj.ttf"))
+}
+
+/// The system's font of emoji: nearly 200 MB, of which little is looked at.
+#[cfg(target_os = "macos")]
+fn emoji_font() -> Option<&'static [u8]> {
+    static MAPPED: OnceLock<Option<memmap2::Mmap>> = OnceLock::new();
+    let mapped = MAPPED.get_or_init(|| {
+        let file = std::fs::File::open("/System/Library/Fonts/Apple Color Emoji.ttc").ok()?;
+        // SAFETY: the file is on the system's sealed volume: nobody writes it.
+        unsafe { memmap2::Mmap::map(&file) }.ok()
+    });
+    mapped.as_deref()
+}
+
+/// The font of emoji fontconfig prefers, if it has the newer ones in colour;
+/// else the first that does.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn emoji_font() -> Option<&'static [u8]> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        let all = fc_list(":color=true:charset=1f973");
+        let preferred = fc_match("emoji").filter(|path| all.contains(path));
+        preferred.or_else(|| all.into_iter().next()).map(Into::into)
+    });
+    path.as_deref().and_then(file)
 }
 
 /// The fonts [`install`] put into a context, before [`with_families`]
@@ -423,13 +448,17 @@ pub(crate) fn symbol_font() -> Option<&'static [u8]> {
 
 /// The first TrueType/OpenType file fontconfig lists for `pattern`.
 fn fc_list_first(pattern: &str) -> Option<String> {
+    fc_list(pattern).into_iter().next()
+}
+
+/// The TrueType/OpenType files fontconfig lists for `pattern`.
+fn fc_list(pattern: &str) -> Vec<String> {
     let out = std::process::Command::new("fc-list")
         .args(["-f", "%{file}\n", pattern])
         .output()
-        .map_err(|error| log::debug!("fc-list did not start: {error}"))
-        .ok()?;
-    let mut files: Vec<String> = String::from_utf8(out.stdout)
-        .ok()?
+        .map_err(|error| log::debug!("fc-list did not start: {error}"));
+    let out = out.map(|out| out.stdout).unwrap_or_default();
+    let mut files: Vec<String> = String::from_utf8_lossy(&out)
         .lines()
         .filter(|path| {
             let lower = path.to_lowercase();
@@ -439,7 +468,7 @@ fn fc_list_first(pattern: &str) -> Option<String> {
         .collect();
     // (fc-list's order is no order: the same font each run, by its name.)
     files.sort();
-    files.into_iter().next()
+    files
 }
 
 // ---- the fonts the system has ----
@@ -798,5 +827,31 @@ mod tests {
         }
         assert_eq!(read, fonts);
         assert!(!read.read("radius", "3"));
+    }
+
+    #[test]
+    fn emoji_are_drawn_in_their_colours() {
+        if emoji_font().is_none() {
+            return; // (A system without one.)
+        }
+        let ctx = egui::Context::default();
+        install(&ctx, &Settings::default(), Some(Area::Launcher));
+        let coloured = |text: &str| {
+            let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.label(text);
+            });
+            drawn.textures_delta.clear();
+            let image = ctx.fonts(|fonts| fonts.image());
+            let grey = |one: &egui::Color32| one.r() == one.g() && one.g() == one.b();
+            image.pixels().iter().filter(|one| !grey(one)).count()
+        };
+        assert_eq!(coloured("words 123"), 0);
+        // An older one, a newer one, and one made of several.
+        let mut before = 0;
+        for emoji in ["\u{1f600}", "\u{1f973}", "\u{1f469}\u{200d}\u{1f680}"] {
+            let now = coloured(emoji);
+            assert!(now > before, "{emoji}");
+            before = now;
+        }
     }
 }

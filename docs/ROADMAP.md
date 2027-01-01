@@ -784,8 +784,8 @@ for a pass of their own. Sizes as in 2f.
 - [x] **L** (S-M) G16 Formatted text put back on the clipboard, and
       `copies_not_from` *(2027-01-01)*.
 - [x] **L** (M) G17 `uninstall`, and "Open with…" *(2027-01-01)*.
-- [ ] **L** (S) G18 Newer emoji drawn: the system's font of them has no
-      outlines. (The same on macOS.)
+- [x] **L** (S) G18 Newer emoji drawn, in their colours, from the system's
+      font; the same on macOS and Windows *(2027-01-01)*.
 
 **Large**
 
