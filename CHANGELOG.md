@@ -35,6 +35,9 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **Cards in the launcher.** Under the empty field stand the next event, the
+  timer that is due first and what plays. The weather of a place, the prices
+  of shares and the text copied last can be added in the settings.
 - **What is in a menu on Windows.** In `menu`, a menu that a program draws
   itself can be chosen to list what is in it.
 - **Snippets while you type on Linux.** With `expand` on, a snippet's word

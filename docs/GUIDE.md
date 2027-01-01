@@ -1018,6 +1018,9 @@ state folder.
   "online": true,
   "gifs_key": "",
   "giphy_key": "",
+  "cards": ["event", "timer", "playing", "weather", "share"],
+  "cards_weather": "Oslo",
+  "cards_shares": ["AAPL"],
   "compact": false,
   "private": false,
   "double_tap": "none",
@@ -1032,7 +1035,16 @@ empty, there is none, and several (`"mdn wiki"`) are offered in that order. An a
 of gevrek's commands by the name it has after a `>`. `favourites` stand first
 while nothing is typed, and what is `hidden` is not listed. `copies` is how
 many copied texts are remembered; one with a word of `copies_not` in it is
-not. `compact` shows only the field until something is typed. `private` leaves
+not. `cards` stand under the field while nothing is typed, four at the most
+and each only while it has something to show: what is next in the calendars
+(chosen, the meeting is joined or the agenda opens), the timer that is due
+first, what plays (chosen, it stops or goes on), the weather at
+`cards_weather` and the prices of `cards_shares`. `"clipboard"` adds the text
+copied last, which whoever sees the launcher open can read. Tab goes along the
+row and then the cards. The weather and the prices are asked for when the
+launcher opens, at most every quarter of an hour, and only once a place or a
+share is named; `"online": false` keeps them from being asked.
+`compact` shows only the field until something is typed. `private` leaves
 the launcher out of pictures of the screen and of what is shared of it (on
 Linux a layer rule for `gevrek-launcher` does that). `folders` are looked through for files besides your home, but for what
 is `ignored`.

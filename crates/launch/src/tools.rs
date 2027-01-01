@@ -23,6 +23,7 @@ use crate::{
     snippets, space, text, web, Answer,
 };
 use gevrek_model::command::DispatchCommand;
+use gevrek_model::settings::{LauncherCard, LauncherProfile};
 use gevrek_model::workflow::{self, Workflow};
 use jiff::ZonedDateTime;
 use serde_json::{json, Value};
@@ -114,6 +115,15 @@ pub struct Window {
     pub title: String,
 }
 
+/// What a player has on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playing {
+    pub title: String,
+    pub artist: String,
+    /// It plays now, and is not stopped.
+    pub plays: bool,
+}
+
 /// Something that can be pressed in another program's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pressed {
@@ -149,6 +159,9 @@ struct Read {
 /// The menus that were opened to be read. (Kept here: the launcher is made
 /// anew each time it opens, as it does to show them.)
 static READ: std::sync::Mutex<Vec<Read>> = std::sync::Mutex::new(Vec::new());
+
+/// So many cards are there at the most.
+pub const CARDS: usize = 4;
 
 /// How long it counts: the items may be others later.
 const READ_FOR: Duration = Duration::from_secs(300);
@@ -218,6 +231,8 @@ pub struct System {
     pub tabs: fn(&Window) -> Vec<Pressed>,
     /// Press one of them in that window.
     pub press: fn(&Window, &Pressed) -> Result<(), String>,
+    /// What plays, or nothing.
+    pub playing: fn() -> Option<Playing>,
     /// What is in a menu that the window's program draws itself: it is
     /// opened for it, read and closed. Nothing: it stays open.
     pub within: fn(&Window, &Pressed) -> Result<Vec<Pressed>, String>,
@@ -758,6 +773,23 @@ struct Days {
     not: Vec<String>,
 }
 
+const NOTHING_TO_COME: &str = "Nothing is to come";
+
+/// A calendar's text, kept for a quarter of an hour: the launcher is made
+/// anew each time it opens, and its card asks for it each time.
+fn calendar(address: &str) -> Result<String, String> {
+    static KEPT: LazyLock<Mutex<HashMap<String, (Instant, String)>>> =
+        LazyLock::new(Default::default);
+    if let Some((at, text)) = held(&KEPT).get(address) {
+        if at.elapsed() < Duration::from_secs(900) {
+            return Ok(text.clone());
+        }
+    }
+    let text = web::calendar(address)?;
+    held(&KEPT).insert(address.to_string(), (Instant::now(), text.clone()));
+    Ok(text)
+}
+
 /// Where windows stood before they were put somewhere, by their numbers.
 static BEFORE: LazyLock<Mutex<HashMap<u64, Frame>>> = LazyLock::new(Default::default);
 
@@ -1255,6 +1287,7 @@ pub struct Tools {
     snippets: Vec<Snippet>,
     running: Later<(Vec<Process>, Vec<Listener>)>,
     pages: Later<Vec<Answer>>,
+    playing: Later<Option<Playing>>,
     rates: Later<web::Rates>,
     spots: Later<Spots>,
     notes: Vec<Note>,
@@ -1324,6 +1357,7 @@ impl Tools {
         let heard = [
             self.running.hear(),
             self.pages.hear(),
+            self.playing.hear(),
             self.rates.hear(),
             self.spots.hear(),
             self.days.hear(),
@@ -1343,6 +1377,7 @@ impl Tools {
     pub fn waits(&self) -> bool {
         self.running.waits()
             || self.pages.waits()
+            || self.playing.waits()
             || self.rates.waits()
             || self.spots.waits()
             || self.days.waits()
@@ -2446,7 +2481,7 @@ impl Tools {
                 days.events.extend(agenda::events(&text, &now, 60));
             }
             for address in addresses.iter().filter(|one| !one.trim().is_empty()) {
-                match web::calendar(address) {
+                match calendar(address) {
                     Ok(text) => days.events.extend(agenda::events(&text, &now, 60)),
                     // (Not the address: it may hold a key.)
                     Err(why) => days.not.push(why),
@@ -2535,7 +2570,7 @@ impl Tools {
         }));
         if found.is_empty() && words.is_empty() {
             found.push(Found::new(
-                "Nothing is to come",
+                NOTHING_TO_COME,
                 format!("Calendars (.ics) are read from {folder}, and from desktop.shell.launcher.calendars"),
                 Sign::Clock,
                 Act::Copy(folder),
@@ -3699,6 +3734,128 @@ impl Tools {
         }
     }
 
+    /// The cards under the empty field: each that has something to show.
+    pub fn cards(&mut self, profile: &LauncherProfile, copied: &[String]) -> Vec<Found> {
+        let mut all = Vec::new();
+        for card in &profile.cards {
+            match card {
+                LauncherCard::Event => all.extend(self.event_card()),
+                LauncherCard::Timer => {
+                    let now = jiff::Timestamp::now().as_second();
+                    let timers = held(&TIMERS.0).all.clone();
+                    let first = timers
+                        .into_iter()
+                        .filter(|timer| timer.paused.is_none())
+                        .min_by_key(|timer| timer.left(now));
+                    all.extend(first.map(|timer| {
+                        let left = timers::shown(timer.left(now));
+                        let act = Act::Type("timers ".to_string());
+                        Found::new(left, timer.label, Sign::Clock, act)
+                    }));
+                }
+                LauncherCard::Playing => all.extend(self.playing_card()),
+                LauncherCard::Weather => {
+                    let place = profile.cards_weather.trim().to_string();
+                    let typed = format!("weather {place}");
+                    if !place.is_empty() {
+                        all.extend(self.asked_card(typed, move || web::weather(&place)));
+                    }
+                }
+                LauncherCard::Share => {
+                    for share in &profile.cards_shares {
+                        let typed = format!("${}", share.trim());
+                        if let Some(share) = web::share(&typed) {
+                            all.extend(self.asked_card(typed, move || web::price(&share)));
+                        }
+                    }
+                }
+                LauncherCard::Clipboard => {
+                    let newest = copied.iter().find(|text| !text.trim().is_empty());
+                    all.extend(newest.map(|text| {
+                        let copy = Act::Copy(text.clone());
+                        Found::new(text::one_line(text), "Copied last", Sign::Copied, copy)
+                    }));
+                }
+            }
+        }
+        for card in &mut all {
+            card.more.clear();
+        }
+        all.truncate(CARDS);
+        all
+    }
+
+    /// What is next: of a meeting to join, or a day, the agenda's first line.
+    fn event_card(&mut self) -> Option<Found> {
+        // (Else the first line says that there is nothing.)
+        let days = self.days()?;
+        if days.events.is_empty() && days.people.is_empty() {
+            return None;
+        }
+        let next = self.agenda("").into_iter().next()?;
+        if next.sign != Sign::Clock || next.title == NOTHING_TO_COME {
+            return None;
+        }
+        match next.act {
+            Act::Open(_) => Some(next),
+            Act::Nothing | Act::Type(_) => None,
+            _ => Some(Found {
+                act: Act::Type("agenda ".to_string()),
+                ..next
+            }),
+        }
+    }
+
+    fn playing_card(&mut self) -> Option<Found> {
+        let ask = self.setting.system?.playing;
+        let lasts = Duration::from_secs(2);
+        let known = self
+            .playing
+            .get("playing", Duration::ZERO, lasts, move || Ok(ask()));
+        let playing = known?.as_ref().ok()?.as_ref()?;
+        let state = match (playing.artist.trim(), playing.plays) {
+            ("", true) => "Plays".to_string(),
+            ("", false) => "Stopped for now".to_string(),
+            (artist, true) => artist.to_string(),
+            (artist, false) => format!("{artist}  \u{b7}  stopped for now"),
+        };
+        let other = json!({"command": "shell", "action": "media_play_pause"});
+        let act = Act::Dispatch(vec![other]);
+        let title = playing.title.trim();
+        (!title.is_empty()).then(|| Found::new(title, state, Sign::Sound, act))
+    }
+
+    /// What another machine answers, by what is typed for it. It is kept for
+    /// a quarter of an hour: the launcher is made anew each time it opens.
+    fn asked_card(
+        &mut self,
+        typed: String,
+        ask: impl FnOnce() -> Result<Vec<Answer>, String> + Send + 'static,
+    ) -> Option<Found> {
+        static KEPT: LazyLock<Mutex<HashMap<String, (Instant, Answer)>>> =
+            LazyLock::new(Default::default);
+        if !self.setting.online {
+            return None;
+        }
+        let card = |answer: &Answer| {
+            let card = Found::of_answer(answer, Sign::Web);
+            Found {
+                act: Act::Type(typed.clone()),
+                ..card
+            }
+        };
+        let quarter = Duration::from_secs(900);
+        if let Some((at, answer)) = held(&KEPT).get(&typed) {
+            if at.elapsed() < quarter {
+                return Some(card(answer));
+            }
+        }
+        let known = self.pages.get(&typed, Duration::ZERO, quarter, ask);
+        let answer = known?.as_ref().ok()?.first()?;
+        held(&KEPT).insert(typed.clone(), (Instant::now(), answer.clone()));
+        Some(card(answer))
+    }
+
     /// What is typed after a word that asks other machines; else why not.
     fn may_ask(&self, typed: &str, what: &str) -> Result<String, Vec<Found>> {
         let (title, detail) = match () {
@@ -4113,6 +4270,46 @@ mod tests {
     }
 
     #[test]
+    fn a_card_is_there_only_while_it_has_something_to_show() {
+        let mut tools = tools();
+        tools.setting.system = Some(a_system());
+        tools.setting.online = false;
+        let mut profile = LauncherProfile {
+            cards_weather: "Oslo".to_string(),
+            cards_shares: vec!["AAPL".to_string()],
+            ..Default::default()
+        };
+        let begun = Instant::now();
+        let playing = loop {
+            tools.hear();
+            // (Other tests may have a timer run.)
+            let mut all = tools.cards(&profile, &[]);
+            all.retain(|one| one.sign != Sign::Clock);
+            if let Some(card) = all.pop() {
+                assert!(all.is_empty(), "nothing is asked of other machines");
+                break card;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(playing.title, "A Song");
+        assert!(playing.detail.starts_with("A Band"), "{}", playing.detail);
+        assert!(
+            matches!(&playing.act, Act::Dispatch(all) if all[0]["action"] == "media_play_pause")
+        );
+        // What was copied is shown where that is asked for, and only then.
+        let copied = [" ".to_string(), "two\nlines".to_string()];
+        profile.cards = vec![LauncherCard::Clipboard];
+        let all = tools.cards(&profile, &copied);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].act, Act::Copy("two\nlines".to_string()));
+        profile.cards = vec![LauncherCard::Clipboard; 9];
+        assert_eq!(tools.cards(&profile, &copied).len(), CARDS);
+        profile.cards.clear();
+        assert!(tools.cards(&profile, &copied).is_empty());
+    }
+
+    #[test]
     fn a_menu_a_program_draws_itself_is_opened_to_be_read() {
         let mut tools = tools();
         let drawn = |path: &[&str]| Pressed {
@@ -4240,6 +4437,13 @@ mod tests {
             tabs: |_| Vec::new(),
             press: |_, _| Ok(()),
             within: |_, _| Ok(Vec::new()),
+            playing: || {
+                Some(Playing {
+                    title: "A Song".to_string(),
+                    artist: "A Band".to_string(),
+                    plays: false,
+                })
+            },
             program: |_| None,
             sessions: || {
                 let one = |name: &str, windows: &[u32], shells: &[&str]| Session {

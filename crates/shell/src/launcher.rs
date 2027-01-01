@@ -390,6 +390,9 @@ pub struct Launcher {
     opened: bool,
     /// When the lines were made, for those that change by themselves.
     made: std::time::Instant,
+    /// The cards under the empty field, and when they were made.
+    cards: Arc<[Entry]>,
+    cards_made: Option<std::time::Instant>,
 }
 
 /// How many lines are shown.
@@ -554,6 +557,8 @@ impl Launcher {
             armed: None,
             opened: false,
             made: std::time::Instant::now(),
+            cards: Default::default(),
+            cards_made: None,
         }
     }
 
@@ -1321,7 +1326,9 @@ impl Launcher {
         // What came late, and what changes by itself: made again, the
         // choice where it was.
         let mut same = None;
-        let later = self.tools.hear()
+        let heard = self.tools.hear();
+        self.make_cards(heard);
+        let later = heard
             || self.tools.ticks(&self.typed)
                 && self.made.elapsed() >= std::time::Duration::from_secs(1);
         if later && self.results.query.as_deref() == Some(self.typed.as_str()) {
@@ -1353,10 +1360,43 @@ impl Launcher {
         }
     }
 
+    /// The cards are made again once a second, and when something came.
+    fn make_cards(&mut self, heard: bool) {
+        let wanted = self.typed.is_empty()
+            && self.actions_of.is_none()
+            && self.others_of.is_none()
+            && !(self.profile.compact && !self.opened);
+        let second = std::time::Duration::from_secs(1);
+        if wanted && !heard && self.cards_made.is_some_and(|at| at.elapsed() < second) {
+            return;
+        }
+        let lines = self.lines();
+        self.cards_made = wanted.then(std::time::Instant::now);
+        self.cards = match wanted {
+            true => {
+                let all = self.tools.cards(&self.profile, &self.copied);
+                all.iter().map(|one| self.entry_of_found(one)).collect()
+            }
+            false => Default::default(),
+        };
+        if lines != self.lines() {
+            // (Other pages than before.)
+            let at = self.results.offset + self.chosen;
+            self.results.visible = None;
+            self.select(at);
+        }
+    }
+
+    /// How many lines there is room for: the cards take that of one.
+    fn lines(&self) -> usize {
+        SHOWN - usize::from(!self.cards.is_empty())
+    }
+
     fn select(&mut self, at: usize) {
+        let lines = self.lines();
         let results = &mut self.results;
         let at = at.min(results.hits.len().saturating_sub(1));
-        let offset = at / SHOWN * SHOWN;
+        let offset = at / lines * lines;
         if offset != results.offset {
             results.offset = offset;
             results.visible = None;
@@ -1373,7 +1413,7 @@ impl Launcher {
         }
         let entries: Arc<[Entry]> = results.hits[results.offset..]
             .iter()
-            .take(SHOWN)
+            .take(self.lines())
             .map(|&hit| self.entry(hit))
             .collect();
         self.results.visible = Some(entries.clone());
@@ -1390,7 +1430,7 @@ impl Launcher {
         let offset = self
             .results
             .offset
-            .saturating_add_signed(direction * SHOWN as isize);
+            .saturating_add_signed(direction * self.lines() as isize);
         if offset < self.results.hits.len() && offset != self.results.offset {
             self.select(offset + self.chosen);
         }
@@ -1936,6 +1976,17 @@ fn system() -> tools::System {
             std::fs::read_link(format!("/proc/{process}/exe")).ok()
         }
     }
+    fn playing() -> Option<tools::Playing> {
+        #[cfg(target_os = "linux")]
+        let now = crate::media::playing()?;
+        #[cfg(not(target_os = "linux"))]
+        let now = gevrek_system::playing::playing(|_, _| false)?;
+        Some(tools::Playing {
+            title: now.title,
+            artist: now.artist,
+            plays: now.playing,
+        })
+    }
     fn sessions() -> Option<Vec<tools::Session>> {
         let state = gevrek_system::beacon::state_now()?;
         Some(sessions_of(state))
@@ -1953,6 +2004,7 @@ fn system() -> tools::System {
         tabs,
         press,
         within,
+        playing,
         program,
         sessions,
         is_session: gevrek_system::beacon::is_session,
@@ -2407,7 +2459,8 @@ pub fn draw(
     let recent = launcher.recent();
     static FIXED: LazyLock<Vec<(&str, Entry)>> = LazyLock::new(always_there);
     let fixed = &*FIXED;
-    let row_len = recent.len() + fixed.len();
+    let cards = launcher.cards.clone();
+    let row_len = recent.len() + fixed.len() + cards.len();
     let mut completed = None;
     if context.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)) {
         launcher.on_row = tabbed(launcher.on_row, row_len, true);
@@ -2426,6 +2479,10 @@ pub fn draw(
         }
     }
     if launcher.tools.ticks(&launcher.typed) {
+        context.request_repaint_after(std::time::Duration::from_secs(1));
+    }
+    if !launcher.cards.is_empty() {
+        // (A timer runs, and a piece ends.)
         context.request_repaint_after(std::time::Duration::from_secs(1));
     }
     if launcher.remote.waits() || launcher.tools.waits() {
@@ -2530,6 +2587,7 @@ pub fn draw(
                 launcher.open_actions();
             }
             launcher.refresh();
+            let cards = launcher.cards.clone();
             let results = &mut launcher.results;
             let count = results.hits.len();
             results.wheel += context.input(|i| {
@@ -2643,10 +2701,11 @@ pub fn draw(
                     }
                     let offset = launcher.results.offset;
                     ui.add_space(8.0);
-                    if count > SHOWN && !small {
+                    let lines = launcher.lines();
+                    if count > lines && !small {
                         if ui
                             .add_enabled(
-                                offset + SHOWN < count,
+                                offset + lines < count,
                                 egui::Button::new(theme::icons::CARET_RIGHT),
                             )
                             .on_hover_text("Next page (Page Down)")
@@ -2658,7 +2717,7 @@ pub fn draw(
                             egui::RichText::new(format!(
                                 "{}-{} / {}",
                                 offset + 1,
-                                (offset + SHOWN).min(count),
+                                (offset + lines).min(count),
                                 count
                             ))
                             .size(12.0)
@@ -2711,7 +2770,10 @@ pub fn draw(
             if (enter || gamescope || ctrl_enter) && !asked.close && asked.run.is_none() {
                 asked.run = match launcher.on_row {
                     Some(at) if at < recent.len() => Some(recent[at].clone()),
-                    Some(at) => Some(fixed[at - recent.len()].1.clone()),
+                    Some(at) => match fixed.get(at - recent.len()) {
+                        Some((_, entry)) => Some(entry.clone()),
+                        None => cards.get(at - recent.len() - fixed.len()).cloned(),
+                    },
                     // (A line that is not shown is not chosen.)
                     None if small => None,
                     None => entries.get(launcher.chosen).cloned(),
@@ -2729,6 +2791,14 @@ pub fn draw(
             }
             if !small {
                 ui.separator();
+            }
+            if !small && !cards.is_empty() {
+                let on = launcher
+                    .on_row
+                    .and_then(|at| at.checked_sub(recent.len() + fixed.len()));
+                if let Some(at) = draw_cards(ui, palette, &cards, on) {
+                    asked.run = Some(cards[at].clone());
+                }
             }
             let room = ui.available_rect_before_wrap();
             let wide = match &shown {
@@ -2967,6 +3037,67 @@ pub fn draw(
     });
     asked.close |= asked_elsewhere;
     asked
+}
+
+/// The cards beside each other, in the room of one line; which of them was
+/// pressed. `on`: the one that Tab went to.
+fn draw_cards(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    cards: &[Entry],
+    on: Option<usize>,
+) -> Option<usize> {
+    const BETWEEN: f32 = 8.0;
+    let (room, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::hover());
+    let count = cards.len() as f32;
+    let wide = (room.width() - BETWEEN * (count - 1.0)) / count;
+    let mut pressed = None;
+    for (at, card) in cards.iter().enumerate() {
+        let left = room.left() + at as f32 * (wide + BETWEEN);
+        let place = egui::Rect::from_min_size(egui::pos2(left, room.top()), egui::vec2(wide, 42.0));
+        let response = ui.interact(
+            place,
+            ui.scope_id().with(("card", at)),
+            egui::Sense::click(),
+        );
+        let fill = match on == Some(at) {
+            true => theme::mix(palette.surface, palette.accent, 0.22),
+            false if response.hovered() => palette.control_hover(),
+            false => palette.control,
+        };
+        ui.painter().rect_filled(place, 8.0, fill);
+        if on == Some(at) {
+            let line = egui::Stroke::new(1.5, palette.accent);
+            ui.painter()
+                .rect_stroke(place, 8.0, line, egui::StrokeKind::Inside);
+        }
+        ui.painter().text(
+            place.left_center() + egui::vec2(18.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            card.sign.unwrap_or(theme::icons::INFO),
+            egui::FontId::proportional(17.0),
+            palette.accent_fg(),
+        );
+        for (text, size, colour, down) in [
+            (&card.title, 13.5, palette.text, -8.0),
+            (&card.detail, 11.0, palette.muted, 9.0),
+        ] {
+            let font = egui::FontId::proportional(size);
+            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, colour);
+            job.wrap.max_width = (wide - 42.0).max(1.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.painter().layout_job(job);
+            let at = place.left_center() + egui::vec2(34.0, down - galley.size().y / 2.0);
+            ui.painter().galley(at, galley, colour);
+        }
+        let response = response.on_hover_text(format!("{}\n{}", card.title, card.detail));
+        if response.clicked() {
+            pressed = Some(at);
+        }
+    }
+    pressed
 }
 
 /// What the chosen line has to show, in the room beside the list.
@@ -3410,6 +3541,32 @@ mod tests {
         launcher.typed = typed.to_string();
         let entries = launcher.entries();
         entries.iter().map(|entry| entry.title.clone()).collect()
+    }
+
+    #[test]
+    fn cards_take_the_room_of_one_line_while_nothing_is_typed() {
+        let apps = (0..20)
+            .map(|n| app(&format!("Program {n:02}"), &["x"], false))
+            .collect();
+        let mut launcher = configured(apps);
+        launcher.copied = vec!["a copied text".to_string()];
+        launcher.profile.cards = vec![gevrek_model::settings::LauncherCard::Clipboard];
+        assert_eq!(launcher.entries().len(), SHOWN - 1);
+        assert_eq!(launcher.cards.len(), 1);
+        assert_eq!(launcher.cards[0].copy.as_deref(), Some("a copied text"));
+        // No line is left out between two pages.
+        launcher.turn_page(1);
+        assert_eq!(launcher.results.offset, SHOWN - 1);
+        assert_eq!(launcher.entries()[0].title, "Program 07");
+        launcher.typed = "program".to_string();
+        assert_eq!(launcher.entries().len(), SHOWN);
+        assert!(launcher.cards.is_empty());
+        // Only the field is there: no cards either.
+        launcher.typed.clear();
+        launcher.profile.compact = true;
+        launcher.opened = false;
+        launcher.entries();
+        assert!(launcher.cards.is_empty());
     }
 
     #[test]

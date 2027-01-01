@@ -349,6 +349,27 @@ pub enum HalfAgain {
     Displays,
 }
 
+/// A card under the launcher's empty field. Each is there only while it has
+/// something to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LauncherCard {
+    /// What is next in the calendars: chosen, the meeting is joined, or the
+    /// agenda opens.
+    Event,
+    /// The timer that is due first.
+    Timer,
+    /// What plays: chosen, it is stopped for now, or goes on.
+    Playing,
+    /// The weather at `cards_weather`.
+    Weather,
+    /// The prices of `cards_shares`, a card for each.
+    Share,
+    /// The text that was copied last: chosen, it is copied again. Whoever
+    /// sees the launcher open sees it.
+    Clipboard,
+}
+
 /// What the launcher finds besides programs, windows and commands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -409,6 +430,15 @@ pub struct LauncherProfile {
     /// Your own key for GIPHY (developers.giphy.com), for the same: with
     /// both, those of both are found. Empty: none are asked for.
     pub giphy_key: String,
+    /// The cards under the field while nothing is typed, in this order; four
+    /// of them at the most. Empty: none.
+    pub cards: Vec<LauncherCard>,
+    /// The place whose weather the card shows (`Oslo`). Empty: none is
+    /// asked for.
+    pub cards_weather: String,
+    /// The shares whose prices the cards show, by the letters they are
+    /// traded as (`AAPL`).
+    pub cards_shares: Vec<String>,
     /// Only the field is there until something is typed.
     pub compact: bool,
     /// The launcher is missing in pictures of the screen, and where it is
@@ -480,6 +510,15 @@ impl Default for LauncherProfile {
             online: true,
             gifs_key: String::new(),
             giphy_key: String::new(),
+            cards: vec![
+                LauncherCard::Event,
+                LauncherCard::Timer,
+                LauncherCard::Playing,
+                LauncherCard::Weather,
+                LauncherCard::Share,
+            ],
+            cards_weather: String::new(),
+            cards_shares: Vec::new(),
             compact: false,
             private: false,
             double_tap: DoubleTap::None,

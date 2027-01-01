@@ -1078,6 +1078,15 @@
         "online": true,
         "gifs_key": "",
         "giphy_key": "",
+        "cards": [
+          "event",
+          "timer",
+          "playing",
+          "weather",
+          "share"
+        ],
+        "cards_weather": "",
+        "cards_shares": [],
         "compact": false,
         "private": false,
         "double_tap": "none",

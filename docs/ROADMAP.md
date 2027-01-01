@@ -792,9 +792,10 @@ for a pass of their own. Sizes as in 2f.
 
 **Large**
 
-- [ ] **any** (M) G19 Cards under the empty field: what is next, the
-      weather, the clipboard, a timer, what plays, a share's price. Most of
-      the data is in the tools already. Switchblade's: `src/widgets`.
+- [x] **any** (M) G19 Cards under the empty field *(2027-01-01)*: what is
+      next, a timer, what plays, and where they are asked for the weather,
+      shares' prices and the text copied last
+      (`desktop.shell.launcher.cards`; `Tools::cards`).
 - [ ] **any** (L) G20 The camera in the launcher: a live picture, mirrored,
       a photo, QR codes read as they are held up (`codes` in
       `read_picture.rs` reads them). Now `Camera` opens the system's program
