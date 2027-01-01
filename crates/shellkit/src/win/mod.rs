@@ -766,9 +766,9 @@ impl<M: 'static> Shell<M> {
                         let left = at.saturating_duration_since(now);
                         (left.as_micros().div_ceil(1000)).min(u128::from(u32::MAX - 1)) as u32
                     });
-                // (A bar that stepped down is looked at again without
-                // any message: `look_at_the_covered`.)
-                if self.host.surfaces.iter().any(|surface| surface.covered) {
+                // (A bar that stepped down, or may have to, is looked at
+                // again without any message: `look_at_the_covered`.)
+                if self.host.surfaces.iter().any(Surface::to_be_looked_at) {
                     drawn_again.min(COVERED_LOOK.as_millis() as u32)
                 } else {
                     drawn_again
@@ -1232,8 +1232,11 @@ impl Host {
     /// on it was a press on the desktop to the window manager, which gave
     /// that display the keyboard, and the bar did nothing until it was
     /// pressed a second time.
+    ///
+    /// And one that is to lie above the windows and does not, whoever put
+    /// it below them, is put above them again.
     fn look_at_the_covered(&mut self) {
-        if !self.surfaces.iter().any(|surface| surface.covered) {
+        if !self.surfaces.iter().any(Surface::to_be_looked_at) {
             return;
         }
         let now = Instant::now();
@@ -1246,15 +1249,22 @@ impl Host {
         self.covered_looked = Some(now);
         let all = displays();
         for surface in &mut self.surfaces {
-            if !surface.covered {
+            if !surface.to_be_looked_at() {
                 continue;
             }
-            let Some(display) = all.iter().find(|display| display.device == surface.display) else {
-                continue;
-            };
-            if !display_is_covered(display.whole) {
-                log::debug!("no window covers the display of {:?} any more", surface.id);
-                surface.covered = false;
+            if surface.covered || surface.told_covered > 0 {
+                let Some(display) = all.iter().find(|display| display.device == surface.display)
+                else {
+                    continue;
+                };
+                let covered = display_is_covered(display.whole);
+                if surface.covered && !covered {
+                    log::debug!("no window covers the display of {:?} any more", surface.id);
+                }
+                surface.covered = covered;
+                surface.told_covered = surface.told_covered.saturating_sub(1);
+            }
+            if surface.is_out_of_order() {
                 surface.restack();
             }
         }
@@ -1412,24 +1422,6 @@ fn display_is_covered(display: Area) -> bool {
         let _ = EnumWindows(Some(each), LPARAM(&mut search as *mut Search as isize));
     }
     search.covered
-}
-
-/// Whether the window that has the keyboard is the desktop or one of
-/// gevrek's own, which a bar never steps down for.
-fn front_is_no_programs() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
-    // SAFETY: plain questions about a window that may be gone.
-    let class = unsafe {
-        let front = GetForegroundWindow();
-        if front.is_invalid() {
-            return false;
-        }
-        let mut name = [0u16; 128];
-        let length = GetClassNameW(front, &mut name) as usize;
-        String::from_utf16_lossy(&name[..length.min(name.len())])
-    };
-    let anywhere = Area::default();
-    !place::covers_display(&class, anywhere, anywhere)
 }
 
 fn area_of(rect: RECT) -> Area {
@@ -1813,6 +1805,9 @@ struct Surface {
     pointer: egui::CursorIcon,
     /// A fullscreen window is on its display: a bar steps down.
     covered: bool,
+    /// Windows told of one that was not found there: how often it is looked
+    /// for yet.
+    told_covered: u8,
     /// The strip Windows was last asked to keep clear for it.
     kept: Option<Area>,
     /// The rectangle it was put at by who opened it, where it stays.
@@ -1924,6 +1919,20 @@ impl Surface {
             Role::Placed(place) => place::order_of(place.level, self.covered),
             Role::Popup(..) => place::Order::Topmost,
         }
+    }
+
+    /// Whether its window lies below the others while it is to lie above
+    /// them, or the other way round.
+    fn is_out_of_order(&self) -> bool {
+        // SAFETY: a plain question about a window of this thread.
+        let style = unsafe { GetWindowLongPtrW(self.window.handle, GWL_EXSTYLE) };
+        let above = style & WS_EX_TOPMOST.0 as isize != 0;
+        above != (self.order() == place::Order::Topmost)
+    }
+
+    /// Whether where it lies is to be looked at without being told.
+    fn to_be_looked_at(&self) -> bool {
+        self.covered || self.told_covered > 0 || self.is_out_of_order()
     }
 
     /// Put its window where it stands among the windows.
@@ -2726,6 +2735,7 @@ impl Host {
             text: input::Utf16::default(),
             pointer: egui::CursorIcon::Default,
             covered: false,
+            told_covered: 0,
             kept: None,
             pinned: None,
             before: 0,
@@ -3315,11 +3325,18 @@ impl Host {
                     // A window covers the whole display, or no longer: a
                     // bar is not shown over a film or a game.
                     ABN_FULLSCREENAPP => {
-                        // (Not for the desktop or a surface of gevrek's
-                        // own that has the keyboard: the one the zones
-                        // are drawn on fills its display, and Windows
-                        // takes it for a window that covers it.)
-                        let covered = news.lparam != 0 && !front_is_no_programs();
+                        // (Windows also says so of what is no program's: of
+                        // the desktop, of the surface the zones are drawn
+                        // on, and of the pictures the windows move as, which
+                        // lie over every display. So it is looked for, and
+                        // a few times more if it is not there yet.)
+                        let told = news.lparam != 0;
+                        let covered = told
+                            && displays()
+                                .iter()
+                                .find(|display| display.device == surface.display)
+                                .is_some_and(|display| display_is_covered(display.whole));
+                        surface.told_covered = if told && !covered { 3 } else { 0 };
                         // (Kept whatever its level is now: a surface
                         // that becomes a bar while a film runs steps
                         // down at once.)
