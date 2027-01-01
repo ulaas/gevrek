@@ -290,7 +290,7 @@ impl Drop for Cf {
     }
 }
 
-// Core Foundation objects may be retained, released and passed between
+// SAFETY: Core Foundation objects may be retained, released and passed between
 // threads; what may be done with them on which thread is the API's concern
 // (the Accessibility API takes any thread).
 unsafe impl Send for Cf {}

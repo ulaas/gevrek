@@ -408,7 +408,7 @@ impl State {
                         .scenes
                         .insert(output, Scene { soft, size });
                     // What lies over it is drawn again, over the new one.
-                    self.desktop.needs_redraw = true;
+                    self.desktop.redraw_only([output]);
                 }
                 Ok(None) => {}
                 Err(error) => SOFT_DISPLAY.failed(error),

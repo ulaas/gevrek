@@ -406,9 +406,10 @@ struct Waker {
     source: *const c_void,
 }
 
-// Signalling a run loop source and waking a run loop may be done from any
+// SAFETY: signalling a run loop source and waking a run loop may be done from any
 // thread (Core Foundation's own words); both live as long as the program.
 unsafe impl Send for Waker {}
+// SAFETY: as above.
 unsafe impl Sync for Waker {}
 
 impl Waker {

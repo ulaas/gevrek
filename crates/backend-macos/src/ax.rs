@@ -107,6 +107,7 @@ impl Element {
     pub fn application(pid: i32) -> Self {
         // SAFETY: a Create call; the reference is owned.
         let raw = unsafe { ffi::AXUIElementCreateApplication(pid) };
+        // SAFETY: owned by this function, as was said.
         let element =
             Self(unsafe { Cf::owned(raw) }.expect("AXUIElementCreateApplication returned null"));
         element.set_timeout(TIMEOUT);
@@ -144,6 +145,7 @@ impl Element {
         AxError::check(unsafe {
             ffi::AXUIElementCopyAttributeValue(self.as_ptr(), name.as_ptr(), &mut value)
         })?;
+        // SAFETY: null, or owned by this function (see above).
         unsafe { Cf::owned(value) }.ok_or(AxError::NO_VALUE)
     }
 

@@ -6,3 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Which commit a gevrek program was built from."
 build = "build.rs"
+
+[lints]
+workspace = true

@@ -199,10 +199,10 @@ mod windows_main {
         use windows::Win32::UI::HiDpi::{
             SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         };
-        // SAFETY: process-wide setting with a constant argument; no pointers involved.
-        if let Err(e) =
-            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
-        {
+        // SAFETY: a setting of the whole process with a constant: no pointers.
+        let set =
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if let Err(e) = set {
             log::debug!("SetProcessDpiAwarenessContext not applied: {e}");
         }
     }

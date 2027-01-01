@@ -10,3 +10,6 @@ description = "The configuration's JSON Schema and the catalogue of settings mad
 gevrek-model = { path = "../model" }
 schemars = { workspace = true }
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

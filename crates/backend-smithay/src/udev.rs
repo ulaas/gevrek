@@ -75,6 +75,9 @@ struct Surface {
     transform: gevrek_model::outputs::OutputTransform,
     /// A frame is on its way to the screen: wait for its vblank.
     pending: bool,
+    /// Something changed that may be seen on it, and it was not looked at
+    /// since (it may have a frame on its way).
+    asked: bool,
     /// The display is switched off (it shows nothing until drawn to again).
     off: bool,
 }
@@ -446,6 +449,7 @@ pub fn run(
                         Err(error) => FRAME_SUBMITTED.failed(error),
                     }
                     surface.pending = false;
+                    surface.asked = true;
                 }
                 // The frame is on the screen: the next one is drawn now, so
                 // a display that is being drawn to runs at its own rate.
@@ -525,7 +529,7 @@ pub fn run(
                     .is_ok();
             }
         }
-        if state.desktop.needs_redraw || state.output_rescan {
+        if state.desktop.wants_a_frame() || state.output_rescan {
             if let Ok(mut hardware) = asked_hardware.try_borrow_mut() {
                 if hardware.active && std::mem::take(&mut state.output_rescan) {
                     apply_output_changes(&mut hardware, state);
@@ -847,6 +851,7 @@ fn match_outputs(
                     mode,
                     transform,
                     pending: false,
+                    asked: true,
                     off: false,
                 });
                 if let Some(surface) = hardware.surfaces.last_mut() {
@@ -1277,9 +1282,14 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
     let animating = state.desktop.tick_animations(std::time::Instant::now());
     // From the timer: only when something asked to be drawn (or now and
     // then regardless). Nothing changing means nothing is done.
+    let overdue = hardware.last_draw.elapsed() >= SAFETY_REDRAW;
     if from_timer {
-        let overdue = hardware.last_draw.elapsed() >= SAFETY_REDRAW;
-        if !(state.desktop.needs_redraw || animating || overdue || state.frames_owed) {
+        let ready = hardware
+            .surfaces
+            .iter()
+            .any(|surface| surface.asked && !surface.pending);
+        let asked = state.desktop.wants_a_frame() || ready;
+        if !(asked || animating || overdue || state.frames_owed) {
             return (animating, false);
         }
     }
@@ -1295,7 +1305,7 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
                 Err(error) => log::warn!("a display could not be switched off: {error:?}"),
             }
         }
-        state.desktop.needs_redraw = false;
+        state.desktop.take_the_asking();
         // (No frame is owed to a display that is off: the timer that
         // waits for one went on every few milliseconds.)
         state.frames_owed = false;
@@ -1312,7 +1322,17 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
         surface.compositor.reset_buffers();
         state.desktop.needs_redraw = true;
     }
-    hardware.last_draw = std::time::Instant::now();
+    // What was asked for is kept with each display it concerns until that
+    // one is looked at: a program that draws on one display does not have
+    // the frames of the others put together again.
+    let (every, on) = state.desktop.take_the_asking();
+    let every = every || animating || overdue;
+    if every {
+        hardware.last_draw = std::time::Instant::now();
+    }
+    for surface in &mut hardware.surfaces {
+        surface.asked |= every || on.contains(&surface.output);
+    }
     // A frame is on its way to a display: the programs are told of it
     // when it is there (at the display's vertical blank), not before.
     let in_flight = hardware.surfaces.iter().any(|surface| surface.pending);
@@ -1323,14 +1343,11 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
         in_memory,
         ..
     } = hardware;
-    let mut drew = false;
     // An output with a frame on its way is not drawn to now: what was
     // asked for is still owed to it, and is drawn at its vertical blank.
-    let mut owed = false;
     let mut changed = Vec::new();
     for surface in surfaces.iter_mut() {
-        if surface.pending {
-            owed = true;
+        if surface.pending || !std::mem::take(&mut surface.asked) {
             continue;
         }
         let elements = state.scaled_elements(renderer, surface.output);
@@ -1371,7 +1388,6 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
                     Ok(()) => {
                         QUEUE_FRAME.worked();
                         surface.pending = true;
-                        drew = true;
                         changed.push(surface.output);
                     }
                     Err(error) => QUEUE_FRAME.failed(error),
@@ -1388,8 +1404,13 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
             continue;
         };
         let size = (width, height);
+        let known = in_memory.iter().position(|(known, ..)| *known == id);
+        let same = known.is_some_and(|index| in_memory[index].1 == size);
+        if same && !every && !on.contains(&id) {
+            continue;
+        }
         let elements = state.scaled_elements(renderer, id);
-        let index = match in_memory.iter().position(|(known, ..)| *known == id) {
+        let index = match known {
             Some(index) => index,
             None => {
                 in_memory.push((
@@ -1415,7 +1436,6 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
         }
     }
     // Pictures for other programs (screenshots, recorders).
-    let asked = !state.captures.is_empty();
     state.serve_captures::<_, smithay::backend::renderer::gles::GlesTexture>(
         renderer,
         capture,
@@ -1428,12 +1448,6 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
         smithay::backend::allocator::Fourcc::Abgr8888,
         Some(&changed),
     );
-    // Every output was looked at: nothing is owed, also when nothing on
-    // them had changed (which used to leave the request standing, and the
-    // outputs looked at again and again).
-    if drew || animating || asked || !owed {
-        state.desktop.needs_redraw = false;
-    }
     // Clients draw their next frame when told the last one was shown:
     // once for each frame of the display, and not at every look at the
     // displays in between. (Told at every look, a program that draws as
@@ -1460,7 +1474,7 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
     }
     state.frames_owed = false;
     state.frames_told = std::time::Instant::now();
-    let asked = state.desktop.needs_redraw;
+    let asked = state.desktop.wants_a_frame();
     state.send_frame_callbacks();
-    (animating, !asked && state.desktop.needs_redraw)
+    (animating, !asked && state.desktop.wants_a_frame())
 }

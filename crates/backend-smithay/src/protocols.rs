@@ -159,6 +159,11 @@ impl State {
         by_display(&rooms).remove("").unwrap_or_default()
     }
 
+    /// The display a layer surface is on.
+    pub(crate) fn display_of_layer(&self, surface: &WlSurface) -> Option<MonitorHandle> {
+        self.output_for_layer(surface).map(|(display, _)| display)
+    }
+
     fn output_for_layer(&self, surface: &WlSurface) -> Option<(MonitorHandle, Output)> {
         self.outputs
             .iter()
@@ -258,10 +263,10 @@ impl State {
             return;
         };
         let work = record.work_of(Rect::new(free.loc.x, free.loc.y, free.size.w, free.size.h));
-        self.desktop.needs_redraw = true;
         if record.work == work {
             return;
         }
+        self.desktop.needs_redraw = true;
         record.work = work;
         self.publish_outputs();
         self.core.executor.mark_layout_dirty(id);

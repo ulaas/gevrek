@@ -25,3 +25,6 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "al
 scrypt = { version = "0.12.0", default-features = false }
 # Passwords and names made up for the person: from the system's own source.
 getrandom = "0.4.4"
+
+[lints]
+workspace = true

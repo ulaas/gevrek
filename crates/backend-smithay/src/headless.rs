@@ -93,8 +93,8 @@ pub fn run(
                 state.apply_virtual_modes();
             }
             let picture = state.screenshot.take();
-            if state.desktop.needs_redraw || picture.is_some() {
-                state.desktop.needs_redraw = false;
+            if state.desktop.wants_a_frame() || picture.is_some() {
+                state.desktop.take_the_asking();
                 match draw(&mut renderer, &mut targets, state) {
                     Ok(_) => DRAW.worked(),
                     Err(error) => DRAW.failed(error),

@@ -9,3 +9,6 @@ description = "Letters as one types them: without their accents, and Chinese by 
 [dependencies]
 unicode-normalization = "0.1.26"
 pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
+
+[lints]
+workspace = true

@@ -311,7 +311,7 @@ pub fn run(
                 backend
                     .window()
                     .set_cursor_visible(!own && state.pointer_is_there());
-                state.desktop.needs_redraw = false;
+                state.desktop.take_the_asking();
                 state.send_frame_callbacks();
                 state.presented_now();
                 // The host compositor paces the next frame.

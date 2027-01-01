@@ -12,11 +12,6 @@
 //! [`every_key`] (the keyboard for one program while a binding's keys are
 //! recorded, on Windows).
 
-// On Windows every `unsafe` block says why it holds, beside it
-// (docs/ROADMAP.md, section 2: read through on 2026-12-01); one without
-// is refused where warnings are. (The other systems' are not read yet.)
-#![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
-
 pub mod app_colours;
 pub mod apps;
 #[cfg(any(windows, target_os = "macos"))]

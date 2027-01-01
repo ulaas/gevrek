@@ -1861,10 +1861,12 @@ impl State {
         // drawn altogether is no frame: the whole surface is.
         let drawn = smithay::desktop::utils::bbox_from_surface_tree(&surface, (0, 0));
         let geometry = geometry.and_then(|geometry| geometry.intersection(drawn));
+        let was = window.geometry_offset;
         window.geometry_offset =
             geometry.map_or((0, 0), |geometry| (geometry.loc.x, geometry.loc.y));
         let size = buffer_size.map(|size| geometry.map_or(size, |geometry| geometry.size));
         let was_mapped = window.mapped;
+        let stood = (window.rect, was, window.committed, window.awaited);
         // While the pointer resizes a window, requests for new sizes go out
         // faster than the client answers them. A commit that answers an
         // older request is drawn, but it is not the client's word on its
@@ -1912,7 +1914,17 @@ impl State {
                     window.awaited = None;
                 }
                 window.mapped = true;
-                self.desktop.needs_redraw = true;
+                // (Another picture at the same place was asked for with the
+                // commit, where it is seen.)
+                let stands = (
+                    window.rect,
+                    window.geometry_offset,
+                    window.committed,
+                    window.awaited,
+                );
+                if !was_mapped || stood != stands {
+                    self.desktop.needs_redraw = true;
+                }
                 if !was_mapped {
                     self.read_metadata(id);
                     if let Some(window) = self.desktop.windows.get_mut(&id) {
@@ -2290,9 +2302,18 @@ impl CompositorHandler for State {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        self.desktop.needs_redraw = true;
         self.popups.commit(surface);
         let window = self.desktop.id_of_surface(&root);
+        // A frame for the displays it is seen on. (A menu, a pointer, a
+        // lock screen, whatever else it is: for all of them.)
+        let seen_on = match window {
+            Some(id) => self.desktop.displays_showing(id),
+            None => self.display_of_layer(&root).map(|display| vec![display]),
+        };
+        match seen_on {
+            Some(displays) => self.desktop.redraw_only(displays),
+            None => self.desktop.needs_redraw = true,
+        }
         if let Some(id) = window {
             *self.window_changes.entry(id).or_default() += 1;
         }

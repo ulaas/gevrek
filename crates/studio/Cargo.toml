@@ -66,3 +66,6 @@ gevrek-ui = { path = "../ui", features = ["picture"] }
 # A real window of the version eframe uses, for the test in `taskbar.rs`.
 [target.'cfg(windows)'.dev-dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+
+[lints]
+workspace = true

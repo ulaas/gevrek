@@ -912,11 +912,11 @@ fn the_desktop_is_soft_behind_the_parts_a_surface_names() {
 /// whether that was made anew.
 fn soft_made_anew(harness: &mut Harness, renderer: &mut PixmanRenderer) -> bool {
     let _ = soft_pieces(harness, renderer);
-    harness.state.desktop.needs_redraw = false;
+    harness.state.desktop.take_the_asking();
     harness
         .state
         .refresh_soft::<_, pixman::Image<'static, 'static>>(renderer, Fourcc::Argb8888, None);
-    harness.state.desktop.needs_redraw
+    harness.state.desktop.wants_a_frame()
 }
 
 #[test]

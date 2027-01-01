@@ -1456,8 +1456,8 @@ mod linux {
     /// (it is this program's parent, there for nothing else, and takes
     /// the signal as that).
     fn next_keyboard_layout() {
-        // SAFETY: a signal to the process that started this one.
         log::debug!("the compositor is asked for the next keyboard layout");
+        // SAFETY: a signal to the process that started this one.
         unsafe {
             libc::kill(libc::getppid(), libc::SIGUSR2);
         }

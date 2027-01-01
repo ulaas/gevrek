@@ -64,3 +64,6 @@ raw-window-handle = "0.6.2"
 env_logger = { workspace = true }
 # The examples are dressed as gevrek's own surfaces are.
 gevrek-ui = { path = "../ui" }
+
+[lints]
+workspace = true

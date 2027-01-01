@@ -35,3 +35,6 @@ libc = "0.2.192"
 # switched on, both load it. (Features join only within one version: this
 # must stay on the bindgen pam-sys uses, 0.69, not the newest.)
 bindgen = { version = "0.69.5", features = ["runtime"] }
+
+[lints]
+workspace = true

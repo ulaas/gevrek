@@ -22,6 +22,8 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod console;
 #[cfg(target_os = "linux")]
+mod identity;
+#[cfg(target_os = "linux")]
 mod pam_session;
 #[cfg(target_os = "linux")]
 mod remember;

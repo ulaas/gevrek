@@ -718,8 +718,9 @@ fn serve(stream: UnixStream, greeter_uid: u32, running: &Arc<AtomicBool>) {
 
 pub fn run() -> anyhow::Result<()> {
     // SAFETY: asks who runs this.
+    let user = unsafe { libc::geteuid() };
     anyhow::ensure!(
-        unsafe { libc::geteuid() } == 0,
+        user == 0,
         "gevrek-dm is a service of the system: it is started as root, by its unit"
     );
     let greeter = users::get_user_by_name(GREETER_USER).ok_or_else(|| {
@@ -764,7 +765,7 @@ pub fn run() -> anyhow::Result<()> {
 /// (What spoils what is read from outside: the engine's, taken in as it is.)
 #[cfg(test)]
 #[path = "../../engine/src/spoil.rs"]
-mod spoil;
+pub(crate) mod spoil;
 
 #[cfg(test)]
 mod tests {

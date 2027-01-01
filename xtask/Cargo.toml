@@ -9,3 +9,6 @@ description = "Tasks of the gevrek repository: check everything, install, uninst
 
 [dependencies]
 anyhow = { workspace = true }
+
+[lints]
+workspace = true

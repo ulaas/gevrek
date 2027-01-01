@@ -112,11 +112,42 @@ extern "C" fn pass_on_leave(_: libc::c_int) {
     }
 }
 
-pub fn run() -> anyhow::Result<()> {
+/// The order the service wrote, and the line it was written in. What could
+/// not be carried out is no order: a name of the environment that is none
+/// ends the program that sets it, a nought ends the text it is in. (What is
+/// wrong is said by its place alone: the line holds a password, and the
+/// parser quotes what it did not understand.)
+fn order_of(reader: impl std::io::Read) -> anyhow::Result<(String, Order)> {
+    /// More than any order: a name, a password, a command, and what the
+    /// login's own environment passes on.
+    const AT_MOST: u64 = 256 * 1024;
     let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line)?;
-    let mut order: Order = serde_json::from_str(&line)
-        .map_err(|error| anyhow::anyhow!("the order was not understood: {error}"))?;
+    std::io::BufReader::new(reader.take(AT_MOST)).read_line(&mut line)?;
+    let order: Order = serde_json::from_str(&line).map_err(|error| {
+        anyhow::anyhow!(
+            "the order was not understood (at its letter {})",
+            error.column()
+        )
+    })?;
+    let named = |name: &str| !name.is_empty() && !name.contains(['=', '\0']);
+    anyhow::ensure!(
+        order
+            .environment
+            .iter()
+            .all(|(name, value)| named(name) && !value.contains('\0')),
+        "the order's environment has a line that is none"
+    );
+    anyhow::ensure!(
+        ![&order.password, &order.command, &order.user]
+            .iter()
+            .any(|text| text.contains('\0')),
+        "the order has a nought in a text"
+    );
+    Ok((line, order))
+}
+
+pub fn run() -> anyhow::Result<()> {
+    let (mut line, mut order) = order_of(std::io::stdin().lock())?;
     // (The order carries the password: only its parts that are not are
     // said.)
     log::debug!(
@@ -265,8 +296,8 @@ pub fn run() -> anyhow::Result<()> {
     // an environment made here and not inherited from the service.
     let home = account.home_dir().to_path_buf();
     let shell = account.shell().to_path_buf();
-    let (uid, gid) = (account.uid(), account.primary_group_id());
-    let name = std::ffi::CString::new(order.user.clone())?;
+    let who =
+        crate::identity::Identity::of(&order.user, account.uid(), account.primary_group_id())?;
     let mut command = match order.kind {
         // (The greeter's account has no shell to log in with.)
         Kind::Greeter => {
@@ -311,21 +342,14 @@ pub fn run() -> anyhow::Result<()> {
         }
         None => log::debug!("the worker is in no session of logind's"),
     }
-    // SAFETY: only calls that are safe between fork and exec: the groups
-    // of the user, then the user's own identity, in that order (after the
-    // identity is dropped the groups could not be set any more).
+    // SAFETY: only what may be done between fork and exec: `setsid`, and
+    // `Identity::take_on`.
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() < 0 {
                 // (Already a leader of a session: nothing to do.)
             }
-            if libc::initgroups(name.as_ptr(), gid) != 0
-                || libc::setgid(gid) != 0
-                || libc::setuid(uid) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
+            who.take_on()
         });
     }
     let mut child = match command.spawn() {
@@ -368,6 +392,78 @@ pub fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one thing the worker reads from outside, spoilt: it is understood
+    /// as an order that can be carried out, or refused; nothing ends the
+    /// program, and no password is in what is said of it.
+    #[test]
+    fn no_order_ends_the_worker_or_tells_a_password() {
+        use crate::service::spoil::{harder, lived, places, spoil, Chance};
+        let whole = serde_json::json!({
+            "kind": "user", "user": "ada", "password": "s3cret", "console": 2,
+            "command": "gevrek-session", "fingerprint": false,
+            "environment": [["GEVREK_X", "1"], ["XDG_SEAT", "seat0"]],
+        });
+        let (_, order) = order_of(whole.to_string().as_bytes()).expect("an order");
+        assert_eq!((order.user.as_str(), order.console), ("ada", 2));
+        let mut all = Vec::new();
+        places(&whole, &mut Vec::new(), &mut all);
+        let (times, seed) = harder();
+        let mut chance = Chance(0x1b87_3593_cc9e_2d51 ^ seed.rotate_left(9) | 1);
+        let (mut taken, mut refused) = (0, 0);
+        for _ in 0..3000 * times {
+            let mut document = whole.clone();
+            let mut done = Vec::new();
+            for _ in 0..chance.below(4) {
+                done.push(spoil(&mut document, &all, &mut chance));
+            }
+            let mut line = document.to_string().into_bytes();
+            if chance.below(6) == 0 {
+                line.truncate(chance.below(line.len() + 1));
+            }
+            match order_of(line.as_slice()) {
+                Ok(_) => taken += 1,
+                Err(_) => refused += 1,
+            }
+            let run = lived(move || match order_of(line.as_slice()) {
+                Ok((_, order)) => {
+                    // What `run` does with it before anyone is asked.
+                    for (name, value) in session_environment(&order, 1000) {
+                        std::process::Command::new("true").env(&name, &value);
+                        assert!(!name.is_empty() && !name.contains(['=', '\0']), "{name:?}");
+                        assert!(!value.contains('\0'));
+                    }
+                    service_of(&order);
+                    gevrek_dm::wire::is_a_user_name(&order.user);
+                }
+                Err(error) => {
+                    assert!(!format!("{error:#}").contains("s3cret"), "{error:#}");
+                }
+            });
+            if let Err(why) = run {
+                panic!("{done:?}: {why}");
+            }
+        }
+        assert!(
+            taken > 100 && refused > 100,
+            "{taken} taken, {refused} refused"
+        );
+        // A line without an end is not read to it.
+        assert!(order_of(std::io::repeat(b' ')).is_err());
+        // (The password where something else belongs.)
+        let odd = r#"{"kind":"user","user":"ada","console":"s3cret","command":"x"}"#;
+        let why = order_of(odd.as_bytes()).expect_err("no order");
+        assert!(!format!("{why:#}").contains("s3cret"), "{why:#}");
+        for cgroup in [
+            "",
+            "/session-",
+            "/session-.scope",
+            "/session-é.scope",
+            "x/session-3",
+        ] {
+            assert_eq!(session_of(cgroup), None, "{cgroup}");
+        }
+    }
 
     #[test]
     fn a_session_is_told_its_seat_its_console_and_its_kind() {

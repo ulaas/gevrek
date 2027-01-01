@@ -32,3 +32,6 @@ prost = { workspace = true }
 [[bench]]
 name = "state"
 harness = false
+
+[lints]
+workspace = true

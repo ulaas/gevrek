@@ -73,3 +73,6 @@ embed-resource = "3.0.12"
 gevrek-ui = { path = "../ui", features = ["picture"] }
 # The zones on a desktop in memory.
 gevrek-zones = { path = "../zones", features = ["test-support"] }
+
+[lints]
+workspace = true

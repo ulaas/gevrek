@@ -13,6 +13,11 @@ license = "MIT"
 repository = "https://github.com/ulaas/gevrek"
 homepage = "https://ulaas.github.io/gevrek/"
 
+# Every `unsafe` block says why it holds, beside it, on every system. One
+# without is refused where warnings are (CI, `cargo xtask check`).
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [workspace.dependencies]
 # The configuration's JSON Schema, derived from the model (crates/schema).
 schemars = { version = "1.2.3", features = ["preserve_order"] }
@@ -176,3 +181,6 @@ codegen-units = 1
 inherits = "release"
 debug = true
 strip = false
+
+[lints]
+workspace = true

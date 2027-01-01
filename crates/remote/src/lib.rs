@@ -25,7 +25,6 @@
 //!   clipboard of each. Nothing is captured while nobody looks.
 
 #![cfg(any(windows, target_os = "linux"))]
-#![cfg_attr(windows, warn(clippy::undocumented_unsafe_blocks))]
 
 pub mod clients;
 pub mod clipboard;

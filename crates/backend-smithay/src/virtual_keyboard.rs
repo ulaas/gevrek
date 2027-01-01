@@ -61,23 +61,60 @@ impl VirtualKeys {
 /// taken for one of another keyboard.
 const KEYS: u32 = 0xfff0;
 
-/// The layout a program sent. `None` where the library takes none either.
-fn layout_of(format: u32, file: OwnedFd, size: u32) -> Option<xkb::State> {
+/// A layout is some sixty thousand letters; nobody's is longer than this.
+const LAYOUT_AT_MOST: u32 = 4 * 1024 * 1024;
+
+/// The text of the layout a program sent, read out of its file. (It was
+/// mapped, here and in the library: a program that said its file was longer
+/// than it is, or cut it short afterwards, ended the compositor with it. And
+/// read at a place, so that a pipe, which could be waited for without an
+/// end, is refused.)
+fn sent_text(format: u32, file: OwnedFd, size: u32) -> std::io::Result<String> {
+    use std::io::Error;
+    use std::os::unix::fs::FileExt;
     if format != KeymapFormat::XkbV1 as u32 {
-        return None;
+        return Err(Error::other(format!("a layout of the kind {format}")));
     }
-    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-    // SAFETY: the file is only mapped to be read, as the library does.
-    let keymap = unsafe {
-        xkb::Keymap::new_from_fd(
-            &context,
-            file,
-            size as usize,
-            xkb::KEYMAP_FORMAT_TEXT_V1,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )
-    };
-    keymap.ok().flatten().map(|keymap| xkb::State::new(&keymap))
+    if size > LAYOUT_AT_MOST {
+        return Err(Error::other(format!("a layout of {size} bytes")));
+    }
+    let mut text = vec![0; size as usize];
+    std::fs::File::from(file).read_exact_at(&mut text, 0)?;
+    // (It ends at its nought.)
+    let end = text
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(text.len());
+    text.truncate(end);
+    String::from_utf8(text).map_err(Error::other)
+}
+
+/// A file of this program's own with the text in it, for the library: nobody
+/// else can cut it short.
+fn own_file(text: &str) -> std::io::Result<(OwnedFd, u32)> {
+    use std::io::Write;
+    // SAFETY: a constant name; the descriptor is owned by nothing else.
+    let raw = unsafe { libc::memfd_create(c"gevrek-layout".as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just made, valid, and owned here alone.
+    let mut file = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(raw) };
+    file.write_all(text.as_bytes())?;
+    file.write_all(&[0])?;
+    let size = u32::try_from(text.len() + 1).map_err(std::io::Error::other)?;
+    Ok((file.into(), size))
+}
+
+/// The layout in this text. `None` where the library takes none either.
+fn layout_of(text: &str) -> Option<xkb::State> {
+    let keymap = xkb::Keymap::new_from_string(
+        &xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+        text.to_string(),
+        xkb::KEYMAP_FORMAT_TEXT_V1,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )?;
+    Some(xkb::State::new(&keymap))
 }
 
 /// What bindings call a key: by its place, as `State::key_event` has it
@@ -220,17 +257,26 @@ impl Dispatch<ZwpVirtualKeyboardV1, Data> for State {
     ) {
         let is_key = matches!(request, zwp_virtual_keyboard_v1::Request::Key { .. });
         let seen_already = state.input_method_of == Some(client.id());
-        match &request {
+        // (A layout goes on to the library as a copy of gevrek's own.)
+        let request = match request {
             zwp_virtual_keyboard_v1::Request::Keymap { format, fd, size } => {
-                // (The library takes the file itself.)
-                let layout = fd
-                    .try_clone()
-                    .ok()
-                    .and_then(|file| layout_of(*format, file, *size));
-                if let Some(layout) = layout {
+                let read = sent_text(format, fd, size)
+                    .and_then(|text| own_file(&text).map(|copy| (text, copy)));
+                let (text, (fd, size)) = match read {
+                    Ok(read) => read,
+                    Err(error) => {
+                        log::warn!("a made-up keyboard's layout is not taken: {error}");
+                        return;
+                    }
+                };
+                if let Some(layout) = layout_of(&text) {
                     state.virtual_layout(keyboard.id(), layout);
                 }
+                zwp_virtual_keyboard_v1::Request::Keymap { format, fd, size }
             }
+            other => other,
+        };
+        match &request {
             zwp_virtual_keyboard_v1::Request::Modifiers {
                 mods_depressed,
                 mods_latched,

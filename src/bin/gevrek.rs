@@ -1550,6 +1550,8 @@ fn is_process_running(pid: u32) -> bool {
             GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
 
+        // SAFETY: a handle of this function's own, closed once at its end,
+        // and a number for the answer.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if let Ok(h) = handle {
@@ -1567,6 +1569,7 @@ fn is_process_running(pid: u32) -> bool {
         // On Unix, send signal 0 to check if process exists. (A number
         // that is no process's is none: as a signal's target, 0 is the
         // caller's whole group and what does not fit is everyone.)
+        // SAFETY: the signal 0 is only asked about, and sent to nobody.
         signalable(pid) && unsafe { libc::kill(pid as i32, 0) == 0 }
     }
 }
@@ -1580,6 +1583,8 @@ fn process_matches_component(pid: u32, component: &Component) -> bool {
             PROCESS_QUERY_LIMITED_INFORMATION,
         };
 
+        // SAFETY: a handle of this function's own, closed once; the name is
+        // written into a buffer whose size is said with it.
         unsafe {
             let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
                 return false;
@@ -1662,6 +1667,8 @@ fn discover_component_pids(component: &Component) -> Vec<u32> {
     };
 
     let mut pids = Vec::new();
+    // SAFETY: a list of this function's own, closed at its end; each entry
+    // is a structure that says how large it is.
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return pids;
@@ -2825,6 +2832,7 @@ async fn stop_component(component: &Component, force: bool, address: &str) -> Re
 
         for pid in &pids {
             let terminated = {
+                // SAFETY: a handle of this block's own, closed once.
                 unsafe {
                     if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
                         let result = TerminateProcess(handle, 1).is_ok();

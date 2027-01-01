@@ -11,6 +11,7 @@
 //! greeter's own. The service hands them to the greeter the next time it
 //! starts one.
 
+use crate::identity::Identity;
 use gevrek_model::login_look;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -103,8 +104,7 @@ pub struct Reader<'a> {
 /// that did not answer, kept the worker from ever ending, and with it
 /// every later login.)
 pub fn read_as(reader: &Reader, file: &Path, most: u64) -> Option<Vec<u8>> {
-    let name = std::ffi::CString::new(reader.name).ok()?;
-    let (uid, gid) = (reader.uid, reader.gid);
+    let who = Identity::of(reader.name, reader.uid, reader.gid).ok()?;
     let mut command = std::process::Command::new("/bin/cat");
     command
         .arg("--")
@@ -113,18 +113,10 @@ pub fn read_as(reader: &Reader, file: &Path, most: u64) -> Option<Vec<u8>> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    // SAFETY: only calls that are safe between fork and exec; the groups
-    // first, then the identity (see the worker's own child).
+    // SAFETY: only what may be done between fork and exec
+    // (`Identity::take_on`).
     unsafe {
-        command.pre_exec(move || {
-            if libc::initgroups(name.as_ptr(), gid) != 0
-                || libc::setgid(gid) != 0
-                || libc::setuid(uid) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
+        command.pre_exec(move || who.take_on());
     }
     let mut child = command.spawn().ok()?;
     let out = child.stdout.take()?;

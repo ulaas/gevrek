@@ -127,6 +127,7 @@ impl Observer {
         // SAFETY: a valid callback and a place for the observer, which is
         // owned (a Create call).
         AxError::check(unsafe { ffi::AXObserverCreate(pid, callback, &mut raw) })?;
+        // SAFETY: null, or owned by this function (see above).
         let observer = unsafe { Cf::owned(raw) }.ok_or(AxError(-25200))?;
         // SAFETY: the run loop source is the observer's (lent, alive as
         // long as it is); the current run loop is this thread's.
@@ -279,6 +280,7 @@ extern "C" fn callback(
     let registration = unsafe { &*(refcon as *const Registration) };
     // SAFETY: the name and element are lent for the call.
     let kind = AxEventKind::of(&unsafe { ffi::string_of(name) }.unwrap_or_default());
+    // SAFETY: the element is lent for the call, and retained to be kept.
     let element = unsafe { Element::retained(element) };
     let window = registration
         .window

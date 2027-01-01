@@ -24,3 +24,6 @@ regex = { workspace = true }
 name = "engine"
 harness = false
 required-features = ["test-support"]
+
+[lints]
+workspace = true

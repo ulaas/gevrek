@@ -55,6 +55,8 @@ impl AllKeys {
         let seat: wl_seat::WlSeat = globals
             .bind(&handle, 1..=5, ())
             .map_err(|error| anyhow::anyhow!("there is no seat: {error}"))?;
+        // SAFETY: the window's own surface, which is alive, and is one (asked
+        // for as a Wayland window's just above).
         let surface_id = unsafe {
             wayland_backend::client::ObjectId::from_ptr(
                 wl_surface::WlSurface::interface(),

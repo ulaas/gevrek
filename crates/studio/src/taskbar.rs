@@ -110,6 +110,7 @@ mod tests {
             std::thread::spawn(move || {
                 // SAFETY: plain messages to a window that is checked to be there.
                 while unsafe { IsWindow(hwnd as Hwnd) } != 0 {
+                    // SAFETY: as above; no answer is asked for.
                     unsafe {
                         SendMessageTimeoutW(
                             hwnd as Hwnd,

@@ -48,3 +48,6 @@ gevrek-system = { path = "../system" }
 
 [dev-dependencies]
 gevrek-engine = { path = "../engine", features = ["test-support"] }
+
+[lints]
+workspace = true

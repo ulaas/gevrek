@@ -106,6 +106,7 @@ mod mac {
                 // SAFETY: the answer's objects, retained to be carried.
                 let content = unsafe { Retained::retain(content) };
                 if content.is_none() && !error.is_null() {
+                    // SAFETY: not null, and lent for the length of the call.
                     let error = unsafe { &*error };
                     log::debug!("no windows to picture: {}", error.localizedDescription());
                 }

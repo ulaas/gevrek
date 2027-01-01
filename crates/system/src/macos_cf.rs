@@ -91,7 +91,7 @@ const UTF8: u32 = 0x0800_0100;
 /// One reference to a Core Foundation object, let go when dropped.
 pub struct Cf(CFTypeRef);
 
-// (Core Foundation's objects may be passed between threads.)
+// SAFETY: Core Foundation's objects may be passed between threads.
 unsafe impl Send for Cf {}
 
 impl Cf {

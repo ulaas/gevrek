@@ -141,6 +141,7 @@ struct Source(CFTypeRef);
 
 impl Source {
     fn named(id: &str) -> Option<Self> {
+        // SAFETY: a constant of the system's, there from the program's start.
         let key = unsafe { kTISPropertyInputSourceID };
         let value = ffi::Cf::string(id);
         // SAFETY: a dictionary of one key, and the list it selects (owned,

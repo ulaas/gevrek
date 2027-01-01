@@ -37,3 +37,6 @@ picture = ["dep:egui-wgpu", "dep:pollster"]
 [dev-dependencies]
 # For the gallery example only: a window to show the widgets in.
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
+
+[lints]
+workspace = true

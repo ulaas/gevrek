@@ -397,8 +397,13 @@ pub struct WlDesktop {
     pub swap_hints_commit: smithay::backend::renderer::utils::CommitCounter,
     /// What each of their rectangles is known by, from frame to frame.
     pub swap_hint_ids: std::cell::RefCell<Vec<smithay::backend::renderer::element::Id>>,
-    /// Something changed that needs a new frame.
+    /// Something changed that needs a new frame, on any display.
     pub needs_redraw: bool,
+    /// Something changed that is seen on these displays alone (a program
+    /// drew its next picture). None of them: nothing to be drawn, and yet
+    /// to be looked at (a window out of sight drew one, and waits to hear
+    /// that it may draw the next).
+    pub redraw_on: Option<Vec<MonitorHandle>>,
     /// The transitions in flight. They only change where and how windows
     /// are drawn: a window's rectangle is its end state at once, and its
     /// client is asked for the final size once.
@@ -452,6 +457,7 @@ impl WlDesktop {
             swap_hints_commit: Default::default(),
             swap_hint_ids: Default::default(),
             needs_redraw: true,
+            redraw_on: None,
             animations: Default::default(),
             rules,
             next_window: 0,
@@ -550,6 +556,70 @@ impl WlDesktop {
 
     /// A window that is on screen now, to be used: it can have the
     /// keyboard and the pointer.
+    /// A frame for these displays; the others show what they showed.
+    pub fn redraw_only(&mut self, displays: impl IntoIterator<Item = MonitorHandle>) {
+        let on = self.redraw_on.get_or_insert_default();
+        for display in displays {
+            if !on.contains(&display) {
+                on.push(display);
+            }
+        }
+    }
+
+    /// Whether a frame is asked for, wherever.
+    pub fn wants_a_frame(&self) -> bool {
+        self.needs_redraw || self.redraw_on.is_some()
+    }
+
+    /// What is asked for, and with this being seen to: all displays, or
+    /// these.
+    pub fn take_the_asking(&mut self) -> (bool, Vec<MonitorHandle>) {
+        (
+            std::mem::take(&mut self.needs_redraw),
+            self.redraw_on.take().unwrap_or_default(),
+        )
+    }
+
+    /// The displays a window's next picture is seen on. Nothing said where
+    /// that is not plain: on its way somewhere, or in an overview.
+    pub fn displays_showing(&self, id: WindowHandle) -> Option<Vec<MonitorHandle>> {
+        let window = self.windows.get(&id)?;
+        if window.drawn.is_some() || window.overview.is_some() || window.closing.is_some() {
+            return None;
+        }
+        if !self.shown(id) {
+            return Some(Vec::new());
+        }
+        // (On a strip: its strip's display, and no other.)
+        if let Some(home) = self.homes.get(&id) {
+            return Some(vec![*home]);
+        }
+        // (All its program draws: shadows of its own reach past the window.)
+        let surface = window.surface.wl_surface()?;
+        let corner = (
+            window.rect.x - window.geometry_offset.0,
+            window.rect.y - window.geometry_offset.1,
+        );
+        let drawn = smithay::desktop::utils::bbox_from_surface_tree(&surface, corner);
+        let place = window.rect;
+        let (left, top) = (place.x.min(drawn.loc.x), place.y.min(drawn.loc.y));
+        let right = (place.x + place.width).max(drawn.loc.x + drawn.size.w);
+        let bottom = (place.y + place.height).max(drawn.loc.y + drawn.size.h);
+        Some(
+            self.outputs
+                .iter()
+                .filter(|output| {
+                    let on = output.rect;
+                    left < on.x + on.width
+                        && right > on.x
+                        && top < on.y + on.height
+                        && bottom > on.y
+                })
+                .map(|output| output.id)
+                .collect(),
+        )
+    }
+
     pub fn shown(&self, id: WindowHandle) -> bool {
         self.get(id).is_some_and(|window| {
             window.mapped

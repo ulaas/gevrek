@@ -116,6 +116,58 @@ fn a_virtual_keyboard_is_someone_using_the_session() {
     );
 }
 
+/// A layout whose file is shorter than is said, cut short after it was sent,
+/// or no file at all: the compositor goes on, and the layout of before stays.
+/// (It was mapped: reading past its end is a signal that ends the program.)
+#[test]
+fn a_layout_that_is_not_there_ends_nothing() {
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    harness.open(client, "Typed into", "typed");
+    let keyboard = made_up_keyboard(&harness, client);
+    send_layout(&keyboard, "us");
+    let kind = wl_keyboard::KeymapFormat::XkbV1 as u32;
+    let empty = tempfile_of(b"");
+    for size in [1, 4096, 1 << 20, u32::MAX] {
+        keyboard.keymap(kind, empty.as_fd(), size);
+        harness.pump();
+    }
+    let words = tempfile_of(&[b'x'; 9000]);
+    keyboard.keymap(kind, words.as_fd(), 9000);
+    words.set_len(0).expect("cut short");
+    harness.pump();
+    let (end, _other) = std::io::pipe().expect("a pipe");
+    keyboard.keymap(kind, end.as_fd(), 100);
+    harness.pump();
+    harness.clients[client].app.keys.clear();
+    keyboard.key(0, KEY_A, 1);
+    keyboard.key(1, KEY_A, 0);
+    harness.pump();
+    assert_eq!(
+        harness.clients[client].app.keys,
+        vec![(KEY_A, true), (KEY_A, false)]
+    );
+}
+
+/// A file without a name, with this in it.
+fn tempfile_of(bytes: &[u8]) -> std::fs::File {
+    let path = format!(
+        "/dev/shm/gevrek-test-file-{}-{}",
+        std::process::id(),
+        bytes.len()
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .expect("a file");
+    let _ = std::fs::remove_file(&path);
+    file.write_all(bytes).expect("written");
+    file
+}
+
 // evdev key codes (linux/input-event-codes.h).
 const KEY_Q: u32 = 16;
 const KEY_A: u32 = 30;

@@ -95,6 +95,10 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   the settings are now done, and not only read.
 - **Your keys on one page.** To read or to print, at the tour's end, from the
   studio, or with `gevrek shell keys_page`.
+- **Less work with several displays on Linux.** A program that draws on one
+  display no longer has the other displays' pictures put together again.
+- **Safer against broken programs on Linux.** A made-up keyboard whose layout is
+  not as long as it says is refused; it could end the whole session.
 
 ## 0.8.7 (2026-12-30)
 

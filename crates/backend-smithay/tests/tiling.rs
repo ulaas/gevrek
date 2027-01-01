@@ -1047,3 +1047,53 @@ fn windows_stay_below_a_notch_and_the_panel_is_beside_it() {
     tell(&mut harness, None);
     assert_eq!(harness.rect(window), before);
 }
+
+/// A program that draws its next picture has that display drawn to, and no
+/// other; one out of sight has none drawn to, and is still looked at (it
+/// waits to hear that it may draw again).
+#[test]
+fn a_next_picture_is_asked_for_on_the_display_it_is_seen_on() {
+    let mut harness = Harness::new(Config::new());
+    let beside = harness.state.add_output(
+        "TEST-2",
+        Rect {
+            x: SCREEN.width,
+            ..SCREEN
+        },
+    );
+    harness.state.output_added(beside);
+    let client = harness.connect();
+    let (window, id) = harness.open(client, "Draws", "draws");
+    harness.finish_transitions();
+    let first = harness.output;
+    assert!(harness.rect(id).x < SCREEN.width);
+
+    let draws = |harness: &mut Harness| {
+        harness.state.desktop.take_the_asking();
+        assert!(!harness.state.desktop.wants_a_frame());
+        let surface = harness.clients[client].app.windows[window].surface.clone();
+        surface.damage(0, 0, 10, 10);
+        surface.commit();
+        harness.pump();
+        assert!(harness.state.desktop.wants_a_frame());
+        harness.state.desktop.take_the_asking()
+    };
+    assert_eq!(draws(&mut harness), (false, vec![first]));
+
+    // The panel of the first display.
+    let handle = harness.clients[client].queue.handle();
+    let bar = harness.clients[client].app.open_bar(&handle, 30);
+    harness.pump();
+    harness.finish_transitions();
+    harness.state.desktop.take_the_asking();
+    harness.clients[client].app.bars[bar].surface.commit();
+    harness.pump();
+    let (every, on) = harness.state.desktop.take_the_asking();
+    assert!(!every && on.len() == 1, "{every} {on:?}");
+
+    // Out of sight.
+    if let Some(window) = harness.state.desktop.windows.get_mut(&id) {
+        window.hidden_by_wm = true;
+    }
+    assert_eq!(draws(&mut harness), (false, Vec::new()));
+}

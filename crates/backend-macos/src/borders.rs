@@ -209,6 +209,8 @@ fn make_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
             false,
         )
     };
+    // SAFETY: a window of this thread's own; it is then released when its
+    // last reference goes, and not a second time when it is closed.
     unsafe { window.setReleasedWhenClosed(false) };
     window.setOpaque(false);
     window.setBackgroundColor(Some(&NSColor::clearColor()));

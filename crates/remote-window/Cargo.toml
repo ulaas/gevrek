@@ -38,3 +38,6 @@ rpassword = "8.0.0"
 
 [build-dependencies]
 embed-resource = "3.0.12"
+
+[lints]
+workspace = true
