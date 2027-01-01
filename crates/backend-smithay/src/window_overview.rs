@@ -49,6 +49,8 @@ pub struct WindowOverview {
     /// The button that went down on a space from far away: its release is
     /// the overview's too.
     pub(crate) button: Option<u32>,
+    /// Where the view is to be, where the wheel said so.
+    pub(crate) went: Option<(i32, i32)>,
     /// A key of the overview's was pressed: carried out after the key.
     pub(crate) asked: Option<String>,
 }
@@ -90,7 +92,18 @@ impl State {
     /// anew where a place or a title is another, gone when the overview is.
     pub fn sync_window_overview(&mut self) {
         if !self.window_overview_is_up() {
-            self.desktop.far = None;
+            if let Some(far) = self.desktop.far.take() {
+                // What floats is put where it was let go of now that it is
+                // known where the view is.
+                let camera = self
+                    .window_overview
+                    .went
+                    .take()
+                    .unwrap_or_else(|| far.camera_for(self.desktop.focused));
+                self.desktop.canvas_changes.extend(far.floated(camera));
+                // (That it is over is told, too.)
+                self.host_soon();
+            }
             if !self.window_overview.shown.is_empty() || self.window_overview.marked.is_some() {
                 self.window_overview.shown.clear();
                 self.window_overview.marked = None;
@@ -273,6 +286,7 @@ impl State {
                 self.desktop
                     .canvas_changes
                     .push(CanvasChange::Viewed { window, camera });
+                self.window_overview.went = Some(camera);
                 self.choose_in_window_overview(window);
             }
         }

@@ -486,6 +486,10 @@ pub trait Desktop: WindowQueries {
     fn toggle_space_overview(&mut self, _far: crate::far_view::FarView) -> Option<bool> {
         None
     }
+    /// The display's room that shows a space from far away now.
+    fn space_from_far(&self) -> Option<Rect> {
+        None
+    }
     /// What was done to canvases from far away since this was last asked.
     fn take_canvas_changes(&mut self) -> Vec<crate::far_view::CanvasChange> {
         Vec::new()

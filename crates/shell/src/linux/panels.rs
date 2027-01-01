@@ -286,6 +286,84 @@ pub(super) fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
     }
 }
 
+/// Bring the maps of the spaces in line with the window manager's state and
+/// the configuration (`desktop.shell.space_map`).
+pub(super) fn sync_minimaps(state: &Rc<RefCell<State>>, control: &mut Control) {
+    let mut shared = state.borrow_mut();
+    let shared = &mut *shared;
+    let Some(profile) = shared
+        .running
+        .as_ref()
+        .map(|(config, _)| config.desktop.shell.space_map.clone())
+    else {
+        return;
+    };
+    let mut wanted = std::collections::HashMap::new();
+    if let Some(wm) = &shared.wm {
+        for output in &shared.outputs {
+            let seen = crate::panel::monitor_of(wm, output)
+                .and_then(|(_, monitor)| crate::minimap::of(monitor, &profile));
+            if let Some(seen) = seen {
+                wanted.insert(output.clone(), seen);
+            }
+        }
+    }
+    shared.minimaps.retain(|output, (width, seen, surface)| {
+        let stays = match wanted.get(output) {
+            Some(now)
+                if *width == profile.width
+                    && now.corner == seen.corner
+                    && control.is_open(*surface) =>
+            {
+                if now != seen {
+                    *seen = now.clone();
+                    control.redraw(*surface);
+                }
+                true
+            }
+            _ => false,
+        };
+        if stays {
+            wanted.remove(output);
+        } else {
+            control.close(*surface);
+        }
+        stays
+    });
+    for (output, seen) in wanted {
+        let place = crate::minimap::place_of(&profile, Some(output.clone()));
+        let drawn = Rc::clone(state);
+        let (own, mut fonts, mut reach) = (output.clone(), false, None);
+        let surface = control.open(place, move |ui, control| {
+            let context = ui.ctx().clone();
+            let state = drawn.borrow();
+            if !fonts {
+                theme::install_fonts_for(&context, &state.settings, gevrek_ui::fonts::Area::Panel);
+                fonts = true;
+            }
+            let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
+            theme::apply(&context, &palette, &state.settings);
+            let Some((_, seen, surface)) = state.minimaps.get(&own) else {
+                return Flow::Close;
+            };
+            let (card, pressed) = crate::minimap::draw(ui, &palette, seen);
+            if reach != Some(card) {
+                reach = Some(card);
+                control.reach(*surface, vec![card]);
+            }
+            if let Some(window) = pressed {
+                let go = crate::minimap::goes_to(window);
+                state.link.send(Request::Dispatch(go));
+            }
+            Flow::Continue
+        });
+        log::debug!("the map of the space on {output} is shown");
+        shared
+            .minimaps
+            .insert(output, (profile.width, seen, surface));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_panel(
     shared: &Rc<RefCell<State>>,

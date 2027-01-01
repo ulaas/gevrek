@@ -694,6 +694,13 @@ pub struct WindowManager {
     /// scrolling layout that reaches past it), each with the window's
     /// place and the display it was last cut for.
     cut: RefCell<HashMap<WindowHandle, (Place, Place)>>,
+    /// The windows that are to be cut, as the last pass had them, and their
+    /// displays: one that is shown as a whole picture of itself meanwhile
+    /// (in an overview) is cut before it is seen again.
+    to_cut: RefCell<HashMap<WindowHandle, Place>>,
+    /// The windows with something around them (a border, a glow, a strip of
+    /// tabs) that is cut at their display's edge, and that display.
+    trimmed: RefCell<HashMap<WindowHandle, Place>>,
     /// Those of them whose title bar the system draws: it is told not to
     /// while they are cut (the bar it draws takes no shape), and told to
     /// again when they are whole.
@@ -952,6 +959,8 @@ impl WindowManager {
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
+            trimmed: RefCell::new(HashMap::new()),
+            to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
             border_windows: HashMap::new(),
             border_hwnd_set: HashSet::new(),
@@ -1008,6 +1017,8 @@ impl WindowManager {
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
+            trimmed: RefCell::new(HashMap::new()),
+            to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),

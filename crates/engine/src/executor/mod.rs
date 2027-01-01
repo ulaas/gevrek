@@ -168,6 +168,9 @@ pub enum RuntimeEventKind {
     WorkspaceSwitched,
     /// The layout of the workspace an output shows changed.
     LayoutChanged,
+    /// The canvas of the space an output shows is seen otherwise: another
+    /// part of it, a window at another place, or from far away.
+    CanvasChanged,
     OutputAdded,
     OutputRemoved,
     /// An output's place, size, scale or usable area changed.
@@ -263,6 +266,7 @@ impl RuntimeEventKind {
             Self::WorkspaceRenamed => "workspace.renamed",
             Self::WorkspaceSwitched => "workspace.switched",
             Self::LayoutChanged => "layout.changed",
+            Self::CanvasChanged => "layout.canvas_changed",
             Self::OutputAdded => "output.added",
             Self::OutputRemoved => "output.removed",
             Self::OutputChanged => "output.changed",
@@ -286,7 +290,7 @@ impl RuntimeEventKind {
 
 impl RuntimeEventKind {
     /// Every kind, for lists and tests.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::RuntimeStarted,
         Self::RuntimeStopping,
         Self::ConfigurationReloaded,
@@ -314,6 +318,7 @@ impl RuntimeEventKind {
         Self::WorkspaceRenamed,
         Self::WorkspaceSwitched,
         Self::LayoutChanged,
+        Self::CanvasChanged,
         Self::OutputAdded,
         Self::OutputRemoved,
         Self::OutputChanged,

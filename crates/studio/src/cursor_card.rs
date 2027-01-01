@@ -75,11 +75,10 @@ impl CursorCard {
 
         let sizes = [
             (16, "Small"),
+            (20, "Medium"),
             (0, "Usual"),
             (32, "Large"),
             (48, "Larger"),
-            (64, "Very large"),
-            (96, "Largest"),
         ];
         let current = if config.size == USUAL_SIZE {
             0

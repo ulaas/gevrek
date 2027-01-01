@@ -310,6 +310,15 @@ pub fn changes(
                     field("previous_layout", old.workspace.layout_type.clone()),
                 ],
             ));
+        } else if old.workspace.canvas != new.workspace.canvas {
+            events.push((
+                Kind::CanvasChanged,
+                vec![
+                    field("output", new.handle.0.to_string()),
+                    field("workspace_id", new.workspace.id.to_string()),
+                    field("name", new.workspace.name.clone()),
+                ],
+            ));
         }
     }
     // A window that is listed for another workspace, or another output,
@@ -414,6 +423,8 @@ pub fn listed_amiss(monitors: &[MonitorData]) -> Option<String> {
 pub struct CanvasData {
     pub view: gevrek_model::geometry::Rect,
     pub windows: Vec<(WindowHandle, gevrek_model::geometry::Rect)>,
+    /// It is shown from far away now (`far_view`).
+    pub from_far: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -604,6 +615,28 @@ mod change_tests {
                 fields["previous_layout"].as_str()
             ),
             ("Monocle", "Dwindle")
+        );
+    }
+
+    #[test]
+    fn a_canvas_that_is_seen_otherwise_is_told() {
+        let seen = |x: i32, from_far: bool| {
+            let mut space = workspace(0, "1", "Space");
+            space.canvas = Some(CanvasData {
+                view: gevrek_model::geometry::Rect::new(x, 0, 1920, 1080),
+                windows: Vec::new(),
+                from_far,
+            });
+            vec![monitor(1, 0, space)]
+        };
+        assert_eq!(kinds(&seen(0, false), &seen(0, false)), []);
+        assert_eq!(
+            kinds(&seen(0, false), &seen(400, false)),
+            [Kind::CanvasChanged]
+        );
+        assert_eq!(
+            kinds(&seen(0, false), &seen(0, true)),
+            [Kind::CanvasChanged]
         );
     }
 

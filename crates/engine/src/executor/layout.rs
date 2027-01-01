@@ -110,8 +110,9 @@ impl Executor {
     ) {
         use crate::far_view::CanvasChange;
         for change in window_manager.take_canvas_changes() {
-            let (CanvasChange::Placed { window, .. } | CanvasChange::Viewed { window, .. }) =
-                change;
+            let (CanvasChange::Placed { window, .. }
+            | CanvasChange::Viewed { window, .. }
+            | CanvasChange::Floated { window, .. }) = change;
             let Some((monitor, index)) = monitor_manager.find_window(window) else {
                 continue;
             };
@@ -129,6 +130,18 @@ impl Executor {
                     workspace.place_on_canvas(window, place, area)
                 }
                 CanvasChange::Viewed { camera, .. } => workspace.view_at(camera, area),
+                CanvasChange::Floated { rect, .. } => {
+                    // (It may have come down to the canvas meanwhile.)
+                    if workspace.floating_windows.iter().any(|one| *one == window) {
+                        let place = [(window, rect)];
+                        if let Err(error) =
+                            Self::batch_move_resize_and_sync_borders(window_manager, &place)
+                        {
+                            log::warn!("{window:?} was not put where it was let go of: {error:#}");
+                        }
+                    }
+                    false
+                }
             };
             log::debug!("From far away: {change:?}, changed: {changed}");
             if changed {

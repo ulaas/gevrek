@@ -67,15 +67,15 @@ pub struct WindowsPlatformConfig {
     /// With the Windows key held, the left button on a window moves it and
     /// the right button resizes it, wherever on the window the pointer is.
     pub drag_with_windows_key: bool,
-    /// The scrolling layout scrolls freely also where a display lies
-    /// beside another: a column that reaches past its display's edge is
+    /// The layouts Scrolling and Space move freely also where a display lies
+    /// beside another: a window that reaches past its display's edge is
     /// cut there (the window is given a shape that ends at the edge), so
-    /// that it is not seen on the display beside it. Off unless switched
-    /// on: a window that is cut loses its round corners and its shadow
+    /// that it is not seen on the display beside it. On unless switched
+    /// off: a window that is cut loses its round corners and its shadow
     /// while it is, and one whose title bar Windows draws has a plain
     /// bar meanwhile (the bar Windows draws takes no shape, so Windows
     /// is told not to draw it until the window is whole again). Without
-    /// it, such displays show whole columns only.
+    /// it, such displays show whole windows only.
     pub cut_columns_at_displays: bool,
     /// The windows of programs that run as an administrator are gevrek's
     /// windows as any other, where gevrek's helper for them runs
@@ -101,7 +101,7 @@ impl Default for WindowsPlatformConfig {
             hide_desktop_icons: true,
             own_windows_key: true,
             drag_with_windows_key: true,
-            cut_columns_at_displays: false,
+            cut_columns_at_displays: true,
             manage_elevated_windows: true,
             mark_elevated_windows: true,
         }

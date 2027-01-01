@@ -770,6 +770,8 @@ message WorkspaceState {
 message CanvasState {
   CanvasPlace view = 1;
   repeated CanvasPlace windows = 2;
+  // It is shown from far away now (the overview of its windows).
+  bool from_far = 3;
 }
 
 message CanvasPlace {

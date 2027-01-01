@@ -748,6 +748,79 @@ fn a_cut_windows_frame_stays_away_and_its_shadow_is_kept_for_later() {
     }
 }
 
+/// What is around a window ends where its display does, too: the border,
+/// and the glow with the border's gradient, which is a window of its own.
+#[test]
+fn what_is_around_a_window_ends_at_its_displays_edge() {
+    use super::out_of_sight::{rect_of, shape_box};
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    let mut window_manager = WindowManager::new();
+    let mut effects = gevrek_model::settings::WindowEffectsProfile::default();
+    effects.glow.enabled = true;
+    effects.gradient.enabled = true;
+    effects.tint.enabled = true;
+    effects.tint.inactive_opacity = 70;
+    window_manager.set_window_effects(effects);
+    let (window, _) = bordered_test_window(&mut window_manager);
+    let border = window_manager.border_windows[&window].border_hwnd;
+    border_is_seen_once_drawn(&mut window_manager, border);
+    window_manager.sync_effects(window);
+    let around = window_manager.around(window);
+    assert_eq!(around.len(), 3, "a border, a glow and a tint");
+    // Whether each has its own shape: the glow none, the others one that
+    // goes as far as they do.
+    let whole = || {
+        around.iter().all(|hwnd| {
+            let (left, top, right, bottom) = rect_of(*hwnd).unwrap();
+            shape_box(*hwnd).is_none_or(|(x, y, to_x, to_y)| {
+                (x, y) == (0, 0)
+                    && (to_x - (right - left)).abs() <= 1
+                    && (to_y - (bottom - top)).abs() <= 1
+            })
+        })
+    };
+    assert!(whole());
+
+    // The display ends in the middle of the window.
+    let from = (-31000, -31000);
+    let half = (from.0, from.1, -29700, -28000);
+    let ends = |manager: &WindowManager, display: Place| {
+        manager.cut_at_displays(&[(window, display)]);
+        for hwnd in &around {
+            let place = rect_of(*hwnd).unwrap();
+            let wanted = part_on_display(place, display);
+            assert!(wanted.is_some(), "{place:?}");
+            assert_eq!(shape_box(*hwnd), wanted, "{place:?}");
+        }
+    };
+    ends(&window_manager, half);
+    // Coloured anew (the keyboard came to it), and cut again.
+    window_manager
+        .apply_border_visual(window, (10, 20, 30), 255)
+        .unwrap();
+    ends(&window_manager, half);
+    // Whole again, each has the shape it had.
+    window_manager.cut_at_displays(&[]);
+    assert!(whole());
+    assert!(window_manager.trimmed.borrow().is_empty());
+
+    // The window lies on its display, and only its glow reaches past.
+    let glow = rect_of(around[1]).unwrap();
+    let (_, _, right, _) = rect_of(window.to_hwnd()).unwrap();
+    assert!(glow.2 > right);
+    let flush = (from.0, from.1, right, -28000);
+    window_manager.cut_at_displays(&[(window, flush)]);
+    assert!(window_manager.cut.borrow().is_empty());
+    let wanted = part_on_display(glow, flush);
+    assert_eq!(shape_box(around[1]), wanted);
+    window_manager.remove_border(window).unwrap();
+    // SAFETY: the window this test made, destroyed once.
+    unsafe {
+        let _ = DestroyWindow(window.to_hwnd());
+    }
+}
+
 /// A window that is asked to hide again while it is on its way out
 /// with its workspace belongs where it did before it set out, not
 /// where its way out ends.
@@ -1610,6 +1683,41 @@ fn a_hidden_window_of_a_space_is_shown_unseen_for_its_picture_alone() {
     assert_eq!(layered_alpha(seen), None);
     assert!(window_manager.shown_for_pictures.is_empty());
     assert!(window_manager.space_landing.is_empty());
+    destroyed(&[seen, away]);
+}
+
+/// A window that is cut at its display's edge is whole in the overview,
+/// and cut again before it is seen itself.
+#[test]
+fn a_cut_window_is_whole_from_far_away() {
+    use super::out_of_sight::shape_box;
+    use super::HwndExt as _;
+    let _alone = super::super::overview::alone();
+    let mut window_manager = WindowManager::new();
+    let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+    let to_cut = [(seen, (-31000, -31000, -29600, -28000))];
+    window_manager.cut_at_displays(&to_cut);
+    let cut = shape_box(seen.to_hwnd());
+    assert!(cut.is_some());
+
+    assert!(window_manager.toggle_space_overview(far.clone()));
+    assert_eq!(shape_box(seen.to_hwnd()), None);
+    // (Every pass says it again.)
+    window_manager.cut_at_displays(&to_cut);
+    assert_eq!(shape_box(seen.to_hwnd()), None);
+
+    // Whole on its way back, and cut by the time it is solid.
+    assert!(!window_manager.toggle_space_overview(far));
+    window_manager.cut_at_displays(&to_cut);
+    if window_manager.stand_ins.has(seen) {
+        assert_eq!(shape_box(seen.to_hwnd()), None);
+    }
+    runs_until(&mut window_manager, |manager| !manager.stand_ins.has(seen));
+    assert_eq!(layered_alpha(seen), None);
+    assert_eq!(shape_box(seen.to_hwnd()), cut);
+    runs_until(&mut window_manager, |manager| {
+        manager.stand_ins.count() == 0 && !is_shown(away)
+    });
     destroyed(&[seen, away]);
 }
 

@@ -2360,6 +2360,7 @@ impl Workspace {
                 self.canvas_room.1,
             ),
             windows,
+            from_far: false,
         })
     }
 

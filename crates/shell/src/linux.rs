@@ -284,6 +284,9 @@ struct State {
     /// The surfaces of each display's rounded corners, by its name,
     /// and how round they were made.
     screen_corners: std::collections::HashMap<String, (u32, Vec<SurfaceId>)>,
+    /// The map of the space each display shows, by the display's name:
+    /// how wide it was made, what it shows, and its surface.
+    minimaps: std::collections::HashMap<String, (u32, crate::minimap::Minimap, SurfaceId)>,
     /// What keeps the rows beside a display's notch free where no
     /// panel stands there, by its name, and how high it was made.
     notch_strips: std::collections::HashMap<String, (u32, SurfaceId)>,
@@ -579,6 +582,7 @@ pub fn run() -> anyhow::Result<()> {
         panels: Default::default(),
         panel_made: Default::default(),
         screen_corners: Default::default(),
+        minimaps: Default::default(),
         notch_strips: Default::default(),
         menu: None,
         menu_from: None,
@@ -1539,6 +1543,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     state.link.send(Request::State);
                 }
                 sync_panels(state, control);
+                sync_minimaps(state, control);
                 zones_configured(state, control);
                 // Whatever is open is drawn by the new settings at
                 // once (the glass of the control centre, a colour).
@@ -1668,6 +1673,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                 // say: a panel that is on some displays only may
                 // belong elsewhere now. Nothing is done where not.)
                 sync_panels(state, control);
+                sync_minimaps(state, control);
             }
             // What a panel shows may have changed. (Not after every
             // event of a window: one that is dragged tells of each
@@ -1678,8 +1684,14 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                 let state = state.borrow();
                 state.link.send(Request::State);
                 // (Again a little later: the window manager's state
-                // may be told before it has taken the event in.)
-                for after in [180, 400] {
+                // may be told before it has taken the event in. Not of a
+                // canvas: that is told from the state itself.)
+                let again: &[u64] = if kind == "layout.canvas_changed" {
+                    &[]
+                } else {
+                    &[180, 400]
+                };
+                for after in again.iter().copied() {
                     state
                         .link
                         .send(Request::StateAfter(std::time::Duration::from_millis(after)));

@@ -36,6 +36,8 @@ pub enum CanvasChange {
         window: WindowHandle,
         camera: (i32, i32),
     },
+    /// The window, which floats, is here on its display.
+    Floated { window: WindowHandle, rect: Rect },
 }
 
 /// A window as it stands there.
@@ -48,7 +50,7 @@ pub struct Standing {
     /// Its place on the canvas.
     pub place: Rect,
     /// It stands on the canvas. One that floats stays where it is on the
-    /// display when the view moves, and is not dragged here.
+    /// display when the view moves, unless it was dragged here.
     pub on_canvas: bool,
     /// It has the keyboard, on its workspace.
     pub focused: bool,
@@ -312,7 +314,7 @@ impl FarView {
         let (window, _) = press.window?;
         self.windows
             .iter()
-            .any(|one| one.window == window && one.on_canvas)
+            .any(|one| one.window == window)
             .then_some(window)
     }
 
@@ -337,11 +339,7 @@ impl FarView {
             self.keep_some_in_sight();
             return true;
         };
-        let Some(index) = self
-            .windows
-            .iter()
-            .position(|one| one.window == window && one.on_canvas)
-        else {
+        let Some(index) = self.windows.iter().position(|one| one.window == window) else {
             return false;
         };
         // (On top of the others while it is dragged, and after.)
@@ -359,10 +357,13 @@ impl FarView {
             stood.height,
         );
         let reach = (f64::from(self.snap) / self.measure).round() as i32;
-        one.place = space::kept_to(
-            space::caught(&stood, to, &others, reach),
-            (self.room.width.max(1), self.room.height.max(1)),
-        );
+        // (One that floats can be larger than the room, and stays so.)
+        let largest = if one.on_canvas {
+            (self.room.width.max(1), self.room.height.max(1))
+        } else {
+            (stood.width, stood.height)
+        };
+        one.place = space::kept_to(space::caught(&stood, to, &others, reach), largest);
         self.windows.push(one);
         true
     }
@@ -496,20 +497,48 @@ impl FarView {
         moved
     }
 
-    /// The windows that stand elsewhere than they did.
+    /// How far a window was dragged from where it stood.
+    fn carried(&self, one: &Standing) -> (i32, i32) {
+        let before = self.before.iter().find(|(known, _)| *known == one.window);
+        before.map_or((0, 0), |(_, before)| {
+            (one.place.x - before.x, one.place.y - before.y)
+        })
+    }
+
+    /// The windows that stand elsewhere on the canvas than they did.
     pub fn changes(&self) -> Vec<CanvasChange> {
         self.windows
             .iter()
-            .filter(|one| {
-                self.before
-                    .iter()
-                    .any(|(window, place)| *window == one.window && *place != one.place)
-            })
+            .filter(|one| one.on_canvas && self.carried(one) != (0, 0))
             .map(|one| CanvasChange::Placed {
                 window: one.window,
                 place: one.place,
             })
             .collect()
+    }
+
+    /// The windows that float and were dragged, and where each is on the
+    /// display once the view is at `camera`: where it was let go of, or as
+    /// near to that as the display goes.
+    pub fn floated(&self, camera: (i32, i32)) -> Vec<CanvasChange> {
+        self.windows
+            .iter()
+            .filter(|one| !one.on_canvas && self.carried(one) != (0, 0))
+            .filter_map(|one| {
+                Some(CanvasChange::Floated {
+                    window: one.window,
+                    rect: self.home(one.window, camera)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether a window does not stay where it is on the display: it
+    /// stands on the canvas, or floats and was dragged.
+    pub fn is_moving(&self, window: WindowHandle) -> bool {
+        self.windows
+            .iter()
+            .any(|one| one.window == window && (one.on_canvas || self.carried(one) != (0, 0)))
     }
 
     /// Where the view is once the keyboard is with this window (`None`:
@@ -533,16 +562,25 @@ impl FarView {
     /// Where a window is at full size once the view is at `camera`.
     pub fn home(&self, window: WindowHandle, camera: (i32, i32)) -> Option<Rect> {
         let one = self.windows.iter().find(|one| one.window == window)?;
-        if !one.on_canvas {
+        let by = self.carried(one);
+        if !one.on_canvas && by == (0, 0) {
             return Some(one.home);
         }
-        let (_, before) = self.before.iter().find(|(known, _)| *known == window)?;
-        Some(Rect::new(
-            one.home.x + (one.place.x - before.x) - (camera.0 - self.camera.0),
-            one.home.y + (one.place.y - before.y) - (camera.1 - self.camera.1),
+        let mut home = Rect::new(
+            one.home.x + by.0 - (camera.0 - self.camera.0),
+            one.home.y + by.1 - (camera.1 - self.camera.1),
             one.home.width,
             one.home.height,
-        ))
+        );
+        if !one.on_canvas {
+            // (No view goes after one that floats: off the display it
+            // would be lost.)
+            let within =
+                |at: i32, size: i32, start: i32, room: i32| at.min(start + room - size).max(start);
+            home.x = within(home.x, home.width, self.area.x, self.area.width);
+            home.y = within(home.y, home.height, self.area.y, self.area.height);
+        }
+        Some(home)
     }
 }
 
@@ -748,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn one_that_floats_is_chosen_and_not_dragged() {
+    fn one_that_floats_is_dragged_and_stays_on_the_display() {
         let mut windows = far().windows().to_vec();
         windows.push(Standing {
             window: window(9),
@@ -760,10 +798,30 @@ mod tests {
         let mut far = FarView::new(AREA, AREA, (0, 0), false, true, windows).unwrap();
         let at = middle(picture(&far, 9));
         assert_eq!(far.at(at), Some(window(9)));
+        assert!(!far.is_moving(window(9)));
+        assert_eq!(
+            far.home(window(9), (2000, 0)),
+            Some(Rect::new(300, 200, 400, 300))
+        );
         far.press(at);
-        assert!(!far.drag((at.0 + 200, at.1)));
-        assert_eq!(far.let_go(), Some(LetGo::Dragged(None)));
-        assert!(far.changes().is_empty());
+        assert!(far.drag((at.0 + 300, at.1)));
+        assert_eq!(far.dragged(), Some(window(9)));
+        assert_eq!(far.let_go(), Some(LetGo::Dragged(Some(window(9)))));
+        // It is none of the canvas's, and keeps its size.
+        assert!(far.changes().is_empty() && far.is_moving(window(9)));
+        let right = (300.0 / far.measure).round() as i32;
+        let floated = |camera| {
+            let [CanvasChange::Floated { window: one, rect }] = far.floated(camera)[..] else {
+                panic!("{:?}", far.floated(camera));
+            };
+            assert_eq!((one, rect.width, rect.height), (window(9), 400, 300));
+            (rect.x, rect.y)
+        };
+        // Where it was let go of, seen from where the view is then; beyond
+        // the display it is at its edge.
+        assert_eq!(floated((500, 0)), (300 + right - 500, 200));
+        assert_eq!(floated((-5000, 0)), (AREA.x + AREA.width - 400, 200));
+        assert_eq!(floated((5000, 0)), (AREA.x, 200));
         // The view does not go to it: it is in view wherever that is.
         assert_eq!(far.camera_for(Some(window(9))), (0, 0));
         assert_eq!(far.camera_for(Some(window(4))), (2000, 0));

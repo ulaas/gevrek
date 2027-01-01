@@ -142,7 +142,7 @@
         "hide_desktop_icons": true,
         "own_windows_key": true,
         "drag_with_windows_key": true,
-        "cut_columns_at_displays": false,
+        "cut_columns_at_displays": true,
         "manage_elevated_windows": true,
         "mark_elevated_windows": true
       },
@@ -698,6 +698,11 @@
       },
       "osd": {
         "volume": true
+      },
+      "space_map": {
+        "shown": "needed",
+        "corner": "bottom_right",
+        "width": 220
       },
       "shadow": {
         "direction": "down",

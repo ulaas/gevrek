@@ -134,6 +134,7 @@ pub(super) fn canvas_state(
             .iter()
             .map(|(window, rect)| place(window.0 as u64, rect))
             .collect(),
+        from_far: canvas.from_far,
     }
 }
 

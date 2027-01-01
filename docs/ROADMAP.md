@@ -783,6 +783,16 @@ are live pictures, as in the overview.
       - *The panel's module `map`; the state tells of the canvas (`canvas`).*
       - *Seen on a headless Linux desktop with real windows; not yet on a
         running Windows desktop.)*
+- [x] **any** (M) 3.6 What using it showed. *(2027-01-01:*
+      - *A map of the space in a corner of its display, while something is
+        out of view (`desktop.shell.space_map`, `minimap.rs`); the event
+        `layout.canvas_changed` tells when the canvas is seen otherwise.*
+      - *A window that floats is dragged from far away.*
+      - *On Windows what is around a window that is cut at its display's
+        edge (border, glow, tint, tabs) is cut with it, and the window is
+        whole in the overview.)*
+- [ ] **person** 3.6 on a running Windows desktop: the map, a border at the
+      edge between two displays, a cut window in Super+O.
 
 **Phase 4: nothing is lost**
 

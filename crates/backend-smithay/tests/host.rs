@@ -793,6 +793,36 @@ fn a_space_is_rearranged_and_gone_about_from_far_away() {
     harness.state.sync_window_overview();
     assert!(!harness.state.window_overview_is_up());
     assert_eq!(harness.state.desktop.focused, Some(windows[2]));
+
+    // One that floats is dragged as well: put away, it is on the display
+    // where it was let go of, as large as it was.
+    harness
+        .state
+        .run_command(DispatchCommand::SetFloating { enabled: true })
+        .expect("it floats");
+    harness.pump();
+    let floats = windows[2];
+    let before = harness.rect(floats);
+    toggle(&mut harness);
+    let was = picture(&harness, floats);
+    let at = (was.x + was.width / 2, was.y + was.height / 2);
+    point(&mut harness, at);
+    harness.state.pointer_button(LEFT, true, 0);
+    point(&mut harness, (at.0 - 30, at.1));
+    harness.state.pointer_button(LEFT, false, 0);
+    harness.pump();
+    assert!(harness.state.window_overview_is_up());
+    assert!((picture(&harness, floats).x - was.x + 30).abs() <= 1);
+    harness.chord(&[KEY_ESC]);
+    harness.state.sync_window_overview();
+    harness.state.settle();
+    harness.pump();
+    let after = harness.rect(floats);
+    assert!(after != before, "{after:?}");
+    assert_eq!(
+        (after.width, after.height, after.y),
+        (before.width, before.height, before.y)
+    );
 }
 
 #[test]

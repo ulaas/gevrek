@@ -10,6 +10,7 @@ use anyhow::{anyhow, Result};
 use gevrek_remote::screen::{locked, Rect};
 use gevrek_system::remote_windows::{Shown, LOOK};
 use softbuffer::{Context, Surface};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -63,6 +64,9 @@ struct App {
     sizes: Sizes,
     /// All of it is drawn at the next chance.
     whole: bool,
+    /// It is drawn again because this program asked for it. (Else the
+    /// system did, which has lost what the window showed.)
+    asked: Cell<bool>,
     /// How much smaller it is drawn than it is.
     scale: f64,
     focused: bool,
@@ -147,6 +151,7 @@ impl App {
             proxy: event_loop.create_proxy(),
             sizes: Sizes::default(),
             whole: true,
+            asked: Cell::new(false),
             scale: 1.0,
             focused: false,
             hidden: false,
@@ -267,6 +272,7 @@ impl App {
 
     fn redraw(&self) {
         if let Some(shown) = &self.shown {
+            self.asked.set(true);
             shown.window.request_redraw();
         }
     }
@@ -318,6 +324,9 @@ impl App {
         let Some(shown) = &mut self.shown else {
             return Ok(());
         };
+        // (Windows keeps no picture of a window that was hidden: shown again
+        // it is white, until all of it is drawn and not what changed alone.)
+        self.whole |= !self.asked.take() || has_lost_some(&shown.window);
         let size = shown.window.inner_size();
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -445,6 +454,28 @@ fn fit(picture: (usize, usize), window: (u32, u32), settled: bool) -> f64 {
     part(window.0, picture.0)
         .min(part(window.1, picture.1))
         .min(1.0)
+}
+
+/// Whether the system waits for a part of the window that it has lost, too.
+#[cfg(windows)]
+fn has_lost_some(window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetUpdateRect(window: isize, rect: *mut i32, erase: i32) -> i32;
+    }
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|handle| handle.as_raw())
+    else {
+        return false;
+    };
+    // SAFETY: a plain question about this thread's own window; no rectangle
+    // is asked for.
+    unsafe { GetUpdateRect(handle.hwnd.get(), std::ptr::null_mut(), 0) != 0 }
+}
+
+#[cfg(not(windows))]
+fn has_lost_some(_: &Window) -> bool {
+    false
 }
 
 fn draw_whole(picture: &Picture, buffer: &mut [u32], window: Rect, scale: f64) {
@@ -681,6 +712,8 @@ mod tests {
         fn GetDC(window: isize) -> isize;
         fn ReleaseDC(window: isize, dc: isize) -> i32;
         fn GetPixel(dc: isize, x: i32, y: i32) -> u32;
+        fn PatBlt(dc: isize, x: i32, y: i32, width: i32, height: i32, how: u32) -> i32;
+        fn InvalidateRect(window: isize, rect: *const i32, erase: i32) -> i32;
     }
     #[cfg(windows)]
     #[link(name = "dwmapi")]
@@ -702,6 +735,8 @@ mod tests {
     struct Looks {
         app: App,
         drawn: u32,
+        /// The system loses what the window shows.
+        lost: bool,
     }
 
     #[cfg(windows)]
@@ -714,6 +749,27 @@ mod tests {
         }
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
             self.app.about_to_wait(event_loop);
+            if !std::mem::take(&mut self.lost) {
+                return;
+            }
+            // As after it was hidden: white, and to be drawn again.
+            let window = number(&self.app.shown.as_ref().unwrap().window);
+            // SAFETY: a window of this thread, and its own device given back.
+            unsafe {
+                const WHITENESS: u32 = 0x00FF_0062;
+                let dc = GetDC(window);
+                PatBlt(dc, 0, 0, 320, 200, WHITENESS);
+                ReleaseDC(window, dc);
+                InvalidateRect(window, std::ptr::null(), 0);
+            }
+            if self.drawn == 3 {
+                // And a part of it changes there at the same time.
+                let mut picture = locked(&self.app.picture);
+                picture.pixels[320 * 10 + 20..][..5].fill(0x65_4321);
+                picture.changed.push(Rect::new(20, 10, 5, 1));
+                drop(picture);
+                self.app.redraw();
+            }
         }
         fn user_event(&mut self, event_loop: &ActiveEventLoop, news: News) {
             self.app.user_event(event_loop, news);
@@ -755,6 +811,8 @@ mod tests {
                 picture.changed.push(Rect::new(20, 10, 5, 1));
                 drop(picture);
                 self.app.redraw();
+            } else if self.drawn < 4 {
+                self.lost = true;
             } else {
                 event_loop.exit();
             }
@@ -786,13 +844,17 @@ mod tests {
             let (out, _said) = Out::to_nobody();
             let _ = proxy.send_event(News::Title("A window".to_string()));
             let _ = proxy.send_event(News::Connected(out));
-            let mut looks = Looks { app, drawn: 0 };
+            let mut looks = Looks {
+                app,
+                drawn: 0,
+                lost: false,
+            };
             event_loop.run_app(&mut looks).unwrap();
             assert!(looks.app.error.is_none(), "{:?}", looks.app.error);
             done.send(looks.drawn).unwrap();
         });
         let drawn = is_done.recv_timeout(Duration::from_secs(10));
-        assert_eq!(drawn.expect("it is drawn"), 2);
+        assert_eq!(drawn.expect("it is drawn"), 4);
     }
 
     #[test]

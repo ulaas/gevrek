@@ -19,6 +19,8 @@ pub struct ShellConfig {
     pub glass: GlassProfile,
     /// What is said in the middle of the screen for a moment.
     pub osd: OsdProfile,
+    /// The map of a space (the layout Space) in a corner of its display.
+    pub space_map: SpaceMapProfile,
     /// The one shadow the shell's surfaces cast, those that cast one (a
     /// panel with `shadow`).
     pub shadow: ShellShadow,
@@ -48,6 +50,7 @@ impl Default for ShellConfig {
             screenshots: Default::default(),
             glass: Default::default(),
             osd: Default::default(),
+            space_map: Default::default(),
             shadow: Default::default(),
             screen_corners: 0,
             icon_tint: Default::default(),
@@ -271,6 +274,12 @@ impl ShellConfig {
                 "A display's corners are rounded 64 pixels at most".to_string(),
             ));
         }
+        if !(120..=480).contains(&self.space_map.width) {
+            problems.push((
+                "desktop.shell.space_map.width".to_string(),
+                "The map of a space is 120 to 480 pixels wide".to_string(),
+            ));
+        }
         for (index, panel) in self.panels.iter().enumerate() {
             let path = format!("desktop.shell.panels[{index}]");
             if panel.id.trim().is_empty() {
@@ -443,6 +452,47 @@ impl Default for OsdProfile {
     fn default() -> Self {
         Self {
             volume: true,
+            extra: Default::default(),
+        }
+    }
+}
+
+/// When the map of a space is shown.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceMapShown {
+    /// While one of its windows is out of view, or partly.
+    #[default]
+    Needed,
+    /// Whenever the workspace is a space with windows.
+    Always,
+    Never,
+}
+
+/// The map of a space: its windows on the canvas, small, and the part of it
+/// that is in view, over the windows in a corner of the display. A press on
+/// a window there goes to it. Not shown while the space itself is seen from
+/// far away (the overview of its windows), nor over a fullscreen window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SpaceMapProfile {
+    pub shown: SpaceMapShown,
+    pub corner: ScreenCorner,
+    /// How wide it is at most, in logical pixels: 120 to 480.
+    pub width: u32,
+    /// Keys this version does not know: kept, and written back as they were.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for SpaceMapProfile {
+    fn default() -> Self {
+        Self {
+            shown: SpaceMapShown::Needed,
+            corner: ScreenCorner::BottomRight,
+            width: 220,
             extra: Default::default(),
         }
     }

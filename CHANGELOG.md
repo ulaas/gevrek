@@ -7,7 +7,10 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 
 - **Space.** A layout that is a canvas larger than the display: windows lie
   where you put them, their edges meet, and Super+O zooms out to where they
-  really are.
+  really are. Windows that float can be moved there too.
+- **A map of a Space.** While something is out of view, a corner of the display
+  shows the whole canvas, small; a press on a window there goes to it.
+  `desktop.shell.space_map` moves it or switches it off.
 - **Workflows.** A workspace is saved under a name, with its programs and
   where their windows stand, and opened again. Windows that were tabs of one
   group are tabs again.
@@ -20,6 +23,10 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **A remote desktop.** Use this machine from another one, or have windows of
   another machine among your own. Two machines come to know each other by a
   short code, and send each other files and notifications.
+- **Remote windows after a change of workspace.** On Windows, a window of
+  another machine is no longer white when its workspace is shown again.
+- **Sizes of the pointer.** The studio has one more between small and usual, and
+  none above 48 pixels any more.
 - **More that automations start with.** What happens outside the windows,
   such as a display that is connected or a time of the day.
 - **Dictation.** What is said is typed into the window in use, by a speech
@@ -37,6 +44,10 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **Extensions with programs of their own.** They answer in the launcher's list
   and on a card, and reach only what you agreed to when you installed them.
   `gevrek ext install` asks; `ext list` and `ext remove` do the rest.
+- **Windows at the edge of a display.** Under Scrolling and Space on Windows, a
+  window that reaches past its display's edge is cut there instead of hidden,
+  its border and glow with it, and is whole in the overview.
+  `cut_columns_at_displays` switches it off.
 - **Files out of the launcher.** A file it found can be dragged into another
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
@@ -114,6 +125,9 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **A log that says what matters.** A fault names its window and what was
   asked, a key at the edge of the desktop is no error any more, and the warning
   that Windows took gevrek's keys away comes only where somebody is typing.
+- **What is owed to others.** What comes from Switchblade and from ratspace, as
+  data, as code or as an idea, is said in `THIRD-PARTY-NOTICES.md`, which every
+  package now brings along.
 - **macOS, steadier.** News of a window that has closed is no longer read from
   memory that was let go, and the window manager and the shell let go of what
   macOS lends them at each turn. Not yet tried on a Mac.

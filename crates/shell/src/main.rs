@@ -80,6 +80,8 @@ mod power;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod canvas_map;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod minimap;
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod panel_menus;
 mod programs;
 mod questions;

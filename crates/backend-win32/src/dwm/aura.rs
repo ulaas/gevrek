@@ -527,20 +527,8 @@ impl Auras {
                     target.frame.3,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
-                let region = if radius > 0 {
-                    CreateRoundRectRgn(
-                        0,
-                        0,
-                        target.frame.2 + 1,
-                        target.frame.3 + 1,
-                        radius * 2,
-                        radius * 2,
-                    )
-                } else {
-                    CreateRectRgn(0, 0, target.frame.2, target.frame.3)
-                };
-                let _ = super::window_manager::give_region(entry.hwnd, region);
                 entry.rect = target.frame;
+                round(entry, radius);
             }
             // Right above its window and nowhere higher: a tint that came
             // to the top would lie over other windows that overlap its own
@@ -564,6 +552,22 @@ impl Auras {
                 let _ = ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
             }
         }
+    }
+
+    /// The tint over this window has its own shape again.
+    pub fn round_tint(&self, target: HWND) {
+        if let Some(tint) = self.tints.get(&(target.0 as isize)) {
+            round(tint, self.effects.corner_radius.0 as i32);
+        }
+    }
+
+    /// The windows that are drawn around and over this one.
+    pub fn of(&self, target: HWND) -> [Option<HWND>; 2] {
+        let key = target.0 as isize;
+        [
+            self.auras.get(&key).map(|aura| aura.hwnd),
+            self.tints.get(&key).map(|tint| tint.hwnd),
+        ]
     }
 
     pub fn set_visible(&self, target: HWND, visible: bool) {
@@ -662,6 +666,22 @@ impl Auras {
 
     pub fn count(&self) -> (usize, usize) {
         (self.auras.len(), self.tints.len())
+    }
+}
+
+/// A tint's corners are as round as its window's.
+fn round(tint: &Tint, radius: i32) {
+    let (_, _, width, height) = tint.rect;
+    // SAFETY: the region is made here and is the window's once taken, or let
+    // go of (`give_region`). The tint is a window of this thread's own, or
+    // gone.
+    unsafe {
+        let region = if radius > 0 {
+            CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
+        } else {
+            CreateRectRgn(0, 0, width, height)
+        };
+        let _ = super::window_manager::give_region(tint.hwnd, region);
     }
 }
 

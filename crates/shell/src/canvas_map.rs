@@ -77,6 +77,25 @@ impl CanvasMap {
         }
     }
 
+    /// How large the map is within `most`, in the canvas' own shape.
+    pub fn size_within(&self, most: egui::Vec2) -> egui::Vec2 {
+        let (_, whole) = self.whole();
+        whole * (most.x / whole.x).min(most.y / whole.y)
+    }
+
+    /// Whether a window of it is out of view, or partly.
+    pub fn goes_on_beyond(&self) -> bool {
+        // (Windows at the very edge are in view.)
+        const NEAR: f32 = 8.0;
+        let view = &self.view;
+        self.windows.iter().any(|place| {
+            place.x < view.x - NEAR
+                || place.y < view.y - NEAR
+                || place.x + place.width > view.x + view.width + NEAR
+                || place.y + place.height > view.y + view.height + NEAR
+        })
+    }
+
     /// Where a place is on a map drawn in `room`, the canvas in the middle
     /// of it.
     pub fn on_map(&self, place: &Place, room: egui::Rect) -> egui::Rect {

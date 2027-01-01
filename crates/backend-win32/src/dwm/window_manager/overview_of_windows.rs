@@ -15,6 +15,12 @@ impl WindowManager {
         self.overview.0.is_some()
     }
 
+    /// The room a space is shown in from far away, while it is.
+    pub fn space_from_far(&self) -> Option<crate::dwm::container::Rect> {
+        let far = self.overview.0.as_ref()?.far.as_ref()?;
+        Some(far.area)
+    }
+
     /// Show `windows` as live pictures of themselves, small, in `area`,
     /// to choose one of; or put that away where it is shown. `true`: it
     /// is shown now.
@@ -216,6 +222,10 @@ impl WindowManager {
             return false;
         }
         self.window_alphas.insert(handle, alpha);
+        // (One that is cut at its display's edge is whole for its picture,
+        // now that it is not seen itself.)
+        self.uncut(handle);
+        let part = self.seen_part(hwnd).unwrap_or(part);
         // (See-through by now: nothing of it is seen where it waits.)
         if super::super::hidden_journal::is_hidden(handle) {
             self.shown_for_pictures.insert(handle);
@@ -253,6 +263,7 @@ impl WindowManager {
                 OverviewEnd::Back | OverviewEnd::Away => far.camera(),
             };
             self.canvas_changes.extend(changes);
+            self.canvas_changes.extend(far.floated(camera));
             camera
         });
         if let OverviewEnd::There { camera, window } = end {
@@ -261,10 +272,7 @@ impl WindowManager {
         }
         let of_space = |handle: WindowHandle| {
             let far = overview.far.as_ref()?;
-            far.windows()
-                .iter()
-                .any(|one| one.window == handle && one.on_canvas)
-                .then(|| far.home(handle, camera))?
+            far.is_moving(handle).then(|| far.home(handle, camera))?
         };
         for (handle, place) in &overview.items {
             if !self.stand_ins.has(*handle) {

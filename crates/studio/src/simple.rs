@@ -135,7 +135,7 @@ pub fn layouts(ui: &mut Ui, doc: &mut Document, p: &Palette, compact: bool) -> b
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(p.muted, format!("Selected · {}", current.display_name()));
             if compact {
-                more = ui.link("All 12 layouts and spacing").clicked();
+                more = ui.link("All 13 layouts and spacing").clicked();
             }
             if doc.differs_from_default(PATH) && ui.link("Reset layout").clicked() {
                 doc.reset(PATH);

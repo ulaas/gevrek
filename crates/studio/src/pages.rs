@@ -542,6 +542,11 @@ impl Page {
             // last the rules for other programs' surfaces.)
             card("On-screen display", "/desktop/shell/osd", Show::AllBut(&[])),
             card(
+                "Map of a space",
+                "/desktop/shell/space_map",
+                Show::AllBut(&[]),
+            ),
+            card(
                 "Screenshots",
                 "/desktop/shell/screenshots",
                 Show::AllBut(&[]),

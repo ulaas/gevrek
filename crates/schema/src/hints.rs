@@ -57,6 +57,10 @@ const PLACES: &[(&str, Hint)] = &[
     ("/desktop/shell/launcher/copies", of(1.0, 1000.0, 10.0, "")),
     ("/desktop/shell/shadow/strength", of(0.0, 255.0, 5.0, "")),
     ("/desktop/shell/screen_corners", of(0.0, 64.0, 1.0, "px")),
+    (
+        "/desktop/shell/space_map/width",
+        of(120.0, 480.0, 10.0, "px"),
+    ),
     ("/desktop/shell/panels/0/margin", of(0.0, 32.0, 1.0, "px")),
     ("/desktop/shell/panels/0/width", of(0.0, 3840.0, 10.0, "px")),
     ("/desktop/shell/panels/0/padding", of(0.0, 40.0, 1.0, "px")),

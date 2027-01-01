@@ -1320,6 +1320,10 @@ impl Desktop for WlDesktop {
         None
     }
 
+    fn space_from_far(&self) -> Option<gevrek_model::geometry::Rect> {
+        self.far.as_ref().map(|far| far.area)
+    }
+
     fn take_canvas_changes(&mut self) -> Vec<gevrek_engine::far_view::CanvasChange> {
         std::mem::take(&mut self.canvas_changes)
     }

@@ -305,6 +305,7 @@ impl WmCore {
         // display. (Each workspace asked for a copy of them all.)
         let known = known_windows(desktop);
         let by_rules = self.executor.rules_set_the_look();
+        let from_far = desktop.space_from_far();
         for info in self.monitor_manager.get_all_monitors() {
             let Some(ring) = self.monitor_manager.get_workspaces(info.handle) else {
                 continue;
@@ -320,6 +321,14 @@ impl WmCore {
                     self.workspace_data_of(desktop, config, workspace, index, &known, by_rules)
                 })
                 .collect::<Vec<_>>();
+            let mut workspaces = workspaces;
+            let shown = workspaces.get_mut(ring.focused_idx());
+            if let Some(canvas) = shown.and_then(|workspace| workspace.canvas.as_mut()) {
+                canvas.from_far = from_far.is_some_and(|room| {
+                    (info.x..info.x + info.width).contains(&room.x)
+                        && (info.y..info.y + info.height).contains(&room.y)
+                });
+            }
             let Some(active_workspace) = workspaces.get(ring.focused_idx()).cloned() else {
                 continue;
             };

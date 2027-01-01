@@ -396,9 +396,10 @@ not. A window dragged with the mouse stays where it is let go, one resized
 keeps its size, and the keys that swap two windows have them trade places.
 Places are kept while a window is minimised or floating, while the workspace
 has another layout, and when gevrek is started again while the windows stay
-open. On Windows a window that would be cut off at the display's edge is
-hidden until the view reaches it, unless
-`desktop.platform.windows.cut_columns_at_displays` is on, as for Scrolling.
+open. On Windows a window that reaches past its display's edge is cut there,
+with its border and its tabs, so that nothing of it is seen on the display
+beside; it has no round corners and no shadow meanwhile. With `desktop.platform.windows.cut_columns_at_displays` off
+it is hidden until all of it is in view. Both are so for Scrolling too.
 
 Super+O on a space goes far enough away to see all of it: a live picture of
 every window, those out of view included, each where the window really is.
@@ -407,15 +408,22 @@ Super+O leaves the view where it was. A picture that is dragged takes its
 window along on the canvas, and the ground that is dragged moves the whole.
 The wheel goes nearer and further around the pointer, as do the keys `=` and
 `-` around the chosen window; `0` shows all of it again. Near enough, the
-display is there, at full size. A window that floats can be chosen there and
-not dragged.
+display is there, at full size. A window that floats is dragged as well: it is
+on the display where it was let go of, and keeps its size.
 
 The edges of a window that is let go of near to another's meet them, at full
 size and from far away (`desktop.layouts.space.snap`: from how many pixels
 away, 16 by itself, 0 for not at all). `gevrek tidy-space`, or `T` from far
 away, puts the windows in even rows, none on another, each about where it
-stood. The panel's module `map` (add it in the studio's "Panels") is a small
-map of the canvas with the part in view; a press on a window goes to it.
+stood.
+
+While a window of a space is out of view, or partly, a small map of the canvas
+is in the bottom right corner of its display: the windows, the one in use in
+the accent's colour, and a frame around the part in view. A press on a window
+there goes to it. `desktop.shell.space_map` says when it is shown (`shown`:
+`needed`, `always` or `never`), in which `corner`, and how wide it is at most
+(`width`). From far away it is not shown: the space is its own map then. The
+panel's module `map` (add it in the studio's "Panels") is the same on a panel.
 
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets

@@ -1,6 +1,53 @@
 //! Windows that leave the screen and come back to it.
 
+use super::borders::apply_border_window_region;
 use super::*;
+
+/// A window's shape: this part of it, in its own coordinates, or whole.
+fn shape(hwnd: HWND, part: Option<Place>) {
+    // SAFETY: the shape is the window's once it is given to it; none makes
+    // the window whole. A window that is gone, or takes no shape, is left as
+    // it is.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        match part {
+            Some((left, top, right, bottom)) => {
+                let _ = give_region(hwnd, CreateRectRgn(left, top, right, bottom));
+            }
+            None => {
+                let _ = SetWindowRgn(hwnd, Some(HRGN::default()), true);
+            }
+        }
+    }
+}
+
+pub(super) fn rect_of(hwnd: HWND) -> Option<Place> {
+    let mut rect = RECT::default();
+    // SAFETY: a plain query.
+    unsafe { GetWindowRect(hwnd, &mut rect).ok()? };
+    Some((rect.left, rect.top, rect.right, rect.bottom))
+}
+
+/// The rectangle around the shape a window has now; none for a window that
+/// has no shape.
+pub(super) fn shape_box(hwnd: HWND) -> Option<Place> {
+    use windows::Win32::Graphics::Gdi::{GetRgnBox, GetWindowRgn, RGN_ERROR};
+    // SAFETY: a region of ours, filled with a copy of the window's and let
+    // go of below.
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_invalid() {
+            return None;
+        }
+        let mut around = RECT::default();
+        let has =
+            GetWindowRgn(hwnd, region) != RGN_ERROR && GetRgnBox(region, &mut around) != RGN_ERROR;
+        let _ = DeleteObject(region.into());
+        has.then_some((around.left, around.top, around.right, around.bottom))
+    }
+}
 
 impl WindowManager {
     /// Cut these windows at their displays' edges (each with its
@@ -8,25 +55,197 @@ impl WindowManager {
     /// other window that was cut be whole again. A window's shape is in
     /// its own coordinates, so it is made again when the window has
     /// moved; where nothing is another, nothing is asked of the system.
-    /// The border around a window is cut with it.
+    /// What is around a window (its border, its glow and shadow, its strip
+    /// of tabs) is cut too, also where the window itself lies on its
+    /// display and only that reaches past it.
     pub fn cut_at_displays(&self, windows: &[(WindowHandle, Place)]) {
-        let mut cut = self.cut.borrow_mut();
-        let mut plain_frame = self.plain_frame.borrow_mut();
-        // Whether the system draws the window's frame (its title bar):
-        // as the configuration or a rule has it (the window's shadow is
-        // the same setting: `set_window_shadow_policy`), or not at all.
-        // The bar the system
-        // draws is not cut by a window's shape (seen on Windows 11: it
-        // stays on the display beside); the plain one a window gets
-        // without it is.
-        let system_frame = |window: WindowHandle, drawn: bool| {
-            let policy = if drawn {
-                self.window_shadow_policy(window)
-            } else {
-                ShadowPolicy::Disabled
-            };
-            set_frame_rendering(window.to_hwnd(), policy);
+        // (One that goes out with its workspace stays cut until it is
+        // hidden: whole, it would be seen on the display beside.)
+        let mut all = windows.to_vec();
+        let goes_out = |window: &WindowHandle| {
+            self.going_out.leaving.contains_key(window)
+                || self
+                    .going_out
+                    .waiting
+                    .iter()
+                    .any(|(waiting, _)| waiting == window)
         };
+        let add = |all: &mut Vec<(WindowHandle, Place)>, window: &WindowHandle, display: Place| {
+            if goes_out(window) && !all.iter().any(|(known, _)| known == window) {
+                all.push((*window, display));
+            }
+        };
+        for (window, (_, display)) in self.cut.borrow().iter() {
+            add(&mut all, window, *display);
+        }
+        for (window, display) in self.trimmed.borrow().iter() {
+            add(&mut all, window, *display);
+        }
+        *self.to_cut.borrow_mut() = all.iter().copied().collect();
+        // (A picture in an overview is of the whole window, which is not
+        // seen itself meanwhile.)
+        let seen: Vec<(WindowHandle, Place)> = all
+            .iter()
+            .filter(|(window, _)| !self.is_overview_picture(*window))
+            .copied()
+            .collect();
+        self.cut_windows(&seen);
+        self.trim_around(&all);
+    }
+
+    fn is_overview_picture(&self, window: WindowHandle) -> bool {
+        self.stand_ins.has(window)
+            && (self.overview_holds(window) || self.overview_leaving.contains(&window))
+    }
+
+    /// A window that was whole for its picture is about to be seen again:
+    /// cut, where it is to be, before it is.
+    pub(super) fn cut_before_it_is_seen(&self, window: WindowHandle) {
+        let display = self.to_cut.borrow().get(&window).copied();
+        if let Some(display) = display {
+            self.cut_window(window, display);
+        }
+    }
+
+    /// Whole again, if it was cut.
+    pub(super) fn uncut(&self, window: WindowHandle) {
+        if self.cut.borrow_mut().remove(&window).is_none() {
+            return;
+        }
+        shape(window.to_hwnd(), None);
+        if self.plain_frame.borrow_mut().remove(&window) {
+            self.system_frame(window, true);
+        }
+    }
+
+    /// Whether the system draws the window's frame (its title bar): as the
+    /// configuration or a rule has it (the window's shadow is the same
+    /// setting: `set_window_shadow_policy`), or not at all. The bar the
+    /// system draws is not cut by a window's shape (seen on Windows 11: it
+    /// stays on the display beside); the plain one a window gets without it
+    /// is.
+    fn system_frame(&self, window: WindowHandle, drawn: bool) {
+        let policy = if drawn {
+            self.window_shadow_policy(window)
+        } else {
+            ShadowPolicy::Disabled
+        };
+        set_frame_rendering(window.to_hwnd(), policy);
+    }
+
+    /// The windows of gevrek's own that belong to this one: its border, its
+    /// glow, its tint, and its strip of tabs.
+    pub(super) fn around(&self, window: WindowHandle) -> Vec<HWND> {
+        let border = self.border_windows.get(&window);
+        let strip = self.stackbar_windows.get(&window);
+        let [aura, tint] = self.auras.borrow().of(window.to_hwnd());
+        [
+            border.map(|border| border.border_hwnd.to_hwnd()),
+            aura,
+            tint,
+            strip.map(|strip| strip.stackbar_hwnd.to_hwnd()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Cut what is around these windows at their displays' edges, and let
+    /// what is around every other window be whole. Looked at each time:
+    /// whenever one of them is placed or drawn anew it is given its own
+    /// shape again.
+    fn trim_around(&self, windows: &[(WindowHandle, Place)]) {
+        let mut trimmed = self.trimmed.borrow_mut();
+        let gone: Vec<WindowHandle> = trimmed
+            .keys()
+            .filter(|known| !windows.iter().any(|(window, _)| window == *known))
+            .copied()
+            .collect();
+        for window in gone {
+            trimmed.remove(&window);
+            self.whole_around(window);
+        }
+        for (window, display) in windows {
+            let mut any = false;
+            let parts: Vec<(HWND, Option<Place>)> = self
+                .around(*window)
+                .into_iter()
+                .filter_map(|hwnd| Some((hwnd, part_on_display(rect_of(hwnd)?, *display))))
+                .collect();
+            for (hwnd, part) in &parts {
+                any |= part.is_some();
+                // (A shape is a rectangle: a ring's hole, a strip's round
+                // corners lie behind the window or go with them.)
+                if part.is_some() && shape_box(*hwnd) != *part {
+                    shape(*hwnd, *part);
+                }
+            }
+            if any {
+                trimmed.insert(*window, *display);
+                // (Of a window that is cut still, what lies wholly on the
+                // display now was perhaps cut before.)
+                for (hwnd, part) in &parts {
+                    let drawn = composed::draws(*hwnd);
+                    if part.is_none() && drawn && shape_box(*hwnd).is_some() {
+                        shape(*hwnd, None);
+                    }
+                }
+            } else if trimmed.remove(window).is_some() {
+                self.whole_around(*window);
+            }
+        }
+    }
+
+    /// What is around a window has its own shape again.
+    fn whole_around(&self, window: WindowHandle) {
+        for hwnd in self.around(window) {
+            shape(hwnd, None);
+        }
+        if let Some(border) = self.border_windows.get(&window) {
+            let hwnd = border.border_hwnd.to_hwnd();
+            if let Some((left, top, right, bottom)) = rect_of(hwnd) {
+                // SAFETY: a border of this thread's own, or one that is
+                // gone, which takes no shape.
+                unsafe {
+                    apply_border_window_region(
+                        hwnd,
+                        right - left,
+                        bottom - top,
+                        border.width,
+                        border.offset,
+                        border.style,
+                    );
+                }
+            }
+        }
+        if let Some(strip) = self.stackbar_windows.get(&window) {
+            let hwnd = strip.stackbar_hwnd.to_hwnd();
+            if let Some((left, top, right, bottom)) = rect_of(hwnd) {
+                let corner = Self::stackbar_overlap_of(window);
+                Self::round_stackbar(hwnd, right - left, bottom - top, corner);
+            }
+        }
+        self.auras.borrow().round_tint(window.to_hwnd());
+    }
+
+    fn cut_windows(&self, windows: &[(WindowHandle, Place)]) {
+        // Those that are no longer to be cut are whole again.
+        let gone: Vec<WindowHandle> = self
+            .cut
+            .borrow()
+            .keys()
+            .filter(|known| !windows.iter().any(|(window, _)| window == *known))
+            .copied()
+            .collect();
+        for window in gone {
+            self.uncut(window);
+        }
+        for (window, display) in windows {
+            self.cut_window(*window, *display);
+        }
+    }
+
+    fn cut_window(&self, window: WindowHandle, display: Place) {
         // Whether a window has a title bar the system draws: what it
         // draws in itself begins well below its top.
         let has_title_bar = |hwnd: HWND| -> bool {
@@ -38,127 +257,27 @@ impl WindowManager {
                     && inner.y - outer.top >= 16
             }
         };
-        let shape = |hwnd: HWND, part: Option<(i32, i32, i32, i32)>| {
-            // SAFETY: the shape is the window's once it is given to it;
-            // none makes the window whole. A window that is gone, or
-            // takes no shape, is left as it is.
-            unsafe {
-                if !IsWindow(Some(hwnd)).as_bool() {
-                    return;
-                }
-                match part {
-                    Some((left, top, right, bottom)) => {
-                        let _ = give_region(hwnd, CreateRectRgn(left, top, right, bottom));
-                    }
-                    None => {
-                        let _ = SetWindowRgn(hwnd, Some(HRGN::default()), true);
-                    }
-                }
-            }
+        let hwnd = window.to_hwnd();
+        let Some(place) = rect_of(hwnd) else {
+            return;
         };
-        let rect_of = |hwnd: HWND| -> Option<(i32, i32, i32, i32)> {
-            let mut rect = RECT::default();
-            // SAFETY: a plain query.
-            unsafe { GetWindowRect(hwnd, &mut rect).ok()? };
-            Some((rect.left, rect.top, rect.right, rect.bottom))
-        };
-        // The rectangle around the shape a window has now; none for a
-        // window that has no shape.
-        let shape_box = |hwnd: HWND| -> Option<(i32, i32, i32, i32)> {
-            use windows::Win32::Graphics::Gdi::{GetRgnBox, GetWindowRgn, RGN_ERROR};
-            // SAFETY: a region of ours, filled with a copy of the
-            // window's and let go of below.
-            unsafe {
-                let region = CreateRectRgn(0, 0, 0, 0);
-                if region.is_invalid() {
-                    return None;
-                }
-                let mut around = RECT::default();
-                let has = GetWindowRgn(hwnd, region) != RGN_ERROR
-                    && GetRgnBox(region, &mut around) != RGN_ERROR;
-                let _ = DeleteObject(region.into());
-                has.then_some((around.left, around.top, around.right, around.bottom))
-            }
-        };
-        // Those that are no longer to be cut are whole again.
-        let gone: Vec<WindowHandle> = cut
-            .keys()
-            .filter(|known| !windows.iter().any(|(window, _)| window == *known))
-            .copied()
-            .collect();
-        for window in gone {
-            cut.remove(&window);
-            shape(window.to_hwnd(), None);
-            if plain_frame.remove(&window) {
-                system_frame(window, true);
-            }
-            if let Some(border) = self.border_windows.get(&window) {
-                shape(border.border_hwnd.to_hwnd(), None);
-            }
+        if self.cut.borrow().get(&window) == Some(&(place, display)) {
+            return;
         }
-        for (window, display) in windows {
-            let hwnd = window.to_hwnd();
-            let Some(place) = rect_of(hwnd) else {
-                continue;
-            };
-            if cut.get(window) == Some(&(place, *display)) {
-                // The window is cut as it should be. Its border may not
-                // be any more: whenever a border is placed or coloured
-                // anew it is given its ring again, whole. (It stayed so,
-                // and was seen on the display beside until the window
-                // next moved.) Looked at, and cut again where it is whole.
-                if let Some(border) = self.border_windows.get(window) {
-                    let border = border.border_hwnd.to_hwnd();
-                    let wanted =
-                        rect_of(border).and_then(|around| part_on_display(around, *display));
-                    if let Some(wanted) = wanted {
-                        if shape_box(border) != Some(wanted) {
-                            shape(border, Some(wanted));
-                        }
-                    } else if composed::draws(border) && shape_box(border).is_some() {
-                        // (It is given no ring that would undo the cut.)
-                        shape(border, None);
-                    }
-                }
-                continue;
-            }
-            let part = part_on_display(place, *display);
+        let Some(part) = part_on_display(place, display) else {
             // (One that lies wholly on its display, and was never cut,
             // is not touched at all.)
-            if part.is_none() && !cut.contains_key(window) {
-                continue;
-            }
-            // (Before the shape: the frame's change takes a shape away.)
-            if part.is_some() && !plain_frame.contains(window) && has_title_bar(hwnd) {
-                plain_frame.insert(*window);
-                system_frame(*window, false);
-            }
-            shape(hwnd, part);
-            if part.is_none() && plain_frame.remove(window) {
-                system_frame(*window, true);
-            }
-            if let Some(border) = self.border_windows.get(window) {
-                let border = border.border_hwnd.to_hwnd();
-                if let Some(around) = rect_of(border) {
-                    // (A border has a shape of its own, a ring: cut, it
-                    // is the part of its rectangle on the display, which
-                    // lies behind the window where the ring's hole was.)
-                    if let Some(part) = part_on_display(around, *display) {
-                        shape(border, Some(part));
-                    } else if composed::draws(border) {
-                        shape(border, None);
-                    }
-                }
-            }
-            match part {
-                Some(_) => {
-                    cut.insert(*window, (place, *display));
-                }
-                None => {
-                    cut.remove(window);
-                }
-            }
+            self.uncut(window);
+            return;
+        };
+        // (Before the shape: the frame's change takes a shape away.)
+        let plain = self.plain_frame.borrow().contains(&window);
+        if !plain && has_title_bar(hwnd) {
+            self.plain_frame.borrow_mut().insert(window);
+            self.system_frame(window, false);
         }
+        shape(hwnd, Some(part));
+        self.cut.borrow_mut().insert(window, (place, display));
     }
 
     /// The windows hidden next are a workspace's that gives way to

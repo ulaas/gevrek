@@ -342,6 +342,7 @@ fn the_panel_asks_for_the_state_after_what_changes_it_and_not_after_the_rest() {
         "workspace.switched",
         "workspace.renamed",
         "layout.changed",
+        "layout.canvas_changed",
         "output.added",
         "window.created",
         "window.destroyed",

@@ -369,6 +369,7 @@ impl WindowManager {
                 }
             }
         }
+        self.cut_before_it_is_seen(handle);
         if let Err(error) = self.apply_window_alpha(handle, alpha) {
             log::debug!(
                 "Window {} not seen again after coming in: {error}",

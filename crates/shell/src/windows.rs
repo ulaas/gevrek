@@ -239,6 +239,9 @@ struct State {
     /// The surfaces of each display's rounded corners, by its name, and
     /// where and how round they were made.
     screen_corners: HashMap<String, (panel::Rect, u32, Vec<SurfaceId>)>,
+    /// The map of the space each display shows, by the display's name:
+    /// where it was made, what it shows, and its surface.
+    minimaps: HashMap<String, (Area, crate::minimap::Minimap, SurfaceId)>,
     /// The windows that state had.
     windows: std::collections::HashSet<u64>,
     notices: Rc<Vec<Notice>>,
@@ -478,6 +481,7 @@ pub fn run() -> anyhow::Result<()> {
         views: HashMap::new(),
         wholes: Vec::new(),
         screen_corners: HashMap::new(),
+        minimaps: HashMap::new(),
         windows: Default::default(),
         notices: Rc::new(Vec::new()),
         mode: String::new(),
@@ -4030,6 +4034,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     }
                 }
                 sync_panels(state, control);
+                sync_minimaps(state, control);
                 zones_configured(state, control);
             }
             Event::State(wm) => {
@@ -4178,6 +4183,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     arisen
                 };
                 sync_panels(state, control);
+                sync_minimaps(state, control);
                 for notice in arisen {
                     // Longer than the usual: there is more to read.
                     tell(state, &notice.title, &notice.text, NOTICE_STAY_MS, control);
@@ -4193,9 +4199,12 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                 state.link.send(Request::State);
                 // What the window manager reports follows an event by a
                 // tick: asked at once, the answer can be the old one.
-                state
-                    .link
-                    .send(Request::StateAfter(Duration::from_millis(180)));
+                // (Not of a canvas: that is told from what is reported.)
+                if kind != "layout.canvas_changed" {
+                    state
+                        .link
+                        .send(Request::StateAfter(Duration::from_millis(180)));
+                }
             }
             // The look follows the configuration.
             Event::Changed { .. } => state.borrow().link.send(Request::Fetch),
@@ -4242,6 +4251,9 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     state.rooms.clear();
                     state.views.clear();
                     state.windows.clear();
+                    for (_, (_, _, surface)) in state.minimaps.drain() {
+                        control.close(surface);
+                    }
                 }
                 sync_panels(state, control);
             }
@@ -4250,9 +4262,90 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
     }
 }
 
-/// Bring the panels in line with the window manager's state and the
-/// configuration: one on each display the window manager keeps room on
-/// while the panel is switched on, at that room.
+/// Bring the maps of the spaces in line with the window manager's state and
+/// the configuration (`desktop.shell.space_map`).
+fn sync_minimaps(state: &Rc<RefCell<State>>, control: &mut Control) {
+    let mut shared = state.borrow_mut();
+    let shared = &mut *shared;
+    let mut wanted = HashMap::new();
+    let mut surface_of = None;
+    if let (Some(config), Some(wm)) = (&shared.config, &shared.wm) {
+        let profile = &config.desktop.shell.space_map;
+        surface_of = Some(crate::minimap::place_of(profile, None));
+        for (name, monitor) in panel::displays(wm) {
+            let alone = serde_json::json!({ "monitors": [monitor] });
+            let (Some(seen), Some(room)) = (
+                crate::minimap::of(monitor, profile),
+                panel::rooms(&alone).into_iter().next(),
+            ) else {
+                continue;
+            };
+            let pixels = |points: i32| gevrek_shellkit::host::place::pixels(points, room.scale);
+            let (width, height) = crate::minimap::size(profile);
+            use gevrek_model::settings::{NotificationCorner as Corner, ScreenCorner};
+            let (x, y, width, height) = panel::corner_at(
+                &room,
+                (pixels(width as i32), pixels(height as i32)),
+                pixels(crate::minimap::GAP),
+                match profile.corner {
+                    ScreenCorner::TopLeft => Corner::TopLeft,
+                    ScreenCorner::TopRight => Corner::TopRight,
+                    ScreenCorner::BottomLeft => Corner::BottomLeft,
+                    ScreenCorner::BottomRight => Corner::BottomRight,
+                },
+            );
+            wanted.insert(name, (Area::new(x, y, width, height), seen));
+        }
+    }
+    shared.minimaps.retain(|name, (area, seen, surface)| {
+        let stays = match wanted.get(name) {
+            Some((at, now)) if at == area && control.is_open(*surface) => {
+                if now != seen {
+                    *seen = now.clone();
+                    control.redraw(*surface);
+                }
+                true
+            }
+            _ => false,
+        };
+        if stays {
+            wanted.remove(name);
+        } else {
+            control.close(*surface);
+        }
+        stays
+    });
+    let Some(place) = surface_of else {
+        return;
+    };
+    for (name, (area, seen)) in wanted {
+        let mut place = place.clone();
+        place.name = surface_name(&place.name);
+        let drawn = Rc::clone(state);
+        let (own, mut fonts, mut reach) = (name.clone(), false, None);
+        let surface = control.open_at(place, area, move |ui, control| {
+            let mut state = drawn.borrow_mut();
+            let state = &mut *state;
+            let palette = themed(state, ui, &mut fonts, gevrek_ui::fonts::Area::Panel);
+            let Some((_, seen, surface)) = state.minimaps.get(&own) else {
+                return Flow::Close;
+            };
+            let (card, pressed) = crate::minimap::draw(ui, &palette, seen);
+            if reach != Some(card) {
+                reach = Some(card);
+                control.reach(*surface, vec![card]);
+            }
+            if let Some(window) = pressed {
+                let go = crate::minimap::goes_to(window);
+                state.link.send(Request::Dispatch(go));
+            }
+            Flow::Continue
+        });
+        log::debug!("the map of the space on {name} is shown");
+        shared.minimaps.insert(name, (area, seen, surface));
+    }
+}
+
 /// Bring the displays' rounded corners in line with the configuration
 /// (`desktop.shell.screen_corners`) and the displays: four small
 /// surfaces at each display's corners, made anew when it moved or the
@@ -4302,6 +4395,9 @@ fn sync_screen_corners(state: &mut State, control: &mut Control) {
     }
 }
 
+/// Bring the panels in line with the window manager's state and the
+/// configuration: one on each display the window manager keeps room on
+/// while the panel is switched on, at that room.
 fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
     let mut shared = state.borrow_mut();
     let shared = &mut *shared;

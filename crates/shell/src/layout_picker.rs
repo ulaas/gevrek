@@ -74,10 +74,17 @@ pub fn diagram(
     }
 }
 
-pub fn size() -> egui::Vec2 {
-    vec2(414., 406.)
-}
 const COLS: usize = 3;
+/// A layout's height, and the gap to the next row.
+const CARD: f32 = 69.;
+const GAP: f32 = 7.;
+
+/// As high as its rows need, with the title above and the words below them.
+pub fn size() -> egui::Vec2 {
+    let rows = LAYOUTS.len().div_ceil(COLS);
+    vec2(414., 102. + rows as f32 * (CARD + GAP))
+}
+
 pub fn show(ui: &mut Ui, p: &Palette, current: &str) -> Option<LayoutType> {
     let mut chosen = None;
     let id = ui.scope_id().with("layout cursor");
@@ -126,7 +133,7 @@ pub fn show(ui: &mut Ui, p: &Palette, current: &str) -> Option<LayoutType> {
                 .stroke(Stroke::new(1., p.border)),
         )
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(7., 7.);
+            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
             ui.horizontal(|ui| {
                 super::surface::title(
                     ui,
@@ -142,7 +149,7 @@ pub fn show(ui: &mut Ui, p: &Palette, current: &str) -> Option<LayoutType> {
                         let index = row * COLS + column;
                         let selected = Some(*kind) == current;
                         let (rect, response) =
-                            ui.allocate_exact_size(vec2(width, 69.), Sense::click());
+                            ui.allocate_exact_size(vec2(width, CARD), Sense::click());
                         response.widget_info(|| {
                             egui::WidgetInfo::selected(
                                 egui::Role::RadioButton,
@@ -234,6 +241,39 @@ mod tests {
         );
         out.textures_delta.clear();
         assert_eq!(result, Some(LayoutType::UltrawideVerticalStack));
+    }
+    #[test]
+    fn every_layout_and_its_description_fit() {
+        let ctx = egui::Context::default();
+        gevrek_ui::theme::install_fonts(&ctx, false);
+        let settings = gevrek_ui::Settings::default();
+        let palette = settings.resolve(egui::Theme::Dark, Color32::from_rgb(64, 224, 208));
+        gevrek_ui::theme::apply(&ctx, &palette, &settings);
+        for (layout, name) in LAYOUTS.iter() {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size())),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, &palette, name);
+            });
+            out.textures_delta.clear();
+            let texts: Vec<(String, f32)> = out
+                .shapes
+                .iter()
+                .filter_map(|one| match &one.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_string(),
+                        text.visual_bounding_rect().bottom(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            assert!(texts.iter().any(|(text, _)| text == layout.description()));
+            for (text, bottom) in texts {
+                assert!(bottom <= size().y - 8., "{name}: {text:?} ends at {bottom}");
+            }
+        }
     }
     #[test]
     #[ignore = "render the layout picker"]
