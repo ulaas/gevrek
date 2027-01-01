@@ -3,7 +3,7 @@
 For each thing a person can see or do: what it is, and a sentence or two. The studio shows this list
 ("What is new", under Advanced) and the launcher finds in it (`news`).
 
-## Not released yet
+## 0.9.0 (2027-01-01)
 
 - **Space.** A layout that is a canvas larger than the display: windows lie
   where you put them, their edges meet, and Super+O zooms out to where they
