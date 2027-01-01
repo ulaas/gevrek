@@ -411,6 +411,8 @@ struct State {
     /// the name the workspace has, what is typed, and what is wrong with
     /// that.
     rename: Option<(SurfaceId, String, String, String)>,
+    /// The box a question is answered in by the keyboard.
+    question_box: Option<SurfaceId>,
     facts: gevrek_tutorial::Facts,
     /// The wireless side and bluetooth, as they were last read for the
     /// control centre; the network that is being joined; and whether
@@ -575,6 +577,7 @@ pub fn run() -> anyhow::Result<()> {
         config: None,
         revision: 0,
         rename: None,
+        question_box: None,
         facts: gevrek_tutorial::Facts::default(),
         wifi: None,
         wifi_joining: None,
@@ -1780,9 +1783,83 @@ fn next_waiting(
     }
 }
 
+/// The question that waits the longest, in a box that has the keyboard:
+/// asked for by the key that goes to what waits. Whether there is one.
+fn answer_question(state: &Rc<RefCell<State>>, control: &mut Control) -> bool {
+    use crate::questions::{draw_box, InBox, LOOK};
+    let Some((card, words)) = state.borrow().questions.first() else {
+        return false;
+    };
+    if let Some(id) = state.borrow_mut().question_box.take() {
+        if control.is_open(id) {
+            control.close(id);
+        }
+    }
+    let (width, height) = words.box_size();
+    let surface = Place {
+        name: surface_name("gevrek-question"),
+        edge: Edge::Centre,
+        level: Level::Overlay,
+        width,
+        height,
+        reserve: false,
+        overhang: 0,
+        keyboard: Keyboard::Exclusive,
+        margin: 0,
+        output: None,
+    };
+    let display = state.borrow().display_on(On::Keyboard);
+    let mut had_keyboard = false;
+    let shared = Rc::clone(state);
+    let (mut fonts, mut yes) = (false, false);
+    let id = open_on(control, display, surface, move |ui, control| {
+        let context = ui.ctx().clone();
+        {
+            let mut state = shared.borrow_mut();
+            let state = &mut *state;
+            let palette = themed(state, ui, &mut fonts, gevrek_ui::fonts::Area::Notifications);
+            // (Answered on its card meanwhile, or nobody waits for it.)
+            if !state.questions.waits(card) {
+                state.question_box = None;
+                return Flow::Close;
+            }
+            match draw_box(ui, &palette, &words, &mut yes) {
+                Some(InBox::Answer(yes)) => {
+                    state.notes.remove(card);
+                    let told = state.questions.pressed(card, yes.then_some("yes"));
+                    if let Some(told) = told {
+                        state.link.send(Request::Dispatch(told));
+                    }
+                    state.question_box = None;
+                }
+                Some(InBox::Later) => {
+                    state.question_box = None;
+                    return Flow::Close;
+                }
+                None if lost_keyboard(&context, &mut had_keyboard) => {
+                    state.question_box = None;
+                    return Flow::Close;
+                }
+                None => {
+                    context.request_repaint_after(LOOK);
+                    return Flow::Continue;
+                }
+            }
+        }
+        // (Its card goes with it.)
+        show_notes(&shared, control);
+        Flow::Close
+    });
+    state.borrow_mut().question_box = Some(id);
+    true
+}
+
 /// The key for it was pressed: beacon's panes are known while a panel shows
 /// them, else beacon is asked first.
 fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
+    if answer_question(state, control) {
+        return;
+    }
     let known = {
         let state = state.borrow();
         let followed = state

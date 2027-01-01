@@ -111,9 +111,86 @@ pub(super) fn next_waiting(
     }
 }
 
+/// The question that waits the longest, in a box that has the keyboard:
+/// asked for by the key that goes to what waits. Whether there is one.
+pub(super) fn answer_question(state: &Rc<RefCell<State>>, control: &mut Control) -> bool {
+    use crate::questions::{draw_box, InBox, LOOK};
+    let Some((card, words)) = state.borrow().questions.first() else {
+        return false;
+    };
+    if let Some(id) = state.borrow_mut().question_box.take() {
+        if control.is_open(id) {
+            control.close(id);
+        }
+    }
+    let (width, height) = words.box_size();
+    let surface = Place {
+        name: "gevrek-question".to_string(),
+        edge: Edge::Centre,
+        level: Level::Overlay,
+        width,
+        height,
+        reserve: false,
+        overhang: 0,
+        keyboard: Keyboard::Exclusive,
+        margin: 0,
+        output: keyboard_output(&state.borrow()),
+    };
+    let shared = Rc::clone(state);
+    let (mut fonts, mut yes) = (false, false);
+    let id = control.open(surface, move |ui, control| {
+        let context = ui.ctx().clone();
+        {
+            let mut state = shared.borrow_mut();
+            let state = &mut *state;
+            if !fonts {
+                theme::install_fonts_for(
+                    &context,
+                    &state.settings,
+                    gevrek_ui::fonts::Area::Notifications,
+                );
+                fonts = true;
+            }
+            let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
+            theme::apply(&context, &palette, &state.settings);
+            // (Answered on its card meanwhile, or nobody waits for it.)
+            if !state.questions.waits(card) {
+                state.question_box = None;
+                return Flow::Close;
+            }
+            match draw_box(ui, &palette, &words, &mut yes) {
+                Some(InBox::Answer(yes)) => {
+                    state.notes.remove(card);
+                    let told = state.questions.pressed(card, yes.then_some("yes"));
+                    if let Some(told) = told {
+                        state.link.send(Request::Dispatch(told));
+                    }
+                    state.question_box = None;
+                }
+                Some(InBox::Later) => {
+                    state.question_box = None;
+                    return Flow::Close;
+                }
+                None => {
+                    context.request_repaint_after(LOOK);
+                    return Flow::Continue;
+                }
+            }
+        }
+        // (Its card goes with it.)
+        show_notes(&shared, control);
+        Flow::Close
+    });
+    state.borrow_mut().question_box = Some(id);
+    true
+}
+
 /// The key for it was pressed: beacon's panes are known while a panel shows
 /// them, else beacon is asked first.
 pub(super) fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
+    if answer_question(state, control) {
+        return;
+    }
     let known = {
         let state = state.borrow();
         let followed = state

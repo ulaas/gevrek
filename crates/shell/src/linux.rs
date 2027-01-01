@@ -512,6 +512,8 @@ struct State {
     /// open: its surface, the workspace's name, what is typed, and
     /// what is wrong with it.
     rename: Option<(SurfaceId, String, String, String)>,
+    /// The box a question is answered in by the keyboard.
+    question_box: Option<SurfaceId>,
     /// What the on-screen display shows, and until when.
     osd: Option<(SurfaceId, Osd, Instant)>,
     notes: Stack,
@@ -672,6 +674,7 @@ pub fn run() -> anyhow::Result<()> {
         region: None,
         power: None,
         rename: None,
+        question_box: None,
         osd: None,
         notes: Stack::default(),
         notes_surface: None,

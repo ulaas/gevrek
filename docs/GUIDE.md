@@ -1184,7 +1184,10 @@ the notifications are, and waits for the answer. The exit code says it: 0 is
 yes, 1 is no, 2 that it could not be asked (gevrek or its shell does not
 run), 3 that nobody answered within `--timeout` seconds; so `&&` goes on
 after a yes alone. `--yes "Ship it"` and `--no "Not now"` name the buttons,
-and a second text is written below the question. The card stays until one of
+and a second text is written below the question. The card takes no key by
+itself, so nothing you type answers it: Super+Shift+N (`next_waiting`, below)
+opens the question that waits the longest in a box with the keyboard, where
+the arrows and Enter answer it and Escape leaves it for later. The card stays until one of
 its buttons is pressed, also while you are not to be disturbed, and goes when
 the command that asked does (Ctrl+C). Asked while the screen is locked, it is
 there once it is not. (Not `gevrek ask`: that is what the launcher's tools
@@ -1201,7 +1204,8 @@ pane.
 
 `gevrek shell next_waiting` (Super+Shift+N; a configuration of an earlier
 version has no key for it: add the shell's action "To what waits for you,
-and back" in the studio) goes to what waits, on whatever workspace: first
+and back" in the studio) goes to what waits, on whatever workspace: a
+question of `gevrek confirm` before all else, then first
 the programs that say so and beacon's panes, then the windows that ask for
 attention. The same again goes to the next, each once, and after the last
 back to the window you came from. Going elsewhere yourself ends the round.

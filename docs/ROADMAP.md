@@ -684,9 +684,9 @@ so each works without the other. Beacon's half is in beacon's own
       work on Linux, without a display; left: on Windows.)*
 - [x] **any** (S-M) 1.7 `gevrek confirm "Deploy?" && deploy.sh`: a question
       answered on a card, its answer the exit code. The question goes
-      when the program that asked does. *(Built 2027-01-01. Seen to
-      work on Linux, without a display; left: on Windows, and an answer by
-      the keyboard.)*
+      when the program that asked does. *(Built 2027-01-01. The card takes
+      no key; `next_waiting` opens the question in a box that does. Seen to
+      work on Linux, without a display; left: on Windows.)*
 - [x] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
       make one. *(Built 2027-01-01: the tool `beacon`. Seen to work on
       Linux, without a display and with a stand-in for beacon; left: with
@@ -694,7 +694,7 @@ so each works without the other. Beacon's half is in beacon's own
 
 - [ ] **person, W** 1.4 to 1.8 seen on a running Windows desktop, with
       beacon's own windows, and a question of `gevrek confirm` answered by
-      the keyboard.
+      the mouse and, after Super+Shift+N, by the keyboard.
 
 **Phase 2: small ones, in any order**
 

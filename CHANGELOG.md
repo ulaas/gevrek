@@ -13,7 +13,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   group are tabs again.
 - **What programs are doing.** A program can say that it works or waits; its
   window and a module of the panel show it, and a key goes to what waits for
-  you. `gevrek ask` puts a question on a card.
+  you. `gevrek confirm` puts a question on a card, and that key answers it by
+  the keyboard.
 - **Beacon.** The launcher lists its sessions, opens one again and gives a
   pane a window of its own.
 - **A remote desktop.** Use this machine from another one, or have windows of

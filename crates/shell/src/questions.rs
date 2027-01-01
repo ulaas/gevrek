@@ -14,6 +14,122 @@ struct Question {
     /// Its card's number.
     card: u32,
     process: u32,
+    words: Words,
+}
+
+/// What a question says, and its two answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub question: String,
+    pub text: String,
+    pub yes: String,
+    pub no: String,
+}
+
+/// What was done in the box a question is answered in by the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InBox {
+    Answer(bool),
+    /// Its card stays, and the question with it.
+    Later,
+}
+
+/// As much of a question, or of what is below it, as the box has room for:
+/// the card has all of it.
+const MOST: usize = 280;
+const BOX_WIDTH: u32 = 460;
+const LINE_LETTERS: usize = 50;
+
+impl Words {
+    fn cut(text: &str) -> String {
+        match text.char_indices().nth(MOST) {
+            Some((at, _)) => format!("{}\u{2026}", &text[..at]),
+            None => text.to_string(),
+        }
+    }
+
+    /// How large the box for it is.
+    pub fn box_size(&self) -> (u32, u32) {
+        let lines = |text: &str| -> u32 {
+            let of = |line: &str| (line.chars().count() / LINE_LETTERS + 1) as u32;
+            text.lines().map(of).sum()
+        };
+        let (question, text) = (Self::cut(&self.question), Self::cut(&self.text));
+        let height = 136 + lines(&question) * 21 + lines(&text) * 18;
+        (BOX_WIDTH, height.min(540))
+    }
+}
+
+/// The box a question is answered in by the keyboard: the arrows and Tab go
+/// from answer to answer, Enter gives the one that is marked, Escape leaves
+/// the question for later. `yes`: that one is marked. (It begins with the
+/// other: an Enter that was meant for something else starts nothing.)
+pub fn draw_box(
+    ui: &mut egui::Ui,
+    palette: &gevrek_ui::theme::Palette,
+    words: &Words,
+    yes: &mut bool,
+) -> Option<InBox> {
+    use egui::{Key, Modifiers, RichText};
+    let mut done = None;
+    ui.ctx().input_mut(|input| {
+        let mut pressed = |key| input.consume_key(Modifiers::NONE, key);
+        if pressed(Key::ArrowLeft) {
+            *yes = true;
+        }
+        if pressed(Key::ArrowRight) {
+            *yes = false;
+        }
+        if pressed(Key::Tab) {
+            *yes = !*yes;
+        }
+        if pressed(Key::Enter) {
+            done = Some(InBox::Answer(*yes));
+        }
+        if pressed(Key::Escape) {
+            done = Some(InBox::Later);
+        }
+        if input.consume_key(Modifiers::SHIFT, Key::Tab) {
+            *yes = !*yes;
+        }
+    });
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(palette.surface)
+                .stroke(egui::Stroke::new(1.0, palette.border_strong()))
+                .corner_radius(14)
+                .inner_margin(18),
+        )
+        .show(ui, |ui| {
+            let question = RichText::new(Words::cut(&words.question));
+            ui.label(question.size(15.0).color(palette.text));
+            if !words.text.is_empty() {
+                let text = RichText::new(Words::cut(&words.text));
+                ui.label(text.size(12.5).color(palette.muted));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                for (answer, word) in [(true, &words.yes), (false, &words.no)] {
+                    let marked = *yes == answer;
+                    let (fill, ink) = match marked {
+                        true => (palette.accent, palette.on_accent()),
+                        false => (palette.control_active(), palette.text),
+                    };
+                    let button = egui::Button::new(RichText::new(word).size(13.5).color(ink))
+                        .fill(fill)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(84.0, 30.0));
+                    if ui.add(button).clicked() {
+                        done = Some(InBox::Answer(answer));
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let help = "Arrows and Enter answer it, Escape leaves it for later.";
+            ui.label(RichText::new(help).size(12.0).color(palette.muted));
+        });
+    done
 }
 
 #[derive(Default)]
@@ -67,9 +183,26 @@ impl Questions {
                 id: id.to_string(),
                 card: stack.ask(question, field("text"), (&yes, &no), now),
                 process,
+                words: Words {
+                    question: question.to_string(),
+                    text: field("text").to_string(),
+                    yes,
+                    no,
+                },
             });
         }
         Some(tells(id, AskAnswer::Shown))
+    }
+
+    /// The one that waits the longest: its card, and what it says.
+    pub fn first(&self) -> Option<(u32, Words)> {
+        let first = self.open.first()?;
+        Some((first.card, first.words.clone()))
+    }
+
+    /// Whether this card's question still waits for its answer.
+    pub fn waits(&self, card: u32) -> bool {
+        self.open.iter().any(|open| open.card == card)
     }
 
     /// A button of a card was pressed: the command that tells the answer,
@@ -115,6 +248,7 @@ mod tests {
             .shell_fields()
             .unwrap()
         };
+        assert_eq!(questions.first(), None);
         for _ in 0..2 {
             let told = questions.asked(&mut stack, &ask("a", 1), now).unwrap();
             assert_eq!(told, r#"{"command":"answer","id":"a","answer":"shown"}"#);
@@ -122,6 +256,9 @@ mod tests {
         questions.asked(&mut stack, &ask("b", 2), now).unwrap();
         questions.asked(&mut stack, &ask("c", 3), now).unwrap();
         assert_eq!(stack.shown().len(), 3);
+        let (card, first) = questions.first().unwrap();
+        assert!(questions.waits(card) && !questions.waits(card + 100));
+        assert_eq!((&*first.yes, &*first.no), ("Deploy", "No"));
         let words = |at: usize| stack.shown()[0].actions[at].1.clone();
         assert_eq!(
             (words(0), words(1)),
@@ -149,6 +286,57 @@ mod tests {
         assert!(questions.is_empty() && questions.pressed(cards[0], Some("yes")).is_none());
         // Nothing to ask, or nobody to answer: no card.
         assert_eq!(questions.asked(&mut stack, &[], now), None);
+    }
+
+    /// What the keys do in the box, and that it fits what it says.
+    #[test]
+    fn a_question_is_answered_by_the_keyboard() {
+        use egui::Key::{ArrowLeft, ArrowRight, Enter, Escape, Tab};
+        let words = Words {
+            question: "Deploy?".to_string(),
+            text: "Version 1.4".to_string(),
+            yes: "Ship it".to_string(),
+            no: "Not now".to_string(),
+        };
+        let after = |keys: &[egui::Key]| {
+            let (context, mut yes) = (egui::Context::default(), false);
+            let settings = gevrek_ui::Settings::default();
+            let palette = settings.resolve(egui::Theme::Dark, egui::Color32::RED);
+            let size = words.box_size();
+            keys.iter().find_map(|key| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(size.0 as f32, size.1 as f32),
+                    )),
+                    events: vec![egui::Event::Key {
+                        key: *key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                let mut done = None;
+                let mut output = context.run_ui(input, |ui| {
+                    done = done.or(draw_box(ui, &palette, &words, &mut yes));
+                });
+                output.textures_delta.clear();
+                done
+            })
+        };
+        assert_eq!(after(&[Enter]), Some(InBox::Answer(false)));
+        assert_eq!(after(&[ArrowLeft, Enter]), Some(InBox::Answer(true)));
+        assert_eq!(after(&[Tab, Enter]), Some(InBox::Answer(true)));
+        assert_eq!(after(&[Tab, ArrowRight, Enter]), Some(InBox::Answer(false)));
+        assert_eq!(after(&[Escape]), Some(InBox::Later));
+        assert_eq!(after(&[ArrowLeft]), None);
+        let long = Words {
+            question: "\u{fc}ber ".repeat(200),
+            ..words.clone()
+        };
+        assert!(long.box_size().1 > words.box_size().1 && long.box_size().1 <= 540);
     }
 
     /// Draw the cards of questions, to look at:
