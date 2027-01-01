@@ -633,10 +633,21 @@ A workspace whose windows stand on a canvas larger than the display, with
 one camera on one display. Windows are real at full size; zoomed out they
 are live pictures, as in the overview.
 
-- [ ] **W** (S) 3.1 Tried first, in a program of its own: are the live
+- [x] **W** (S) 3.1 Tried first, in a program of its own: are the live
       pictures of windows off the screen kept up to date, and does moving
       many windows at once stay smooth? 3.2 to 3.4 on Windows follow from
-      the answer.
+      the answer. *(2027-01-01, `cargo run -p gevrek-win32 --example
+      space_trial`: yes to both, so:*
+      - *Zoomed out, a window is not hidden (`SW_HIDE` stops its picture) but
+        let through wholly (layered, alpha 0), wherever it stands. At full
+        size those out of view are hidden, as the scrolling layout does.*
+      - *While the camera moves, pictures move and not the windows: 24 of
+        them in 0.6 ms of a frame, and no program is waited for. The windows
+        are put in place once, when it rests.*
+      - *The canvas is gevrek's own, in its own numbers: Windows puts no
+        window further than 32767 from the origin.*
+      - *Not tried: whether browsers go on drawing out of sight; they
+        decide that themselves.)*
 - [ ] **any** (L) 3.2 The layout: canvas, camera, placing, focus by
       direction, positions kept.
 - [ ] **any** (M) 3.3 Super+O zooms out to where the windows really are.
