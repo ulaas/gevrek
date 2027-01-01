@@ -796,10 +796,14 @@ for a pass of their own. Sizes as in 2f.
       next, a timer, what plays, and where they are asked for the weather,
       shares' prices and the text copied last
       (`desktop.shell.launcher.cards`; `Tools::cards`).
-- [ ] **any** (L) G20 The camera in the launcher: a live picture, mirrored,
-      a photo, QR codes read as they are held up (`codes` in
-      `read_picture.rs` reads them). Now `Camera` opens the system's program
-      on Windows and macOS. Switchblade's: `src/camera`.
+- [x] **any** (L) G20 The camera in the launcher *(2027-01-01)*: `camera`
+      shows a live picture, mirrored, keeps a photo and reads QR codes held
+      up to it, on Windows and Linux (`crates/system/src/camera.rs`).
+- [ ] **person, W** G20 seen with a real camera: `cargo test -p gevrek-system
+      --lib a_real_camera -- --ignored --nocapture`, then `camera ` in the
+      launcher.
+- [ ] **M** G20 on macOS, through AVFoundation, once a Mac is there to try
+      it on. Until then `camera` opens Photo Booth.
 - [ ] **person** G21 Plugins in WebAssembly, decided: whether at all, what
       they may reach, and whether they are Switchblade's (its `schema = 2`,
       `plugin_abi = 1`, CBOR) or of a kind of gevrek's own.

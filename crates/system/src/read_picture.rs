@@ -5,9 +5,18 @@
 pub fn codes(picture: &[u8]) -> Option<String> {
     let grey = image::load_from_memory(picture).ok()?.to_luma8();
     let (width, height) = (grey.width() as usize, grey.height() as usize);
-    let mut seen = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+    codes_in(width, height, |x, y| {
         grey.get_pixel(x as u32, y as u32).0[0]
-    });
+    })
+}
+
+/// The same, of a picture's lightness at each place.
+pub(crate) fn codes_in(
+    width: usize,
+    height: usize,
+    light: impl FnMut(usize, usize) -> u8,
+) -> Option<String> {
+    let mut seen = rqrr::PreparedImage::prepare_from_greyscale(width, height, light);
     let found = seen.detect_grids();
     let said: Vec<String> = found
         .iter()

@@ -52,6 +52,7 @@ pub enum Sign {
     /// A picture that was copied, by its number.
     Picture(u64),
     Sound,
+    Camera,
     Bluetooth,
     /// A picture's file, shown small.
     Image(PathBuf),
@@ -113,6 +114,28 @@ pub struct Window {
     /// Its process, where that is known, or 0.
     pub process: u32,
     pub title: String,
+}
+
+/// A photo: its size, and red, green, blue and one byte more for each dot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Photo {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: std::sync::Arc<Vec<u8>>,
+}
+
+/// What the camera shows while the launcher has it on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Look {
+    /// The names of all cameras, and which is on.
+    pub names: Vec<String>,
+    pub on: Option<usize>,
+    /// There is a picture.
+    pub live: bool,
+    /// What the code said that was held up last.
+    pub code: Option<String>,
+    /// Why there is no picture.
+    pub why: Option<String>,
 }
 
 /// What a player has on.
@@ -231,6 +254,8 @@ pub struct System {
     pub tabs: fn(&Window) -> Vec<Pressed>,
     /// Press one of them in that window.
     pub press: fn(&Window, &Pressed) -> Result<(), String>,
+    /// Keep a photo in a folder, named by the time; says where.
+    pub photo: fn(&Photo, &Path, &str) -> Result<PathBuf, String>,
     /// What plays, or nothing.
     pub playing: fn() -> Option<Playing>,
     /// What is in a menu that the window's program draws itself: it is
@@ -272,6 +297,9 @@ pub enum Job {
     Restart(u32, String),
     /// Something in a window is pressed.
     Press(Window, Pressed),
+    /// The camera's picture is kept. (Which one that is the launcher puts
+    /// in when the line is chosen.)
+    Photo(Photo),
     /// A menu of a window's is opened to be read, and its items listed.
     Within(Window, Pressed),
     /// A program is taken off, by its own way.
@@ -530,6 +558,12 @@ pub const TOOLS: &[Tool] = &[
         find: Tools::tabs,
     },
     Tool {
+        words: CAMERA,
+        name: "Look into the camera",
+        detail: "Its picture, a photo, and what a code held up to it says",
+        find: Tools::camera,
+    },
+    Tool {
         words: &["shots", "screenshots"],
         name: "Pictures of the screen",
         detail: "The newest first",
@@ -754,6 +788,8 @@ pub struct Setting {
     pub half_on: bool,
     /// The addresses of calendars.
     pub calendars: Vec<String>,
+    /// The folder photos go into.
+    pub photos: PathBuf,
     /// The folders pictures of the screen go into.
     pub shots: Vec<PathBuf>,
     /// The person's keys for KLIPY's and GIPHY's moving pictures; empty:
@@ -772,6 +808,9 @@ struct Days {
     /// Calendars that could not be read, and why.
     not: Vec<String>,
 }
+
+/// The words of the camera's tool.
+const CAMERA: &[&str] = &["camera", "webcam"];
 
 const NOTHING_TO_COME: &str = "Nothing is to come";
 
@@ -829,6 +868,7 @@ impl Setting {
             shots.extend(dirs::desktop_dir());
         }
         Self {
+            photos: pictures.join("Camera"),
             shots,
             downloads: dirs::download_dir().unwrap_or_else(|| home.join("Downloads")),
             home,
@@ -1054,6 +1094,18 @@ impl Job {
             Job::Press(window, what) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
                 (system.press)(&window, &what)?;
+            }
+            Job::Photo(photo) => {
+                if photo.width == 0 {
+                    return Err("The camera gave no picture".to_string());
+                }
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                let stamp = ZonedDateTime::now().strftime("%Y-%m-%d %H-%M-%S");
+                let path = (system.photo)(&photo, &setting.photos, &stamp.to_string())?;
+                return Ok(Told::Say(
+                    "The photo is taken".to_string(),
+                    path.display().to_string(),
+                ));
             }
             Job::Within(window, what) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
@@ -1288,6 +1340,9 @@ pub struct Tools {
     running: Later<(Vec<Process>, Vec<Listener>)>,
     pages: Later<Vec<Answer>>,
     playing: Later<Option<Playing>>,
+    /// What the camera shows, where it is on; and that it is news.
+    look: Option<Look>,
+    look_is_new: bool,
     rates: Later<web::Rates>,
     spots: Later<Spots>,
     notes: Vec<Note>,
@@ -1371,7 +1426,21 @@ impl Tools {
             self.sessions.hear(),
             self.pressed.hear(),
         ];
-        files || shots || heard.contains(&true)
+        let look = std::mem::take(&mut self.look_is_new);
+        files || shots || look || heard.contains(&true)
+    }
+
+    /// What the camera shows now; nothing: it is off.
+    pub fn looks(&mut self, look: Option<Look>) {
+        self.look_is_new |= self.look != look;
+        self.look = look;
+    }
+
+    /// The camera that is meant, where its tool is asked: a part of its
+    /// name, or nothing for any.
+    pub fn camera_asked<'a>(&self, typed: &'a str) -> Option<&'a str> {
+        let (tool, rest) = self.led(typed)?;
+        (tool.words == CAMERA).then_some(rest)
     }
 
     pub fn waits(&self) -> bool {
@@ -3734,6 +3803,62 @@ impl Tools {
         }
     }
 
+    /// What can be done with the camera. (Its picture is the launcher's:
+    /// it switches it on once a key was pressed in it.)
+    fn camera(&mut self, _typed: &str) -> Vec<Found> {
+        if cfg!(target_os = "macos") {
+            let own = "/System/Applications/Photo Booth.app".to_string();
+            return vec![Found::new(
+                "Camera",
+                "The system's own program",
+                Sign::Machine,
+                Act::Open(own),
+            )];
+        }
+        let Some(look) = &self.look else {
+            return vec![Found::new(
+                "Switch the camera on",
+                "Its picture is shown here, and goes nowhere else",
+                Sign::Camera,
+                Act::Type("camera ".to_string()),
+            )];
+        };
+        let mut found = Vec::new();
+        let on = look.on.and_then(|on| look.names.get(on));
+        match &look.why {
+            Some(why) => found.push(Found::new(why, "", Sign::Camera, Act::Nothing)),
+            None if !look.live => found.push(asking("The camera is switched on")),
+            None => found.push(Found::new(
+                "Take a photo",
+                on.cloned().unwrap_or_default(),
+                Sign::Camera,
+                Act::Do(Job::Photo(Photo::default())),
+            )),
+        }
+        // (After the photo: a code that is seen is not to be opened by who
+        // is about to press Enter for a photo.)
+        if let Some(code) = &look.code {
+            let line = text::one_line(code);
+            let copy = ("Copy it".to_string(), Act::Copy(code.clone()));
+            let is_page = addresses::address(code)
+                .filter(|_| code.starts_with("https://") || code.starts_with("http://"));
+            found.push(match is_page {
+                Some(address) => Found {
+                    more: vec![copy],
+                    ..Found::new(line, "In the code: open it", Sign::Web, Act::Open(address))
+                },
+                None => Found::new(line, "In the code: copy it", Sign::Text, copy.1),
+            });
+        }
+        for (at, name) in look.names.iter().enumerate() {
+            if Some(at) != look.on {
+                let other = Act::Type(format!("camera {name} "));
+                found.push(Found::new(name, "Another camera", Sign::Camera, other));
+            }
+        }
+        found
+    }
+
     /// The cards under the empty field: each that has something to show.
     pub fn cards(&mut self, profile: &LauncherProfile, copied: &[String]) -> Vec<Found> {
         let mut all = Vec::new();
@@ -4270,6 +4395,49 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_is_switched_on_by_hand_and_its_codes_are_read() {
+        let mut tools = tools();
+        assert_eq!(tools.camera_asked("camera"), None);
+        assert_eq!(tools.camera_asked("Camera logi "), Some("logi"));
+        assert_eq!(tools.camera_asked("shots a"), None);
+        let found = tools.asked("camera ").unwrap();
+        assert_eq!(found[0].act, Act::Type("camera ".to_string()));
+        let mut look = Look {
+            names: vec!["One".to_string(), "Two".to_string()],
+            on: Some(0),
+            ..Default::default()
+        };
+        tools.looks(Some(look.clone()));
+        assert!(tools.hear() && !tools.hear());
+        assert_eq!(tools.asked("camera ").unwrap()[0].act, Act::Nothing);
+        look.live = true;
+        look.code = Some("https://example.com/a".to_string());
+        tools.looks(Some(look.clone()));
+        let found = tools.asked("camera ").unwrap();
+        assert_eq!(
+            titles(&found),
+            ["Take a photo", "https://example.com/a", "Two"]
+        );
+        assert!(matches!(&found[1].act, Act::Open(_)));
+        assert_eq!(found[2].act, Act::Type("camera Two ".to_string()));
+        // Anything else in a code is only copied.
+        look.code = Some("file:///etc/passwd".to_string());
+        tools.looks(Some(look));
+        let found = tools.asked("camera ").unwrap();
+        assert!(matches!(&found[1].act, Act::Copy(_)));
+        tools.setting.system = Some(a_system());
+        tools.setting.photos = PathBuf::from("kept");
+        let photo = Photo {
+            width: 7,
+            ..Default::default()
+        };
+        let Ok(Told::Say(_, place)) = Job::Photo(photo).run(&tools.setting) else {
+            panic!("no photo");
+        };
+        assert!(place.starts_with("kept") && place.ends_with("7 wide"));
+    }
+
+    #[test]
     fn a_card_is_there_only_while_it_has_something_to_show() {
         let mut tools = tools();
         tools.setting.system = Some(a_system());
@@ -4437,6 +4605,7 @@ mod tests {
             tabs: |_| Vec::new(),
             press: |_, _| Ok(()),
             within: |_, _| Ok(Vec::new()),
+            photo: |photo, folder, _| Ok(folder.join(format!("{} wide", photo.width))),
             playing: || {
                 Some(Playing {
                     title: "A Song".to_string(),

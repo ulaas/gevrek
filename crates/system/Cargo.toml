@@ -83,6 +83,12 @@ windows = { workspace = true, features = [
     "Foundation_Collections",
     # (What is playing: the sessions players have with the system.)
     "Media_Control",
+    # (The camera.)
+    "Media",
+    "Media_Capture",
+    "Media_Capture_Frames",
+    "Media_Devices",
+    "Media_MediaProperties",
     # (The words in a picture.)
     "Media_Ocr",
     "Graphics_Imaging",

@@ -35,6 +35,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **The camera in the launcher.** `camera` shows your camera's picture on
+  Windows and Linux, takes a photo and reads a QR code held up to it.
 - **Cards in the launcher.** Under the empty field stand the next event, the
   timer that is due first and what plays. The weather of a place, the prices
   of shares and the text copied last can be added in the settings.

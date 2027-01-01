@@ -25,6 +25,7 @@ pub mod badges;
 pub mod beacon;
 pub mod bluetooth;
 pub mod brightness;
+pub mod camera;
 pub mod clipboard;
 pub mod controls;
 pub mod copied_pictures;

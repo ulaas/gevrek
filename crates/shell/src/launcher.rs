@@ -393,6 +393,19 @@ pub struct Launcher {
     /// The cards under the empty field, and when they were made.
     cards: Arc<[Entry]>,
     cards_made: Option<std::time::Instant>,
+    /// The camera, while it is on, and its picture.
+    camera: Option<gevrek_system::camera::Camera>,
+    live: Option<Live>,
+    /// A key was pressed in it. (A link and a program can open the launcher
+    /// with a text: the camera stays off for those.)
+    by_hand: bool,
+}
+
+/// The camera's picture that is drawn, and the one it is made of.
+struct Live {
+    texture: egui::TextureHandle,
+    count: u64,
+    frame: gevrek_system::camera::Frame,
 }
 
 /// How many lines are shown.
@@ -559,6 +572,9 @@ impl Launcher {
             made: std::time::Instant::now(),
             cards: Default::default(),
             cards_made: None,
+            camera: None,
+            live: None,
+            by_hand: false,
         }
     }
 
@@ -1134,6 +1150,7 @@ impl Launcher {
                 Sign::Copied => icons::CLIPBOARD_TEXT,
                 Sign::Picture(_) | Sign::Image(_) => icons::IMAGE,
                 Sign::Sound => icons::SPEAKER_HIGH,
+                Sign::Camera => icons::CAMERA,
                 Sign::Bluetooth => icons::BLUETOOTH,
             }),
             ..Default::default()
@@ -1358,6 +1375,60 @@ impl Launcher {
         if let Some(at) = same {
             self.select(at);
         }
+    }
+
+    /// The camera is on while its tool is asked, by who sits here.
+    fn look(&mut self, context: &egui::Context) {
+        use gevrek_system::camera::Camera;
+        let wanted = self.tools.camera_asked(&self.typed);
+        let listed = self.actions_of.is_none() && self.others_of.is_none();
+        let wanted = wanted.filter(|_| self.by_hand && listed && !cfg!(target_os = "macos"));
+        let Some(wanted) = wanted else {
+            self.camera = None;
+            self.live = None;
+            self.tools.looks(None);
+            return;
+        };
+        if self.camera.as_ref().is_some_and(Camera::is_off) {
+            self.camera = None;
+        }
+        let camera = self.camera.get_or_insert_with(|| Camera::on(wanted));
+        camera.want(wanted);
+        let seen = camera.seen();
+        context.request_repaint_after(std::time::Duration::from_millis(33));
+        self.tools.looks(Some(tools::Look {
+            names: seen.names,
+            on: seen.on,
+            live: seen.frame.is_some(),
+            code: seen.code,
+            why: seen.why,
+        }));
+        let Some(frame) = seen.frame else {
+            self.live = None;
+            return;
+        };
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.count == seen.count)
+        {
+            return;
+        }
+        let size = [frame.width as usize, frame.height as usize];
+        let picture = egui::ColorImage::from_rgba_unmultiplied(size, &frame.rgba);
+        let options = egui::TextureOptions::LINEAR;
+        let texture = match self.live.take() {
+            Some(mut live) => {
+                live.texture.set(picture, options);
+                live.texture
+            }
+            None => context.load_texture("the camera", picture, options),
+        };
+        self.live = Some(Live {
+            texture,
+            count: seen.count,
+            frame,
+        });
     }
 
     /// The cards are made again once a second, and when something came.
@@ -1976,6 +2047,18 @@ fn system() -> tools::System {
             std::fs::read_link(format!("/proc/{process}/exe")).ok()
         }
     }
+    fn photo(
+        photo: &tools::Photo,
+        folder: &std::path::Path,
+        stamp: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        let frame = gevrek_system::camera::Frame {
+            width: photo.width,
+            height: photo.height,
+            rgba: photo.rgba.clone(),
+        };
+        gevrek_system::camera::save(&frame, folder, stamp)
+    }
     fn playing() -> Option<tools::Playing> {
         #[cfg(target_os = "linux")]
         let now = crate::media::playing()?;
@@ -2004,6 +2087,7 @@ fn system() -> tools::System {
         tabs,
         press,
         within,
+        photo,
         playing,
         program,
         sessions,
@@ -2583,9 +2667,11 @@ pub fn draw(
                 launcher.others_of = None;
                 launcher.armed = None;
                 launcher.on_row = None;
+                launcher.by_hand = true;
             } else if right {
                 launcher.open_actions();
             }
+            launcher.look(&context);
             launcher.refresh();
             let cards = launcher.cards.clone();
             let results = &mut launcher.results;
@@ -2802,6 +2888,15 @@ pub fn draw(
             }
             let room = ui.available_rect_before_wrap();
             let wide = match &shown {
+                // (The camera's picture is what one looks at: larger.)
+                _ if launcher.live.is_some() && !small => {
+                    let mut right = room;
+                    *right.left_mut() += room.width() * 0.4;
+                    if let Some(live) = &launcher.live {
+                        draw_live(ui, palette, &live.texture, right);
+                    }
+                    room.width() * 0.4 - 10.0
+                }
                 Some(shown) => {
                     let right = egui::Rect::from_min_max(
                         egui::pos2(room.left() + room.width() * 0.56, room.top()),
@@ -2981,6 +3076,18 @@ pub fn draw(
                     ui.add(egui::Label::new(egui::RichText::new(tip).color(palette.muted)).wrap());
                 });
             }
+            // The photo is the picture there is now.
+            if let Some(Act::Do(tools::Job::Photo(photo))) =
+                asked.run.as_mut().and_then(|entry| entry.act.as_mut())
+            {
+                if let Some(live) = &launcher.live {
+                    *photo = tools::Photo {
+                        width: live.frame.width,
+                        height: live.frame.height,
+                        rgba: live.frame.rgba.clone(),
+                    };
+                }
+            }
             // An answer that is copied is found again (`sums`), and where a
             // window stood.
             if let Some(entry) = &asked.run {
@@ -3020,6 +3127,7 @@ pub fn draw(
                     .set_char_range(Some(egui::text::CCursorRange::one(end)));
                 field.store(&context, field_id);
                 launcher.typed = types;
+                launcher.by_hand = true;
                 context.request_repaint();
             }
         };
@@ -3037,6 +3145,29 @@ pub fn draw(
     });
     asked.close |= asked_elsewhere;
     asked
+}
+
+/// The camera's picture, as a mirror shows it.
+fn draw_live(
+    ui: &egui::Ui,
+    palette: &theme::Palette,
+    picture: &egui::TextureHandle,
+    room: egui::Rect,
+) {
+    let size = picture.resolution_vec2();
+    let scale = (room.width() / size.x).min(room.height() / size.y);
+    let place = egui::Align2::CENTER_TOP.align_size_within_rect(size * scale, room);
+    let mirrored = egui::Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(0.0, 1.0));
+    egui::Image::new((picture.id(), place.size()))
+        .uv(mirrored)
+        .corner_radius(9)
+        .paint_at(ui, place);
+    ui.painter().rect_stroke(
+        place,
+        9.0,
+        egui::Stroke::new(1.0, palette.border_strong()),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// The cards beside each other, in the room of one line; which of them was
