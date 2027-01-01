@@ -366,6 +366,57 @@ impl ListFile {
     }
 }
 
+/// How a file is opened with a program: what to start, each with its
+/// arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedWith {
+    pub commands: Vec<Vec<String>>,
+    /// It wants a terminal to run in.
+    pub terminal: bool,
+}
+
+/// The programs that say they open a file's type, the one that does first.
+pub fn programs_for(file: &Path) -> Vec<Handler> {
+    programs_among(&Places::of_session(), &crate::apps::locales(), file)
+}
+
+fn programs_among(places: &Places, locales: &[String], file: &Path) -> Vec<Handler> {
+    let mimes = MimeDatabase::load(&places.all_data_dirs());
+    let associations = Associations::load(places, locales);
+    let found = associations.candidates(&mimes, &mimes.of_file(file));
+    found.into_iter().map(handler).collect()
+}
+
+/// How a file is opened with one of them.
+pub fn opened_with(id: &str, file: &Path) -> Result<OpenedWith, String> {
+    opened_among(&Places::of_session(), &crate::apps::locales(), id, file)
+}
+
+fn opened_among(
+    places: &Places,
+    locales: &[String],
+    id: &str,
+    file: &Path,
+) -> Result<OpenedWith, String> {
+    let program = Associations::load(places, locales)
+        .program(id)
+        .ok_or_else(|| format!("{id} is not installed any more"))?;
+    let app = &program.app;
+    let opened = crate::apps::Opened {
+        file: file.to_string_lossy().into_owned(),
+        address: crate::zones::uris::uri_of(file),
+    };
+    let commands =
+        crate::apps::commands_for(&program.exec, &app.name, &app.icon, &app.entry, &[opened]);
+    if commands.is_empty() {
+        return Err(format!("{} does not say how it opens a file", app.name));
+    }
+    Ok(OpenedWith {
+        commands,
+        terminal: app.terminal,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,6 +459,28 @@ mod tests {
             "# mine\n[Added Associations]\ntext/plain=a.desktop;\n\n[Default Applications]\nx-scheme-handler/https=c.desktop;\n\n[Removed Associations]\ntext/plain=d.desktop;\n"
         );
         assert_eq!(file.keys(DEFAULTS), vec!["x-scheme-handler/https"]);
+    }
+
+    #[test]
+    fn a_file_is_opened_with_a_program_of_its_type() {
+        let root = root();
+        let places = Places::under(&root);
+        let system = places.data_dirs[0].join("applications");
+        entry(&system, "writer.desktop", "Writer", "text/plain;");
+        entry(&system, "player.desktop", "Player", "audio/mpeg;");
+        let file = root.join("my notes");
+        std::fs::write(&file, "some words\n").expect("a file");
+        let found = programs_among(&places, &[], &file);
+        let names: Vec<&str> = found.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Writer"]);
+        let how = opened_among(&places, &[], &found[0].id, &file).expect("a way");
+        assert_eq!(how.commands.len(), 1);
+        assert_eq!(how.commands[0][0], "/bin/true");
+        assert!(how.commands[0][1].starts_with("file://"), "{how:?}");
+        assert!(how.commands[0][1].ends_with("/my%20notes"), "{how:?}");
+        assert!(!how.terminal);
+        assert!(opened_among(&places, &[], "gone.desktop", &file).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

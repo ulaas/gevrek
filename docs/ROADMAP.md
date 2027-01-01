@@ -783,7 +783,7 @@ for a pass of their own. Sizes as in 2f.
       on Caps Lock are there by `caps:hyper`.
 - [x] **L** (S-M) G16 Formatted text put back on the clipboard, and
       `copies_not_from` *(2027-01-01)*.
-- [ ] **L** (M) G17 `uninstall`, and "Open with…".
+- [x] **L** (M) G17 `uninstall`, and "Open with…" *(2027-01-01)*.
 - [ ] **L** (S) G18 Newer emoji drawn: the system's font of them has no
       outlines. (The same on macOS.)
 

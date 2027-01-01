@@ -35,6 +35,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **Programs taken off on Linux.** `uninstall` finds what brought a program,
+  and `with notes.txt` opens a file with a program you choose.
 - **Copied texts on Linux.** They are put back with the look they were copied
   with, and programs can be named whose texts are not remembered.
 - **Smoother motion.** What moves is drawn at the display's own rate, on every

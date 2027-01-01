@@ -881,7 +881,8 @@ A tool is asked by its word, with what it is to find after it:
 | `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows) |
 | `shots`, `shots invoice` | Pictures of the screen, the newest first; by a word in their name or in the picture itself. The words are read on this machine (on Linux and macOS with `tesseract`) when you first look for one, the newest thousand pictures, and kept in gevrek's cache folder |
 | `monitor` | How busy the machine is, and the programs that take the most memory |
-| `uninstall tool` | Begins a program's own way to be taken off (Windows) |
+| `uninstall tool` | Begins a program's own way to be taken off (Windows); on Linux its package manager's, Flatpak's, Snap's or Steam's, in a terminal where it asks |
+| `with ~/notes.txt` | The programs that open a file, to choose one (Linux; Windows has its own list, under "Open with…" of a file) |
 | `sound`, `bluetooth` | The device that is used, and those that are connected |
 | `gif happy` | Moving pictures from KLIPY and GIPHY, with a key of your own for either (`gifs_key`, `giphy_key`). They move in the list, unless less is to move |
 | `news panel` | What is new in gevrek (the studio lists it too, under Advanced) |

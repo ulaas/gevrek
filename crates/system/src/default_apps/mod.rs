@@ -32,7 +32,7 @@
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 #[cfg(all(unix, not(target_os = "macos")))]
-pub use linux::{choose, reset, Table};
+pub use linux::{choose, opened_with, programs_for, reset, OpenedWith, Table};
 
 #[cfg(windows)]
 mod windows;

@@ -496,24 +496,63 @@ pub fn connect(host: &str) -> Result<(), String> {
     if !is_host(host) {
         return Err(format!("{host:?} is no name of a machine"));
     }
-    let tries: Vec<Vec<String>> = if cfg!(windows) {
-        vec![
-            vec!["wt.exe".into(), "ssh".into(), host.into()],
-            vec!["conhost.exe".into(), "ssh.exe".into(), host.into()],
-        ]
-    } else if cfg!(target_os = "macos") {
-        vec![vec!["open".into(), format!("ssh://{host}")]]
-    } else {
-        let own = std::env::var("TERMINAL")
-            .ok()
-            .filter(|name| !name.is_empty());
-        own.into_iter()
-            .chain(["foot", "alacritty", "kitty", "konsole", "xterm"].map(str::to_string))
-            .map(|terminal| vec![terminal, "-e".into(), "ssh".into(), host.into()])
-            .collect()
+    if cfg!(target_os = "macos") {
+        return started(&[vec!["open".into(), format!("ssh://{host}")]]);
+    }
+    let ssh = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    in_terminal(&[ssh.to_string(), host.to_string()])
+}
+
+/// Run a program with its arguments in the person's terminal.
+pub fn in_terminal(words: &[String]) -> Result<(), String> {
+    let within = |before: &[&str]| -> Vec<String> {
+        let before = before.iter().map(|word| word.to_string());
+        before.chain(words.iter().cloned()).collect()
     };
+    if cfg!(windows) {
+        return started(&[within(&["wt.exe"]), within(&["conhost.exe"])]);
+    }
+    let all = terminals();
+    let tries = all.iter().map(|terminal| within(&[terminal, "-e"]));
+    started(&tries.collect::<Vec<_>>())
+}
+
+/// The terminals that are tried, the person's own first (not on Windows).
+fn terminals() -> Vec<String> {
+    let own = std::env::var("TERMINAL").ok();
+    own.into_iter()
+        .filter(|name| !name.is_empty())
+        .chain(["foot", "alacritty", "kitty", "konsole", "xterm"].map(str::to_string))
+        .collect()
+}
+
+/// The command that runs some words in the first terminal that is there.
+pub fn terminal_for(words: &[String]) -> Vec<String> {
+    let all = terminals();
+    let there = |name: &&String| {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        name.contains('/') || std::env::split_paths(&path).any(|at| at.join(name).is_file())
+    };
+    let terminal = all.iter().find(there).unwrap_or(&all[0]);
+    let mut command = vec![terminal.clone(), "-e".to_string()];
+    command.extend(words.iter().cloned());
+    command
+}
+
+/// Run it in the terminal, which stays until Enter is pressed: what it said
+/// last is to be read.
+pub fn in_terminal_to_read(words: &[String]) -> Result<(), String> {
+    // (The words are given to the shell as they are, and not read by it.)
+    let run = r#"printf '$ %s\n\n' "$*"; "$@"; printf '\nPress Enter to close. '; read -r _"#;
+    let mut all: Vec<String> = ["sh", "-c", run, "sh"].map(str::to_string).to_vec();
+    all.extend(words.iter().cloned());
+    in_terminal(&all)
+}
+
+/// Start the first of some commands that is there.
+fn started(tries: &[Vec<String>]) -> Result<(), String> {
     let mut why = String::new();
-    for command in &tries {
+    for command in tries {
         match std::process::Command::new(&command[0])
             .args(&command[1..])
             .spawn()

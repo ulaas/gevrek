@@ -1821,12 +1821,12 @@ fn system() -> tools::System {
         found
     }
     fn installed() -> Vec<(String, String, String)> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let all = gevrek_system::installed::all().into_iter();
             all.map(|one| (one.name, one.detail, one.remove)).collect()
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
             Vec::new()
         }
@@ -1836,10 +1836,39 @@ fn system() -> tools::System {
         {
             gevrek_system::installed::remove(how)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            let words = gevrek_system::installed::remove(how)?;
+            gevrek_launch::spots::in_terminal_to_read(&words)
+        }
+        #[cfg(target_os = "macos")]
         {
             Err(format!("{how} is not known here"))
         }
+    }
+    #[cfg(target_os = "linux")]
+    fn opens(file: &std::path::Path) -> Vec<(String, String)> {
+        let all = gevrek_system::default_apps::programs_for(file).into_iter();
+        all.map(|one| (one.id, one.name)).collect()
+    }
+    #[cfg(target_os = "linux")]
+    fn open_in(file: &std::path::Path, program: &str) -> Result<Vec<String>, String> {
+        let how = gevrek_system::default_apps::opened_with(program, file)?;
+        // (For one file there is one command.)
+        let words = how.commands.into_iter().next().unwrap_or_default();
+        Ok(match how.terminal {
+            true => gevrek_launch::spots::terminal_for(&words),
+            false => words,
+        })
+    }
+    // (Windows has a list of its own for it, macOS its Finder.)
+    #[cfg(not(target_os = "linux"))]
+    fn opens(_: &std::path::Path) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn open_in(_: &std::path::Path, _: &str) -> Result<Vec<String>, String> {
+        Err("It is opened by the system's own way here".to_string())
     }
     #[cfg(windows)]
     fn pressed(all: Vec<gevrek_system::controls::Control>) -> Vec<tools::Pressed> {
@@ -1903,6 +1932,8 @@ fn system() -> tools::System {
         load,
         installed,
         take_off,
+        opens,
+        open_in,
         menu,
         tabs,
         press,

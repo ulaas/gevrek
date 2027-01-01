@@ -165,6 +165,11 @@ pub struct System {
     pub installed: fn() -> Vec<(String, String, String)>,
     /// Begin to take one off.
     pub take_off: fn(&str) -> Result<(), String>,
+    /// The programs that open a file, each with what it is known by; and a
+    /// command that opens a file with one of them. (Linux; Windows has a
+    /// list of its own.)
+    pub opens: fn(&Path) -> Vec<(String, String)>,
+    pub open_in: fn(&Path, &str) -> Result<Vec<String>, String>,
     /// The items of a window's menus, and the tabs of one.
     pub menu: fn(u64) -> Vec<Pressed>,
     pub tabs: fn(u64) -> Vec<Pressed>,
@@ -210,6 +215,8 @@ pub enum Job {
     TakeOff(String),
     /// A file is opened with a program that is chosen then (Windows).
     OpenWith(PathBuf),
+    /// A file is opened with this program.
+    OpenIn(PathBuf, String),
     ToBin(PathBuf),
     Show(PathBuf),
     KeepSnippet(Snippet),
@@ -440,6 +447,12 @@ pub const TOOLS: &[Tool] = &[
         name: "Take a program off",
         detail: "By its own way, which asks before it does",
         find: Tools::uninstall,
+    },
+    Tool {
+        words: &["with"],
+        name: "Programs for a file",
+        detail: "with ~/notes.txt lists those that can (Linux)",
+        find: Tools::with,
     },
     Tool {
         words: &["menu"],
@@ -971,6 +984,16 @@ impl Job {
                 command.arg("shell32.dll,OpenAs_RunDLL").arg(&path);
                 command.spawn().map_err(|error| error.to_string())?;
             }
+            Job::OpenIn(path, program) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                // (The window manager starts it, as it starts every program:
+                // it outlives the shell.)
+                let words = (system.open_in)(&path, &program)?;
+                let (program, args) = words.split_first().ok_or("It names no program")?;
+                return Ok(Told::Dispatch(serde_json::json!({
+                    "command": "exec", "program": program, "args": args,
+                })));
+            }
             Job::ToBin(path) => {
                 machine::to_bin(&path)?;
                 look_for_files(&setting.places, true);
@@ -1171,6 +1194,8 @@ pub struct Tools {
     devices: Later<Vec<Switched>>,
     load: Later<Vec<(String, String)>>,
     installed: Later<Vec<(String, String, String)>>,
+    /// Of one file.
+    opens: Later<Vec<(String, String)>>,
     gifs: Later<Vec<web::Gif>>,
     shots: Later<Vec<files::Place>>,
     sessions: Later<Vec<Session>>,
@@ -1236,6 +1261,7 @@ impl Tools {
             self.devices.hear(),
             self.load.hear(),
             self.installed.hear(),
+            self.opens.hear(),
             self.gifs.hear(),
             self.shots.hear(),
             self.sessions.hear(),
@@ -1254,6 +1280,7 @@ impl Tools {
             || self.devices.waits()
             || self.load.waits()
             || self.installed.waits()
+            || self.opens.waits()
             || self.gifs.waits()
             || self.shots.waits()
             || self.sessions.waits()
@@ -1909,6 +1936,73 @@ impl Tools {
             .collect()
     }
 
+    /// `with ~/notes.txt kate`: the programs that open a file.
+    fn with(&mut self, typed: &str) -> Vec<Found> {
+        let none = |title: &str| vec![Found::new(title, "", Sign::File, Act::Nothing)];
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let at_home = |typed: &str| match typed.strip_prefix("~/") {
+            Some(rest) => self.setting.home.join(rest),
+            None => PathBuf::from(typed),
+        };
+        // (A name may have blanks: the longest beginning that is a file is
+        // it, and the rest is the program's name.)
+        let ends = typed.match_indices(' ').map(|(at, _)| at);
+        let ends: Vec<usize> = ends.chain([typed.len()]).collect();
+        let file = ends.iter().rev().find_map(|end| {
+            let file = at_home(&typed[..*end]);
+            (file.is_absolute() && file.is_file()).then(|| (file, typed[*end..].trim()))
+        });
+        let Some((file, named)) = file else {
+            let beside = files::beside(typed, &self.setting.home, LISTED);
+            if beside.is_empty() {
+                return none("Type a file's name after it");
+            }
+            return beside
+                .into_iter()
+                .filter_map(|place| {
+                    let name = place.path.file_name()?.to_string_lossy().into_owned();
+                    let path = place.path.display();
+                    let (sign, next) = match place.folder {
+                        true => (
+                            Sign::Folder,
+                            format!("with {path}{}", std::path::MAIN_SEPARATOR),
+                        ),
+                        false => (Sign::File, format!("with {path} ")),
+                    };
+                    Some(Found::new(name, "", sign, Act::Type(next)))
+                })
+                .collect();
+        };
+        let key = file.display().to_string();
+        let minute = Duration::from_secs(60);
+        let asked = file.clone();
+        let known = self.opens.get(&key, Duration::ZERO, minute, move || {
+            Ok((system.opens)(&asked))
+        });
+        let Some(Ok(known)) = known else {
+            return vec![asking("Which programs open it")];
+        };
+        if known.is_empty() {
+            return none("No program says that it opens this");
+        }
+        let named = gevrek_letters::plain(named);
+        known
+            .iter()
+            .filter(|(_, name)| gevrek_letters::plain(name).contains(&named))
+            .take(LISTED)
+            .map(|(id, name)| {
+                Found::new(
+                    name.clone(),
+                    format!("Open {key}"),
+                    Sign::Program,
+                    Act::Do(Job::OpenIn(file.clone(), id.clone())),
+                )
+            })
+            .collect()
+    }
+
     /// What can be pressed in some windows, of those that `typed` names.
     fn pressed(
         &mut self,
@@ -2487,6 +2581,10 @@ impl Tools {
         let ending = ending.to_ascii_lowercase();
         if cfg!(windows) && !place.folder {
             let with = Act::Do(Job::OpenWith(place.path.clone()));
+            more.insert(1, ("Open with\u{2026}".to_string(), with));
+        }
+        if cfg!(target_os = "linux") && !place.folder {
+            let with = Act::Type(format!("with {path} "));
             more.insert(1, ("Open with\u{2026}".to_string(), with));
         }
         if PICTURES.contains(&ending.as_str()) {
@@ -3884,11 +3982,9 @@ mod tests {
         assert!(tools.asked("window beside nobody").unwrap().is_empty());
     }
 
-    #[test]
-    fn the_devices_are_listed_by_their_kind_and_the_one_in_use_is_marked() {
-        let mut tools = tools();
-        assert!(tools.asked("sound ").unwrap().is_empty());
-        tools.setting.system = Some(System {
+    /// A system that answers the same on every machine.
+    fn a_system() -> System {
+        System {
             devices: || {
                 let one = |name: &str, on, by| Switched {
                     name: name.to_string(),
@@ -3907,6 +4003,11 @@ mod tests {
             load: || vec![("Processor".to_string(), "5 %".to_string())],
             installed: || vec![("Tool".to_string(), String::new(), "un.exe".to_string())],
             take_off: |how| Err(how.to_string()),
+            opens: |_| {
+                let one = |id: &str, name: &str| (id.to_string(), name.to_string());
+                vec![one("kate.desktop", "Kate"), one("vim.desktop", "Vim")]
+            },
+            open_in: |file, id| Ok(vec![id.to_string(), file.display().to_string()]),
             menu: |_| {
                 vec![Pressed {
                     kind: 0,
@@ -3961,7 +4062,14 @@ mod tests {
                 workflow.windows.pop();
                 (workflow, vec!["work".to_string()])
             },
-        });
+        }
+    }
+
+    #[test]
+    fn the_devices_are_listed_by_their_kind_and_the_one_in_use_is_marked() {
+        let mut tools = tools();
+        assert!(tools.asked("sound ").unwrap().is_empty());
+        tools.setting.system = Some(a_system());
         // Workflows: kept, found, opened as they can be, and forgotten.
         let config = std::env::temp_dir().join(format!("gevrek-tool-flows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&config);
@@ -4139,6 +4247,42 @@ mod tests {
         assert_eq!(lasted(Duration::from_millis(4_260)), "4.2 s");
         assert_eq!(lasted(Duration::from_millis(64_200)), "1:04.2");
         assert_eq!(lasted(Duration::from_secs(3_725)), "1:02:05");
+    }
+
+    #[test]
+    fn a_file_is_opened_with_a_program_that_is_chosen() {
+        let folder = std::env::temp_dir().join(format!("gevrek-with-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("my notes.txt");
+        std::fs::write(&file, "x").unwrap();
+        let mut tools = tools();
+        tools.setting.system = Some(a_system());
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let typed = format!("with {} vi", file.display());
+        let found = loop {
+            tools.hear();
+            let found = tools.asked(&typed).unwrap();
+            if found[0].act != Act::Nothing {
+                break found;
+            }
+            assert!(std::time::Instant::now() < until, "{found:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Vim");
+        let Act::Do(job) = found[0].act.clone() else {
+            panic!("{found:?}");
+        };
+        let Told::Dispatch(command) = job.run(tools.setting()).unwrap() else {
+            panic!("nothing is started");
+        };
+        assert_eq!(command["program"], "vim.desktop");
+        assert_eq!(command["args"][0], file.display().to_string());
+        // A name that is begun is completed.
+        let found = tools.asked(&format!("with {}", folder.join("my").display()));
+        let next = Act::Type(format!("with {} ", file.display()));
+        assert_eq!(found.unwrap()[0].act, next);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

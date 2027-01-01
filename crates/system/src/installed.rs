@@ -1,5 +1,9 @@
-//! The programs that were installed on Windows, and their own ways to take
-//! themselves off again: what "Apps" in its settings lists.
+//! The programs that were installed, and how they are taken off again.
+//!
+//! On Windows each says its own way: what "Apps" in its settings lists. On
+//! Linux it is the package manager's that brought its entry; which one that
+//! is, is looked for when it is chosen. That runs in a terminal, asks for
+//! the password and says what goes along before it does anything.
 
 /// A program that can be taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7,7 +11,7 @@ pub struct Installed {
     pub name: String,
     /// Who made it and which version, where that is said.
     pub detail: String,
-    /// The command line that takes it off.
+    /// The command line that takes it off; on Linux its desktop entry.
     pub remove: String,
 }
 
@@ -48,6 +52,122 @@ pub fn remove(line: &str) -> Result<(), String> {
     crate::start_menu::open_as_written(program, &given)
         .map(|_| ())
         .map_err(|error| format!("It could not be started: {error}"))
+}
+
+/// Every program with an entry, by name.
+#[cfg(target_os = "linux")]
+pub fn all() -> Vec<Installed> {
+    let mut found: Vec<Installed> = crate::apps::installed()
+        .into_iter()
+        .map(|app| Installed {
+            name: app.name,
+            detail: match app.comment.is_empty() {
+                true => app.generic_name,
+                false => app.comment,
+            },
+            remove: app.entry.to_string_lossy().into_owned(),
+        })
+        .collect();
+    found.sort_by_key(|one| one.name.to_lowercase());
+    found
+}
+
+/// The command that takes off the program of a desktop entry. `says`: what
+/// a command answers, nothing where it is not there or failed.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn way_off(
+    entry: &str,
+    text: &str,
+    in_image: bool,
+    says: &dyn Fn(&[&str]) -> Option<String>,
+) -> Result<Vec<String>, String> {
+    let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+    let name = entry.rsplit('/').next().unwrap_or(entry);
+    let id = name.strip_suffix(".desktop").unwrap_or(name);
+    if entry.contains("/flatpak/") {
+        // (One person's own, or the machine's.)
+        let whose = match entry.starts_with("/var/") {
+            true => "--system",
+            false => "--user",
+        };
+        return Ok(words(&["flatpak", "uninstall", whose, id]));
+    }
+    if entry.contains("/snapd/") {
+        let snap = id.split('_').next().unwrap_or(id);
+        return Ok(words(&["sudo", "snap", "remove", snap]));
+    }
+    // A game of Steam's: Steam asks, and takes it off.
+    let game = text.lines().find_map(|line| {
+        let after = line.strip_prefix("Exec=")?.split("steam://rungameid/");
+        let number = after.last()?.trim();
+        let is_number = !number.is_empty() && number.chars().all(|one| one.is_ascii_digit());
+        (line.contains("steam://") && is_number).then(|| number.to_string())
+    });
+    if let Some(game) = game {
+        return Ok(words(&["steam", &format!("steam://uninstall/{game}")]));
+    }
+    // (A name as packages have them, and nothing that could be an option.)
+    let is_package = |name: &str| {
+        name.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && name
+                .chars()
+                .all(|one| one.is_ascii_alphanumeric() || "+-._:@".contains(one))
+    };
+    let first = |said: String, until: Option<&str>| {
+        let line = said.lines().next()?.trim().to_string();
+        let name = match until {
+            Some(until) => line.split(until).next()?.split(", ").next()?.to_string(),
+            None => line,
+        };
+        is_package(&name).then_some(name)
+    };
+    if let Some(package) =
+        says(&["rpm", "-qf", "--qf", "%{NAME}\\n", entry]).and_then(|said| first(said, None))
+    {
+        if in_image {
+            return Ok(words(&["rpm-ostree", "uninstall", &package]));
+        }
+        let by = ["dnf", "zypper", "yum"]
+            .into_iter()
+            .find(|tool| says(&[tool, "--version"]).is_some())
+            .ok_or("No program that takes packages off was found")?;
+        return Ok(words(&["sudo", by, "remove", &package]));
+    }
+    if let Some(package) = says(&["pacman", "-Qqo", entry]).and_then(|said| first(said, None)) {
+        return Ok(words(&["sudo", "pacman", "-Rs", &package]));
+    }
+    if let Some(package) = says(&["dpkg", "-S", entry]).and_then(|said| first(said, Some(": "))) {
+        return Ok(words(&["sudo", "apt", "remove", &package]));
+    }
+    Err(format!(
+        "No package brought it. Its entry is {entry}: what made that takes it away"
+    ))
+}
+
+/// How the program of a desktop entry is taken off: to be run in a
+/// terminal, where it asks.
+#[cfg(target_os = "linux")]
+pub fn remove(entry: &str) -> Result<Vec<String>, String> {
+    let says = |words: &[&str]| {
+        let output = std::process::Command::new(words[0])
+            .args(&words[1..])
+            .env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        output.status.success().then_some(said)
+    };
+    let text = std::fs::read_to_string(entry).unwrap_or_default();
+    // (An entry that is a link belongs to what it leads to; flatpak's are
+    // links out of the folder they are known by.)
+    let real = std::fs::canonicalize(entry).unwrap_or_else(|_| entry.into());
+    let place = match entry.contains("/flatpak/") || entry.contains("/snapd/") {
+        true => entry.to_string(),
+        false => real.to_string_lossy().into_owned(),
+    };
+    let in_image = std::path::Path::new("/run/ostree-booted").exists();
+    way_off(&place, &text, in_image, &says)
 }
 
 /// Every program that says how it is taken off, by name.
@@ -189,6 +309,57 @@ mod tests {
         }
         assert_eq!(split("  "), None);
         assert_eq!(split("\"\" /x"), None);
+    }
+
+    #[test]
+    fn a_program_is_taken_off_by_what_brought_it() {
+        let none = |_: &[&str]| None;
+        let way = |entry: &str, text: &str, says: &dyn Fn(&[&str]) -> Option<String>| {
+            way_off(entry, text, false, says).map(|words| words.join(" "))
+        };
+        let at = |entry: &str| way(entry, "", &none).unwrap();
+        assert_eq!(
+            at("/var/lib/flatpak/exports/share/applications/org.gimp.GIMP.desktop"),
+            "flatpak uninstall --system org.gimp.GIMP"
+        );
+        assert_eq!(
+            at("/home/me/.local/share/flatpak/exports/share/applications/a.b.C.desktop"),
+            "flatpak uninstall --user a.b.C"
+        );
+        assert_eq!(
+            at("/var/lib/snapd/desktop/applications/code_code.desktop"),
+            "sudo snap remove code"
+        );
+        let own = "/home/me/.local/share/applications/Game.desktop";
+        assert_eq!(
+            way(own, "Exec=steam steam://rungameid/620\n", &none).unwrap(),
+            "steam steam://uninstall/620"
+        );
+        assert!(way(own, "Exec=game\n", &none).unwrap_err().contains(own));
+        let entry = "/usr/share/applications/foot.desktop";
+        let by = |tool: &'static str, said: &'static str, also: &'static str| {
+            move |words: &[&str]| {
+                let known = words[0] == tool || words[0] == also;
+                known.then(|| said.to_string())
+            }
+        };
+        assert_eq!(
+            way(entry, "", &by("rpm", "foot\n", "dnf")).unwrap(),
+            "sudo dnf remove foot"
+        );
+        assert_eq!(
+            way_off(entry, "", true, &by("rpm", "foot\n", "")).unwrap(),
+            ["rpm-ostree", "uninstall", "foot"]
+        );
+        assert_eq!(
+            way(entry, "", &by("pacman", "foot\n", "")).unwrap(),
+            "sudo pacman -Rs foot"
+        );
+        assert_eq!(
+            way(entry, "", &by("dpkg", "foot:amd64, x: /usr/a\n", "")).unwrap(),
+            "sudo apt remove foot:amd64"
+        );
+        assert!(way(entry, "", &by("pacman", "-rf /\n", "")).is_err());
     }
 
     #[cfg(windows)]
