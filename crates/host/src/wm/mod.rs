@@ -85,6 +85,10 @@ pub struct HostState {
     /// The configuration changed here (a toggle) since it was last
     /// published.
     pub config_dirty: bool,
+    /// The tutorial has its scratchpad, keys and rule now
+    /// (`gevrek_model::lent`): in the configuration that runs, and in none
+    /// that is told of or written down.
+    pub lent: bool,
     /// The named set of bindings that is live (`default` unless a command
     /// switched to another).
     pub active_submap: String,
@@ -121,6 +125,7 @@ impl Default for HostState {
             stop_flag: None,
             events: None,
             config_dirty: false,
+            lent: false,
             active_submap: "default".to_string(),
             startup: StartupProcessManager::new(),
             remote: Default::default(),
@@ -195,7 +200,7 @@ impl HostState {
 
     /// Hand the running configuration to its readers from now on, at once.
     pub fn publish_to(&mut self, publisher: ConfigPublisher, config: &Config) {
-        publisher.publish(config);
+        publisher.publish(&gevrek_model::lent::without(config));
         self.config_publisher = Some(publisher);
         self.config_dirty = false;
     }

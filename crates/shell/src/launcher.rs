@@ -320,6 +320,8 @@ enum Hit {
     /// A mark that can be typed, or (after them) a link's word, or (after
     /// those) a machine's name.
     Help(usize),
+    /// A key or a lesson that answers what was asked after a `?`.
+    Way(usize),
 }
 
 /// The marks that can be typed first, and what is then found.
@@ -331,6 +333,11 @@ const MARKS: &[(&str, &str, &str)] = &[
     ),
     (">", "Commands", "Everything gevrek can be told to do"),
     (":", "Clipboard", "What was copied lately, to put it back"),
+    (
+        "?",
+        "How do I",
+        "The keys and the lessons for what you want to do",
+    ),
 ];
 
 #[derive(Default)]
@@ -360,6 +367,8 @@ pub struct Launcher {
     pub chosen: usize,
     apps: Vec<App>,
     windows: Vec<Open>,
+    /// What can be asked about after a `?`.
+    ways: Vec<gevrek_tutorial::how::Way>,
     usage: Usage,
     /// What was copied lately, the newest first.
     copied: Vec<String>,
@@ -542,6 +551,7 @@ pub fn open_windows(wm: &Value) -> Vec<Open> {
 impl Launcher {
     pub fn new(apps: Vec<App>, terminal: &str) -> Self {
         Self {
+            ways: Vec::new(),
             typed: String::new(),
             chosen: 0,
             apps,
@@ -633,6 +643,13 @@ impl Launcher {
     /// Where the tools' things are, for what is done beside the drawing.
     pub fn setting(&self) -> tools::Setting {
         self.tools.setting().clone()
+    }
+
+    /// With the keys of this configuration, for who asks how something is
+    /// done.
+    pub fn with_ways(mut self, config: &gevrek_model::Config) -> Self {
+        self.ways = gevrek_tutorial::how::ways(config);
+        self
     }
 
     /// With what the configuration says of the launcher.
@@ -874,7 +891,7 @@ impl Launcher {
         }
         let typed = self.typed.trim();
         let query = typed
-            .strip_prefix([':', '>', '@'])
+            .strip_prefix([':', '>', '@', '?'])
             .unwrap_or(typed)
             .trim()
             .to_lowercase();
@@ -916,6 +933,13 @@ impl Launcher {
         }
         if typed.starts_with(':') {
             return self.found_hits().collect();
+        }
+        if let Some(asked) = typed.strip_prefix('?') {
+            return gevrek_tutorial::how::find(&self.ways, asked)
+                .into_iter()
+                .filter_map(|way| self.ways.iter().position(|one| std::ptr::eq(one, way)))
+                .map(Hit::Way)
+                .collect();
         }
         if typed.starts_with('>') {
             return COMMANDS
@@ -1066,7 +1090,7 @@ impl Launcher {
         if self.actions_of.is_some()
             || self.others_of.is_some()
             || self.remote.named(&typed).is_some()
-            || typed.starts_with('@')
+            || typed.starts_with(['@', '?'])
         {
             return Default::default();
         }
@@ -1291,6 +1315,29 @@ impl Launcher {
                     }
                 }
             },
+            Hit::Way(i) => {
+                let way = &self.ways[i];
+                let detail = match way.lesson {
+                    Some(_) => format!("Lesson  \u{b7}  {}", way.detail),
+                    None => way.detail.clone(),
+                };
+                Entry {
+                    title: way.title.clone(),
+                    detail,
+                    command: way.command.clone(),
+                    sign: Some(match way.lesson {
+                        Some(_) => theme::icons::GRADUATION_CAP,
+                        None => theme::icons::KEYBOARD,
+                    }),
+                    // (Asked about, not asked for: what ends something is
+                    // chosen twice.)
+                    sure: matches!(
+                        way.command["command"].as_str(),
+                        Some("quit" | "close_active")
+                    ) || way.command["action"] == "logout",
+                    ..Default::default()
+                }
+            }
             Hit::Window(i) => {
                 let window = &self.windows[i];
                 Entry {
@@ -2631,7 +2678,7 @@ pub fn draw(
         .inner_margin(14);
     let mut asked_elsewhere = false;
     let around = if small { egui::Frame::NONE } else { frame };
-    egui::CentralPanel::default().frame(around).show(ui, |ui| {
+    let card = egui::CentralPanel::default().frame(around).show(ui, |ui| {
         let inside = |ui: &mut egui::Ui| {
             // The field has the keyboard from the first key on:
             // asked for before it is drawn, not after.
@@ -3059,6 +3106,10 @@ pub fn draw(
                             "No matching windows",
                             "Search by window title or application name.",
                         ),
+                        Some('?') => (
+                            "No key and no lesson for that",
+                            "Try another word for it, or ? alone for all there are.",
+                        ),
                         Some('>') => (
                             "No matching commands",
                             "Type > alone to browse all commands.",
@@ -3143,6 +3194,7 @@ pub fn draw(
             inside(ui);
         }
     });
+    crate::coach::ring_within(ui, card.response.rect, 14);
     asked.close |= asked_elsewhere;
     asked
 }
@@ -3670,6 +3722,26 @@ mod tests {
             });
         }
         Launcher::new(apps, "foot").configured(profile)
+    }
+
+    #[test]
+    fn after_a_question_mark_are_the_keys_and_the_lessons_for_it() {
+        let config = gevrek_model::examples::starting_configuration();
+        let mut launcher = configured(vec![app("Close", &["close"], false)]).with_ways(&config);
+        launcher.typed = "? how do I close a window".to_string();
+        let entries = launcher.entries();
+        assert_eq!(entries[0].command["command"], "close_active", "{entries:?}");
+        assert!(entries[0].sure && entries[0].detail.ends_with('Q'));
+        assert!(entries.iter().all(|entry| entry.app.is_none()));
+        launcher.typed = "?scratchpad".to_string();
+        let entries = launcher.entries();
+        assert!(entries
+            .iter()
+            .any(|entry| entry.command["lesson"] == "scratchpads"));
+        // And `/` names it.
+        assert!(titles(&mut launcher, "/how do")
+            .iter()
+            .any(|one| one.starts_with('?')));
     }
 
     fn titles(launcher: &mut Launcher, typed: &str) -> Vec<String> {

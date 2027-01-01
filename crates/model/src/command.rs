@@ -791,6 +791,17 @@ pub enum DispatchCommand {
     VirtualDisplay {
         change: VirtualDisplay,
     },
+    /// A lesson of the tutorial, by its name (`gevrek tutorial list` has
+    /// them); none: the one to take next.
+    Tutorial {
+        #[serde(default)]
+        lesson: String,
+    },
+    /// What the tutorial has of the configuration for the time of a lesson
+    /// ([`crate::lent`]), put on or taken off again. Written nowhere.
+    TutorialLend {
+        on: bool,
+    },
     /// Something the shell does (the launcher, the lock screen, the
     /// volume): subscribers are told (`shell.command`), and the shell that
     /// is running carries it out. Without a shell nothing happens.
@@ -1126,6 +1137,9 @@ impl DispatchCommand {
             Self::VirtualDisplay {
                 change: VirtualDisplay::Remove { .. },
             } => "Take a virtual display away",
+            Self::Tutorial { .. } => "A lesson of the tutorial",
+            Self::TutorialLend { on: true } => "Lend the tutorial its keys",
+            Self::TutorialLend { on: false } => "Take the tutorial's keys back",
             Self::ExpectWindow { .. } => "The next window opens on a display",
             Self::ScrollView { .. } => "Scroll along the strip",
             Self::ShortcutsInhibit => "Take the keys back / hand them over",
@@ -1408,6 +1422,10 @@ mod tests {
             DispatchCommand::ToggleLayoutLock,
             DispatchCommand::TidySpace,
             DispatchCommand::TileOnce { layout: None },
+            DispatchCommand::TutorialLend { on: true },
+            DispatchCommand::Tutorial {
+                lesson: "focus".to_string(),
+            },
             DispatchCommand::VirtualDisplay {
                 change: VirtualDisplay::Add {
                     width: 1280,
@@ -1996,6 +2014,9 @@ pub enum ShellAction {
     /// takes it sees the other window or display, and need not ask again
     /// (Linux). Nothing while nothing is shared.
     ShareOther,
+    /// The keys of the configuration on one page, to read or to print: it
+    /// opens in the browser.
+    KeysPage,
 }
 
 /// The action `shell.command` names for the list of shortcuts, where the
@@ -2047,6 +2068,9 @@ impl DispatchCommand {
                 }
                 Some(fields)
             }
+            Self::Tutorial { lesson } => {
+                Some(vec![pair("action", "tutorial"), pair("lesson", lesson)])
+            }
             Self::Launcher { typed, run } => Some(vec![
                 pair("action", "launch"),
                 pair("text", typed),
@@ -2072,7 +2096,7 @@ impl DispatchCommand {
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Launcher,
         Self::ControlCenter,
         Self::NotificationCenter,
@@ -2107,6 +2131,7 @@ impl ShellAction {
         Self::TutorialLeave,
         Self::Welcome,
         Self::ShareOther,
+        Self::KeysPage,
     ];
 
     /// The word the action has in the configuration and in events.
@@ -2153,6 +2178,7 @@ impl ShellAction {
             Self::TutorialLeave => "Tutorial: leave",
             Self::Welcome => "The welcome",
             Self::ShareOther => "Share something else",
+            Self::KeysPage => "My keys on one page",
         }
     }
 }

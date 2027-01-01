@@ -100,8 +100,16 @@ not done. Every lesson with its steps and keys is written out in
 | | |
 |---|---|
 | `gevrek tutorial` | Begin the tutorial, or go on where it was left (also `Super`+`F2`, and in the launcher after a `>`) |
+| `gevrek tutorial list` | The lessons by their names, those you finished with an x |
+| `gevrek tutorial scratchpads` | One lesson, by its name (also in gevrek studio's list "Every lesson", and in place of one that is being taken) |
 | `gevrek tutorial next`, `back`, `leave` | The card's buttons, from a terminal |
 | `gevrek tutorial welcome` | The welcome again |
+| `gevrek shell keys_page` | Your own keys on one page, to read or to print: it opens in the browser (also at the tour's end, in gevrek studio under "Learn gevrek", and in the launcher after a `>`) |
+
+What a lesson needs and your configuration may not have (a scratchpad, two
+keys) it has for its own time only: none of it is written into your
+configuration, and it is gone when the lesson is. While a step is about a
+page of gevrek studio, the studio rings that page in its list.
 
 `GEVREK_NO_WELCOME` (set to anything) keeps the welcome away, for
 machines that are set up by a script.
@@ -886,6 +894,7 @@ under an application's icon says that it has a window open.
 | `/` | Everything that can be typed first; Enter puts it into the field |
 | `@ budget` | Open windows |
 | `> overview` | gevrek's commands. Most are found without the `>` too, from three letters on; those that quit gevrek or close something need it |
+| `? move a window` | How something is done: your own keys for it, and the lessons about it. Enter does it, or begins the lesson; `?` alone lists all there are |
 | `: address` | What was copied lately; `: links`, `: colours`, `: mail`, `: numbers`, `: files`, `: code`, `: pictures` and `: kept` list one kind |
 | `2*(3+4)`, `20% off 150` | The answer; Enter copies it |
 | `72 f to c`, `5 km in miles` | The same in another unit |

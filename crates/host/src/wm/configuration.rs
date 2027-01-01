@@ -11,6 +11,7 @@ use super::published::Published;
 use super::reload::Reload;
 use super::WmHost;
 use gevrek_model::config::Config;
+use gevrek_model::lent;
 
 /// The host's handling of the configuration, for every backend.
 pub trait Configuration: WmHost {
@@ -42,7 +43,7 @@ pub trait Configuration: WmHost {
                 // running one is put back so the watcher does not load it.
                 let saved = request.as_ref().is_some_and(|request| request.is_saved());
                 if let Some(watcher) = parts.host.watcher.as_mut().filter(|_| saved) {
-                    if let Err(error) = parts.config.save(watcher.path()) {
+                    if let Err(error) = lent::without(parts.config).save(watcher.path()) {
                         log::warn!("Could not restore the configuration file: {error}");
                     }
                     watcher.acknowledge();
@@ -103,9 +104,16 @@ pub trait Configuration: WmHost {
                 self.publish_state(Some("configuration".to_string()));
             }
         }
-        let Some(new_config) = new_config else {
+        let Some(mut new_config) = new_config else {
             return;
         };
+        // (What the tutorial has of it stays for the time of its lesson,
+        // whoever changes the rest.)
+        if self.host().lent {
+            lent::put_on(&mut new_config);
+        } else {
+            lent::take_off(&mut new_config);
+        }
         self.noted_work();
         self.reload_configuration(new_config);
         // The state as it is now, before anybody is told that the
@@ -120,10 +128,27 @@ pub trait Configuration: WmHost {
             let parts = self.parts();
             parts.host.config_dirty = false;
             if let Some(publisher) = &parts.host.config_publisher {
-                let revision = publisher.publish_request(parts.config);
+                let revision = publisher.publish_request(&lent::without(parts.config));
                 log::debug!("Published requested configuration as revision {revision}");
             }
         }
+    }
+
+    /// What the tutorial has of the configuration is put on, or taken off.
+    /// Nobody is told of another configuration: it is none.
+    fn lend(&mut self, on: bool) {
+        if std::mem::replace(&mut self.parts().host.lent, on) == on {
+            return;
+        }
+        let mut config = self.config().clone();
+        if on {
+            lent::put_on(&mut config);
+        } else {
+            lent::take_off(&mut config);
+        }
+        let dirty = self.host().config_dirty;
+        self.reload_configuration(config);
+        self.parts().host.config_dirty = dirty;
     }
 
     /// Publish the configuration if it changed here since it was last.
@@ -133,7 +158,7 @@ pub trait Configuration: WmHost {
             return;
         }
         if let Some(publisher) = &parts.host.config_publisher {
-            let revision = publisher.publish(parts.config);
+            let revision = publisher.publish(&lent::without(parts.config));
             log::debug!("Published running configuration revision {revision}");
         }
     }
@@ -144,7 +169,7 @@ pub trait Configuration: WmHost {
     fn save_running_configuration(&mut self) {
         let parts = self.parts();
         if let Some(watcher) = &mut parts.host.watcher {
-            if let Err(error) = parts.config.save(watcher.path()) {
+            if let Err(error) = lent::without(parts.config).save(watcher.path()) {
                 log::warn!("Could not write the configuration file: {error}");
             }
             watcher.acknowledge();

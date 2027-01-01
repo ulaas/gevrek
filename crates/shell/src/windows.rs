@@ -394,6 +394,8 @@ struct State {
     /// The ring around what the tutorial's step is about: its four
     /// sides, each a surface, and what they are around now.
     ring: Option<([SurfaceId; 4], crate::tutoring::Around)>,
+    /// The surface of the shell's own that the ring is around.
+    ringed: Option<&'static str>,
     tutorial: Option<(
         SurfaceId,
         crate::tutoring::Tutoring,
@@ -567,6 +569,7 @@ pub fn run() -> anyhow::Result<()> {
         playing: None,
         night_light: false,
         ring: None,
+        ringed: None,
         tutorial: None,
         config: None,
         revision: 0,
@@ -1381,6 +1384,10 @@ fn toggle_centre(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
         let palette = themed(state, ui, &mut fonts, gevrek_ui::fonts::Area::Notifications);
         let escape =
             context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        crate::coach::mark(
+            ui.ctx(),
+            (state.ringed == Some("gevrek-notification-centre")).then_some(state.accent),
+        );
         let asked = notifications::draw_centre(
             ui,
             &palette,
@@ -1685,6 +1692,10 @@ fn toggle_power(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
         };
         let mut close =
             context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        crate::coach::mark(
+            ui.ctx(),
+            (state.ringed == Some("gevrek-power")).then_some(state.accent),
+        );
         let chosen = power::draw(ui, &palette, armed, &problem);
         // What it offers, and which choice waits for its second press:
         // the desktop check reads it.
@@ -2364,6 +2375,17 @@ fn shell_action(
                 .map(|(_, lesson)| lesson.clone());
             tutorial_start(state, lesson.as_deref(), control);
         }
+        "keys_page" => {
+            let state = state.borrow();
+            let Some(config) = &state.config else {
+                return;
+            };
+            let opened = gevrek_model::shortcuts::write_page(config)
+                .and_then(|file| gevrek_system::apps::open(&file.display().to_string(), &[], None));
+            if let Err(error) = opened {
+                log::warn!("no page of keys: {error}");
+            }
+        }
         "tutorial_next" | "tutorial_back" | "tutorial_leave" => {
             let input = match action {
                 "tutorial_next" => gevrek_tutorial::Input::Next,
@@ -2611,6 +2633,10 @@ fn toggle_control(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
             let Some((_, held, _)) = state.control_centre.as_mut() else {
                 return Flow::Close;
             };
+            crate::coach::mark(
+                ui.ctx(),
+                (state.ringed == Some("gevrek-control-centre")).then_some(state.accent),
+            );
             let mut asked =
                 crate::control::draw(ui, &palette, &facts, held, &crate::frost::Look::plain());
             // (A press on a window or the desktop puts it away, whether
@@ -2829,6 +2855,12 @@ fn toggle_control(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
 /// the display, over everything, and never has the keyboard.
 fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mut Control) {
     if state.borrow().tutorial.is_some() {
+        let mut state = state.borrow_mut();
+        let todo = match (&mut state.tutorial, lesson) {
+            (Some((_, tutoring, _)), Some(lesson)) => tutoring.take_instead(lesson, Instant::now()),
+            _ => Vec::new(),
+        };
+        tutorial_do(&mut state, todo);
         return;
     }
     let now = Instant::now();
@@ -2905,6 +2937,22 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
         // The ring around what the step that waits is about.
         let around = crate::tutoring::ring_around(tutoring.spot(), &facts, panel);
         put_ring(&mut state.ring, around, accent, control);
+        // One of the shell's own surfaces draws its ring itself.
+        let ringed = crate::tutoring::ringed(tutoring.spot(), false);
+        if std::mem::replace(&mut state.ringed, ringed) != ringed {
+            let (launcher, control_centre, centre, power) = (
+                state.launcher.as_ref().map(|(id, _)| *id),
+                state.control_centre.as_ref().map(|(id, ..)| *id),
+                state.centre,
+                state.power.as_ref().map(|(id, ..)| *id),
+            );
+            for id in [launcher, control_centre, centre, power]
+                .into_iter()
+                .flatten()
+            {
+                control.redraw(id);
+            }
+        }
         let pressed = match tutoring.shown(now) {
             Shown::Setting(lesson) => crate::coach::draw_setting(ui, &palette, lesson),
             Shown::Step {
@@ -3023,6 +3071,11 @@ fn tutorial_do(state: &mut State, todo: Vec<crate::tutoring::Do>) {
     for one in todo {
         match one {
             Do::Dispatch(command) => state.link.send(Request::Dispatch(command)),
+            Do::OpenCalled(name) => {
+                if let Some((_, _, windows)) = state.tutorial.as_mut() {
+                    crate::tutoring::open_called(windows, name);
+                }
+            }
             Do::OpenPractice(count) => {
                 if let Some((_, _, windows)) = state.tutorial.as_mut() {
                     crate::tutoring::open_practice(windows, count);
@@ -3558,6 +3611,7 @@ fn make_launcher(state: &State) -> Launcher {
                 .unwrap_or_default(),
         )
         .with_tools(state.wm.as_ref(), gap, "")
+        .with_ways(state.config.as_ref().unwrap_or(&Default::default()))
         .still(state.settings.reduce_motion)
 }
 
@@ -3664,6 +3718,10 @@ fn open_launcher(state: &Rc<RefCell<State>>, typed: String, on: On, control: &mu
         };
         launcher.tint = tint;
         let grey = tint.is_some();
+        crate::coach::mark(
+            ui.ctx(),
+            (state.ringed == Some("gevrek-launcher")).then_some(state.accent),
+        );
         let icons = &mut state.icons;
         let hint = "Apps, sums, the web    / for all that can be typed    Ctrl+Enter as admin";
         let asked = launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
@@ -4108,6 +4166,14 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                 command,
                 error: Some(error),
             } => {
+                let tried = state
+                    .borrow()
+                    .tutorial
+                    .as_ref()
+                    .is_some_and(|(_, tutoring, _)| tutoring.only_tries(&command));
+                if tried {
+                    return;
+                }
                 log::warn!("the window manager did not carry out {command}: {error}");
                 tell(state, "That did not work", &error, -1, control);
             }

@@ -43,6 +43,8 @@ pub enum Do {
     Dispatch(String),
     /// Open so many practice windows.
     OpenPractice(usize),
+    /// Open one with this title.
+    OpenCalled(&'static str),
     /// The tutorial is over: close the practice windows, take its
     /// workspace away, show what was shown before, close the card.
     End,
@@ -104,6 +106,8 @@ pub struct Tutoring {
     /// began (empty where the desktop did not say: the main one then).
     display: String,
     facts: Facts,
+    /// The lesson has its scratchpad, its keys and its rule.
+    lent: bool,
     /// When the workspace beside the tutorial's was last asked for.
     beside_asked: Option<Instant>,
 }
@@ -196,6 +200,11 @@ fn command(json: serde_json::Value) -> Do {
     Do::Dispatch(json.to_string())
 }
 
+/// What a lesson has of the configuration for its time, put on or taken off.
+fn lend(on: bool) -> Do {
+    command(serde_json::json!({"command": "tutorial_lend", "on": on}))
+}
+
 /// The layout as the window manager is told it (`Dwindle`), from its
 /// name in a lesson (`dwindle`).
 fn layout_named(name: &str) -> serde_json::Value {
@@ -248,6 +257,7 @@ impl Tutoring {
                 .unwrap_or_default(),
             display: now_shown.display.clone(),
             facts: now_shown.clone(),
+            lent: false,
             beside_asked: None,
         };
         let mut todo = vec![
@@ -260,6 +270,26 @@ impl Tutoring {
         ];
         todo.extend(tutoring.set_scene(now));
         Some((tutoring, todo))
+    }
+
+    /// Another lesson, in place of the one that is taken: where that one was
+    /// left is remembered. Nothing where there is none of this name.
+    pub fn take_instead(&mut self, lesson: &str, now: Instant) -> Vec<Do> {
+        let Some(lesson) = crate::lessons::lesson(lesson) else {
+            return Vec::new();
+        };
+        if let Phase::Running(run) = &self.phase {
+            self.progress.leave(self.lesson, run.at());
+            // (The tutorial itself goes on.)
+            self.progress.running = true;
+            self.progress.page.clear();
+            self.progress.save(&self.file);
+        }
+        self.lesson = lesson;
+        self.from = 0;
+        let mut todo = self.set_scene(now);
+        todo.extend(self.tick(now));
+        todo
     }
 
     /// The display the tutorial is on, as a command names it: the one the
@@ -325,7 +355,11 @@ impl Tutoring {
             opened: false,
             aimed: false,
         };
-        vec![self.workspace_laid()]
+        let mut todo = vec![self.workspace_laid()];
+        if std::mem::replace(&mut self.lent, self.lesson.scene.lent) != self.lesson.scene.lent {
+            todo.push(lend(self.lesson.scene.lent));
+        }
+        todo
     }
 
     /// The workspace beside the tutorial's own, for a lesson that goes
@@ -397,6 +431,7 @@ impl Tutoring {
             match effect {
                 Effect::Dispatch(command) => todo.push(Do::Dispatch(command)),
                 Effect::OpenPractice => todo.push(Do::OpenPractice(1)),
+                Effect::OpenCalled(title) => todo.push(Do::OpenCalled(title)),
                 Effect::Step => {}
                 Effect::Finished => {
                     self.progress.finish(self.lesson);
@@ -417,7 +452,26 @@ impl Tutoring {
                 Effect::Left => todo.extend(self.leave(now)),
             }
         }
+        // The page of the studio the step is about: the studio, open at the
+        // side, marks it.
+        let page = match &self.phase {
+            Phase::Running(run) => run.step().studio_page().unwrap_or_default(),
+            _ => "",
+        };
+        if self.progress.running && self.progress.page != page {
+            self.progress.page = page.to_string();
+            self.progress.save(&self.file);
+        }
         todo
+    }
+
+    /// Whether this command was one of the tutorial's own that is only
+    /// tried: the keyboard is led to the first window by going up and left
+    /// until there is no further, and that the last of them found nothing
+    /// is no news for anyone.
+    pub fn only_tries(&self, command: &str) -> bool {
+        matches!(self.phase, Phase::Setting { aimed: true, .. })
+            && command.contains("focus_direction")
     }
 
     /// The tutorial is left: where it was is remembered.
@@ -426,6 +480,7 @@ impl Tutoring {
             self.progress.leave(self.lesson, run.at());
         }
         self.progress.running = false;
+        self.progress.page.clear();
         self.progress.save(&self.file);
         vec![Do::End]
     }
@@ -491,16 +546,23 @@ impl Tutoring {
                         // tutorial's workspace (which is the one shown
                         // now): the card lay over the foot of the window
                         // at the lower right.
-                        if wants <= have {
+                        // (One of them is the lesson's scratchpad, which
+                        // none that is there already is.)
+                        let called = self.lesson.scene.lent;
+                        let more = wants.saturating_sub(have + usize::from(called));
+                        if more == 0 && !called {
                             return vec![card_room()];
                         }
                         // (New windows come where the keyboard is: on
                         // the tutorial's display.)
-                        return vec![
-                            card_room(),
-                            self.display_focused(),
-                            Do::OpenPractice(wants - have),
-                        ];
+                        let mut todo = vec![card_room(), self.display_focused()];
+                        if more > 0 {
+                            todo.push(Do::OpenPractice(more));
+                        }
+                        if called {
+                            todo.push(Do::OpenCalled(gevrek_model::lent::SCRATCHPAD));
+                        }
+                        return todo;
                     }
                     if on && !laid && now.saturating_duration_since(*since) >= ASKED {
                         *since = now;
@@ -551,6 +613,9 @@ impl Tutoring {
     pub fn pressed(&mut self, input: Input, now: Instant) -> Vec<Do> {
         match (&mut self.phase, input) {
             (_, Input::Leave) => self.leave(now),
+            (_, Input::KeysPage) => vec![command(
+                serde_json::json!({"command": "shell", "action": "keys_page"}),
+            )],
             (Phase::Running(run), input) => {
                 let effects = run.take(input, now);
                 self.after(effects, now)
@@ -620,7 +685,8 @@ pub fn own_windows(facts: &Facts) -> Vec<u64> {
 /// `beside`: the workspace beside the tutorial's own is there, and is
 /// closed first, the same way.
 pub fn tidy_commands(before: &str, own: &[u64], beside: bool) -> Vec<serde_json::Value> {
-    let mut commands = Vec::new();
+    // (First what a lesson may have had of the configuration.)
+    let mut commands = vec![serde_json::json!({"command": "tutorial_lend", "on": false})];
     if !before.is_empty() {
         for window in own {
             commands.push(serde_json::json!({
@@ -686,6 +752,20 @@ pub fn left_behind(wm: &serde_json::Value) -> Option<String> {
         .or_else(|| others.first().and_then(name))
         .or(Some(String::new()))
 }
+
+/// The shell's own surface the ring is around, by its name: the surface
+/// draws it itself (on a Wayland desktop nobody else knows where it is).
+/// `panel`: the panel is one of these too.
+pub fn ringed(spot: crate::Spot, panel: bool) -> Option<&'static str> {
+    match spot {
+        crate::Spot::Surface(name) => Some(name),
+        crate::Spot::Panel if panel => Some(PANEL),
+        _ => None,
+    }
+}
+
+/// The panel, among the surfaces that ring themselves.
+pub const PANEL: &str = "gevrek-panel";
 
 #[cfg(test)]
 mod tests {
@@ -876,6 +956,7 @@ mod tests {
         assert_eq!(
             commands,
             [
+                DispatchCommand::TutorialLend { on: false },
                 DispatchCommand::MoveWindowToWorkspace {
                     window: WindowSelector::Handle(77),
                     workspace: name("mail"),
@@ -891,7 +972,47 @@ mod tests {
         );
         // With no workspace of before there is nowhere to take them, and
         // nothing to show after: the tutorial's is only tried to close.
-        assert_eq!(tidy_commands("", &[77], false).len(), 2);
+        assert_eq!(tidy_commands("", &[77], false).len(), 3);
+    }
+
+    #[test]
+    fn the_studio_is_told_which_page_a_step_is_about() {
+        let file = file("page");
+        let _ = std::fs::remove_file(&file);
+        let start = Instant::now();
+        let (mut tutoring, _) =
+            Tutoring::begin(Some("settings"), file.clone(), &desk("1", 2, 1), start)
+                .expect("a lesson");
+        let mut now = start;
+        let mut pages = Vec::new();
+        for _ in 0..400 {
+            now += Duration::from_millis(500);
+            tutoring.facts(desk("Tutorial", 3, 1), now);
+            tutoring.pressed(Input::Next, now);
+            tutoring.pressed(Input::Skip, now);
+            let page = Progress::load(&file).page;
+            if !page.is_empty() && pages.last() != Some(&page) {
+                pages.push(page);
+            }
+            if matches!(tutoring.shown(now), Shown::Between { .. }) {
+                break;
+            }
+        }
+        assert!(pages.contains(&"Key bindings".to_string()), "{pages:?}");
+        // Another lesson in its place: the tutorial still runs.
+        tutoring.take_instead("focus", now);
+        for _ in 0..20 {
+            now += Duration::from_millis(500);
+            tutoring.facts(desk("Tutorial", 3, 1), now);
+        }
+        assert_eq!(tutoring.lesson().id, "focus");
+        assert!(matches!(tutoring.shown(now), Shown::Step { at: 0, .. }));
+        tutoring.take_instead("settings", now);
+        assert!(Progress::load(&file).running);
+        // Nothing is marked once the lesson is over.
+        tutoring.leave(now);
+        assert_eq!(Progress::load(&file).page, "");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
@@ -959,6 +1080,14 @@ mod tests {
         assert!(aimed.iter().all(
             |one| matches!(one, Do::Dispatch(command) if command.contains("focus_direction"))
         ));
+        // That one of them found no window is not told; what else fails is.
+        for one in &aimed {
+            let Do::Dispatch(command) = one else {
+                unreachable!("all are commands")
+            };
+            assert!(tutoring.only_tries(command));
+        }
+        assert!(!tutoring.only_tries(r#"{"command":"close_active"}"#));
         // (Once: not again with the next look.)
         assert!(tutoring.tick(then + Duration::from_millis(100)).is_empty());
         // And a moment later the lesson's first step waits.

@@ -14,9 +14,16 @@ use std::time::Duration;
 /// The names the practice windows are opened by, in turn.
 const PRACTICE: [&str; 6] = ["Notes", "Browser", "Music", "Mail", "Files", "Photos"];
 
-/// Open this many practice windows more: the settings program beside
-/// this one is a practice window when it is asked to be.
+/// Open this many practice windows more.
 pub fn open_practice(windows: &mut Vec<std::process::Child>, count: usize) {
+    for _ in 0..count {
+        open_called(windows, PRACTICE[windows.len() % PRACTICE.len()]);
+    }
+}
+
+/// Open a practice window with this title: the settings program beside
+/// this one is a practice window when it is asked to be.
+pub fn open_called(windows: &mut Vec<std::process::Child>, name: &str) {
     let program = std::env::current_exe().ok().and_then(|own| {
         Some(
             own.parent()?
@@ -27,21 +34,18 @@ pub fn open_practice(windows: &mut Vec<std::process::Child>, count: usize) {
         log::warn!("no practice window: gevrek-studio is not beside the shell");
         return;
     };
-    for _ in 0..count {
-        let name = PRACTICE[windows.len() % PRACTICE.len()];
-        // Held by a pipe: a practice window goes when whoever opened it
-        // is gone, however that came (`HELD`).
-        match std::process::Command::new(&program)
-            .args(["--practice", name])
-            .env(gevrek_tutorial::HELD, "1")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(window) => windows.push(window),
-            Err(error) => log::warn!("a practice window was not opened: {error}"),
-        }
+    // Held by a pipe: a practice window goes when whoever opened it
+    // is gone, however that came (`HELD`).
+    match std::process::Command::new(&program)
+        .args(["--practice", name])
+        .env(gevrek_tutorial::HELD, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(window) => windows.push(window),
+        Err(error) => log::warn!("a practice window was not opened: {error}"),
     }
 }
 
@@ -172,8 +176,10 @@ pub fn open_welcome(tell: impl Fn(gevrek_link::Request) + Send + 'static) {
             .wait()
             .is_ok_and(|ended| ended.code() == Some(gevrek_tutorial::TOUR_ASKED));
         if asked {
-            // (A moment: the desktop takes in that the window is gone.)
-            std::thread::sleep(Duration::from_millis(600));
+            // (A moment: the desktop takes in that the window is gone. The
+            // card comes where the welcome folded to, and no practice
+            // window is opened before the scene has settled.)
+            std::thread::sleep(Duration::from_millis(150));
             tell(gevrek_link::Request::Dispatch(
                 serde_json::json!({"command": "shell", "action": "tutorial"}).to_string(),
             ));

@@ -174,7 +174,7 @@ pub fn draw(
             chosen = Some(choice);
         }
     }
-    egui::CentralPanel::default()
+    let card = egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
                 .fill(palette.surface)
@@ -270,6 +270,7 @@ pub fn draw(
                     .on_hover_text(problem);
             });
         });
+    crate::coach::ring_within(ui, card.response.rect, 14);
     chosen
 }
 

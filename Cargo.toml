@@ -111,6 +111,9 @@ path = "src/bin/elevated.rs"
 # processes a script runs in (`gevrek status`).
 gevrek-system = { path = "crates/system" }
 gevrek-protocol = { path = "crates/protocol" }
+# (The lessons' names, for `gevrek tutorial list`; each is played against the
+# real core in tests/tutorial_played.rs.)
+gevrek-tutorial = { path = "crates/tutorial" }
 gevrek-model = { path = "crates/model" }
 gevrek-schema = { path = "crates/schema" }
 gevrek-engine = { path = "crates/engine" }
@@ -155,9 +158,6 @@ libc = "0.2.192"
 gevrek-studio = { path = "crates/studio" }
 # The shell's line for the zones, against the same server.
 gevrek-link = { path = "crates/link" }
-# Every lesson of the tutorial played against the real core on a desktop
-# in memory (tests/tutorial_played.rs).
-gevrek-tutorial = { path = "crates/tutorial" }
 gevrek-engine = { path = "crates/engine", features = ["test-support"] }
 
 # The programs' icon on Windows (build.rs).

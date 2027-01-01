@@ -465,6 +465,8 @@ impl Executor {
             | DispatchCommand::Quit
             | DispatchCommand::KeyboardLayout { .. }
             | DispatchCommand::VirtualDisplay { .. }
+            | DispatchCommand::TutorialLend { .. }
+            | DispatchCommand::Tutorial { .. }
             | DispatchCommand::ExpectWindow { .. }
             | DispatchCommand::WorkspaceOverview
             | DispatchCommand::PickWindow

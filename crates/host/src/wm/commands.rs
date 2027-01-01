@@ -13,6 +13,7 @@
 //! changed are laid out, the focus effects follow).
 
 use super::bindings::Bindings;
+use super::configuration::Configuration;
 use super::published::Published;
 use super::WmHost;
 use crate::command::{run_dispatch_batch, ManualCommand, RuntimeCommand, RuntimeCommandResult};
@@ -169,6 +170,10 @@ pub trait Commands: WmHost {
                 }
                 self.virtual_display(change)
             }
+            DispatchCommand::TutorialLend { on } => {
+                self.lend(on);
+                Ok(())
+            }
             DispatchCommand::ShortcutsInhibit => self.shortcuts_inhibit(),
             DispatchCommand::OutputTrial { answer } => {
                 if self.answer_output_trial(answer) {
@@ -266,6 +271,7 @@ pub trait Commands: WmHost {
             | DispatchCommand::Ask { .. }
             | DispatchCommand::Osd { .. }
             | DispatchCommand::Launcher { .. }
+            | DispatchCommand::Tutorial { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }
             | DispatchCommand::Pins { .. }) => {

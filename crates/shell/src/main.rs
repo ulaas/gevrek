@@ -584,6 +584,8 @@ mod linux {
         /// pointer goes through), the display it is on, and where the
         /// ring is on it.
         ring: Option<Ring>,
+        /// The surface of the shell's own that the ring is around.
+        ringed: Option<&'static str>,
         /// What the tutorial knows of the desktop.
         facts: gevrek_tutorial::Facts,
         /// The request for a password that is shown, and those waiting.
@@ -774,6 +776,7 @@ mod linux {
             tidy_asked: false,
             tutorial: None,
             ring: None,
+            ringed: None,
             facts: gevrek_tutorial::Facts::default(),
             awake: None,
             kept_awake: false,
@@ -1424,7 +1427,31 @@ mod linux {
                         Some("welcome") => {
                             crate::tutoring::open_welcome(state.borrow().link.teller())
                         }
-                        Some("tutorial") => tutorial_start(state, control),
+                        Some("tutorial") => {
+                            let lesson = fields
+                                .iter()
+                                .find(|(name, _)| name == "lesson")
+                                .map(|(_, lesson)| lesson.as_str());
+                            tutorial_start(state, lesson, control);
+                        }
+                        Some("keys_page") => {
+                            let state = state.borrow();
+                            let Some((config, _)) = &state.running else {
+                                return;
+                            };
+                            match gevrek_model::shortcuts::write_page(config) {
+                                Ok(file) => {
+                                    let file = file.display().to_string();
+                                    let open = serde_json::json!({
+                                        "command": "exec",
+                                        "program": "xdg-open",
+                                        "args": [file],
+                                    });
+                                    state.link.send(Request::Dispatch(open.to_string()));
+                                }
+                                Err(error) => log::warn!("no page of keys: {error}"),
+                            }
+                        }
                         Some(pressed @ ("tutorial_next" | "tutorial_back" | "tutorial_leave")) => {
                             let input = match pressed {
                                 "tutorial_next" => gevrek_tutorial::Input::Next,
@@ -1842,6 +1869,14 @@ mod linux {
                     command,
                     error: Some(error),
                 } => {
+                    let tried = state
+                        .borrow()
+                        .tutorial
+                        .as_ref()
+                        .is_some_and(|(_, tutoring, _)| tutoring.only_tries(&command));
+                    if tried {
+                        return;
+                    }
                     log::warn!("the window manager did not carry out {command}: {error}");
                     tell(state, "That did not work", &error, control);
                 }
@@ -2299,6 +2334,11 @@ mod linux {
         let dropped = surface.and_then(|surface| drops.take(control.drag_events(surface)));
         let drop_over = drops.over;
         let keyboard = state.wm.as_ref().and_then(crate::panel::keyboard_layout);
+        let ringed = state.ringed == Some(crate::tutoring::PANEL)
+            && ring_display(state.wm.as_ref(), &state.facts.display)
+                .0
+                .is_none_or(|on| on == output);
+        crate::coach::mark(ui.ctx(), ringed.then_some(state.accent));
         let asked = crate::panel::draw(
             ui,
             &crate::panel::Shown {
@@ -5472,6 +5512,10 @@ mod linux {
                 shown: coming.shown(now, state.moving),
                 from_right: true,
             };
+            crate::coach::mark(
+                ui.ctx(),
+                (state.ringed == Some("gevrek-notification-centre")).then_some(state.accent),
+            );
             let asked = crate::notifications::draw_centre(
                 ui,
                 &palette,
@@ -5596,6 +5640,10 @@ mod linux {
                     joining: state.wifi_joining.clone(),
                     wifi_looking: state.wifi_looking,
                 };
+                crate::coach::mark(
+                    ui.ctx(),
+                    (state.ringed == Some("gevrek-control-centre")).then_some(state.accent),
+                );
                 let mut asked = crate::control::draw(ui, &palette, &facts, held, &look);
                 if escape {
                     asked.push(crate::control::Ask::Close);
@@ -5949,6 +5997,10 @@ mod linux {
             };
             let mut close = context
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            crate::coach::mark(
+                ui.ctx(),
+                (state.ringed == Some("gevrek-power")).then_some(state.accent),
+            );
             let chosen = crate::power::draw(ui, &palette, armed, &problem);
             if let Some(choice) = chosen {
                 match crate::power::step(choice, armed) {
@@ -6929,13 +6981,21 @@ mod linux {
         }
     }
 
-    fn tutorial_start(state: &Rc<RefCell<State>>, control: &mut Control) {
+    fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mut Control) {
         if state.borrow().tutorial.is_some() {
+            let mut state = state.borrow_mut();
+            let todo = match (&mut state.tutorial, lesson) {
+                (Some((_, tutoring, _)), Some(lesson)) => {
+                    tutoring.take_instead(lesson, Instant::now())
+                }
+                _ => Vec::new(),
+            };
+            tutorial_do(&mut state, todo);
             return;
         }
         let now = Instant::now();
         let begun = crate::tutoring::Tutoring::begin(
-            None,
+            lesson,
             gevrek_tutorial::progress::file(),
             &state.borrow().facts,
             now,
@@ -7006,11 +7066,30 @@ mod linux {
             let mut todo = tutoring.facts(facts.clone(), now);
             todo.extend(tutoring.tick(now));
             // The ring around what the step that waits is about: the
-            // window with the keyboard, or all the windows. (Not around
-            // the panel: where it is on the display is its surface's own
+            // window with the keyboard, or all the windows. (The panel
+            // rings itself: where it is on the display is its surface's own
             // to know here.)
             let around = crate::tutoring::ring_around(tutoring.spot(), &facts, None);
             put_ring(&mut state.ring, around, display.clone(), accent, control);
+            // One of the shell's own surfaces draws its ring itself.
+            let ringed = crate::tutoring::ringed(tutoring.spot(), true);
+            if std::mem::replace(&mut state.ringed, ringed) != ringed {
+                let (launcher, control_centre, centre, power) = (
+                    state.launcher.as_ref().map(|(id, _)| *id),
+                    state.control_centre.as_ref().map(|(id, ..)| *id),
+                    state.centre.as_ref().map(|(id, _)| *id),
+                    state.power.as_ref().map(|(id, ..)| *id),
+                );
+                for id in [launcher, control_centre, centre, power]
+                    .into_iter()
+                    .flatten()
+                {
+                    control.redraw(id);
+                }
+                for id in state.panels.values() {
+                    control.redraw(*id);
+                }
+            }
             let pressed = match tutoring.shown(now) {
                 Shown::Setting(lesson) => crate::coach::draw_setting(ui, &palette, lesson),
                 Shown::Step {
@@ -7075,6 +7154,11 @@ mod linux {
         for one in todo {
             match one {
                 Do::Dispatch(command) => state.link.send(Request::Dispatch(command)),
+                Do::OpenCalled(name) => {
+                    if let Some((_, _, windows)) = state.tutorial.as_mut() {
+                        crate::tutoring::open_called(windows, name);
+                    }
+                }
                 Do::OpenPractice(count) => {
                     if let Some((_, _, windows)) = state.tutorial.as_mut() {
                         crate::tutoring::open_practice(windows, count);
@@ -7352,6 +7436,13 @@ mod linux {
                     .unwrap_or_default(),
             )
             .with_tools(state.wm.as_ref(), gap, &state.screenshots.folder)
+            .with_ways(
+                &state
+                    .running
+                    .as_ref()
+                    .map(|(config, _)| config.clone())
+                    .unwrap_or_default(),
+            )
             .still(state.settings.reduce_motion)
     }
 
@@ -7457,6 +7548,10 @@ mod linux {
                 } else {
                     "Search apps, sums, the web    / for all that can be typed"
                 };
+                crate::coach::mark(
+                    ui.ctx(),
+                    (state.ringed == Some("gevrek-launcher")).then_some(state.accent),
+                );
                 let icons = &mut state.icons;
                 crate::launcher::draw(ui, &palette, launcher, hint, &mut |context, entry| {
                     // (Grey where they are drawn in one colour.)

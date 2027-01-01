@@ -388,10 +388,12 @@ enum Commands {
     },
 
     /// Learn gevrek by doing: begin the tutorial, or go on where it was
-    /// left; `gevrek tutorial leave` ends it, `gevrek tutorial welcome`
-    /// opens the window of the first start again
+    /// left; `gevrek tutorial list` names the lessons, `gevrek tutorial
+    /// <lesson>` takes one, `gevrek tutorial leave` ends it, `gevrek
+    /// tutorial welcome` opens the window of the first start again
     Tutorial {
-        /// `leave`, `next`, `back` or `welcome`; nothing: begin
+        /// A lesson's name, `list`, `leave`, `next`, `back` or `welcome`;
+        /// nothing: begin
         what: Option<String>,
     },
 
@@ -5655,8 +5657,26 @@ async fn run() -> Result<()> {
             });
         }
         Commands::Tutorial { what } => {
-            use gevrek_model::command::ShellAction;
+            use gevrek_model::command::{DispatchCommand, ShellAction};
             let action = match what.as_deref() {
+                Some("list") => {
+                    let taken = gevrek_tutorial::Progress::load(&gevrek_tutorial::progress::file());
+                    for lesson in gevrek_tutorial::lessons() {
+                        println!(
+                            "{} {:<12} {} (about {} min)",
+                            if taken.has_finished(lesson) { "x" } else { " " },
+                            lesson.id,
+                            lesson.title,
+                            lesson.minutes
+                        );
+                    }
+                    return Ok(());
+                }
+                Some(name) if gevrek_tutorial::lessons::lesson(name).is_some() => {
+                    let lesson = name.to_string();
+                    run_json_command(&cli.address, &DispatchCommand::Tutorial { lesson }).await?;
+                    return Ok(());
+                }
                 None | Some("begin") => ShellAction::Tutorial,
                 Some("next") => ShellAction::TutorialNext,
                 Some("back") => ShellAction::TutorialBack,
@@ -5664,15 +5684,11 @@ async fn run() -> Result<()> {
                 Some("welcome") => ShellAction::Welcome,
                 Some(other) => {
                     return Err(anyhow!(
-                        "gevrek tutorial {other}: there are leave, next, back and welcome"
+                        "gevrek tutorial {other}: there are list, leave, next, back and welcome, and the lessons `gevrek tutorial list` names"
                     ))
                 }
             };
-            run_json_command(
-                &cli.address,
-                &gevrek_model::command::DispatchCommand::Shell { action },
-            )
-            .await?;
+            run_json_command(&cli.address, &DispatchCommand::Shell { action }).await?;
         }
         // (A program of its own: what it needs to show a window is not this
         // one's to carry.)

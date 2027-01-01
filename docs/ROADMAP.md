@@ -528,22 +528,22 @@ and becomes a test item in section 1 until it is seen.
 
 ### 2d. The tutorial
 
-- [ ] **L** The ring around what a step is about, on Linux: a compositor
+- [x] **L** The ring around what a step is about, on Linux: a compositor
       places a shell's surface itself, so four thin surfaces cannot be put
       at a rectangle. Either one surface over the display with a
       see-through ground, or the compositor draws the ring when asked.
-- [ ] **any** A ring around the shell's own surfaces (the launcher, the
+- [x] **any** A ring around the shell's own surfaces (the launcher, the
       control centre): the shell knows where it put them.
-- [ ] **any** The welcome folds into the coach's card instead of closing.
-- [ ] **any** Scratchpads: the lesson does something (a scratchpad of the
+- [x] **any** The welcome folds into the coach's card instead of closing.
+- [x] **any** Scratchpads: the lesson does something (a scratchpad of the
       tutorial's own, called and put away by its key); it is only read now.
-- [ ] **any** Key bindings, window rules and the look: the lesson's steps
+- [x] **any** Key bindings, window rules and the look: the lesson's steps
       are only read; the studio's own marks are not there.
-- [ ] **any** A chapter taken by its name (`gevrek tutorial <lesson>`, a
+- [x] **any** A chapter taken by its name (`gevrek tutorial <lesson>`, a
       list in the studio).
-- [ ] **any** The person's own keys on one page, made from their
+- [x] **any** The person's own keys on one page, made from their
       configuration: at the tour's end and from the studio.
-- [ ] **any** "How do I": after a `?` the launcher finds lessons and keys
+- [x] **any** "How do I": after a `?` the launcher finds lessons and keys
       by what they do.
 - [ ] **any** The same tour played on a real desktop by the check scripts,
       once they are back (section 5).

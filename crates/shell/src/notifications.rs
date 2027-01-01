@@ -1487,6 +1487,7 @@ pub fn draw_centre(
                     }
                 }
             });
+            crate::coach::ring_within(ui, card, 18);
         });
     asked
 }

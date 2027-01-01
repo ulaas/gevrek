@@ -88,6 +88,13 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   fonts, pointer and the scale of their displays.
 - **Icons are there at once.** The launcher, the window switcher and the panel
   open with their programs' icons instead of showing letters first.
+- **How do I?** After a `?` the launcher finds your own keys and the lessons
+  for what you want to do: `? move a window`.
+- **Lessons by name.** `gevrek tutorial list` names them and `gevrek tutorial
+  tabs` takes one; the studio lists them too. The lessons on scratchpads and on
+  the settings are now done, and not only read.
+- **Your keys on one page.** To read or to print, at the tour's end, from the
+  studio, or with `gevrek shell keys_page`.
 
 ## 0.8.7 (2026-12-30)
 

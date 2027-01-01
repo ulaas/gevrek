@@ -22,6 +22,9 @@ pub struct Progress {
     /// A lesson is being taken now (so that one that ended with the
     /// program, and not by its own end, is tidied up after).
     pub running: bool,
+    /// The page of the studio the step that is taken now is about, by its
+    /// title; empty where it is about none.
+    pub page: String,
     /// The version of gevrek that was last seen.
     pub version: String,
 }

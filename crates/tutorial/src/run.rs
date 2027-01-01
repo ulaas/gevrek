@@ -33,6 +33,8 @@ pub enum Input {
     /// Do it for me: the step's own command, or its button's.
     ShowMe,
     Pause(bool),
+    /// The person's keys on one page (between two lessons).
+    KeysPage,
     Leave,
 }
 
@@ -43,6 +45,8 @@ pub enum Effect {
     Dispatch(String),
     /// Open one more practice window.
     OpenPractice,
+    /// And one with this title.
+    OpenCalled(&'static str),
     /// Another step is shown.
     Step,
     /// The lesson's last step is done.
@@ -249,6 +253,7 @@ impl Run {
                         vec![Effect::Dispatch(command.to_string())]
                     }
                     Act::Practice => vec![Effect::OpenPractice],
+                    Act::PracticeCalled(title) => vec![Effect::OpenCalled(title)],
                     _ => Vec::new(),
                 }
             }
@@ -268,6 +273,8 @@ impl Run {
                 }
                 Vec::new()
             }
+            // (Of no step: who holds the lesson does it.)
+            Input::KeysPage => Vec::new(),
             Input::Leave => vec![Effect::Left],
         }
     }

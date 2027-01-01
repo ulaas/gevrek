@@ -39,6 +39,9 @@ pub struct Scene {
     /// A second workspace of the tutorial's own after the first
     /// (`WORKSPACE_BESIDE`): the lesson goes to the next workspace.
     pub beside: bool,
+    /// The lesson has a scratchpad, two keys and a rule of its own while it
+    /// is taken (`gevrek_model::lent`); one window more is the scratchpad.
+    pub lent: bool,
 }
 
 /// What the ring is drawn around while a step waits.
@@ -94,6 +97,8 @@ pub enum Act {
     Command(&'static str),
     /// One more practice window.
     Practice,
+    /// One more, with this title.
+    PracticeCalled(&'static str),
 }
 
 /// One thing to do.
@@ -110,6 +115,16 @@ pub struct Step {
     pub goal: Goal,
     pub spot: Spot,
     pub demo: Demo,
+}
+
+impl Step {
+    /// The page of gevrek studio it names, if it names one.
+    pub fn studio_page(&self) -> Option<&'static str> {
+        STUDIO_PAGES.into_iter().find(|page| {
+            let named = format!("page {page} of gevrek studio");
+            self.say.contains(&named) || self.why.contains(&named)
+        })
+    }
 }
 
 /// A lesson.
@@ -204,6 +219,7 @@ fn tour() -> Vec<Lesson> {
         windows: 3,
         layout: "dwindle",
         beside: false,
+        lent: false,
     };
     vec![
         lesson(
@@ -215,6 +231,7 @@ fn tour() -> Vec<Lesson> {
                 windows: 3,
                 layout: "floating",
                 beside: false,
+                lent: false,
             },
             vec![
                 read(
@@ -611,6 +628,7 @@ fn chapters() -> Vec<Lesson> {
         windows: 3,
         layout: "dwindle",
         beside: false,
+        lent: false,
     };
     vec![
         lesson(
@@ -833,18 +851,45 @@ fn chapters() -> Vec<Lesson> {
         lesson(
             "scratchpads",
             "Scratchpads",
-            "Know what a scratchpad is, and where one is made.",
-            1,
+            "Call a program over the others with a key, and put it away again.",
+            2,
             Vec::new(),
-            tiled,
+            Scene {
+                lent: true,
+                ..tiled
+            },
             vec![
                 read(
                     "A scratchpad is a program kept out of sight until its key calls it: a terminal, a notebook, a player.",
-                    "It comes over whatever workspace is shown, and goes with the same key.",
+                    "One of these windows is one for the time of this lesson, and so is its key. Yours are left as they are.",
                     Spot::None,
                 ),
+                step(
+                    "Call the scratchpad.",
+                    "It leaves its tile and comes over the others.",
+                    gevrek_model::lent::TOGGLE,
+                    Goal::Done("toggle_scratchpad"),
+                    Spot::Windows,
+                    Demo::Float,
+                ),
+                step(
+                    "Put it away with the same key.",
+                    "It is out of sight now, and its program runs on.",
+                    gevrek_model::lent::TOGGLE,
+                    Goal::Done("toggle_scratchpad"),
+                    Spot::Focused,
+                    Demo::None,
+                ),
+                step(
+                    "And call it once more.",
+                    "It comes over whatever workspace is shown, as it was left.",
+                    gevrek_model::lent::TOGGLE,
+                    Goal::Done("toggle_scratchpad"),
+                    Spot::None,
+                    Demo::None,
+                ),
                 read(
-                    "None is set up to begin with. One is made on the page Scratchpads of gevrek studio: the program, where on the display it comes and how large, and whether it goes when another window gets the keyboard.",
+                    "Your own is made on the page Scratchpads of gevrek studio: the program, where on the display it comes and how large, and whether it goes when another window gets the keyboard.",
                     "Then it is given a key on the page Key bindings: the command is called Toggle scratchpad.",
                     Spot::None,
                 ),
@@ -925,20 +970,59 @@ fn chapters() -> Vec<Lesson> {
         lesson(
             "settings",
             "Keys, rules and the look",
-            "Know which page of gevrek studio changes what.",
-            2,
+            "Try a key, a window rule and another look, and know which page of gevrek studio changes what.",
+            3,
             Vec::new(),
-            tiled,
+            Scene {
+                lent: true,
+                ..tiled
+            },
             vec![
+                step(
+                    "Press the key that was made for this lesson.",
+                    "A binding is a key and a command: this one shows a message. It goes with the lesson.",
+                    gevrek_model::lent::SAY,
+                    Goal::Done("notify"),
+                    Spot::None,
+                    Demo::None,
+                ),
                 read(
-                    "Every key in this tutorial is one of your configuration, and can be another. The page Key bindings of gevrek studio lists them.",
-                    "A binding is a key and a command. The page can hear the key: press it instead of spelling it.",
+                    "Your own keys are on the page Key bindings of gevrek studio, and each can be another.",
+                    "The page can hear a key: press it instead of spelling it.",
                     Spot::None,
                 ),
+                Step {
+                    act: Act::PracticeCalled(gevrek_model::lent::CALCULATOR),
+                    by_button: true,
+                    ..step(
+                        "Open a calculator.",
+                        "A window rule, made for this lesson too, says that it floats: so it comes over the others, not among them.",
+                        "",
+                        Goal::Floats(true),
+                        Spot::None,
+                        Demo::None,
+                    )
+                },
                 read(
                     "A window rule says what becomes of a window when it opens: by its title, its program or its class, it floats, goes to a workspace, or gets a look of its own.",
                     "Rules are on the page Window rules. They are asked in their order, and each shows which of the open windows it is about.",
-                    Spot::None,
+                    Spot::Focused,
+                ),
+                button(
+                    "Give the windows more room between them.",
+                    "Only on this workspace, which goes with the tutorial.",
+                    r#"{"command":"adjust_container_padding","delta":16}"#,
+                    Goal::Done("adjust_container_padding"),
+                    Spot::Windows,
+                    Demo::None,
+                ),
+                button(
+                    "And take it back.",
+                    "",
+                    r#"{"command":"adjust_container_padding","delta":-16}"#,
+                    Goal::Done("adjust_container_padding"),
+                    Spot::Windows,
+                    Demo::None,
                 ),
                 read(
                     "Borders, the room between windows, colours and what moves how are on the pages Appearance and Animations.",

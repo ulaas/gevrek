@@ -25,6 +25,7 @@
 //! show.
 
 pub mod facts;
+pub mod how;
 pub mod lessons;
 pub mod progress;
 pub mod run;
@@ -62,6 +63,13 @@ pub fn keys_for(config: &gevrek_model::Config, command: &str) -> Vec<String> {
     let Ok(wanted) = serde_json::from_str::<serde_json::Value>(command) else {
         return Vec::new();
     };
+    // (The keys a lesson has for its own time are the same wherever they
+    // are asked for: the free ones of this configuration.)
+    if command == gevrek_model::lent::TOGGLE || command == gevrek_model::lent::SAY {
+        let mut lent = config.clone();
+        gevrek_model::lent::put_on(&mut lent);
+        return gevrek_model::shortcuts::keys_of_command(&lent, &wanted);
+    }
     gevrek_model::shortcuts::keys_of_command(config, &wanted)
 }
 

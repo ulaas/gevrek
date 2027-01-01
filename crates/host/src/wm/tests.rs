@@ -432,6 +432,45 @@ fn an_apply_based_on_a_revision_that_no_longer_runs_is_refused() {
 }
 
 #[test]
+fn what_the_tutorial_has_is_neither_told_of_nor_written_down() {
+    use gevrek_model::lent;
+    let mut host = TestHost::new(with_submap());
+    let (publisher, watch) = config_channel(host.config.clone());
+    host.host.publish_to(publisher, &host.config);
+    let path = std::env::temp_dir().join(format!("gevrek-lent-{}.json", std::process::id()));
+    host.config.save(&path).unwrap();
+    host.host.watch_configuration_file(path.clone(), true);
+    let before = watch.borrow().revision;
+    let bound = host.installed.len();
+
+    host.run_command(DispatchCommand::TutorialLend { on: true })
+        .unwrap();
+    assert!(lent::take_off(&mut host.config.clone()));
+    // Its keys are live, and nobody is told of another configuration.
+    assert!(host.installed.len() >= bound + 2, "{:?}", host.installed);
+    host.publish_config_if_changed();
+    assert_eq!(watch.borrow().revision, before);
+    // A change made meanwhile is told and written, without any of it.
+    host.run_command(DispatchCommand::ToggleTransparency)
+        .unwrap();
+    host.publish_config_if_changed();
+    host.save_running_configuration();
+    assert_eq!(watch.borrow().revision, before + 1);
+    assert!(!lent::take_off(&mut (*watch.borrow().config).clone()));
+    assert!(!lent::take_off(&mut Config::load(&path).unwrap()));
+    // It comes off, and the change stays.
+    let transparency = host.config.desktop.appearance.transparency_enabled;
+    host.run_command(DispatchCommand::TutorialLend { on: false })
+        .unwrap();
+    assert!(!lent::take_off(&mut host.config));
+    assert_eq!(
+        host.config.desktop.appearance.transparency_enabled,
+        transparency
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn a_file_that_cannot_be_read_is_told_until_it_can() {
     let mut host = TestHost::new(with_submap());
     let path = std::env::temp_dir().join(format!("gevrek-fault-{}.json", std::process::id()));

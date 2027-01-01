@@ -757,6 +757,10 @@ struct Window {
     /// When the window was opened (a check's answer comes a moment
     /// after, `ANSWER`).
     opened: std::time::Instant,
+    /// The window folds into the tutorial's card when it goes, and since
+    /// when it does, from where.
+    folds: bool,
+    folding: Option<(std::time::Instant, Option<egui::Rect>)>,
     /// The tour waits for the configuration that was handed over.
     tour: Option<Tour>,
     /// When the running configuration was last asked for.
@@ -854,6 +858,7 @@ impl Window {
         }
         if outcome == Outcome::Tour {
             self.begin_tour();
+            self.folds = true;
         }
         // (A moment for it to be sent before the window goes.)
         self.over = Some(std::time::Instant::now() + std::time::Duration::from_millis(600));
@@ -870,6 +875,67 @@ impl Window {
     fn begin_tour(&mut self) {
         self.wants_tour
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How long the welcome takes to fold into the tutorial's card.
+const FOLDS: std::time::Duration = std::time::Duration::from_millis(320);
+
+/// How large the window is, and where its middle is from where it was, when
+/// it is this far folded (0 to 1) on a display this high: small as the
+/// tutorial's card, and at the foot of the display, where the card comes.
+fn folded(far: f32, display: Option<f32>) -> (egui::Vec2, f32) {
+    let card = gevrek_tutorial::tutoring::CARD_SIZE;
+    let card = egui::vec2(card.0 as f32, card.1 as f32);
+    let eased = far * far * (3.0 - 2.0 * far);
+    let down = display.map_or(0.0, |height| {
+        (height - card.y) / 2.0 - gevrek_tutorial::tutoring::CARD_MARGIN as f32
+    });
+    let size = egui::Vec2::from(SIZE);
+    (size + (card - size) * eased, down.max(0.0) * eased)
+}
+
+impl Window {
+    /// Begin to fold (or go at once, where nothing is to move by itself).
+    fn fold(&mut self, context: &egui::Context) {
+        let now = std::time::Instant::now();
+        if self.settings.reduce_motion {
+            self.over = Some(now);
+            return;
+        }
+        let stood = context.input(|input| input.viewport().outer_rect);
+        self.folding = Some((now, stood));
+        self.over = Some(now + FOLDS);
+    }
+
+    /// One frame of it. (Where a window cannot say where it is, as on
+    /// Wayland, it only becomes as small as the card.)
+    fn draw_fold(&self, ui: &mut egui::Ui, palette: &theme::Palette) {
+        let Some((since, stood)) = self.folding else {
+            return;
+        };
+        let context = ui.ctx().clone();
+        let far = (since.elapsed().as_secs_f32() / FOLDS.as_secs_f32()).clamp(0.0, 1.0);
+        let display = context.input(|input| input.viewport().monitor_size);
+        let (size, down) = folded(far, display.map(|size| size.y));
+        context.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+        context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        if let Some(stood) = stood {
+            let middle = stood.center() + egui::vec2(0.0, down);
+            context.send_viewport_cmd(egui::ViewportCommand::OuterPosition(middle - size / 2.0));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::mix(palette.bg, palette.surface, far)))
+            .show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        egui::RichText::new("The tutorial begins here")
+                            .size(18.0)
+                            .color(palette.text),
+                    );
+                });
+            });
+        context.request_repaint();
     }
 }
 
@@ -957,7 +1023,7 @@ impl eframe::App for Window {
             if runs || now >= latest {
                 self.tour = None;
                 self.begin_tour();
-                self.over = Some(now);
+                self.fold(&context);
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(palette.bg))
@@ -974,7 +1040,14 @@ impl eframe::App for Window {
             return;
         }
         if let Some(over) = self.over {
+            self.draw_fold(ui, &palette);
             if std::time::Instant::now() >= over {
+                // (What was chosen has been sent: now it folds.)
+                if std::mem::take(&mut self.folds) {
+                    self.fold(&context);
+                    context.request_repaint();
+                    return;
+                }
                 context.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 context.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1038,6 +1111,8 @@ pub fn run(address: String, appearance: &std::path::Path) -> anyhow::Result<bool
                 fonts: false,
                 over: None,
                 opened: std::time::Instant::now(),
+                folds: false,
+                folding: None,
                 tour: None,
                 asked: std::time::Instant::now(),
                 wants_tour: wanted,
@@ -1052,6 +1127,19 @@ pub fn run(address: String, appearance: &std::path::Path) -> anyhow::Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_welcome_folds_to_the_cards_size_and_place() {
+        let card = gevrek_tutorial::tutoring::CARD_SIZE;
+        let (size, down) = folded(0.0, Some(1080.0));
+        assert_eq!((size, down), (egui::Vec2::from(SIZE), 0.0));
+        let (size, down) = folded(1.0, Some(1080.0));
+        assert_eq!(size, egui::vec2(card.0 as f32, card.1 as f32));
+        // Its foot is as far from the display's edge as the card's.
+        let foot = 540.0 + down + size.y / 2.0;
+        assert_eq!(1080.0 - foot, gevrek_tutorial::tutoring::CARD_MARGIN as f32);
+        assert_eq!(folded(1.0, None).1, 0.0);
+    }
 
     #[test]
     fn what_is_chosen_is_the_looks_configuration_with_the_layout_and_the_panel() {

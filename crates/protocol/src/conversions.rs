@@ -30,6 +30,8 @@ pub fn dispatch_command_to_proto(
         DispatchCommand::Quit
         | DispatchCommand::KeyboardLayout { .. }
         | DispatchCommand::VirtualDisplay { .. }
+        | DispatchCommand::TutorialLend { .. }
+        | DispatchCommand::Tutorial { .. }
         | DispatchCommand::ScrollView { .. }
         | DispatchCommand::ExpectWindow { .. }
         | DispatchCommand::WorkspaceOverview

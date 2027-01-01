@@ -218,6 +218,8 @@ impl Step {
 
 pub struct Studio {
     link: Link,
+    /// The tutorial's memory, and when it was read.
+    tutorial: Option<(Instant, gevrek_tutorial::Progress)>,
     file: Option<PathBuf>,
     address: String,
     peer: Option<Peer>,
@@ -391,6 +393,7 @@ impl Studio {
             revision_unknown: false,
             going_back: None,
             link,
+            tutorial: None,
             file,
             address,
             peer: None,
@@ -1509,7 +1512,31 @@ impl Studio {
         (errors, warnings)
     }
 
+    /// What the tutorial remembers, read once a second at the most.
+    fn tutorial(&mut self) -> &gevrek_tutorial::Progress {
+        let old = self
+            .tutorial
+            .as_ref()
+            .is_none_or(|(read, _)| read.elapsed() >= Duration::from_secs(1));
+        if old {
+            let read = gevrek_tutorial::Progress::load(&gevrek_tutorial::progress::file());
+            self.tutorial = Some((Instant::now(), read));
+        }
+        self.tutorial
+            .as_ref()
+            .map(|(_, progress)| progress)
+            .expect("read just now")
+    }
+
     fn navigation(&mut self, ui: &mut Ui, palette: &Palette) {
+        // The page a step of the tutorial is about is marked, while the
+        // lesson is taken.
+        let taught = Some(self.tutorial())
+            .filter(|progress| progress.running && !progress.page.is_empty())
+            .map(|progress| progress.page.clone());
+        if taught.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
         if ui.ctx().content_rect().width() - 16.0 < TOP_BAR_IN_ONE_ROW {
             ui.add_space(8.0);
             self.mode_picker(ui);
@@ -1557,6 +1584,17 @@ impl Studio {
                             ui.selectable_label(selected, RichText::new(text).size(14.0))
                         })
                         .inner;
+                    if taught.as_deref() == Some(page.title()) {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            6,
+                            egui::Stroke::new(2.0, palette.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                        response
+                            .clone()
+                            .on_hover_text("The tutorial's step is about this page");
+                    }
                     if errors + warnings > 0 {
                         let colour = if errors > 0 {
                             palette.error
@@ -2171,7 +2209,7 @@ impl Studio {
         }
         // The tutorial: how far the person has come, and the ways to it.
         if self.peer.is_some() {
-            let progress = gevrek_tutorial::Progress::load(&gevrek_tutorial::progress::file());
+            let progress = self.tutorial().clone();
             let (finished, of) = progress.count();
             let shell = |action: &str| {
                 Request::Dispatch(
@@ -2179,6 +2217,7 @@ impl Studio {
                 )
             };
             let mut ask = None;
+            let mut lesson = None;
             widgets::card(ui, "Learn gevrek", |ui| {
                 ui.label(
                     RichText::new(match (finished, progress.next()) {
@@ -2201,10 +2240,45 @@ impl Studio {
                     if widgets::secondary_button(ui, "The welcome").clicked() {
                         ask = Some("welcome");
                     }
+                    if widgets::secondary_button(ui, "My keys on one page").clicked() {
+                        ask = Some("keys_page");
+                    }
                 });
+                // Each lesson by its name, to be taken alone.
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new("Every lesson")
+                    .id_salt("every lesson")
+                    .show(ui, |ui| {
+                        for one in gevrek_tutorial::lessons() {
+                            ui.horizontal(|ui| {
+                                let (sign, colour) = if progress.has_finished(one) {
+                                    (theme::icons::CHECK_CIRCLE, palette.ok)
+                                } else {
+                                    (theme::icons::CIRCLE, palette.faint)
+                                };
+                                ui.label(RichText::new(sign).color(colour));
+                                if ui
+                                    .link(RichText::new(one.title).color(palette.text))
+                                    .on_hover_text("Take this lesson")
+                                    .clicked()
+                                {
+                                    lesson = Some(one.id);
+                                }
+                                ui.label(
+                                    RichText::new(format!("{} ({} min)", one.summary, one.minutes))
+                                        .color(palette.muted),
+                                );
+                            });
+                        }
+                    });
             });
             if let Some(action) = ask {
                 self.link.send(shell(action));
+            }
+            if let Some(lesson) = lesson {
+                self.link.send(Request::Dispatch(
+                    serde_json::json!({"command": "tutorial", "lesson": lesson}).to_string(),
+                ));
             }
         }
         if let Some(config) = self.document.config() {

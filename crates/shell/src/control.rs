@@ -1474,6 +1474,7 @@ pub fn draw(
                     }
                 });
             });
+            crate::coach::ring_within(ui, card, 18);
         });
     asked
 }

@@ -62,6 +62,17 @@ fn chord(ctrl: bool, alt: bool, shift: bool, super_key: bool, key: &str) -> Stri
     parts.join("+")
 }
 
+/// The keys of a binding, as people read them.
+pub fn keys_of(binding: &crate::settings::BindingProfile) -> String {
+    chord(
+        binding.ctrl,
+        binding.alt,
+        binding.shift,
+        binding.win,
+        &binding.key,
+    )
+}
+
 /// The keys a configuration has for one command (given as the JSON a
 /// binding holds for it), as people read them: the bindings of the
 /// keyboard that are switched on, in the usual mode, pressed (not held
@@ -79,15 +90,7 @@ pub fn keys_of_command(config: &Config, command: &serde_json::Value) -> Vec<Stri
                 && binding.normalized_submap() == "default"
                 && serde_json::to_value(&binding.command).ok().as_ref() == Some(command)
         })
-        .map(|binding| {
-            chord(
-                binding.ctrl,
-                binding.alt,
-                binding.shift,
-                binding.win,
-                &binding.key,
-            )
-        })
+        .map(keys_of)
         .collect()
 }
 
@@ -101,13 +104,7 @@ pub fn shortcuts_of(config: &Config) -> Vec<Shortcut> {
         .iter()
         .filter(|binding| binding.enabled)
     {
-        let mut keys = chord(
-            binding.ctrl,
-            binding.alt,
-            binding.shift,
-            binding.win,
-            &binding.key,
-        );
+        let mut keys = keys_of(binding);
         if binding.device == BindingDevice::Mouse {
             keys = format!("Mouse {keys}");
         }
@@ -218,6 +215,176 @@ pub fn filtered<'a>(list: &'a [Shortcut], filter: &str) -> Vec<&'a Shortcut> {
         .collect()
 }
 
+/// What a command is about, for the page of keys.
+fn part_of(shortcut: &Shortcut) -> usize {
+    if shortcut.source == ShortcutSource::Graph {
+        return 4;
+    }
+    let action = shortcut.action.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| action.contains(word));
+    if has(&["volume", "brightness", "zone", "screenshot", "switcher"]) {
+        3
+    } else if has(&["workspace"]) {
+        1
+    } else if has(&["display", "monitor", "output"]) {
+        2
+    } else if has(&[
+        "window",
+        "focus",
+        "tile",
+        "tab",
+        "group",
+        "float",
+        "swap",
+        "stack",
+        "layout",
+        "column",
+        "wider",
+        "narrower",
+        "taller",
+        "maximi",
+        "monocle",
+        "scratchpad",
+        "overview",
+        "fullscreen",
+        "on top",
+        "strip",
+    ]) {
+        0
+    } else {
+        3
+    }
+}
+
+const PARTS: [&str; 5] = [
+    "Windows",
+    "Workspaces",
+    "Displays",
+    "The desktop and programs",
+    "Automations",
+];
+
+/// The keys of a configuration on one page (HTML, whole in itself), to read
+/// or to print.
+pub fn page(config: &Config) -> String {
+    let plain = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let all = shortcuts_of(config);
+    let mut parts: Vec<(String, Vec<&Shortcut>)> = PARTS
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let of = all
+                .iter()
+                .filter(|one| one.submap == "default" && part_of(one) == at);
+            (name.to_string(), of.collect())
+        })
+        .collect();
+    // (Keys that are live in a mode only, by the mode.)
+    for one in all.iter().filter(|one| one.submap != "default") {
+        let name = format!("In the mode {}", one.submap);
+        match parts.iter_mut().find(|(part, _)| *part == name) {
+            Some((_, of)) => of.push(one),
+            None => parts.push((name, vec![one])),
+        }
+    }
+    let mut body = String::new();
+    for (name, of) in parts.iter().filter(|(_, of)| !of.is_empty()) {
+        body.push_str(&format!("<section><h2>{}</h2>\n", plain(name)));
+        // (One line for what has several keys.)
+        let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
+        for one in of {
+            // (What a command does besides its name is the list's to say.)
+            let action = match one.action.rsplit_once(" (") {
+                Some((name, _)) if one.action.ends_with(')') => name,
+                _ => &one.action,
+            };
+            match lines.iter_mut().find(|(known, _)| *known == action) {
+                Some((_, keys)) => keys.push(&one.keys),
+                None => lines.push((action, vec![&one.keys])),
+            }
+        }
+        for (action, keys) in lines {
+            let keys: Vec<String> = keys
+                .iter()
+                .map(|keys| {
+                    // (The key itself can be a plus.)
+                    let keys = keys.replace("++", "+plus");
+                    let keys = keys
+                        .split('+')
+                        .map(|key| format!("<kbd>{}</kbd>", plain(&written(key))))
+                        .collect::<Vec<_>>()
+                        .join("");
+                    format!("<u>{keys}</u>")
+                })
+                .collect();
+            body.push_str(&format!(
+                "<p><b>{}</b><span>{}</span></p>\n",
+                plain(action),
+                keys.join(" <i>or</i> ")
+            ));
+        }
+        body.push_str("</section>\n");
+    }
+    format!(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width\"><title>My keys in gevrek</title><style>\n{PAGE_LOOK}</style></head>\n\
+<body><h1>My keys in gevrek</h1>\n<main>\n{body}</main></body></html>\n"
+    )
+}
+
+/// A key as it is written on a keyboard (`PAGEDOWN`: Page Down).
+fn written(key: &str) -> String {
+    let known = [
+        ("PAGEDOWN", "Page Down"),
+        ("PAGEUP", "Page Up"),
+        ("PRINTSCREEN", "Print Screen"),
+        ("SLASH", "/"),
+        ("MINUS", "-"),
+        ("EQUAL", "="),
+        ("EQUALS", "="),
+        ("LEFTBRACKET", "["),
+        ("RIGHTBRACKET", "]"),
+        ("PLUS", "+"),
+        ("COMMA", ","),
+        ("PERIOD", "."),
+    ];
+    if let Some((_, name)) = known.iter().find(|(word, _)| *word == key) {
+        return name.to_string();
+    }
+    if key.chars().count() < 2 || !key.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+        return key.to_string();
+    }
+    key.split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("{}{}", &word[..1], word[1..].to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const PAGE_LOOK: &str = ":root{color-scheme:light dark}\n\
+body{font:14px/1.35 system-ui,sans-serif;margin:2em;max-width:1400px}\n\
+h1{font-size:1.5em;margin:0 0 .8em}h2{font-size:1.05em;margin:0 0 .4em;break-after:avoid}\n\
+main{columns:24em;column-gap:2.5em}section{margin:0 0 1.4em}\n\
+p{margin:.28em 0;break-inside:avoid;display:flex;gap:.8em;justify-content:space-between}\n\
+b{font-weight:400;flex:1 1 40%}p span{flex:0 1 auto;max-width:60%;text-align:right}u{white-space:nowrap;text-decoration:none}i{opacity:.6;font-size:.85em}\n\
+kbd{font:inherit;font-size:.86em;border:1px solid #8888;border-radius:4px;padding:0 .4em;margin-left:.2em}\n\
+@media print{body{margin:0;font-size:9.5px}main{columns:3;column-gap:1.6em}}\n\
+@page{margin:12mm}\n";
+
+/// Write the page of keys beside what gevrek notes down; where it is.
+pub fn write_page(config: &Config) -> std::io::Result<std::path::PathBuf> {
+    let file = crate::paths::state_dir().join("keys.html");
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(&file, page(config))?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +413,30 @@ mod tests {
                 seen.insert((shortcut.keys.clone(), shortcut.action.clone())),
                 "{shortcut:?} is listed twice"
             );
+        }
+    }
+
+    #[test]
+    fn the_page_has_every_key_once_and_nothing_of_it_is_markup() {
+        let mut config = crate::examples::starting_configuration();
+        config.desktop.bindings.push(BindingProfile {
+            name: "<b>Mine</b> & yours".to_string(),
+            key: "PLUS".to_string(),
+            submap: "resize".to_string(),
+            ..Default::default()
+        });
+        let page = page(&config);
+        let list = shortcuts_of(&config);
+        assert_eq!(
+            page.matches("<kbd>").count(),
+            list.iter()
+                .map(|one| one.keys.replace("++", "+plus").split('+').count())
+                .sum::<usize>()
+        );
+        assert!(page.contains("&lt;b&gt;Mine&lt;/b&gt; &amp; yours"));
+        assert!(page.contains("In the mode resize"));
+        for part in &PARTS[..4] {
+            assert!(page.contains(&format!("<h2>{part}</h2>")), "{part}");
         }
     }
 

@@ -366,6 +366,9 @@ impl Desk {
                         self.wm.open(&title, gevrek_tutorial::PRACTICE_APP);
                     }
                 }
+                Do::OpenCalled(title) => {
+                    self.wm.open(title, gevrek_tutorial::PRACTICE_APP);
+                }
                 Do::End => ended = true,
             }
         }
@@ -490,7 +493,9 @@ fn play(
                         desk.press(&mut tutoring, Input::Next)
                     }
                     // The card's button is the way.
-                    (_, Act::Practice) => desk.press(&mut tutoring, Input::ShowMe),
+                    (_, Act::Practice | Act::PracticeCalled(_)) => {
+                        desk.press(&mut tutoring, Input::ShowMe)
+                    }
                     (_, Act::Command(_)) if step.by_button => {
                         desk.press(&mut tutoring, Input::ShowMe)
                     }
@@ -623,6 +628,12 @@ fn every_lesson_is_played_by_itself() {
         assert_eq!(
             standing(&desk.wm.state(), &["editor"]),
             at_first,
+            "{}",
+            lesson.id
+        );
+        // What a lesson had of the configuration went with it.
+        assert!(
+            !desk.wm.host.lent && !gevrek_model::lent::take_off(&mut desk.wm.config),
             "{}",
             lesson.id
         );

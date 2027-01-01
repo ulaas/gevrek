@@ -3808,6 +3808,7 @@ pub fn draw(ui: &mut egui::Ui, shown: &Shown, mut wheel: Option<&mut Wheel>) -> 
                     }
                 }
             }
+            crate::coach::ring_within(ui, strip, radius);
         });
     asked.hint = context
         .data_mut(|data| data.remove_temp::<Option<(egui::Rect, String)>>(hint_id()))

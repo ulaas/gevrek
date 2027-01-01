@@ -253,6 +253,28 @@ fn drawing(ui: &mut egui::Ui, palette: &theme::Palette, demo: Demo, t: f32, size
     );
 }
 
+/// The ring of the tutorial is around this surface now (in this colour), or
+/// not: said before the surface is drawn.
+pub fn mark(context: &egui::Context, ring: Option<egui::Color32>) {
+    context.data_mut(|data| data.insert_temp(egui::Id::unique("the tutorial's ring"), ring));
+}
+
+/// The ring, where the surface has it: just inside `around`, what is drawn
+/// of the surface.
+pub fn ring_within(ui: &egui::Ui, around: egui::Rect, radius: impl Into<egui::CornerRadius>) {
+    let ring: Option<Option<egui::Color32>> = ui
+        .ctx()
+        .data(|data| data.get_temp(egui::Id::unique("the tutorial's ring")));
+    if let Some(colour) = ring.flatten() {
+        ui.painter().rect_stroke(
+            around,
+            radius,
+            egui::Stroke::new(gevrek_tutorial::tutoring::RING as f32, colour),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 /// Draw the card. What the person asked of it in this frame.
 pub fn draw(ui: &mut egui::Ui, palette: &theme::Palette, view: &View<'_>) -> Vec<Input> {
     let mut asked = Vec::new();
@@ -572,6 +594,11 @@ pub fn draw_between(
                     if next.is_some() && widgets::text_button(ui, "", "Enough for now").clicked() {
                         asked.push(Input::Leave);
                     }
+                    if next.is_none()
+                        && widgets::text_button(ui, icons::KEYBOARD, "My keys on one page").clicked()
+                    {
+                        asked.push(Input::KeysPage);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let word = if next.is_some() { "Go on" } else { "Done" };
                         if widgets::primary_button(ui, true, word).clicked() {
@@ -601,6 +628,26 @@ mod tests {
             still: false,
             only_shown: None,
         }
+    }
+
+    #[test]
+    fn a_surface_rings_itself_only_while_it_is_marked() {
+        let context = egui::Context::default();
+        let shapes = |ring| {
+            mark(&context, ring);
+            let mut drawn = context.run_ui(egui::RawInput::default(), |ui| {
+                ring_within(
+                    ui,
+                    egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(50.0, 20.0)),
+                    14,
+                );
+            });
+            drawn.textures_delta.clear();
+            drawn.shapes.len()
+        };
+        let without = shapes(None);
+        assert_eq!(shapes(Some(egui::Color32::RED)), without + 1);
+        assert_eq!(shapes(None), without);
     }
 
     #[test]

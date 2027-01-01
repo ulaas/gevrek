@@ -194,13 +194,19 @@ Needs 2 displays; without, the lesson is shown and not done.
 6. A window that is dragged to another display with the pointer belongs to that display from then on.
    Where each display lies, how it is turned and how large things are on it, is on the page Displays of gevrek studio.
 
-### Scratchpads (`scratchpads`, about 1 min)
+### Scratchpads (`scratchpads`, about 2 min)
 
-Know what a scratchpad is, and where one is made.
+Call a program over the others with a key, and put it away again.
 
 1. A scratchpad is a program kept out of sight until its key calls it: a terminal, a notebook, a player.
-   It comes over whatever workspace is shown, and goes with the same key.
-2. None is set up to begin with. One is made on the page Scratchpads of gevrek studio: the program, where on the display it comes and how large, and whether it goes when another window gets the keyboard.
+   One of these windows is one for the time of this lesson, and so is its key. Yours are left as they are.
+2. Call the scratchpad. (`Super+Shift+Y`)
+   It leaves its tile and comes over the others.
+3. Put it away with the same key. (`Super+Shift+Y`)
+   It is out of sight now, and its program runs on.
+4. And call it once more. (`Super+Shift+Y`)
+   It comes over whatever workspace is shown, as it was left.
+5. Your own is made on the page Scratchpads of gevrek studio: the program, where on the display it comes and how large, and whether it goes when another window gets the keyboard.
    Then it is given a key on the page Key bindings: the command is called Toggle scratchpad.
 
 ### The panel, messages and pictures of the screen (`shell`, about 2 min)
@@ -229,15 +235,22 @@ Do with the wheel, a corner of the display and the touchpad what the keys do.
 4. On a touchpad, a swipe with three fingers or more can be given a command, on the same page.
    The page shows what the touchpad tells while you try a swipe on it.
 
-### Keys, rules and the look (`settings`, about 2 min)
+### Keys, rules and the look (`settings`, about 3 min)
 
-Know which page of gevrek studio changes what.
+Try a key, a window rule and another look, and know which page of gevrek studio changes what.
 
-1. Every key in this tutorial is one of your configuration, and can be another. The page Key bindings of gevrek studio lists them.
-   A binding is a key and a command. The page can hear the key: press it instead of spelling it.
-2. A window rule says what becomes of a window when it opens: by its title, its program or its class, it floats, goes to a workspace, or gets a look of its own.
+1. Press the key that was made for this lesson. (`Super+Shift+B`)
+   A binding is a key and a command: this one shows a message. It goes with the lesson.
+2. Your own keys are on the page Key bindings of gevrek studio, and each can be another.
+   The page can hear a key: press it instead of spelling it.
+3. Open a calculator.
+   A window rule, made for this lesson too, says that it floats: so it comes over the others, not among them.
+4. A window rule says what becomes of a window when it opens: by its title, its program or its class, it floats, goes to a workspace, or gets a look of its own.
    Rules are on the page Window rules. They are asked in their order, and each shows which of the open windows it is about.
-3. Borders, the room between windows, colours and what moves how are on the pages Appearance and Animations.
+5. Give the windows more room between them.
+   Only on this workspace, which goes with the tutorial.
+6. And take it back.
+7. Borders, the room between windows, colours and what moves how are on the pages Appearance and Animations.
    A change is tried first, on the desktop as it is, and kept only when you apply it. Undo takes it back.
 
 ### The automation graph (`graph`, about 1 min)
