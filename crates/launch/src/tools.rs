@@ -128,14 +128,22 @@ pub struct Switched {
 /// A workflow, and what was left out of it.
 pub type Noted = (Workflow, Vec<String>);
 
+/// A shell in a pane of the terminal beacon.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Shell {
+    /// The pane, by beacon's number.
+    pub pane: u64,
+    /// What it is called, and what runs in it.
+    pub words: String,
+}
+
 /// A session of the terminal beacon.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Session {
     pub name: String,
     /// The processes of the windows that show it.
     pub windows: Vec<u32>,
-    /// What its shells are called, and what runs in them.
-    pub shells: Vec<String>,
+    pub shells: Vec<Shell>,
     /// One of them waits for the person, and what it says.
     pub waits: Option<String>,
     /// How many of them run something.
@@ -170,6 +178,8 @@ pub struct System {
     /// Show a session, or make it. Tells the process of the window that
     /// has it, where there is one already.
     pub show_session: fn(&str) -> Result<Option<u32>, String>,
+    /// Give a pane of beacon's a window of its own.
+    pub pane_window: fn(u64) -> Result<(), String>,
     /// The workspace in use as a workflow of a name, out of the window
     /// manager's state; and what of it could not be noted.
     pub note_workflow: fn(&Value, &str) -> Result<Noted, String>,
@@ -211,6 +221,8 @@ pub enum Job {
     Connect(String),
     /// A session of beacon's is shown, or made.
     Session(String),
+    /// A pane of beacon's gets a window of its own.
+    PaneWindow(u64),
     /// The workspace in use, out of this state, is kept under a name.
     KeepWorkflow(String, Box<Value>),
     OpenWorkflow(String),
@@ -959,6 +971,10 @@ impl Job {
             Job::StopTimer(id) => change_timers(|timers| timers.remove(id)),
             Job::LookAgain => look_for_files(&setting.places, true),
             Job::Connect(host) => spots::connect(&host)?,
+            Job::PaneWindow(pane) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                (system.pane_window)(pane)?;
+            }
             Job::Session(name) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
                 return Ok(match (system.show_session)(&name)? {
@@ -2539,8 +2555,11 @@ impl Tools {
         let mut all: Vec<&Session> = known
             .iter()
             .filter(|session| {
-                let named = format!("{} {}", session.name, session.shells.join(" "));
-                let named = gevrek_letters::plain(&named);
+                let mut named = gevrek_letters::plain(&session.name);
+                for shell in &session.shells {
+                    named.push(' ');
+                    named.push_str(&gevrek_letters::plain(&shell.words));
+                }
                 plain.split_whitespace().all(|word| named.contains(word))
             })
             .collect();
@@ -2551,6 +2570,20 @@ impl Tools {
             (session.name != typed, !begins, session.waits.is_none())
         });
         let mut found: Vec<Found> = all.into_iter().map(of_session).collect();
+        // (A pane that shares a window can have one to itself.)
+        for session in known.iter().filter(|session| session.shells.len() > 1) {
+            for shell in &session.shells {
+                let words = gevrek_letters::plain(&shell.words);
+                if !plain.is_empty() && plain.split_whitespace().all(|word| words.contains(word)) {
+                    found.push(Found::new(
+                        text::one_line(&shell.words),
+                        format!("In a window of its own \u{b7} a pane of {}", session.name),
+                        Sign::Program,
+                        Act::Do(Job::PaneWindow(shell.pane)),
+                    ));
+                }
+            }
+        }
         if (system.is_session)(typed) && !known.iter().any(|session| session.name == typed) {
             found.push(Found::new(
                 format!("Make the session {typed}"),
@@ -3578,7 +3611,13 @@ mod tests {
                 let one = |name: &str, windows: &[u32], shells: &[&str]| Session {
                     name: name.to_string(),
                     windows: windows.to_vec(),
-                    shells: shells.iter().map(|shell| shell.to_string()).collect(),
+                    shells: (1..)
+                        .zip(shells)
+                        .map(|(pane, words)| Shell {
+                            pane,
+                            words: words.to_string(),
+                        })
+                        .collect(),
                     ..Default::default()
                 };
                 Some(vec![
@@ -3591,6 +3630,10 @@ mod tests {
                 ])
             },
             is_session: |name| !name.is_empty() && !name.starts_with('-'),
+            pane_window: |pane| match pane {
+                2 => Ok(()),
+                other => Err(other.to_string()),
+            },
             show_session: |name| match name {
                 "work" => Ok(Some(70)),
                 _ => Err(name.to_string()),
@@ -3675,7 +3718,14 @@ mod tests {
         assert_eq!(titles(&found), ["work", "homework"]);
         // By what runs in it; and a name that is none yet makes one.
         let found = tools.asked("beacon cargo").unwrap();
-        assert_eq!(titles(&found), ["work", "Make the session cargo"]);
+        assert_eq!(
+            titles(&found),
+            ["work", "cargo test", "Make the session cargo"]
+        );
+        // What shares a window can have one of its own.
+        assert!(found[1].detail.ends_with("a pane of work"));
+        assert_eq!(found[1].act, Act::Do(Job::PaneWindow(2)));
+        assert_eq!(Job::PaneWindow(2).run(&tools.setting), Ok(Told::Nothing));
         assert!(tools.asked("beacon --daemon").unwrap().is_empty());
         let made = Job::Session("cargo".to_string()).run(&tools.setting);
         assert_eq!(made, Err("cargo".to_string()));

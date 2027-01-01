@@ -230,6 +230,21 @@ pub fn show(name: &str) -> Result<Option<u32>, String> {
     Ok(None)
 }
 
+/// Give a pane a window of its own, which the window manager then places as
+/// any other: it leaves the window that shows it now, and what runs in it
+/// runs on. (From beacon 1.0.15 on.)
+pub fn own_window(pane: u64) -> Result<(), String> {
+    let mut window = beacon(&["--pane", &pane.to_string()])
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("beacon did not start: {error}"))?;
+    // (Waited for, so that nothing of it stays behind on Linux.)
+    std::thread::spawn(move || {
+        let _ = window.wait();
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

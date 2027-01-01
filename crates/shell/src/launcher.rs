@@ -1810,6 +1810,7 @@ fn system() -> tools::System {
         sessions,
         is_session: gevrek_system::beacon::is_session,
         show_session: gevrek_system::beacon::show,
+        pane_window: gevrek_system::beacon::own_window,
         note_workflow: gevrek_system::workflows::noted,
         ready_workflow: gevrek_system::workflows::ready,
     }
@@ -1823,7 +1824,14 @@ fn sessions_of(state: gevrek_system::beacon::State) -> Vec<tools::Session> {
         tools::Session {
             windows: session.pids.clone(),
             shells: own()
-                .map(|pane| format!("{} {}", pane.title, pane.about).trim().to_string())
+                .map(|pane| tools::Shell {
+                    pane: pane.id,
+                    // (Often both are the same.)
+                    words: match pane.about.contains(&pane.title) {
+                        true => pane.about.clone(),
+                        false => format!("{} {}", pane.title, pane.about).trim().to_string(),
+                    },
+                })
                 .collect(),
             waits: own()
                 .find(|pane| pane.status == "waiting")

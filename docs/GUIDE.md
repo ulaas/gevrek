@@ -871,7 +871,7 @@ A tool is asked by its word, with what it is to find after it:
 | `quit mail` | Asks every window of a program to close |
 | `kill`, `port 8080` | Programs that run and what listens on a port, to end one |
 | `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser or Firefox, pages of the system's settings |
-| `beacon work` | The sessions of the terminal Beacon (1.0.9 or later), those that wait for you first, found by their names and by what runs in them: goes to the one on show, opens the one that is not, or makes one of that name (with the tabs Beacon's `[[layout]]` of that name has). `gevrek launcher "beacon work" --run` does it with a key |
+| `beacon work` | The sessions of the terminal Beacon (1.0.9 or later), those that wait for you first, found by their names and by what runs in them: goes to the one on show, opens the one that is not, or makes one of that name (with the tabs Beacon's `[[layout]]` of that name has). `gevrek launcher "beacon work" --run` does it with a key. What runs in a pane beside others (`beacon cargo`) can have a window of its own, without bars, which is tiled as any other (Beacon 1.0.15 or later) |
 | `workflow site` | Opens a saved workflow (below); `workflow save site` keeps the workspace in use as one |
 | `sums` | Answers that were copied lately |
 | `menu save` | What the menus of the window in use have (Windows); menus a program draws itself are found by their titles only |

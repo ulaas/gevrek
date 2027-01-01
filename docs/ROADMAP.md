@@ -718,8 +718,10 @@ are live pictures, as in the overview.
       the delay shown, a pairing code. *(2027-01-01. Left: seen between two
       machines; files dropped on a window on Wayland, which its library
       does not tell of.)*
-- [ ] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
-      gevrek (with beacon).
+- [x] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
+      gevrek (with beacon). *(2027-01-01: `beacon --pane`, beacon's own
+      command for it, and the launcher's `beacon`. Left: a workflow opens
+      such a window again with its bars.)*
 - [ ] **any** (M-L) 5.5 Dictation.
 
 ### 2g. The launcher: what is left after Switchblade's
