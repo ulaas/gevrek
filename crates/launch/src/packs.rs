@@ -20,8 +20,10 @@
 //! arg = "Day"
 //! ```
 //!
-//! No shell reads a program's arguments: each goes to it as it is.
+//! No shell reads a program's arguments: each goes to it as it is. A command
+//! with neither is answered by the extension's own program ([`crate::plugins`]).
 
+use crate::plugins::Plugin;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
@@ -33,6 +35,8 @@ pub enum Runs {
     Address(String),
     /// A program is started with these arguments.
     Program(Vec<String>),
+    /// The extension's own program is asked, by the command's name.
+    Plugin(Plugin, String),
 }
 
 /// A command of a pack.
@@ -49,7 +53,11 @@ pub struct Command {
     called: String,
     /// It is chosen twice.
     pub sure: bool,
-    folder: PathBuf,
+    /// What is typed first to have it, as a tool's word is.
+    pub word: String,
+    /// It has a card under the empty field.
+    pub card: bool,
+    pub folder: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +65,8 @@ struct Written {
     schema: u32,
     slug: String,
     title: String,
+    /// The file of its own program.
+    plugin: Option<String>,
     #[serde(default)]
     commands: Vec<WrittenCommand>,
 }
@@ -75,6 +85,10 @@ struct WrittenCommand {
     arguments: Vec<WrittenArgument>,
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    word: String,
+    #[serde(default)]
+    card: bool,
 }
 
 #[derive(Deserialize)]
@@ -85,16 +99,20 @@ struct WrittenArgument {
     optional: bool,
 }
 
-/// The commands of a pack's file. One that cannot be carried out here (an
-/// AppleScript on another system, a prompt for an AI) is left out; what is
-/// written wrong is an error that says what.
-pub fn read(text: &str, folder: &Path) -> Result<Vec<Command>, String> {
+/// The slug of a pack, its title, and the file of its own program.
+pub fn head(text: &str) -> Result<(String, String, Option<String>), String> {
+    let written = written(text)?;
+    Ok((written.slug, written.title, written.plugin))
+}
+
+fn written(text: &str) -> Result<Written, String> {
     let written: Written = toml::from_str(text).map_err(|error| error.to_string())?;
     if written.schema != 1 {
         return Err(format!("schema {} is not known here", written.schema));
     }
     let is_slug = |text: &str| {
-        text.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        text.len() <= 64
+            && text.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
             && text
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c))
@@ -102,6 +120,31 @@ pub fn read(text: &str, folder: &Path) -> Result<Vec<Command>, String> {
     if !is_slug(&written.slug) {
         return Err(format!("{:?} is no slug (a-z, 0-9, _ and -)", written.slug));
     }
+    // (In the folder itself, by a plain name.)
+    let is_file = |name: &String| {
+        name.strip_suffix(".wasm").is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+        })
+    };
+    if let Some(file) = written.plugin.as_ref().filter(|file| !is_file(file)) {
+        return Err(format!("{file:?} is no name of a .wasm file beside it"));
+    }
+    Ok(written)
+}
+
+/// The commands of a pack's file. One that cannot be carried out here (an
+/// AppleScript on another system, a prompt for an AI) is left out; what is
+/// written wrong is an error that says what.
+pub fn read(text: &str, folder: &Path) -> Result<Vec<Command>, String> {
+    let written = written(text)?;
+    let plugin = written.plugin.map(|file| Plugin {
+        slug: written.slug,
+        title: written.title.clone(),
+        file,
+    });
     let mut commands = Vec::new();
     for one in written.commands {
         let wrong = |why: &str| format!("the command {}: {why}", one.name);
@@ -121,6 +164,10 @@ pub fn read(text: &str, folder: &Path) -> Result<Vec<Command>, String> {
             (None, None, Some(script)) if cfg!(target_os = "macos") => {
                 Runs::Program(vec!["osascript".to_string(), "-e".to_string(), script])
             }
+            (None, None, None) if plugin.is_some() => match &plugin {
+                Some(plugin) => Runs::Plugin(plugin.clone(), one.name.clone()),
+                None => continue,
+            },
             (None, None, _) => continue,
             _ => return Err(wrong("only one of url, argv and applescript can be there")),
         };
@@ -146,29 +193,44 @@ pub fn read(text: &str, folder: &Path) -> Result<Vec<Command>, String> {
             argument,
             called,
             sure: one.confirm,
+            word: one.word.trim().to_lowercase(),
+            card: one.card,
             folder: folder.to_path_buf(),
         });
     }
     Ok(commands)
 }
 
-/// Every pack of a folder; what cannot be read is told in the log.
-pub fn of_folder(folder: &Path) -> Vec<Command> {
+/// The folders of the packs, one for each. (One that begins with a dot is
+/// being put in its place.)
+pub(crate) fn folders(folder: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            path.is_dir() && !name.starts_with('.')
+        })
         .collect();
     folders.sort();
+    folders
+}
+
+/// The file a pack is written down in.
+pub(crate) fn file_of(pack: &Path) -> Option<PathBuf> {
+    ["gevrek.toml", "switchblade.toml", "manifest.toml"]
+        .iter()
+        .map(|name| pack.join(name))
+        .find(|file| file.is_file())
+}
+
+/// Every pack of a folder; what cannot be read is told in the log.
+pub fn of_folder(folder: &Path) -> Vec<Command> {
     let mut commands = Vec::new();
-    for pack in folders {
-        let file = ["gevrek.toml", "switchblade.toml", "manifest.toml"]
-            .iter()
-            .map(|name| pack.join(name))
-            .find(|file| file.is_file());
-        let Some(file) = file else { continue };
+    for pack in folders(folder) {
+        let Some(file) = file_of(&pack) else { continue };
         let found = std::fs::read_to_string(&file)
             .map_err(|error| error.to_string())
             .and_then(|text| read(&text, &pack));
@@ -228,7 +290,7 @@ impl Command {
     pub fn address(&self, given: &str, copied: &str) -> Option<String> {
         match &self.runs {
             Runs::Address(url) => Some(self.filled(url, given, copied, for_address)),
-            Runs::Program(_) => None,
+            Runs::Program(_) | Runs::Plugin(..) => None,
         }
     }
 

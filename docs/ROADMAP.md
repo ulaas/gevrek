@@ -895,15 +895,18 @@ for a pass of their own. Sizes as in 2f.
       launcher.
 - [ ] **M** G20 on macOS, through AVFoundation, once a Mac is there to try
       it on. Until then `camera` opens Photo Booth.
-- [ ] **person** G21 Plugins in WebAssembly, decided: whether at all, what
-      they may reach, and whether they are Switchblade's (its `schema = 2`,
-      `plugin_abi = 1`, CBOR) or of a kind of gevrek's own.
-- [ ] **any** (L) G22 Plugins, after G21: a runtime such as `wasmi`, limits
-      on memory and work, a question when one is installed, `ext install`,
-      `list` and `remove`, secrets and storage, then views, answers in the
-      list and cards (after G19). Now `crates/launch/src/packs.rs` has
-      `schema = 1` only. Switchblade's: `docs/PLUGINS.md`, `libs/plugin`,
-      `plugins/`.
+- [x] **person** G21 Plugins in WebAssembly, decided *(2027-01-01)*: yes, of
+      a kind of gevrek's own (Switchblade's do not run). Agreed to at the
+      install, one may reach storage of its own, the machines it names, the
+      clipboard, and windows with their commands.
+- [x] **any** (L) G22 Plugins *(2027-01-01)*: `crates/launch/src/plugins.rs`
+      on `wasmi`, with limits on memory and work, secrets and storage, lines
+      in the list and cards; `gevrek ext install`, `list`, `remove` and
+      `secret`. What is written for it is in `docs/PLUGINS.md`, an example in
+      `docs/extension`.
+- [ ] **person** G22 tried in the launcher itself: build and install the
+      example (`docs/PLUGINS.md`), then `tally coffee`, Enter, and the card
+      once the launcher's `cards` have `"extensions"`.
 
 ---
 

@@ -103,6 +103,102 @@ pub fn speed() -> Result<(f64, f64), String> {
     Ok((down, up))
 }
 
+/// A text as curl reads one in its own file of options.
+fn in_marks(text: &str) -> String {
+    let mut out = String::from("\"");
+    for letter in text.chars() {
+        match letter {
+            '"' | '\\' => out.extend(['\\', letter]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// What curl is told for an extension's question, for its standard input: a
+/// key among the headers is not to be seen in the list of what runs.
+fn told_to_fetch(
+    address: &str,
+    method: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<String, String> {
+    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(format!("{method:?} is no way to ask"));
+    }
+    let mut told = format!("url = {}\nrequest = {method}\n", in_marks(address));
+    for (name, value) in headers {
+        let is_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        // (Where a question goes is said by its address alone.)
+        let is_way = ["host", "content-length", "transfer-encoding", "connection"]
+            .iter()
+            .any(|way| name.eq_ignore_ascii_case(way));
+        if !is_name || is_way || value.contains(|c: char| c.is_control()) {
+            return Err(format!("the header {name:?} cannot be sent"));
+        }
+        told += &format!("header = {}\n", in_marks(&format!("{name}: {value}")));
+    }
+    if let Some(body) = body {
+        if body.len() > 256 << 10 || body.contains('\0') {
+            return Err("that cannot be sent: it is too long, or no text".to_string());
+        }
+        told += &format!("data-raw = {}\n", in_marks(body));
+    }
+    Ok(told)
+}
+
+/// Ask a machine for an extension: the answer's number and its text. It is
+/// not followed elsewhere: where it may ask was agreed to.
+pub(crate) fn fetch(
+    address: &str,
+    method: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    longest: std::time::Duration,
+) -> Result<(u16, String), String> {
+    let told = told_to_fetch(address, method, headers, body)?;
+    let seconds = longest.as_secs().clamp(1, 12).to_string();
+    let mut command = curl();
+    command
+        // (First: nothing of the person's own options for curl counts.)
+        .args(["--disable", "--silent", "--show-error", "--globoff"])
+        .args(["--proto", "=https", "--tlsv1.2", "--max-redirs", "0"])
+        .args(["--max-time", &seconds, "--max-filesize", MOST])
+        .args(["--user-agent", "gevrek", "--write-out", "\n%{http_code}"])
+        .args(["--config", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = crate::quiet(&mut command)
+        .spawn()
+        .map_err(|error| format!("curl did not start: {error}"))?;
+    if let Some(mut to) = child.stdin.take() {
+        // (It may end before it read everything, and says why itself.)
+        let _ = std::io::Write::write_all(&mut to, told.as_bytes());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(match output.status.code() {
+            Some(6 | 7) => "There is no connection".to_string(),
+            Some(28) => "It took too long".to_string(),
+            code => format!("It could not be fetched (curl {})", code.unwrap_or(-1)),
+        });
+    }
+    let said = String::from_utf8_lossy(&output.stdout);
+    let (text, number) = said.rsplit_once('\n').unwrap_or(("", &said));
+    let number = number.trim().parse().map_err(|_| "It gave no number")?;
+    Ok((number, text.to_string()))
+}
+
 fn bytes_of(address: &str) -> Result<Vec<u8>, String> {
     let mut command = curl();
     command
@@ -676,6 +772,31 @@ pub fn price(share: &str) -> Result<Vec<Answer>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_extension_sends_stays_one_option_each() {
+        let header = |name: &str, value: &str| vec![(name.to_string(), value.to_string())];
+        let told = told_to_fetch(
+            "https://a.org/\"x",
+            "POST",
+            &header("X-Key", "a\"b\\"),
+            Some("one\ntwo\"\noutput = x"),
+        );
+        assert_eq!(
+            told.expect("told"),
+            "url = \"https://a.org/\\\"x\"\nrequest = POST\n\
+             header = \"X-Key: a\\\"b\\\\\"\ndata-raw = \"one\\ntwo\\\"\\noutput = x\"\n"
+        );
+        for (method, headers, body) in [
+            ("TRACE", Vec::new(), None),
+            ("GET", header("Host", "b.org"), None),
+            ("GET", header("X", "a\r\nHost: b.org"), None),
+            ("GET", header("@file", ""), None),
+            ("POST", Vec::new(), Some("a\0")),
+        ] {
+            assert!(told_to_fetch("https://a.org/", method, &headers, body).is_err());
+        }
+    }
 
     #[test]
     fn of_what_klipy_answers_only_its_own_pictures_are_taken() {

@@ -34,6 +34,9 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **Snippets of other programs.** Those of Raycast, Alfred, TextExpander,
   Espanso and macOS are taken in by `snip import`, and Raycast's quicklinks
   with them.
+- **Extensions with programs of their own.** They answer in the launcher's list
+  and on a card, and reach only what you agreed to when you installed them.
+  `gevrek ext install` asks; `ext list` and `ext remove` do the rest.
 - **Files out of the launcher.** A file it found can be dragged into another
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows

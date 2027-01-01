@@ -1,0 +1,14 @@
+schema = 1
+slug = "tally"
+title = "Tally"
+plugin = "tally.wasm"
+
+[access]
+storage = true
+clipboard = true
+
+[[commands]]
+name = "count"
+title = "Count something"
+word = "tally"
+card = true

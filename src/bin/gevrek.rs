@@ -269,6 +269,35 @@ fn wallpaper_displays(state: &serde_json::Value) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// The launcher's extensions.
+#[derive(Subcommand, Debug, PartialEq)]
+enum ExtAction {
+    /// Install the extension in a folder, or agree again to one that
+    /// changed: what it asks for is shown first
+    Install {
+        folder: PathBuf,
+        /// Agree to what it asks for without being asked
+        #[arg(long)]
+        yes: bool,
+    },
+    /// The extensions that are there, and what each may do
+    List {
+        /// As JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take one off, by its slug, with what it kept
+    Remove {
+        slug: String,
+        /// Without being asked
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Give one a key or a password it asks for: it is read from the
+    /// standard input, and an empty line takes it away
+    Secret { slug: String, name: String },
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Start Gevrek components
@@ -431,6 +460,13 @@ enum Commands {
         /// As JSON: the title and the detail of each line
         #[arg(long)]
         json: bool,
+    },
+
+    /// The launcher's extensions: `gevrek ext install ./tally`, `list`,
+    /// `remove tally`
+    Ext {
+        #[command(subcommand)]
+        action: ExtAction,
     },
 
     /// gevrek for an assistant (the Model Context Protocol, on the
@@ -4175,6 +4211,7 @@ async fn ask_tools(address: &str, typed: &str) -> Vec<serde_json::Value> {
             &profile.folders,
             &profile.ignored,
         );
+        setting.state = gevrek_model::paths::state_dir();
         setting.online = profile.online;
         setting.calendars = profile.calendars;
         // (A tool's word alone lists what it has.)
@@ -4195,6 +4232,120 @@ async fn ask_tools(address: &str, typed: &str) -> Vec<serde_json::Value> {
             line
         })
         .collect()
+}
+
+/// Ask in the terminal; where there is none, nobody can say yes.
+fn agrees(question: &str) -> Result<bool> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Err(anyhow!(
+            "nobody is there to ask; --yes agrees to what is shown above"
+        ));
+    }
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+/// `gevrek ext`: extensions are installed, listed and taken off.
+fn extensions(action: ExtAction) -> Result<()> {
+    use gevrek_launch::{plugins, tools};
+    let all = tools::packs_folder(&gevrek_model::paths::config_dir());
+    let state = gevrek_model::paths::state_dir();
+    let failed = |why: String| anyhow!(why);
+    match action {
+        ExtAction::Install { folder, yes } => {
+            let offer = plugins::look(&folder).map_err(failed)?;
+            println!("{} ({})", offer.title, offer.slug);
+            println!("  Commands: {}", offer.commands.join(", "));
+            println!("  It asks to be allowed to:");
+            for one in &offer.may {
+                println!("  - {one}");
+            }
+            if plugins::is_there(&all, &offer.slug) {
+                println!("  It takes the place of the one of this name that is there.");
+            }
+            if !yes && !agrees("Install it?")? {
+                println!("It is not installed.");
+                return Ok(());
+            }
+            plugins::install(&offer, &all, &state).map_err(failed)?;
+            println!("It is installed.");
+            for name in &offer.secrets {
+                println!(
+                    "Give it its {name}: gevrek ext secret {} {name}",
+                    offer.slug
+                );
+            }
+        }
+        ExtAction::List { json } => {
+            let listed = plugins::listed(&all, &state);
+            if json {
+                let lines: Vec<serde_json::Value> = listed
+                    .into_iter()
+                    .map(|(offer, folder, runs)| match offer {
+                        Ok(offer) => {
+                            let mut line = serde_json::json!(offer);
+                            line["runs"] = runs.into();
+                            line
+                        }
+                        Err(why) => serde_json::json!({"folder": folder, "error": why}),
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&lines)?);
+                return Ok(());
+            }
+            if listed.is_empty() {
+                println!("There are no extensions in {}", all.display());
+            }
+            for (offer, folder, runs) in listed {
+                match offer {
+                    Ok(offer) => {
+                        println!("{} ({})", offer.title, offer.slug);
+                        if !runs {
+                            let how = plugins::how_to_agree(&folder);
+                            println!("  Does not run until you agree to it: {how}");
+                        }
+                        for one in &offer.may {
+                            println!("  - {one}");
+                        }
+                    }
+                    Err(why) => println!("{}\n  Cannot be read: {why:?}", folder.display()),
+                }
+            }
+        }
+        ExtAction::Remove { slug, yes } => {
+            let place = plugins::place_of(&all, &slug).map_err(failed)?;
+            println!("{} and all it kept will be deleted.", place.display());
+            if !yes && !agrees("Take it off?")? {
+                println!("It stays.");
+                return Ok(());
+            }
+            plugins::remove(&all, &state, &slug).map_err(failed)?;
+            println!("It is taken off.");
+        }
+        ExtAction::Secret { slug, name } => {
+            use std::io::IsTerminal;
+            if std::io::stdin().is_terminal() {
+                println!("{name} (it is seen while you type it):");
+            }
+            let mut value = String::new();
+            std::io::stdin().read_line(&mut value)?;
+            let value = value.trim();
+            plugins::give(&all, &state, &slug, &name, value).map_err(failed)?;
+            println!(
+                "{}",
+                if value.is_empty() {
+                    "It is taken away."
+                } else {
+                    "It is kept."
+                }
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `gevrek mcp`: one message a line, until the input ends.
@@ -5617,6 +5768,7 @@ async fn run() -> Result<()> {
                 }
             }
         }
+        Commands::Ext { action } => extensions(action)?,
         Commands::Mcp => mcp(&cli.address).await?,
         Commands::Open { address } => {
             run_json_command(&cli.address, &link_command(&address)?).await?;
@@ -8121,6 +8273,26 @@ mod tests {
             }
         ));
         assert!(read(["gevrek", "ask", "Deploy?", "--timeout", "5"]).is_err());
+    }
+
+    #[test]
+    fn an_extension_is_installed_without_a_question_only_where_that_is_said() {
+        let parsed = |words: &[&str]| match read(words).unwrap().command {
+            Commands::Ext { action } => action,
+            _ => panic!("another command"),
+        };
+        let install = |yes| super::ExtAction::Install {
+            folder: "tally".into(),
+            yes,
+        };
+        assert_eq!(
+            parsed(&["gevrek", "ext", "install", "tally"]),
+            install(false)
+        );
+        assert_eq!(
+            parsed(&["gevrek", "ext", "install", "tally", "--yes"]),
+            install(true)
+        );
     }
 
     #[test]

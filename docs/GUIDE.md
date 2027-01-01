@@ -1015,8 +1015,18 @@ argv = ["python", "tidy.py"]
 confirm = true
 ```
 
-An extension runs with your rights, as any program does: read what it starts
+Such a command runs with your rights, as any program does: read what it starts
 before you put it there. `{selection}` is what was copied last.
+
+An extension can also bring a program of its own (WebAssembly), which answers
+with lines in the launcher and with a card. That one is shut in: it reaches
+only what you agree to when you install it, which can be data of its own, the
+machines it names, the clipboard, and your windows. `gevrek ext install
+<folder>` shows what it asks for, `gevrek ext list` what each may do, and
+`gevrek ext remove <slug>` deletes it with all it kept. When its program or
+what it asks for is another than you agreed to, it does not run until you
+agree again. How one is made is in [PLUGINS.md](PLUGINS.md); plugins made for
+Switchblade do not run.
 
 **From elsewhere.** `gevrek launcher files report` opens the launcher with a
 text in it, with `--run` its first line is carried out. `gevrek ask "20% off
@@ -1096,7 +1106,8 @@ and each only while it has something to show: what is next in the calendars
 (chosen, the meeting is joined or the agenda opens), the timer that is due
 first, what plays (chosen, it stops or goes on), the weather at
 `cards_weather` and the prices of `cards_shares`. `"clipboard"` adds the text
-copied last, which whoever sees the launcher open can read. Tab goes along the
+copied last, which whoever sees the launcher open can read, and `"extensions"`
+what extensions have for a card. Tab goes along the
 row and then the cards. The weather and the prices are asked for when the
 launcher opens, at most every quarter of an hour, and only once a place or a
 share is named; `"online": false` keeps them from being asked.

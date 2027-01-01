@@ -125,6 +125,8 @@ pub enum LauncherCard {
     /// The text that was copied last: chosen, it is copied again. Whoever
     /// sees the launcher open sees it.
     Clipboard,
+    /// What the extensions that have a card show, one for each.
+    Extensions,
 }
 
 /// What the launcher finds besides programs, windows and commands.

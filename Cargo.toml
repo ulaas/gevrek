@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*", "xtask"]
+# (Built for WebAssembly, by itself: an example of an extension.)
+exclude = ["docs/extension"]
 # The root package (WM, CLI) and the settings program: `cargo build
 # --bins` and `cargo run --bin gevrek-studio` from the root cover both; and
 # the remote desktop's, which the WM starts from beside itself.

@@ -19,8 +19,8 @@ use crate::spots::{self, Spot, Spots};
 use crate::timers::{self, Timer, Timers};
 use crate::used::Used;
 use crate::{
-    addresses, combos, copies, emoji, files, imports, inspect, packs, processes, scripts, shots,
-    snippets, space, text, web, Answer,
+    addresses, combos, copies, emoji, files, imports, inspect, packs, plugins, processes, scripts,
+    shots, snippets, space, text, web, Answer,
 };
 use gevrek_model::command::DispatchCommand;
 use gevrek_model::settings::{LauncherCard, LauncherProfile};
@@ -288,6 +288,8 @@ pub enum Job {
     /// A command of an extension's, what was typed for it, and what was
     /// copied last.
     Pack(Box<packs::Command>, String, String),
+    /// A line of an extension's own program, by what it called it.
+    Plugin(Box<plugins::Question>, String),
     End {
         process: u32,
         name: String,
@@ -1072,6 +1074,9 @@ impl Job {
                     None => Told::Nothing,
                 });
             }
+            Job::Plugin(question, chosen) => {
+                return question.run(&setting.state, &chosen);
+            }
             Job::End {
                 process,
                 name,
@@ -1347,6 +1352,8 @@ pub struct Tools {
     wm: Value,
     scripts: Vec<Script>,
     packs: Vec<packs::Command>,
+    /// What the programs of extensions answered.
+    plugged: Later<Vec<Found>>,
     used: Used,
     snippets: Vec<Snippet>,
     running: Later<(Vec<Process>, Vec<Listener>)>,
@@ -1437,6 +1444,7 @@ impl Tools {
             self.shots.hear(),
             self.sessions.hear(),
             self.pressed.hear(),
+            self.plugged.hear(),
         ];
         let look = std::mem::take(&mut self.look_is_new);
         files || shots || look || heard.contains(&true)
@@ -1471,6 +1479,7 @@ impl Tools {
             || self.shots.waits()
             || self.sessions.waits()
             || self.pressed.waits()
+            || self.plugged.waits()
             || held(&INDEX).walking
             || shots::progress().0 > 0
     }
@@ -1506,8 +1515,14 @@ impl Tools {
                 );
             }
         }
-        let (tool, rest) = self.led(typed)?;
-        Some((tool.find)(self, rest))
+        if let Some((tool, rest)) = self.led(typed) {
+            return Some((tool.find)(self, rest));
+        }
+        // An extension's command by a word of its own.
+        let (word, rest) = begun.split_once(char::is_whitespace)?;
+        let word = word.to_lowercase();
+        let command = self.packs.iter().find(|one| one.word == word)?.clone();
+        Some(self.of_command(&command, rest.trim()))
     }
 
     /// What is said without being asked: the answers to what is typed, to
@@ -3643,6 +3658,18 @@ impl Tools {
 
     /// A command of an extension's with what was typed after it.
     fn of_pack(&self, command: &packs::Command, given: &str) -> Found {
+        if let packs::Runs::Plugin(..) = command.runs {
+            let typed = match command.word.as_str() {
+                "" => format!("ext {} ", command.title),
+                word => format!("{word} "),
+            };
+            return Found::new(
+                command.title.clone(),
+                command.pack.clone(),
+                Sign::Script,
+                Act::Type(typed),
+            );
+        }
         let asks = command
             .argument
             .as_ref()
@@ -3667,14 +3694,84 @@ impl Tools {
         }
     }
 
+    /// What a command has for what was typed after it: its one line, or the
+    /// lines its extension's program answers with.
+    fn of_command(&mut self, command: &packs::Command, given: &str) -> Vec<Found> {
+        match &command.runs {
+            packs::Runs::Plugin(..) => self.plugin(command, given, "list"),
+            _ => vec![self.of_pack(command, given)],
+        }
+    }
+
+    /// The lines of an extension's program: asked once the typing rests, as
+    /// the network is.
+    fn plugin(&mut self, command: &packs::Command, typed: &str, ask: &'static str) -> Vec<Found> {
+        let packs::Runs::Plugin(plugin, name) = &command.runs else {
+            return Vec::new();
+        };
+        if !plugins::is_agreed(&self.setting.state, &plugin.slug) {
+            let how = plugins::how_to_agree(&command.folder);
+            return vec![Found::new(
+                format!("{} may not run yet", plugin.title),
+                format!("See what it asks for: {how}"),
+                Sign::Script,
+                Act::Copy(how),
+            )];
+        }
+        let question = plugins::Question {
+            plugin: plugin.clone(),
+            folder: command.folder.clone(),
+            command: name.clone(),
+            title: command.title.clone(),
+            typed: typed.to_string(),
+            world: plugins::World {
+                copied: self.copied.clone(),
+                windows: plugins::windows_of(&self.wm),
+                online: self.setting.online,
+            },
+        };
+        let state = self.setting.state.clone();
+        let (rest, lasts) = match (ask, typed) {
+            ("card", _) => (Duration::ZERO, Duration::from_secs(900)),
+            (_, "") => (Duration::ZERO, Duration::from_secs(60)),
+            _ => (RESTS, Duration::from_secs(60)),
+        };
+        let key = format!("{ask}\n{}\n{name}\n{typed}", plugin.slug);
+        let asked = self
+            .plugged
+            .get(&key, rest, lasts, move || question.lines(&state, ask));
+        match asked {
+            Some(Ok(lines)) if lines.is_empty() && ask == "list" => vec![Found::new(
+                "Nothing was found",
+                plugin.title.clone(),
+                Sign::Script,
+                Act::Nothing,
+            )],
+            Some(Ok(lines)) => lines.clone(),
+            Some(Err(why)) => vec![Found::new(
+                why.clone(),
+                plugin.title.clone(),
+                Sign::Script,
+                Act::Nothing,
+            )],
+            None => vec![asking(&plugin.title)],
+        }
+    }
+
     fn extensions(&mut self, typed: &str) -> Vec<Found> {
         let lower = typed.to_lowercase();
-        for command in self.packs.iter().filter(|one| one.argument.is_some()) {
-            let rest = lower.strip_prefix(&command.title.to_lowercase());
-            if let Some(rest) = rest.filter(|rest| rest.starts_with(' ')) {
-                let rest = typed.get(typed.len() - rest.len()..).unwrap_or("");
-                return vec![self.of_pack(command, rest.trim())];
-            }
+        let asked = self.packs.iter().find_map(|command| {
+            let is_plugin = matches!(command.runs, packs::Runs::Plugin(..));
+            let rest = lower.strip_prefix(&command.title.to_lowercase())?;
+            let is_led = rest.starts_with(' ') || is_plugin && rest.is_empty();
+            // (Small letters can be longer than what was typed.)
+            let at = typed.len().checked_sub(rest.len());
+            let rest = at.and_then(|at| typed.get(at..)).unwrap_or("");
+            (is_led && (is_plugin || command.argument.is_some()))
+                .then(|| (command.clone(), rest.trim().to_string()))
+        });
+        if let Some((command, rest)) = asked {
+            return self.of_command(&command, &rest);
         }
         if self.packs.is_empty() {
             let folder = packs_folder(&self.setting.config).display().to_string();
@@ -3904,6 +4001,16 @@ impl Tools {
                         if let Some(share) = web::share(&typed) {
                             all.extend(self.asked_card(typed, move || web::price(&share)));
                         }
+                    }
+                }
+                LauncherCard::Extensions => {
+                    let packs: Vec<packs::Command> =
+                        self.packs.iter().filter(|one| one.card).cloned().collect();
+                    for command in packs {
+                        // (Only what it has to show: no fault and no wait.)
+                        let lines = self.plugin(&command, "", "card");
+                        let has = lines.into_iter().filter(|line| line.act != Act::Nothing);
+                        all.extend(has.take(1));
                     }
                 }
                 LauncherCard::Clipboard => {

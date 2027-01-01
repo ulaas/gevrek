@@ -21,6 +21,7 @@ pub mod machine;
 pub mod notes;
 pub mod numbers;
 pub mod packs;
+pub mod plugins;
 pub mod processes;
 pub mod rayconfig;
 pub mod scripts;
