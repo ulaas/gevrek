@@ -1613,6 +1613,10 @@ pub fn carry_out(asked: &Asked, bar: &PanelProfile, mut dispatch: impl FnMut(Str
     }
     if let Some(name) = &asked.custom_pressed {
         crate::extras::start(&bar.custom_of(name).on_press);
+        crate::live::press(&custom_key(&bar.id, name), false);
+    }
+    if let Some(name) = &asked.custom_second {
+        crate::live::press(&custom_key(&bar.id, name), true);
     }
     if let Some(window) = asked.close_window {
         dispatch(close_window(window));
@@ -2287,7 +2291,7 @@ pub struct Extras {
     pub playing: Option<(String, bool)>,
     /// What this panel's programs wrote (its `custom` and its copies),
     /// by the module's name, where it has one and it wrote something.
-    pub custom: std::collections::BTreeMap<String, String>,
+    pub custom: std::collections::BTreeMap<String, crate::live::Said>,
     /// How many windows of other machines are shown here.
     pub remote: usize,
     /// What programs are doing, the ones that want the person first.
@@ -2474,6 +2478,8 @@ pub struct Asked {
     /// The panel's own words were pressed (its `custom`, or a copy of
     /// it, by its name), which has a program to start then.
     pub custom_pressed: Option<String>,
+    /// The same with the other button, for a program that runs on.
+    pub custom_second: Option<String>,
     /// The middle button was pressed on a window's button of the
     /// taskbar: that window is to be closed.
     pub close_window: Option<u64>,
@@ -5836,24 +5842,32 @@ fn draw_module(
             // What its program wrote, else its own words; nothing where
             // there is neither.
             let custom = bar.custom_of(&name);
-            let said = shown
-                .extras
-                .custom
-                .get(&name)
-                .map_or(custom.text.as_str(), String::as_str)
+            let wrote = shown.extras.custom.get(&name);
+            let said = wrote
+                .map_or(custom.text.as_str(), |wrote| wrote.text.as_str())
                 .trim();
             if !said.is_empty() {
-                let starts = !custom.on_press.is_empty();
-                let button = cell(
+                let starts = !custom.on_press.is_empty() || custom.live && wrote.is_some();
+                let colour = wrote.and_then(|wrote| wrote.colour);
+                let colour = colour.map_or(text, |[red, green, blue]| {
+                    egui::Color32::from_rgb(red, green, blue)
+                });
+                let mut button = cell(
                     ui,
                     ink,
                     &Cell {
                         pressed: starts,
-                        ..says(Sign::None, Some(said), text)
+                        ..says(Sign::None, Some(said), colour)
                     },
                 );
+                if let Some(wrote) = wrote.filter(|wrote| !wrote.hint.is_empty()) {
+                    button = button.hint(wrote.hint.as_str());
+                }
                 if starts && button.clicked() {
                     asked.custom_pressed = Some(name.clone());
+                }
+                if starts && custom.live && button.secondary_clicked() {
+                    asked.custom_second = Some(name.clone());
                 }
             }
         }
@@ -6557,7 +6571,7 @@ pub fn extras_of(
     load: Option<gevrek_system::status::Load>,
     gpu: Option<gevrek_system::gpu::Gpu>,
     playing: Option<(String, bool)>,
-    custom: &std::collections::HashMap<String, String>,
+    custom: &std::collections::HashMap<String, crate::live::Said>,
     panel: &str,
 ) -> Extras {
     let mine = format!("{panel}/");
@@ -12791,7 +12805,7 @@ mod tests {
                 temperature: Some(61),
             }),
             playing: Some(("A piece — by someone".to_string(), true)),
-            custom: [("custom".to_string(), "21 °C".to_string())].into(),
+            custom: [("custom".to_string(), "21 °C".to_string().into())].into(),
             remote: 0,
             programs: Vec::new(),
         };
@@ -12824,12 +12838,12 @@ mod tests {
         // What its own program wrote, not the panel's `custom`'s.
         bar.copies.clear();
         let theirs = Extras {
-            custom: [("custom".to_string(), "21 °C".to_string())].into(),
+            custom: [("custom".to_string(), "21 °C".to_string().into())].into(),
             ..Extras::default()
         };
         assert_eq!(drawn(&bar, &theirs).0, 0);
         let its_own = Extras {
-            custom: [("custom#weather".to_string(), "rain".to_string())].into(),
+            custom: [("custom#weather".to_string(), "rain".to_string().into())].into(),
             ..Extras::default()
         };
         assert_eq!(drawn(&bar, &its_own).0, 1);
@@ -12837,18 +12851,24 @@ mod tests {
 
     #[test]
     fn what_a_copys_program_wrote_is_its_own() {
-        let written: std::collections::HashMap<String, String> = [
-            (custom_key("main", "custom"), "21 °C".to_string()),
-            (custom_key("main", "custom#mail"), "3 new".to_string()),
-            (custom_key("side", "custom"), "other panel".to_string()),
+        let written: std::collections::HashMap<String, crate::live::Said> = [
+            (custom_key("main", "custom"), "21 °C".to_string().into()),
+            (
+                custom_key("main", "custom#mail"),
+                "3 new".to_string().into(),
+            ),
+            (
+                custom_key("side", "custom"),
+                "other panel".to_string().into(),
+            ),
         ]
         .into();
         let extras = extras_of(None, None, None, &written, "main");
         assert_eq!(
             extras.custom,
             [
-                ("custom".to_string(), "21 °C".to_string()),
-                ("custom#mail".to_string(), "3 new".to_string()),
+                ("custom".to_string(), "21 °C".to_string().into()),
+                ("custom#mail".to_string(), "3 new".to_string().into()),
             ]
             .into()
         );
@@ -15271,7 +15291,7 @@ mod tests {
                 temperature: Some(61),
             }),
             playing: Some(("Gymnopédie No. 1 — Erik Satie".to_string(), true)),
-            custom: [("custom".to_string(), "21 °C".to_string())].into(),
+            custom: [("custom".to_string(), "21 °C".to_string().into())].into(),
             remote: 2,
             programs: crate::programs::tests::some(),
         };

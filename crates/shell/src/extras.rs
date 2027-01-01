@@ -7,6 +7,7 @@
 //! others. It tells what it found when that is other than it was; a
 //! panel that shows none of these starts nothing.
 
+use crate::live::{Live, Said};
 use gevrek_model::settings::{CustomModule, PanelModule, PanelProfile};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -36,7 +37,7 @@ pub enum News {
     /// What the program of a panel's `custom` (or of a copy of it)
     /// wrote: what it is kept by (`panel::custom_key`), and its line
     /// (`None`: it wrote none, or did not start).
-    Custom(String, Option<String>),
+    Custom(String, Option<Said>),
 }
 
 /// What is wanted of the thread, by the panels as they are.
@@ -90,7 +91,14 @@ impl Wanted {
 /// the line.)
 pub fn first_line(command: &[String]) -> Option<String> {
     let (program, arguments) = command.split_first()?;
-    let output = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // (No window comes up for a console program: CREATE_NO_WINDOW.)
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
         .args(arguments)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -182,8 +190,17 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
             let mut remote_said = None;
             let mut panes = asked.programs.then(crate::programs::Panes::new);
             // When each program is asked next, and what it said.
-            let mut programs: Vec<(Option<Instant>, Option<Option<String>>)> =
-                vec![(Some(Instant::now()), None); asked.custom.len()];
+            let mut programs: Vec<(Option<Instant>, Option<Option<String>>)> = asked
+                .custom
+                .iter()
+                .map(|(_, custom)| ((!custom.live).then(Instant::now), None))
+                .collect();
+            let mut live: Vec<(&String, Live)> = asked
+                .custom
+                .iter()
+                .filter(|(_, custom)| custom.live)
+                .map(|(id, custom)| (id, Live::new(id, &custom.command)))
+                .collect();
             while !ended.load(Ordering::Acquire) {
                 if asked.load {
                     let load = gevrek_system::status::load(&mut worked);
@@ -218,7 +235,7 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     if said.as_ref() != Some(&line) {
                         log::debug!("the panel's module {id} says now {line:?}");
                         *said = Some(line.clone());
-                        tell(News::Custom(id.clone(), line));
+                        tell(News::Custom(id.clone(), line.map(Said::from)));
                     }
                     // (Asked once where it is not to be asked again.)
                     *due = custom.every().map(|every| Instant::now() + every);
@@ -231,6 +248,11 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     // not to wait for the next look at the machine.)
                     if let Some(found) = panes.as_mut().and_then(crate::programs::Panes::look) {
                         tell(News::Programs(found));
+                    }
+                    for (id, module) in &mut live {
+                        if let Some(said) = module.look() {
+                            tell(News::Custom((*id).clone(), said));
+                        }
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }

@@ -33,6 +33,7 @@ pub mod default_apps;
 pub mod display_ids;
 pub mod every_key;
 pub mod gpu;
+pub mod helper;
 pub mod hyper;
 pub mod icons;
 pub mod idle;

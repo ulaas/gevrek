@@ -93,6 +93,7 @@ mod lively;
 // What the panel's later modules show, looked at beside the shell.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod extras;
+mod live;
 // The session's and the system's bus, waited on from the shell's threads.
 #[cfg(target_os = "linux")]
 mod bus;
@@ -456,7 +457,7 @@ mod linux {
         /// What programs ask, on cards among the notifications.
         questions: crate::questions::Questions,
         panel_playing: Option<(String, bool)>,
-        custom: std::collections::HashMap<String, String>,
+        custom: std::collections::HashMap<String, crate::live::Said>,
         extras_watch: Option<crate::extras::Watch>,
         extras_sender: Option<gevrek_shellkit::host::Sender<Message>>,
         panel_shows: Option<(usize, String, Option<crate::panel::KeyboardLayout>)>,

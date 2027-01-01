@@ -1464,6 +1464,12 @@ pub struct CustomModule {
     /// How often the program is asked again, in seconds (0: once, when
     /// the panel comes up; never oftener than every 2 seconds).
     pub every_seconds: u32,
+    /// The program keeps running, and each line it writes stands there from
+    /// then on, as words or as JSON (`{"text": "3 new", "colour":
+    /// "#ff8000", "hint": "From Ada"}`). A press on the module is written to
+    /// it as a line (`press`, with the other button `second`). It is started
+    /// again when it ends; `every_seconds` is not used.
+    pub live: bool,
     /// A program and its arguments that a press on the module starts.
     pub on_press: Vec<String>,
     /// Keys this version does not know: kept, and written back as they were.
@@ -1474,7 +1480,7 @@ pub struct CustomModule {
 impl CustomModule {
     /// How often its program is asked, where it is asked again at all.
     pub fn every(&self) -> Option<std::time::Duration> {
-        (self.every_seconds > 0 && !self.command.is_empty())
+        (self.every_seconds > 0 && !self.live && !self.command.is_empty())
             .then(|| std::time::Duration::from_secs(u64::from(self.every_seconds.clamp(2, 86_400))))
     }
 }

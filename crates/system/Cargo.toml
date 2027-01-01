@@ -84,6 +84,8 @@ windows = { workspace = true, features = [
     "Globalization",
     "Storage_Streams",
     "Win32_System_IO",
+    # (Helpers that end with the program: `helper`.)
+    "Win32_System_JobObjects",
     # (The names of the devices to play on.)
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",

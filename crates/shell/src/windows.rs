@@ -338,7 +338,7 @@ struct State {
     waiting_round: crate::programs::Round,
     /// What programs ask, on cards among the notifications.
     questions: crate::questions::Questions,
-    custom: HashMap<String, String>,
+    custom: HashMap<String, crate::live::Said>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
     said_notes: String,

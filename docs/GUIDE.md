@@ -468,6 +468,24 @@ A copy of the clock takes `clock_format`, one of `custom` takes `custom`
 takes a look of its own. In the studio a clock or a `custom` on the panel
 offers its next copy ("Clock 2") among the modules not on it.
 
+**A program that keeps running.** With `live` the module's program is
+started once, and every line it writes is what the module shows from then
+on, instead of being asked again every so often:
+
+  ```json
+  "custom": { "command": ["pwsh", "-NoProfile", "-File", "build.ps1"], "live": true }
+  ```
+
+A line is words as they are (an empty one shows nothing), or JSON with a
+colour and with words for when the pointer rests on it:
+`{"text": "Build failed", "colour": "#ff8000", "hint": "2 tests"}`. A press
+on the module is written to the program's input as a line: `press`, or
+`second` for the other button. (`on_press` starts its program as well.) A
+program that writes through a buffer has to empty it after each line. One
+that ends is started again, after two seconds at first and later each time,
+five minutes at the most; it ends with the shell, and when the panels are
+changed.
+
 Two panels at one edge of a display lie side by side, the first of them
 at the edge. A file written for `desktop.shell.panel` (one panel, with
 what was otherwise on single displays) or for `desktop.bar` is read as

@@ -3372,6 +3372,7 @@
             "text": "",
             "command": [],
             "every_seconds": 0,
+            "live": false,
             "on_press": []
           }
         }

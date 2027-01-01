@@ -618,7 +618,8 @@ so each works without the other. Beacon's half is in beacon's own
 
 - [ ] **any** (S) 2.1 Live custom modules: a program that keeps running
       and writes a line for each change, with colour and presses, beside
-      the one that is run again and again.
+      the one that is run again and again. *(Built 2027-01-01: `live` of
+      the module `custom`. Left: seen on a running desktop.)*
 - [x] **any** (S) 2.2 An emoji and symbol picker. *(The launcher's `emoji`,
       2c.)*
 - [ ] **any** (S) 2.3 Beacon among the programs that follow the theme's
