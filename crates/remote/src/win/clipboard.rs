@@ -3,7 +3,7 @@
 use crate::screen::{locked, Screen};
 use crate::session::Manners;
 use anyhow::Result;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
@@ -18,16 +18,22 @@ use windows::Win32::System::Memory::{
 /// Text, in the system's wide letters (`CF_UNICODETEXT`).
 const TEXT: u32 = 13;
 
-/// The clipboard, open until this goes.
-struct Open;
+/// The clipboard, open until this goes, for one thread of this program at
+/// a time. (Windows keeps other programs out, and not another thread that
+/// opens it without a window too: the one that closes it first frees what
+/// the other reads, and the heap is spoilt.)
+struct Open(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 impl Open {
     fn now() -> Option<Self> {
+        let alone = locked(&ONE_AT_A_TIME);
         // (Another program has it for a moment: tried again.)
         for _ in 0..10 {
             // SAFETY: no window; it is closed again as this goes.
             if unsafe { OpenClipboard(None) }.is_ok() {
-                return Some(Self);
+                return Some(Self(alone));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -134,5 +140,23 @@ pub fn put(text: &str) {
         if to.is_null() || SetClipboardData(TEXT, Some(HANDLE(memory.0))).is_err() {
             let _ = GlobalFree(Some(memory));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// (Without [`super::Open`]'s lock this ended the program: its heap was
+    /// spoilt. Only reads, and what is read is told nowhere.)
+    #[test]
+    fn threads_that_read_it_at_once_wait_for_each_other() {
+        std::thread::scope(|threads| {
+            for _ in 0..8 {
+                threads.spawn(|| {
+                    for _ in 0..150 {
+                        let _ = super::read();
+                    }
+                });
+            }
+        });
     }
 }
