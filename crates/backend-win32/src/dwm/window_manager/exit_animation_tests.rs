@@ -963,20 +963,30 @@ fn the_display_shows_nothing_of_a_border_past_the_edge() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
-/// A program that draws its own title bar and asks for round corners: the
-/// system's outline around it ends at the display's edge with it, and it has
-/// its corners back once it is whole. (Needs a display somebody could look
-/// at: run it with `--ignored`.)
+/// Not a test of its own: the window of another program, for the test below,
+/// which runs this in a process beside it and ends that.
 #[test]
-#[ignore = "looks at the display"]
-fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
-    use super::out_of_sight::{corners_asked, give_corners};
+#[ignore = "a window for another test"]
+fn a_window_of_another_program() {
+    use super::out_of_sight::give_corners;
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyWindow, RegisterClassW, HWND_TOPMOST, NCCALCSIZE_PARAMS, WM_NCCALCSIZE, WNDCLASSW,
+        RegisterClassW, HWND_TOPMOST, NCCALCSIZE_PARAMS, WM_NCCALCSIZE, WNDCLASSW,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
-    /// Its frame at the sides and below is the system's; its top is its own.
+    /// All of the window is the program's own.
+    unsafe extern "system" fn all_own(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+    /// The edges at the sides and below are the system's.
     unsafe extern "system" fn own_title(
         hwnd: HWND,
         msg: u32,
@@ -992,11 +1002,18 @@ fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
-    // SAFETY: a window of the test's own, destroyed at its end.
-    let hwnd = unsafe {
-        let class = windows::core::w!("Gevrek_OwnTitleTest");
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: &[i32; 4]) -> i32;
+    }
+    let Ok(kind) = std::env::var("GEVREK_TEST_WINDOW") else {
+        return;
+    };
+    // SAFETY: a window of this process's own, which goes with it.
+    unsafe {
+        let class = windows::core::w!("Gevrek_OtherProgramTest");
         RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(own_title),
+            lpfnWndProc: Some(if kind == "all" { all_own } else { own_title }),
             lpszClassName: class,
             ..Default::default()
         });
@@ -1015,6 +1032,22 @@ fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
             None,
         )
         .unwrap();
+        if kind == "all" {
+            // (As such programs do, for the system's shadow.)
+            // (Left, right, top, bottom.)
+            let margins = [0i32, 0, 1, 0];
+            assert_eq!(DwmExtendFrameIntoClientArea(hwnd, &margins), 0);
+        }
+        // (The outline in a colour that nothing else there has.)
+        let colour = 0x00ff_00ffu32;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(34), // DWMWA_BORDER_COLOR
+            &colour as *const _ as *const _,
+            4,
+        )
+        .unwrap();
+        give_corners(hwnd, WindowCorner::Round as i32);
         SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),
@@ -1025,37 +1058,91 @@ fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
         .unwrap();
-        // (The outline in a colour that nothing else there has.)
-        let colour = 0x00ff_00ffu32;
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(34), // DWMWA_BORDER_COLOR
-            &colour as *const _ as *const _,
-            4,
-        )
-        .unwrap();
-        hwnd
-    };
-    let window = WindowHandle(hwnd.0 as isize);
-    let round = WindowCorner::Round as i32;
-    give_corners(hwnd, round);
-    assert!(magenta_seen(500, 1200) > 0, "whole, the outline is seen");
-    let mut window_manager = WindowManager::new();
-    window_manager.cut_at_displays(&[(window, (0, 0, 500, 2000))]);
-    assert_eq!(magenta_seen(500, 1200), 0);
-    // A rule or the configuration asks for corners meanwhile.
-    let small = WindowCorner::RoundSmall;
-    window_manager
-        .set_window_corner_preference(window, small)
-        .unwrap();
-    window_manager.cut_at_displays(&[(window, (0, 0, 500, 2000))]);
-    assert_eq!(magenta_seen(500, 1200), 0);
-    window_manager.cut_at_displays(&[]);
-    assert_eq!(corners_asked(hwnd), small as i32);
-    assert!(magenta_seen(500, 1200) > 0, "whole again");
-    // SAFETY: the window this test made, destroyed once.
-    unsafe {
-        let _ = DestroyWindow(hwnd);
+        println!("\nwindow {}", hwnd.0 as isize);
+    }
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until {
+        messages_are_heard();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The system's outline around a program's window ends at the display's
+/// edge with it, whether the program draws all of itself or has its edges
+/// from the system, and it has its corners back once it is whole. The
+/// window has to be another process's: of one of its own the system stops
+/// drawing the outline by itself. (Needs a display somebody could look at:
+/// run it with `--ignored`.)
+#[test]
+#[ignore = "looks at the display"]
+fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
+    use super::out_of_sight::corners_asked;
+    use super::*;
+    use std::io::BufRead;
+    for kind in ["all", "edges"] {
+        let mut program = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_window_of_another_program", "--ignored", "--nocapture"])
+            .env("GEVREK_TEST_WINDOW", kind)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let said = std::io::BufReader::new(program.stdout.take().unwrap());
+        let window = said
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| line.strip_prefix("window ")?.parse().ok())
+            .map(WindowHandle)
+            .expect("the other program's window");
+        let hwnd = window.to_hwnd();
+        let past = || {
+            std::thread::sleep(Duration::from_millis(150));
+            magenta_seen(500, 1200)
+        };
+        let mut seen = vec![("whole", past())];
+        let display = (0, 0, 500, 2000);
+        let mut window_manager = WindowManager::new();
+        window_manager.cut_at_displays(&[(window, display)]);
+        seen.push(("cut", past()));
+        // A rule or the configuration asks for corners and for the frame
+        // meanwhile.
+        let small = WindowCorner::RoundSmall;
+        window_manager
+            .set_window_corner_preference(window, small)
+            .unwrap();
+        window_manager
+            .set_window_shadow_policy(window, ShadowPolicy::Enabled)
+            .unwrap();
+        window_manager.cut_at_displays(&[(window, display)]);
+        seen.push(("asked for corners", past()));
+        // It moves.
+        // SAFETY: the other program's window, which is there.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                160,
+                100,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        }
+        window_manager.cut_at_displays(&[(window, display)]);
+        seen.push(("moved", past()));
+        window_manager.cut_at_displays(&[]);
+        let whole = past();
+        let corners = corners_asked(hwnd);
+        program.kill().unwrap();
+        program.wait().unwrap();
+        println!("{kind}: {seen:?}, whole again {whole}");
+        assert!(seen[0].1 > 0, "{kind}: whole, the outline is seen");
+        for (when, count) in &seen[1..] {
+            assert_eq!(*count, 0, "{kind}: {when}");
+        }
+        assert_eq!(corners, small as i32);
+        // (The colour a program chose is not told, and is the system's now.)
+        assert!(kind == "edges" || whole > 0, "whole again");
     }
 }
 

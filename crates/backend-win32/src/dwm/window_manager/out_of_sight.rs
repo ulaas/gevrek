@@ -51,6 +51,36 @@ pub(super) fn give_corners(hwnd: HWND, corners: i32) {
     };
 }
 
+/// Whether the system's thin outline around a window has its colour, or
+/// none.
+fn give_outline(hwnd: HWND, shown: bool) {
+    // (DWMWA_COLOR_DEFAULT and DWMWA_COLOR_NONE. What colour a program chose
+    // itself the system does not tell.)
+    let colour: u32 = if shown { 0xffff_ffff } else { 0xffff_fffe };
+    // SAFETY: a number of the size told. A window that is gone takes none.
+    let _ = unsafe {
+        super::super::reach::dwm_set_window_attribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(34), // DWMWA_BORDER_COLOR
+            &colour as *const _ as *const _,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+}
+
+/// Whether a program draws all of its window, and none of it is a frame of
+/// the system's.
+fn draws_all_of_itself(hwnd: HWND) -> bool {
+    let (mut outer, mut inner) = (RECT::default(), RECT::default());
+    // SAFETY: plain queries.
+    unsafe {
+        GetWindowRect(hwnd, &mut outer).is_ok()
+            && GetClientRect(hwnd, &mut inner).is_ok()
+            && outer.right - outer.left - inner.right <= 1
+            && outer.bottom - outer.top - inner.bottom <= 1
+    }
+}
+
 pub(super) fn rect_of(hwnd: HWND) -> Option<Place> {
     let mut rect = RECT::default();
     // SAFETY: a plain query.
@@ -146,6 +176,9 @@ impl WindowManager {
         shape(window.to_hwnd(), None);
         if self.plain_frame.borrow_mut().remove(&window) {
             self.system_frame(window, true);
+        }
+        if self.no_outline.borrow_mut().remove(&window) {
+            give_outline(window.to_hwnd(), true);
         }
         if let Some(asked) = self.squared.borrow_mut().remove(&window) {
             give_corners(window.to_hwnd(), asked);
@@ -347,10 +380,19 @@ impl WindowManager {
             return;
         };
         // (Before the shape: the frame's change takes a shape away.)
+        // (The system goes on drawing its outline, as large as the window
+        // is, around a window of another program that is given a shape. One
+        // with edges of the system's keeps its frame: without, they are
+        // drawn as they were long ago, and the window's bounds are others.)
         let plain = self.plain_frame.borrow().contains(&window);
-        if !plain && has_title_bar(hwnd) {
-            self.plain_frame.borrow_mut().insert(window);
-            self.system_frame(window, false);
+        if !plain && !self.no_outline.borrow().contains(&window) {
+            if has_title_bar(hwnd) || draws_all_of_itself(hwnd) {
+                self.plain_frame.borrow_mut().insert(window);
+                self.system_frame(window, false);
+            } else {
+                self.no_outline.borrow_mut().insert(window);
+                give_outline(hwnd, false);
+            }
         }
         if !self.squared.borrow().contains_key(&window) {
             let asked = corners_asked(hwnd);
