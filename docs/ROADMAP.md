@@ -623,10 +623,13 @@ Either system:
       over, Tab on two machines' names that begin alike up to half a
       letter. What is typed in the launcher and read from other programs'
       files is now held against nonsense by a test.)*
-- [ ] **any** The large files have their behaviour held by tests, then are
+- [x] **any** The large files have their behaviour held by tests, then are
       split, each part moved as it is with its tests, nothing changed in
       the same commit (`window_manager.rs`, `settings.rs`, the Linux
       shell's `main.rs`, `server/src/lib.rs`, `panel.rs`).
+      *(Done on 2027-01-01: each is a folder of its name now, by subject.
+      Compared line by line with what was there, and the same tests pass:
+      2454 on Windows, 2053 on Linux.)*
 - [x] **any** One way to do a thing where there are two (listed here as
       they are found). *(Found by looking for functions with the same body,
       2027-01-01, and made one: the tabs of a stackbar, a window's class,
