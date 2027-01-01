@@ -675,6 +675,8 @@ for a pass of their own. Sizes as in 2f.
       an answer, every word has to begin a word of the file's name.)*
 - [ ] **W** (S-M) G2 Snippets are not put in where a password is typed: such
       a field is not told apart from others (`crates/system/src/typing.rs`).
+      *(Built 2027-01-01. Left: seen in a browser, and in a program that
+      draws its fields itself.)*
 - [ ] **W** (M) G3 `menu` finds what is in a menu a program draws itself;
       now only the menu's title (`crates/system/src/controls.rs`).
 

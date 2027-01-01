@@ -20,23 +20,29 @@ pub enum Typed {
 }
 
 #[cfg(windows)]
-pub use self::windows::{listen, put, Typing};
+pub use self::windows::{in_password, listen, put, Typing};
 
 #[cfg(windows)]
 mod windows {
     use super::Typed;
     use crate::every_key::OWN_MARK;
-    use std::sync::{mpsc, Mutex};
+    use std::sync::{mpsc, LazyLock, Mutex};
+    use std::time::Duration;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    };
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyState, GetKeyboardLayout, SendInput, ToUnicodeEx, INPUT, INPUT_0,
         INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
         VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-        PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG,
+        CallNextHookEx, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
+        GetWindowLongW, GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, ES_PASSWORD, GUITHREADINFO, GWL_STYLE, KBDLLHOOKSTRUCT, MSG,
         WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
     };
 
@@ -212,6 +218,87 @@ mod windows {
         }
     }
 
+    /// Whether what is typed goes into a password's field, as far as the
+    /// program says so: a terminal does not, for one. One that does not
+    /// answer soon counts as no.
+    pub fn in_password() -> bool {
+        in_password_edit(focused()) || said_password()
+    }
+
+    /// The part of a window the keys go to, where it is a window itself.
+    fn focused() -> HWND {
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain questions; the structure is ours and says its size.
+        unsafe {
+            let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            if thread == 0 || GetGUIThreadInfo(thread, &mut info).is_err() {
+                return HWND::default();
+            }
+        }
+        info.hwndFocus
+    }
+
+    /// A field of Windows' own kind that shows dots.
+    fn in_password_edit(field: HWND) -> bool {
+        if field.is_invalid() {
+            return false;
+        }
+        let mut name = [0u16; 64];
+        // SAFETY: a window that is gone answers with nothing; the name is
+        // ours, with its length.
+        let (length, style) = unsafe {
+            (
+                GetClassNameW(field, &mut name),
+                GetWindowLongW(field, GWL_STYLE),
+            )
+        };
+        let name = String::from_utf16_lossy(&name[..length.max(0) as usize]).to_lowercase();
+        // (Other kinds of windows mean something else by the same bit.)
+        name.contains("edit") && style & ES_PASSWORD != 0
+    }
+
+    /// What the program tells screen readers of the field. Asked on one
+    /// thread that is kept for it: a program that hangs holds up only that.
+    fn said_password() -> bool {
+        static ASK: LazyLock<Mutex<mpsc::Sender<mpsc::Sender<bool>>>> = LazyLock::new(|| {
+            let (ask, asked) = mpsc::channel::<mpsc::Sender<bool>>();
+            std::thread::spawn(move || {
+                // SAFETY: COM stays begun on this thread, which ends with
+                // the program; what is asked of a field that is gone is an
+                // error.
+                let uia = unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                };
+                let uia = match uia {
+                    Ok(uia) => uia,
+                    Err(error) => {
+                        log::warn!("passwords' fields cannot be told apart: {error}");
+                        return;
+                    }
+                };
+                for answer in asked {
+                    // SAFETY: as above.
+                    let is = unsafe {
+                        uia.GetFocusedElement()
+                            .and_then(|field| field.CurrentIsPassword())
+                    };
+                    let _ = answer.send(is.is_ok_and(|is| is.as_bool()));
+                }
+            });
+            Mutex::new(ask)
+        });
+        let (answer, answered) = mpsc::channel();
+        let asked = ASK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .send(answer);
+        asked.is_ok() && answered.recv_timeout(Duration::from_millis(250)) == Ok(true)
+    }
+
     /// Take `erase` letters away, type a text, and go `back` letters.
     pub fn put(erase: usize, text: &str, back: usize) {
         let event = |key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
@@ -245,5 +332,56 @@ mod windows {
         }
         // SAFETY: plain key events.
         unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WS_POPUP,
+        };
+
+        #[test]
+        fn a_field_that_shows_dots_is_told_apart() {
+            let is = |class: PCWSTR, style: i32| {
+                // SAFETY: a window of this test's own, never shown.
+                unsafe {
+                    let style = WS_POPUP | WINDOW_STYLE(style as u32);
+                    let field = CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        class,
+                        None,
+                        style,
+                        0,
+                        0,
+                        50,
+                        20,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    let is = in_password_edit(field);
+                    DestroyWindow(field).unwrap();
+                    is
+                }
+            };
+            assert!(is(w!("Edit"), ES_PASSWORD));
+            assert!(!is(w!("Edit"), 0));
+            assert!(!is(w!("Static"), ES_PASSWORD), "not a field");
+            assert!(!in_password_edit(HWND::default()));
+        }
+
+        #[test]
+        fn asking_the_program_in_front_does_not_take_long() {
+            said_password(); // (The first time COM is begun.)
+            let begun = std::time::Instant::now();
+            said_password();
+            let took = begun.elapsed();
+            println!("asked in {took:?}");
+            assert!(took < Duration::from_millis(400));
+        }
     }
 }

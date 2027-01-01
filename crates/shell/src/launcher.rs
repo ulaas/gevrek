@@ -1969,6 +1969,9 @@ fn expand_by(wanted: bool) {
         let Some(found) = found else {
             return;
         };
+        if typing::in_password() {
+            return;
+        }
         let (text, back) = snippets::filled(
             &known[found.snippet].text,
             &snippets::Fill {

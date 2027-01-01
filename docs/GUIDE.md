@@ -884,7 +884,8 @@ put back has the look it was copied with; Right offers it without.
 **Snippets while you type.** With `"expand": true` the word of a snippet
 (`;sig`) is replaced by its text in any program. Windows only, and off at
 first: gevrek hears every key for it. What was typed is neither kept nor
-written anywhere, and passwords' fields are not told apart from others.
+written anywhere. Nothing is put in where a password is typed, as far as the
+program says that it is one: a terminal that asks for one does not.
 
 **Keys.** `"double_tap": "ctrl"` (`alt`, `shift`) opens the launcher when that
 key is pressed twice, quickly and alone. `"hyper": true` makes Caps Lock, held,
