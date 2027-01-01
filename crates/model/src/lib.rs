@@ -37,6 +37,7 @@ pub mod focus;
 pub mod geometry;
 pub mod graph;
 pub mod graph_layout;
+pub mod happening;
 pub mod ids;
 pub mod input;
 pub mod keys;

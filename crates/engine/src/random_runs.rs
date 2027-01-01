@@ -1085,6 +1085,8 @@ fn graph_of_chance(chance: &mut Chance) -> NodeGraph {
         NodeType::OnWindowFocused,
         NodeType::OnWindowMoved,
         NodeType::OnWindowResized,
+        NodeType::OnCommandFinished { only_failed: false },
+        NodeType::OnProgramWaiting,
     ];
     for index in 0..8 {
         heads.push(NodeType::OnKeyPress {

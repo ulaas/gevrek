@@ -710,8 +710,10 @@ are live pictures, as in the overview.
 
 **Phase 5: automation and remote**
 
-- [ ] **any** (M-L) 5.1 More triggers for automations: a file changed, a
+- [x] **any** (M-L) 5.1 More triggers for automations: a file changed, a
       command finished, the battery, a notification, a session waiting.
+      *(2027-01-01: five nodes of the graph. On Windows only gevrek's own
+      notifications: others are told to packaged programs alone.)*
 - [ ] **any** (M each) 5.2 Remote windows: files carried, notifications,
       the delay shown, a pairing code.
 - [ ] **any** (L) 5.4 One beacon pane in a window of its own, tiled by

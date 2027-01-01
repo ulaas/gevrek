@@ -1192,6 +1192,23 @@ left to right the way things happen; "Fit" shows the whole graph. A node
 shows what it is set to in its header (the keys of a key node, the text of a
 text node).
 
+**What can start it.** Besides windows, keys and the start, nodes of the
+graph wait for something outside the windows:
+
+| Node | Runs when | Its pins say |
+| --- | --- | --- |
+| On File Changed | A file is another than it was, or a folder has other files in it (`~/notes.txt`). Looked at every second, and told of once it is whole | its path |
+| On Command Finished | A command in Beacon that ran for three seconds or more is over, or a program said `gevrek status done` (or `error`). `only_failed`: only where it failed | what ran, its session, whether it failed |
+| On Battery Low | The battery, in use, is down to so many percent | how full it is |
+| On Notification | A notification arrived: of a program, with these words in it, or any. On Windows these are gevrek's own (`gevrek notify`): the system keeps the others to itself | its program, title and text |
+| On Program Waiting | A program said that it waits for you (`gevrek status waiting`), or one in Beacon does | what it says, its session |
+
+The same notification, or the same program, starts a node once a second at
+the most, so that a node that notifies does not start itself for ever. These
+need the shell to run (it does, unless you switched it off); a script can
+tell the graph as well:
+`gevrek dispatch '{"command":"happened","what":{"kind":"file_changed","path":"/tmp/x"}}'`.
+
 ## Workflows
 
 A workflow is a workspace to come back to: its programs with what they were

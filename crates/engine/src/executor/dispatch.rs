@@ -473,6 +473,7 @@ impl Executor {
             | DispatchCommand::Ask { .. }
             | DispatchCommand::Answer { .. }
             | DispatchCommand::ProgramStatus { .. }
+            | DispatchCommand::Happened { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }
             | DispatchCommand::Pins { .. }

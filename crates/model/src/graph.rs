@@ -936,6 +936,11 @@ impl NodeGraph {
             | OnKeyPress { .. }
             | OnStartup
             | OnStartupCompleted
+            | OnFileChanged { .. }
+            | OnCommandFinished { .. }
+            | OnBattery { .. }
+            | OnNotification { .. }
+            | OnProgramWaiting
             | ManualTrigger => vec![],
 
             // Action nodes
@@ -1292,6 +1297,37 @@ impl NodeGraph {
 
             OnStartupCompleted => vec![self.create_pin("Event", PinType::Execution)],
 
+            // (In the order `Happening::starts` tells them.)
+            OnFileChanged { .. } => vec![
+                self.create_pin("Event", PinType::Execution),
+                self.create_pin("Path", PinType::String),
+            ],
+
+            OnCommandFinished { .. } => vec![
+                self.create_pin("Event", PinType::Execution),
+                self.create_pin("Text", PinType::String),
+                self.create_pin("Session", PinType::String),
+                self.create_pin("Failed", PinType::Bool),
+            ],
+
+            OnBattery { .. } => vec![
+                self.create_pin("Event", PinType::Execution),
+                self.create_pin("Percent", PinType::Number),
+            ],
+
+            OnNotification { .. } => vec![
+                self.create_pin("Event", PinType::Execution),
+                self.create_pin("App", PinType::String),
+                self.create_pin("Title", PinType::String),
+                self.create_pin("Text", PinType::String),
+            ],
+
+            OnProgramWaiting => vec![
+                self.create_pin("Event", PinType::Execution),
+                self.create_pin("Text", PinType::String),
+                self.create_pin("Session", PinType::String),
+            ],
+
             ManualTrigger => vec![self.create_pin("Trigger", PinType::Execution)],
 
             // Action nodes that operate on windows (pass through window)
@@ -1642,7 +1678,34 @@ pub enum NodeType {
     },
     OnStartup,
     OnStartupCompleted, // Fires after all OnStartup nodes have finished executing
-    ManualTrigger,      // Test node that can be manually triggered by clicking a button
+    /// A file, or what a folder has in it, is another than it was. `~` is
+    /// the person's folder.
+    OnFileChanged {
+        path: String,
+    },
+    /// A command in a terminal that ran for some seconds is over (beacon's,
+    /// which tells), or a program said that it is done (`gevrek status`).
+    OnCommandFinished {
+        /// Only where it failed.
+        #[serde(default)]
+        only_failed: bool,
+    },
+    /// The battery is down to so many percent, while it is used.
+    OnBattery {
+        below: u8,
+    },
+    /// A notification arrived: of a program, and with these words in it
+    /// (nothing: of any, whatever it says).
+    OnNotification {
+        #[serde(default)]
+        app: String,
+        #[serde(default)]
+        text: String,
+    },
+    /// A program waits for the person: one that said so (`gevrek status`),
+    /// or one in a terminal of beacon's.
+    OnProgramWaiting,
+    ManualTrigger, // Test node that can be manually triggered by clicking a button
 
     // Action Nodes
     LaunchProcess {
@@ -1950,6 +2013,11 @@ impl NodeType {
             NodeType::OnKeyPress { .. } => "On Key Press",
             NodeType::OnStartup => "On Startup",
             NodeType::OnStartupCompleted => "On Startup Completed",
+            NodeType::OnFileChanged { .. } => "On File Changed",
+            NodeType::OnCommandFinished { .. } => "On Command Finished",
+            NodeType::OnBattery { .. } => "On Battery Low",
+            NodeType::OnNotification { .. } => "On Notification",
+            NodeType::OnProgramWaiting => "On Program Waiting",
             NodeType::ManualTrigger => "Manual Trigger",
             NodeType::LaunchProcess { .. } => "Launch Process",
             NodeType::MoveWindow { .. } => "Move Window",
@@ -2046,6 +2114,11 @@ impl NodeType {
             | NodeType::OnKeyPress { .. }
             | NodeType::OnStartup
             | NodeType::OnStartupCompleted
+            | NodeType::OnFileChanged { .. }
+            | NodeType::OnCommandFinished { .. }
+            | NodeType::OnBattery { .. }
+            | NodeType::OnNotification { .. }
+            | NodeType::OnProgramWaiting
             | NodeType::ManualTrigger => "Events",
 
             NodeType::LaunchProcess { .. }
@@ -2342,6 +2415,16 @@ fn catalog_group(category: &str) -> Vec<NodeType> {
                 shift: false,
                 win: false,
             },
+            NodeType::OnFileChanged {
+                path: String::new(),
+            },
+            NodeType::OnCommandFinished { only_failed: false },
+            NodeType::OnBattery { below: 20 },
+            NodeType::OnNotification {
+                app: String::new(),
+                text: String::new(),
+            },
+            NodeType::OnProgramWaiting,
         ],
         "Actions" => vec![
             NodeType::LaunchProcess {

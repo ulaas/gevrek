@@ -353,6 +353,11 @@ impl Executor {
             | NodeType::OnWindowFocused
             | NodeType::OnWindowMoved
             | NodeType::OnWindowResized
+            | NodeType::OnFileChanged { .. }
+            | NodeType::OnCommandFinished { .. }
+            | NodeType::OnBattery { .. }
+            | NodeType::OnNotification { .. }
+            | NodeType::OnProgramWaiting
             | NodeType::OnKeyPress { .. } => {
                 self.run_events_node(window_manager, monitor_manager, node_id, &node, visited)?
             }
@@ -855,6 +860,54 @@ impl Executor {
             )?;
         }
 
+        Ok(())
+    }
+
+    /// Something happened outside the windows: run the nodes that wait for
+    /// it, in their order.
+    pub(super) fn happened(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        what: &gevrek_model::happening::Happening,
+    ) -> Result<()> {
+        use gevrek_model::happening::Said;
+        /// What one node is not started again by within this.
+        const ONCE: std::time::Duration = std::time::Duration::from_secs(1);
+        let mut starts: Vec<(NodeId, Vec<Said>)> = self
+            .graph
+            .nodes
+            .iter()
+            .filter_map(|(id, node)| Some((*id, what.starts(&node.node_type)?)))
+            .collect();
+        starts.sort_unstable_by_key(|(id, _)| *id);
+        if let Some(of) = what.once() {
+            self.happened_lately.retain(|_, when| when.elapsed() < ONCE);
+            starts.retain(|(id, _)| {
+                let known = self.happened_lately.contains_key(&(*id, of.to_string()));
+                if known {
+                    log::debug!("the node {id} ran for this a moment ago: {what:?}");
+                }
+                !known
+            });
+            for (id, _) in &starts {
+                let now = std::time::Instant::now();
+                self.happened_lately.insert((*id, of.to_string()), now);
+            }
+        }
+        let _run = GraphRun::start("happened", starts.len(), false);
+        for (node_id, said) in starts {
+            for (pin, said) in said.into_iter().enumerate() {
+                let value = match said {
+                    Said::Text(text) => Value::String(text),
+                    Said::Number(number) => Value::Number(number),
+                    Said::Yes(yes) => Value::Bool(yes),
+                };
+                self.set_output_value(node_id, pin + 1, value);
+            }
+            let mut visited = HashSet::new();
+            self.execute_node(window_manager, monitor_manager, node_id, &mut visited)?;
+        }
         Ok(())
     }
 

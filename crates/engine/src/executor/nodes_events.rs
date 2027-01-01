@@ -36,7 +36,12 @@ impl Executor {
                 )?;
             }
 
-            NodeType::ManualTrigger => {
+            NodeType::ManualTrigger
+            | NodeType::OnFileChanged { .. }
+            | NodeType::OnCommandFinished { .. }
+            | NodeType::OnBattery { .. }
+            | NodeType::OnNotification { .. }
+            | NodeType::OnProgramWaiting => {
                 self.trigger_output_execution(
                     window_manager,
                     monitor_manager,

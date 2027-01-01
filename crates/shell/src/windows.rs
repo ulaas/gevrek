@@ -340,6 +340,7 @@ struct State {
     questions: crate::questions::Questions,
     custom: HashMap<String, crate::live::Said>,
     extras_watch: Option<crate::extras::Watch>,
+    triggers: crate::triggers::Triggers,
     /// What the log last said the notifications show.
     said_notes: String,
     /// The notification centre, while it is open.
@@ -529,6 +530,7 @@ pub fn run() -> anyhow::Result<()> {
         questions: Default::default(),
         custom: HashMap::new(),
         extras_watch: None,
+        triggers: Default::default(),
         said_notes: String::new(),
         centre: None,
         power: None,
@@ -1004,6 +1006,9 @@ fn tell(state: &Rc<RefCell<State>>, title: &str, text: &str, stay_ms: i32, contr
             .notes
             .tell("gevrek", title, text, stay_ms, Instant::now());
         keep_notes(&state.notes);
+        if let Some(command) = state.triggers.notified("gevrek", title, text) {
+            state.link.send(Request::Dispatch(command));
+        }
     }
     show_notes(state, control);
 }
@@ -3779,6 +3784,10 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     }
                     state.bars = bars;
                     watch_extras(&mut state);
+                    let tell = state.link.teller();
+                    state.triggers.follow(&config.node_graph, move |command| {
+                        tell(Request::Dispatch(command))
+                    });
                     state.keys = Some(gevrek_model::shortcuts::shortcuts_of(&config));
                     launcher::remember_by(&config.desktop.shell.launcher);
                     keys_by(&state, &config.desktop.shell.launcher);

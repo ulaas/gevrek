@@ -120,6 +120,8 @@ mod tray;
 // Which icons of the tray stand on the panel: the same on both systems.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod tray_choice;
+// What the automation graph waits for: on every system.
+mod triggers;
 // Shown by the shell on Windows; on Linux the settings program's window
 // is still the list, and only the tests use this.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
@@ -460,6 +462,7 @@ mod linux {
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, crate::live::Said>,
         extras_watch: Option<crate::extras::Watch>,
+        triggers: crate::triggers::Triggers,
         extras_sender: Option<gevrek_shellkit::host::Sender<Message>>,
         panel_shows: Option<(usize, String, Option<crate::panel::KeyboardLayout>)>,
         /// The tray, while the shell is it; its icons; and the icon whose
@@ -705,6 +708,7 @@ mod linux {
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
+            triggers: Default::default(),
             extras_sender: Some(shell.sender()),
             panel_shows: None,
             tray: None,
@@ -1512,6 +1516,10 @@ mod linux {
                         give_colours(&mut state);
                         state.bars = config.desktop.shell.panels.clone();
                         watch_extras(&mut state);
+                        let tell = state.link.teller();
+                        state.triggers.follow(&config.node_graph, move |command| {
+                            tell(Request::Dispatch(command))
+                        });
                         // The icons of older programs, carried over to the
                         // tray or no longer, as the configuration has it now.
                         let wanted = crate::tray::older_wanted(
@@ -4593,6 +4601,12 @@ mod linux {
             .borrow_mut()
             .notes
             .tell("gevrek", summary, body, stay_ms, Instant::now());
+        {
+            let state = state.borrow();
+            if let Some(command) = state.triggers.notified("gevrek", summary, body) {
+                state.link.send(Request::Dispatch(command));
+            }
+        }
         show_notes(state, control);
     }
 
@@ -6127,6 +6141,10 @@ mod linux {
                         Instant::now(),
                     );
                     let _ = answer.send(id);
+                    let plain = crate::notifications::plain(&body);
+                    if let Some(command) = state.triggers.notified(&app, &summary, &plain) {
+                        state.link.send(Request::Dispatch(command));
+                    }
                     // (After the answer: reading an icon takes a moment.)
                     if let Some(pixels) = picture.and_then(crate::notifications::pixels_of) {
                         state.notes.set_picture(id, pixels);

@@ -42,6 +42,7 @@ pub fn dispatch_command_to_proto(
         | DispatchCommand::OpenWorkflow { .. }
         | DispatchCommand::Answer { .. }
         | DispatchCommand::ProgramStatus { .. }
+        | DispatchCommand::Happened { .. }
         | DispatchCommand::AppShortcut { .. }
         | DispatchCommand::Zones { .. }
         | DispatchCommand::Pins { .. }
@@ -621,6 +622,11 @@ pub fn node_type_to_proto(node_type: &NodeType) -> proto::NodeType {
         NT::OnWindowResized => PT::OnWindowResized,
         NT::OnKeyPress { .. } => PT::OnKeyPress,
         NT::ManualTrigger => PT::ManualTrigger,
+        NT::OnFileChanged { .. } => PT::OnFileChanged,
+        NT::OnCommandFinished { .. } => PT::OnCommandFinished,
+        NT::OnBattery { .. } => PT::OnBattery,
+        NT::OnNotification { .. } => PT::OnNotification,
+        NT::OnProgramWaiting => PT::OnProgramWaiting,
         NT::LaunchProcess { .. } => PT::LaunchProcess,
         NT::MoveWindow { .. } => PT::MoveWindow,
         NT::ResizeWindow { .. } => PT::ResizeWindow,

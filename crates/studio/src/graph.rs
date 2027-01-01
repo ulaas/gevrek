@@ -2075,6 +2075,17 @@ fn summary(node_type: &NodeType) -> Option<String> {
                 parts.join("+")
             }
         }
+        NodeType::OnFileChanged { path } if path.trim().is_empty() => "no file".to_string(),
+        NodeType::OnFileChanged { path } => path.trim().to_string(),
+        NodeType::OnBattery { below } => format!("{below} %"),
+        NodeType::OnCommandFinished { only_failed: true } => "failed".to_string(),
+        NodeType::OnNotification { app, text } if !(app.is_empty() && text.is_empty()) => {
+            match (app.trim(), text.trim()) {
+                (app, "") => app.to_string(),
+                ("", text) => format!("\"{text}\""),
+                (app, text) => format!("{app}: \"{text}\""),
+            }
+        }
         NodeType::StringValue { value } => format!("\"{value}\""),
         NodeType::NumberValue { value } => value.to_string(),
         NodeType::BoolValue { value } => (if *value { "yes" } else { "no" }).to_string(),

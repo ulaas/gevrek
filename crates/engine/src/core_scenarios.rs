@@ -5361,3 +5361,77 @@ fn a_workflows_windows_go_to_it_out_of_sight_too() {
     let another = come(&mut core);
     assert_ne!(workspace_of(&core, another), Some(site));
 }
+
+/// What happens outside the windows runs the nodes that wait for it, with
+/// what it says on their pins; and what a node does does not start it
+/// again and again.
+#[test]
+fn what_happens_outside_runs_the_nodes_that_wait_for_it() {
+    use gevrek_model::graph::NodeType;
+    use gevrek_model::happening::Happening;
+    let (mut core, mut desktop) = setup(&["main"]);
+    let mut graph = NodeGraph::new();
+    let mut starts = |node: NodeType, program: &str| {
+        let on = graph.add_node(node, [0.0, 0.0]);
+        let launch = NodeType::LaunchProcess {
+            program: program.to_string(),
+            args: Vec::new(),
+            working_directory: String::new(),
+            create_no_window: true,
+        };
+        let run = graph.add_node(launch, [200.0, 0.0]);
+        graph
+            .add_connection_by_name(on, "Event", run, "Trigger")
+            .expect("wired");
+        (on, run)
+    };
+    starts(NodeType::OnBattery { below: 20 }, "save-power");
+    starts(NodeType::OnCommandFinished { only_failed: true }, "sad");
+    starts(NodeType::OnProgramWaiting, "ring");
+    let (said, run) = starts(
+        NodeType::OnNotification {
+            app: "mail".to_string(),
+            text: String::new(),
+        },
+        "beep",
+    );
+    // (The title is the program's name: it arrives on its pin.)
+    graph
+        .add_connection_by_name(said, "Title", run, "Program")
+        .expect("wired");
+    core.executor.set_graph(graph);
+
+    let mut happens = |what: Happening| {
+        desktop.launched.clear();
+        core.dispatch(&mut desktop, DispatchCommand::Happened { what })
+            .expect("run");
+        desktop.launched.clone()
+    };
+    let battery = |before, percent| Happening::Battery { percent, before };
+    assert!(happens(battery(50, 49)).is_empty());
+    assert_eq!(happens(battery(21, 20)), ["save-power"]);
+    assert!(happens(battery(20, 19)).is_empty());
+    let over = |failed, id: &str| Happening::CommandFinished {
+        text: "cargo test".to_string(),
+        place: String::new(),
+        failed,
+        id: id.to_string(),
+    };
+    assert!(happens(over(false, "1")).is_empty());
+    assert_eq!(happens(over(true, "1")), ["sad"]);
+    assert!(happens(over(true, "1")).is_empty(), "told of twice");
+    assert_eq!(happens(over(true, "2")), ["sad"]);
+    let waiting = Happening::Waiting {
+        text: "Deploy?".to_string(),
+        place: "work".to_string(),
+        id: String::new(),
+    };
+    assert_eq!(happens(waiting), ["ring"]);
+    let note = || Happening::Notification {
+        app: "Mail".to_string(),
+        title: "new-mail".to_string(),
+        text: String::new(),
+    };
+    assert_eq!(happens(note()), ["new-mail"]);
+    assert!(happens(note()).is_empty(), "no circle");
+}

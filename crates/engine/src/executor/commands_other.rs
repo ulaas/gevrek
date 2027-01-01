@@ -18,6 +18,9 @@ impl Executor {
             DispatchCommand::ToggleScratchpad { id } => {
                 self.toggle_scratchpad(window_manager, monitor_manager, &id)
             }
+            DispatchCommand::Happened { what } => {
+                self.happened(window_manager, monitor_manager, &what)
+            }
             DispatchCommand::ScrollView { pixels } => {
                 self.scroll_view(window_manager, monitor_manager, pixels);
                 Ok(())

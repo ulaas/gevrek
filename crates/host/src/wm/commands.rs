@@ -220,6 +220,12 @@ pub trait Commands: WmHost {
                         status.window,
                         super::statuses::fields(&status),
                     );
+                    if let Some(what) = super::statuses::happening(&status) {
+                        let parts = self.parts();
+                        parts.core.executor.clear_state();
+                        let told = DispatchCommand::Happened { what };
+                        parts.core.dispatch(parts.desktop, told)?;
+                    }
                 }
                 Ok(())
             }

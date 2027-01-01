@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// A command in a pane is told of once it has run for this long: most are
 /// over before anybody could read of them.
-const RUNS: Duration = Duration::from_secs(3);
+pub const RUNS: Duration = Duration::from_secs(3);
 
 /// How long a beacon that is not there, or ended at once, is left alone.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -331,6 +331,15 @@ pub fn ask(tell: impl FnOnce(Vec<Program>) + Send + 'static) {
     }
 }
 
+/// What runs in a pane, in words.
+pub fn words_of(pane: &gevrek_system::beacon::Pane) -> String {
+    [&pane.about, &pane.title]
+        .into_iter()
+        .find(|words| !words.trim().is_empty())
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The panes of beacon's that run something or wait. `since` keeps since
 /// when each is busy.
 fn of_beacon(state: &State, since: &mut HashMap<u64, Instant>, now: Instant) -> Vec<Program> {
@@ -342,11 +351,7 @@ fn of_beacon(state: &State, since: &mut HashMap<u64, Instant>, now: Instant) -> 
     });
     let mut found = Vec::new();
     for pane in &state.panes {
-        let named = [&pane.about, &pane.title]
-            .into_iter()
-            .find(|words| !words.trim().is_empty())
-            .cloned()
-            .unwrap_or_default();
+        let named = words_of(pane);
         let (standing, text) = match pane.status.as_str() {
             "waiting" => (
                 Standing::Waiting,
@@ -379,12 +384,48 @@ fn of_beacon(state: &State, since: &mut HashMap<u64, Instant>, now: Instant) -> 
     found
 }
 
-/// Beacon's panes, followed for as long as this lives.
-pub struct Panes {
+/// Beacon, followed for as long as this lives. Where it does not run it is
+/// started again after a while.
+pub struct Follow {
     watch: Option<Watch>,
-    /// When beacon is started next, where it does not run.
     due: Instant,
     state: State,
+}
+
+impl Default for Follow {
+    fn default() -> Self {
+        Self {
+            watch: None,
+            due: Instant::now(),
+            state: State::default(),
+        }
+    }
+}
+
+impl Follow {
+    /// What it told since this was asked, where it told anything. (Asked
+    /// often: it only looks at what came in.)
+    pub fn look(&mut self) -> Option<&State> {
+        let now = Instant::now();
+        if self.watch.is_none() && now >= self.due {
+            self.watch = Watch::start();
+            self.due = now + AGAIN;
+        }
+        match self.watch.as_ref()?.latest() {
+            Ok(Some(state)) => self.state = state,
+            Ok(None) => return None,
+            Err(_) => {
+                self.watch = None;
+                self.state = State::default();
+            }
+        }
+        Some(&self.state)
+    }
+}
+
+/// Beacon's panes, followed for as long as this lives.
+pub struct Panes {
+    follow: Follow,
     since: HashMap<u64, Instant>,
     said: Vec<Program>,
 }
@@ -392,31 +433,18 @@ pub struct Panes {
 impl Panes {
     pub fn new() -> Self {
         Self {
-            watch: None,
-            due: Instant::now(),
-            state: State::default(),
+            follow: Follow::default(),
             since: HashMap::new(),
             said: Vec::new(),
         }
     }
 
     /// The panes there is something to say of, where that is other than it
-    /// was. (Asked often: it only looks at what came in.)
+    /// was. (Asked often: a command is told of once it ran for a while.)
     pub fn look(&mut self) -> Option<Vec<Program>> {
         let now = Instant::now();
-        if self.watch.is_none() && now >= self.due {
-            self.watch = Watch::start();
-            self.due = now + AGAIN;
-        }
-        match self.watch.as_ref().map(Watch::latest) {
-            Some(Ok(Some(state))) => self.state = state,
-            Some(Err(_)) => {
-                self.watch = None;
-                self.state = State::default();
-            }
-            _ => {}
-        }
-        let found = of_beacon(&self.state, &mut self.since, now);
+        self.follow.look();
+        let found = of_beacon(&self.follow.state, &mut self.since, now);
         (found != self.said).then(|| {
             self.said = found.clone();
             found

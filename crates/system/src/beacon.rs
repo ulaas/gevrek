@@ -41,6 +41,8 @@ pub struct Pane {
     pub progress: Option<Progress>,
     /// What it asked for attention with.
     pub message: Option<String>,
+    /// The exit code of its last command, where the shell tells it.
+    pub exit: Option<i32>,
 }
 
 /// All there is, as `beacon ctl watch` writes it each time it changes.

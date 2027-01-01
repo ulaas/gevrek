@@ -9,6 +9,7 @@
 
 use gevrek_engine::overlay_data::{MonitorData, ProgramStatusData};
 use gevrek_model::command::ProgramState;
+use gevrek_model::happening::Happening;
 use gevrek_model::ids::WindowId;
 use std::time::{Duration, SystemTime};
 
@@ -35,6 +36,22 @@ pub struct Said {
     pub id: String,
     pub window: Option<u64>,
     pub processes: Vec<u32>,
+}
+
+/// What a status is for the automation graph: a program waits, or is done.
+pub fn happening(status: &ProgramStatusData) -> Option<Happening> {
+    let (text, id) = (status.text.clone(), status.id.clone());
+    let place = String::new();
+    match status.state {
+        ProgramState::Waiting => Some(Happening::Waiting { text, place, id }),
+        ProgramState::Done | ProgramState::Error => Some(Happening::CommandFinished {
+            text,
+            place,
+            failed: status.state == ProgramState::Error,
+            id,
+        }),
+        _ => None,
+    }
 }
 
 struct Kept {

@@ -808,6 +808,11 @@ pub enum DispatchCommand {
         id: String,
         answer: AskAnswer,
     },
+    /// Something happened outside the windows: the nodes of the automation
+    /// graph that wait for it run. The shell tells it, or a script.
+    Happened {
+        what: crate::happening::Happening,
+    },
     /// What a program says it is doing (`gevrek status`): shown with its
     /// window until it says something else, or the window goes. One that
     /// waits has its window ask for attention. Subscribers are told
@@ -1102,6 +1107,7 @@ impl DispatchCommand {
             Self::Notify { .. } => "Show a notification",
             Self::Ask { .. } => "Ask a question",
             Self::Answer { .. } => "Answer a question",
+            Self::Happened { .. } => "Tell the automation graph that something happened",
             Self::ProgramStatus { .. } => "Say what a program is doing",
             Self::Osd { .. } => "Show a value on the screen",
             Self::Launcher { run: false, .. } => "The launcher, with a text in it",

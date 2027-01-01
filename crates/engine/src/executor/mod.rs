@@ -423,6 +423,9 @@ pub struct Executor {
     /// Programs to start for workspaces that were just created empty:
     /// the workspace name and what to launch.
     pending_workspace_launches: Vec<(String, LaunchProfile)>,
+    /// When a node ran for something outside the windows, and for what
+    /// (`happened`).
+    happened_lately: HashMap<(NodeId, String), std::time::Instant>,
     /// The windows of a workflow that was opened, in its order.
     awaited: Vec<workflows::Awaited>,
     persistent_window_sizes: PersistentSizes,
@@ -708,6 +711,7 @@ impl Executor {
             rule_metadata: crate::rule_state::RuleMetadataMap::new(),
             pending_workspace_launches: Vec::new(),
             awaited: Vec::new(),
+            happened_lately: HashMap::new(),
             persistent_window_sizes: PersistentSizes::new(),
             pending_focus_op: None,
             pending_layout_monitors: HashSet::new(),

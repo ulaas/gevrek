@@ -201,6 +201,8 @@ const NAMES: &[(&str, Hint)] = &[
     ("padding", of(0.0, 64.0, 1.0, "px")),
     ("axis_lock_ratio", of(1.0, 3.0, 0.05, "")),
     ("distance_percent", of(2.0, 100.0, 1.0, "%")),
+    // (The battery that starts a node of the graph.)
+    ("below", of(1.0, 100.0, 1.0, "%")),
     ("speed", of(-1.0, 1.0, 0.05, "")),
     ("scale", of(0.5, 4.0, 0.05, "×")),
     ("ratio", of(0.05, 0.95, 0.01, "")),
