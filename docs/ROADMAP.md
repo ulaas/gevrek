@@ -648,8 +648,20 @@ are live pictures, as in the overview.
         window further than 32767 from the origin.*
       - *Not tried: whether browsers go on drawing out of sight; they
         decide that themselves.)*
-- [ ] **any** (L) 3.2 The layout: canvas, camera, placing, focus by
-      direction, positions kept.
+- [x] **any** (L) 3.2 The layout: canvas, camera, placing, focus by
+      direction, positions kept. *(2027-01-01, `LayoutType::Space`,
+      `layout-set space`; `layouts/space.rs` and `Workspace::lay_on_canvas`:*
+      - *A window that opens gets the nearest free room beside the one with
+        the keyboard; no other moves. Chosen for windows already laid out,
+        they stay where they are.*
+      - *Places are kept by window: minimised, floating, under another
+        layout, and over a restart of gevrek while the windows stay open.*
+      - *Dragging, resizing, `MoveActive` and the keys that swap change
+        places on the canvas; the view follows the keyboard.*
+      - *On Windows a window partly out of view is hidden unless
+        `cut_columns_at_displays` is on, as on the strip.*
+      - *Seen on a headless Linux desktop with real windows (12 checks);
+        not yet on a running Windows desktop.)*
 - [ ] **any** (M) 3.3 Super+O zooms out to where the windows really are.
 - [ ] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
 - [ ] **any** (M) 3.5 Snapping, tidying up, a small map.

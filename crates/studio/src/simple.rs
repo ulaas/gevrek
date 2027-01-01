@@ -31,6 +31,7 @@ static TILES: LazyLock<Vec<Tile>> = LazyLock::new(|| {
         (UltrawideVerticalStack, "Ultrawide"),
         (Spiral, "Spiral"),
         (Scrolling, "Scrolling"),
+        (Space, "Space"),
     ]
     .into_iter()
     .map(|(layout, name)| {

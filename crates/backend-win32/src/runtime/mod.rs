@@ -1782,9 +1782,7 @@ impl Runtime {
                 else {
                     continue;
                 };
-                if workspace.layout != gevrek_model::layout::LayoutType::Scrolling
-                    || workspace.scroll_whole_columns
-                {
+                if !workspace.scrolls_freely() {
                     continue;
                 }
                 let display = (

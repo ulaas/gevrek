@@ -2015,6 +2015,16 @@ impl Executor {
             let Some(current) = monitor_manager.find_window(saved.handle) else {
                 continue;
             };
+            // (Its place on the canvas first: it is laid out there when it
+            // comes to its workspace, or is there already.)
+            if let (Some(place), Some(workspace)) = (
+                saved.canvas_place,
+                monitor_manager
+                    .get_workspaces_mut(monitor)
+                    .and_then(|workspaces| workspaces.get_mut(index)),
+            ) {
+                workspace.canvas.insert(saved.handle, place);
+            }
             if current == (monitor, index) || !workspace_exists(monitor_manager, monitor, index) {
                 continue;
             }

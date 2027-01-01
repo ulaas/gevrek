@@ -919,7 +919,7 @@ enum Commands {
 
     /// Select a layout by name
     LayoutSet {
-        /// bsp, grid, columns, rows, monocle, ultrawide, master, centered, spiral, or dwindle
+        /// bsp, grid, columns, rows, monocle, ultrawide, master, centered, spiral, dwindle, floating, scrolling, or space
         layout: String,
     },
 

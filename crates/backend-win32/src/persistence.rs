@@ -154,6 +154,7 @@ mod tests {
             monitor: Some(MonitorHandle(1)),
             monitor_known_as: Some("DP-1".to_string()),
             container_index: Some(0),
+            canvas_place: None,
             is_floating: false,
         });
         state.persistent_window_sizes.push(PersistentWindowSize {

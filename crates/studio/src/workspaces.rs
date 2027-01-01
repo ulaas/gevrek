@@ -834,6 +834,8 @@ impl Page {
 pub enum SizedBy {
     /// Scrolling: the width a column opens with, and by place.
     Strip,
+    /// Space: the width a window opens with.
+    Opening,
     /// Columns (widths) or Rows (heights), by place.
     Places { across: bool },
     /// The master area's share, and (`count`) how many are in it.
@@ -848,6 +850,7 @@ impl SizedBy {
     pub fn of(layout: LayoutType) -> Option<SizedBy> {
         match layout {
             LayoutType::Scrolling => Some(SizedBy::Strip),
+            LayoutType::Space => Some(SizedBy::Opening),
             LayoutType::Columns => Some(SizedBy::Places { across: true }),
             LayoutType::Rows => Some(SizedBy::Places { across: false }),
             LayoutType::MasterStack | LayoutType::CenteredMaster => {
@@ -912,6 +915,20 @@ fn sizes_row(ui: &mut Ui, line: &Line) -> Option<Do> {
         let mut sizes = line.sizes.clone();
         let (least, most) = (percent(WindowSizes::RANGE.0), percent(WindowSizes::RANGE.1));
         match kind {
+            SizedBy::Opening => {
+                ui.label("New windows");
+                let mut width = percent(sizes.column_width);
+                if percent_box(
+                    ui,
+                    &mut width,
+                    least..=most,
+                    "How wide a window is when it opens, of the display's width. It keeps the \
+                     size it is given by hand.",
+                ) {
+                    sizes.column_width = share(width);
+                    asked = Some(Do::Sizes(line.name.clone(), sizes));
+                }
+            }
             SizedBy::Strip | SizedBy::Places { .. } => {
                 let mut changed = false;
                 if kind == SizedBy::Strip {

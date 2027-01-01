@@ -134,6 +134,7 @@ pub(crate) fn commands() -> Vec<serde_json::Value> {
         "Spiral",
         "Dwindle",
         "Scrolling",
+        "Space",
         "Floating",
     ];
     // One of nearly every command there is, those that choose a

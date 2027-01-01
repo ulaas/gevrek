@@ -1504,15 +1504,25 @@ impl Outputs {
         false
     }
 
-    /// The windows that stand on a strip (the tiled windows of workspaces
-    /// under the scrolling layout), each with the display its strip is
+    /// A window is gone for good: no workspace keeps its place on the
+    /// canvas for it (the space layout). Another may have its handle next.
+    pub fn forget_canvas_place(&mut self, window: crate::WindowHandle) {
+        for ring in self.workspaces.values_mut() {
+            for workspace in ring.elements_mut().iter_mut() {
+                workspace.canvas.remove(&window);
+            }
+        }
+    }
+
+    /// The windows that stand on a strip or a canvas (the tiled windows of
+    /// workspaces under the scrolling layout or the space), each with the display its strip is
     /// on. Such a window may reach beyond its display's edge; it is the
     /// strip's display alone that shows it.
     pub fn strip_windows(&self) -> Vec<(crate::WindowHandle, MonitorHandle)> {
         let mut found = Vec::new();
         for (monitor, ring) in self.workspaces.iter() {
             for workspace in ring.iter() {
-                if workspace.layout != crate::layouts::LayoutType::Scrolling {
+                if !workspace.view_follows() {
                     continue;
                 }
                 for container in workspace.containers.iter() {

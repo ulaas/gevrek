@@ -256,12 +256,54 @@ pub fn layout_rects(
         workspace.add_window(gevrek_engine::WindowHandle(index as isize + 1), true);
     }
     workspace.apply_layout(gevrek_engine::Rect::new(0, 0, area.0, area.1));
+    // A space is shown from so far away that all of its canvas is seen:
+    // what is in view of it looks like two columns.
+    if workspace.layout == gevrek_model::layout::LayoutType::Space {
+        return whole_canvas(&workspace, area);
+    }
     // (Of a strip that scrolls, what is in view.)
     workspace
         .containers
         .iter()
         .filter(|container| !container.offscreen)
         .map(|container| container.rect)
+        .collect()
+}
+
+/// The windows of a space where they are on its canvas, the whole made
+/// small enough for the area and put in its middle.
+fn whole_canvas(
+    workspace: &gevrek_engine::workspace::Workspace,
+    area: (i32, i32),
+) -> Vec<gevrek_engine::Rect> {
+    let places: Vec<gevrek_engine::Rect> = (0..workspace.containers.len())
+        .filter_map(|index| workspace.canvas_place(index))
+        .collect();
+    let (Some(left), Some(top), Some(right), Some(bottom)) = (
+        places.iter().map(|place| place.x).min(),
+        places.iter().map(|place| place.y).min(),
+        places.iter().map(|place| place.x + place.width).max(),
+        places.iter().map(|place| place.y + place.height).max(),
+    ) else {
+        return Vec::new();
+    };
+    let (width, height) = ((right - left).max(1) as f32, (bottom - top).max(1) as f32);
+    let scale = (area.0 as f32 / width).min(area.1 as f32 / height).min(1.0);
+    let margin = (
+        (area.0 as f32 - width * scale) / 2.0,
+        (area.1 as f32 - height * scale) / 2.0,
+    );
+    let gap = (workspace.inner_gaps().left / 2) as f32;
+    places
+        .iter()
+        .map(|place| {
+            gevrek_engine::Rect::new(
+                (margin.0 + (place.x - left) as f32 * scale + gap) as i32,
+                (margin.1 + (place.y - top) as f32 * scale + gap) as i32,
+                (place.width as f32 * scale - 2.0 * gap).max(1.0) as i32,
+                (place.height as f32 * scale - 2.0 * gap).max(1.0) as i32,
+            )
+        })
         .collect()
 }
 

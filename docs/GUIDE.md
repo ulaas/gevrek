@@ -342,6 +342,19 @@ on a typical landscape display the rows hold three, two and two windows.
 Rows and Columns distribute leftover pixels across the whole layout.
 
 
+**Space** is a canvas larger than the display. Every window has a place and a
+size of its own on it, and the display shows a part of it at full size. A
+window that opens gets the nearest free room beside the one with the
+keyboard, and no other window moves. The view follows the keyboard: the keys
+that focus a window in a direction go to whatever lies that way, in view or
+not. A window dragged with the mouse stays where it is let go, one resized
+keeps its size, and the keys that swap two windows have them trade places.
+Places are kept while a window is minimised or floating, while the workspace
+has another layout, and when gevrek is started again while the windows stay
+open. On Windows a window that would be cut off at the display's edge is
+hidden until the view reaches it, unless
+`desktop.platform.windows.cut_columns_at_displays` is on, as for Scrolling.
+
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets
 a container of its own (`window_container_behaviour`), and each layout's own
@@ -349,7 +362,7 @@ settings, one section per layout: `master` (ratio, count, position, where a
 new window goes), `centered`, `ultrawide`, `dwindle` (direction, kept splits,
 the first split's share), `bsp` and `spiral` (the share kept at a split),
 `columns` and `rows` (sizes by place) and `scrolling` (a new column's width,
-sizes by place). The studio shows them first on **Workspaces and layout**.
+sizes by place; under `Space` the width of a new window). The studio shows them first on **Workspaces and layout**.
 
 ```json
 "layouts": {
@@ -1371,6 +1384,7 @@ target\release\gevrek.exe group-move-window-forward pid:4242
 target\release\gevrek.exe layout-set dwindle
 target\release\gevrek.exe layout-set floating
 target\release\gevrek.exe layout-set scrolling
+target\release\gevrek.exe layout-set space
 target\release\gevrek.exe layout-ratio 0.55
 target\release\gevrek.exe layout-promote
 target\release\gevrek.exe dwindle-direction horizontal

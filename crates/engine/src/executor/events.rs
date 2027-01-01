@@ -158,6 +158,7 @@ impl Executor {
                 self.mark_layout_dirty(output);
             }
             self.rule_metadata.forget(window);
+            monitor_manager.forget_canvas_place(window);
         }
         self.cleanup_stale_tracking_in(window_manager);
     }
@@ -368,12 +369,23 @@ impl Executor {
                         drag_state.is_resizing,
                     )?;
                     if !swapped {
+                        let kept = Self::keep_where_dropped(
+                            window_manager,
+                            monitor_manager,
+                            handle,
+                            drag_state.original_rect,
+                            current_monitor_handle,
+                        );
                         self.retile_window_on_monitor(
                             window_manager,
                             monitor_manager,
                             handle,
                             current_monitor_handle,
                         )?;
+                        // (The view may have gone after it.)
+                        if kept {
+                            self.settle_visibility(window_manager, monitor_manager)?;
+                        }
                     }
                 }
             }
@@ -432,6 +444,11 @@ impl Executor {
             };
 
         use crate::layouts::LayoutType;
+        // On the canvas a window has its place by itself: it is told when
+        // the window is let go (`keep_where_dropped`).
+        if layout_type == LayoutType::Space {
+            return Ok(());
+        }
         // On the strip a column's width is its own: the column takes the
         // width its window was given, and no other column gives or takes.
         if layout_type == LayoutType::Scrolling {
@@ -479,10 +496,13 @@ impl Executor {
                     monitor_manager,
                 )?;
             }
-            LayoutType::Monocle | LayoutType::Floating | LayoutType::Scrolling => {
+            LayoutType::Monocle
+            | LayoutType::Floating
+            | LayoutType::Scrolling
+            | LayoutType::Space => {
                 // Monocle doesn't have adjacent windows; a floating
                 // workspace has no tiles at all. (The scrolling layout
-                // was seen to above.)
+                // and the space were seen to above.)
             }
             LayoutType::UltrawideVerticalStack
             | LayoutType::MasterStack
@@ -764,6 +784,7 @@ impl Executor {
         );
         window_manager.untrack_window(handle);
         self.rule_metadata.forget(handle);
+        monitor_manager.forget_canvas_place(handle);
 
         // Expose mode: handle window destruction while expose is active
         if let Some((monitor_handle, ws_idx)) = monitor_manager.find_window(handle) {
@@ -980,13 +1001,13 @@ impl Executor {
                 });
                 if let Some(output) = output {
                     self.focused_monitor = Some(output);
-                    // Under the scrolling layout the view follows the
-                    // keyboard.
+                    // Under the scrolling layout and the space the view
+                    // follows the keyboard.
                     let scrolls =
                         monitor_manager
                             .get_focused_workspace(output)
                             .is_some_and(|workspace| {
-                                workspace.layout == crate::layouts::LayoutType::Scrolling
+                                workspace.view_follows()
                                     && workspace.find_container(handle).is_some()
                             });
                     if scrolls {
@@ -1399,6 +1420,28 @@ impl Executor {
         ))
     }
 
+    /// A window of a space was let go on its own display: where it was put,
+    /// and as large as it was made, is its place on the canvas from then
+    /// on. Whether its place changed.
+    fn keep_where_dropped(
+        window_manager: &dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        handle: WindowHandle,
+        from: Option<crate::container::Rect>,
+        monitor: MonitorHandle,
+    ) -> bool {
+        let (Some(from), Ok(to)) = (from, queries(window_manager).rect(handle)) else {
+            return false;
+        };
+        let Some(work_area) = monitor_manager.get_adjusted_work_area(monitor, window_manager)
+        else {
+            return false;
+        };
+        monitor_manager
+            .get_focused_workspace_mut(monitor)
+            .is_some_and(|workspace| workspace.moved_on_canvas(handle, from, to, work_area))
+    }
+
     /// A tiled window was let go: with tile swapping's key held over
     /// another tile of its workspace, the two windows trade places (as
     /// `SwapDirection` has them do) and both stay tiles. Whether they did.
@@ -1433,8 +1476,7 @@ impl Executor {
         let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor) else {
             return Ok(false);
         };
-        workspace.containers.elements_mut().swap(own, target);
-        workspace.containers.focus_at(target);
+        workspace.trade_places(own, target);
         self.suppressed_windows.insert(handle);
         let laid_out =
             self.apply_workspace_layout_and_position(workspace, work_area, window_manager);
@@ -1891,12 +1933,23 @@ impl Executor {
                         )?;
 
                     if !swapped {
+                        let kept = Self::keep_where_dropped(
+                            window_manager,
+                            monitor_manager,
+                            handle,
+                            drag_state.original_rect,
+                            current_monitor_handle,
+                        );
                         self.retile_window_on_monitor(
                             window_manager,
                             monitor_manager,
                             handle,
                             current_monitor_handle,
                         )?;
+                        // (The view may have gone after it.)
+                        if kept {
+                            self.settle_visibility(window_manager, monitor_manager)?;
+                        }
                     }
                 } else {
                     log::warn!("Could not determine monitor for dropped tiled window");

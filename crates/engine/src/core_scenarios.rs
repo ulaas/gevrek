@@ -5043,3 +5043,156 @@ fn a_workspace_made_on_the_way_is_dressed_as_the_others() {
     assert_eq!(made.border_width, 7);
     assert_eq!(made.stackbar.height, 33);
 }
+
+// ---- the space: a canvas larger than the display --------------------------
+
+/// Three windows opened one after the other on a space: the third is to
+/// the right of the second, and the first is out of view.
+fn a_space() -> (WmCore, FakeDesktop, [WindowHandle; 3]) {
+    let (mut core, mut desktop) = setup(&["one"]);
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::SetLayout {
+            layout: LayoutType::Space,
+        },
+    );
+    // (As on Windows: a window is shown whole or not at all.)
+    core.monitor_manager
+        .get_focused_workspace_mut(OUTPUT)
+        .expect("workspace")
+        .scroll_whole_columns = true;
+    let windows = ["first", "second", "third"].map(|title| {
+        let window = open(&mut core, &mut desktop, title);
+        focus(&mut core, &mut desktop, window);
+        window
+    });
+    (core, desktop, windows)
+}
+
+fn on_the_canvas(core: &WmCore, window: WindowHandle) -> Rect {
+    core.monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .expect("workspace")
+        .canvas[&window]
+}
+
+fn out_of_view(core: &WmCore, window: WindowHandle) -> bool {
+    core.monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .expect("workspace")
+        .out_of_view(window)
+}
+
+#[test]
+fn on_a_space_the_keyboard_goes_to_windows_out_of_view_and_the_view_goes_along() {
+    let (mut core, mut desktop, [first, second, third]) = a_space();
+    assert!(out_of_view(&core, first) && !out_of_view(&core, third));
+    for expected in [second, first] {
+        command(
+            &mut core,
+            &mut desktop,
+            DispatchCommand::FocusDirection {
+                direction: gevrek_model::command::Direction::Left,
+            },
+        );
+        assert_eq!(desktop.focused, Some(expected));
+        assert!(!out_of_view(&core, expected));
+    }
+    assert!(out_of_view(&core, third));
+    // The first and the one right of it trade places, and the keyboard
+    // stays with the first.
+    let (was, other) = (on_the_canvas(&core, first), on_the_canvas(&core, second));
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::SwapDirection {
+            direction: gevrek_model::command::Direction::Right,
+        },
+    );
+    assert_eq!(on_the_canvas(&core, first), other);
+    assert_eq!(on_the_canvas(&core, second), was);
+    assert_eq!(desktop.focused, Some(first));
+    assert!(!out_of_view(&core, first));
+}
+
+#[test]
+fn a_window_of_a_space_stays_where_it_is_let_go() {
+    let (mut core, mut desktop, [_, second, third]) = a_space();
+    let (place, other) = (on_the_canvas(&core, third), on_the_canvas(&core, second));
+    let mut rect = desktop.window(third).rect;
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(third))
+        .expect("taken");
+    rect.x -= 200;
+    rect.y += 150;
+    desktop.windows.get_mut(&third).unwrap().rect = rect;
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(third))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    let now = on_the_canvas(&core, third);
+    assert_eq!((now.x, now.y), (place.x - 200, place.y + 150));
+    assert_eq!((now.width, now.height), (place.width, place.height));
+    assert_eq!(on_the_canvas(&core, second), other, "no other moved");
+
+    // Moved by a key: its place moves as well.
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::MoveActive {
+            delta_x: 30,
+            delta_y: -20,
+        },
+    );
+    let keyed = on_the_canvas(&core, third);
+    assert_eq!((keyed.x, keyed.y), (now.x + 30, now.y - 20));
+    let now = keyed;
+
+    // Its left edge pulled in: smaller, its right edge where it was.
+    let before = desktop.window(third).rect;
+    core.handle_window_event(&mut desktop, WindowEvent::DragStarted(third))
+        .expect("taken");
+    let after = Rect::new(before.x + 100, before.y, before.width - 100, before.height);
+    desktop.windows.get_mut(&third).unwrap().rect = after;
+    core.handle_window_event(
+        &mut desktop,
+        WindowEvent::Resized(third, after.width, after.height),
+    )
+    .expect("resized");
+    core.handle_window_event(&mut desktop, WindowEvent::DragEnded(third))
+        .expect("let go");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    let resized = on_the_canvas(&core, third);
+    assert_eq!(resized.x, now.x + 100);
+    assert_eq!(resized.width, now.width - 100);
+    assert_eq!(resized.height, now.height);
+}
+
+#[test]
+fn the_places_of_a_space_are_saved_with_the_session_and_forgotten_with_the_window() {
+    let (mut core, mut desktop, [first, second, third]) = a_space();
+    core.monitor_manager
+        .get_focused_workspace_mut(OUTPUT)
+        .unwrap()
+        .canvas
+        .insert(first, Rect::new(-700, 2000, 600, 500));
+    let saved = core.session_state(&desktop);
+    let saved: crate::persistence::WindowManagerState =
+        serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    // Started again: the windows were laid out anew.
+    core.monitor_manager
+        .get_focused_workspace_mut(OUTPUT)
+        .unwrap()
+        .canvas
+        .clear();
+    core.restore_session(&mut desktop, &saved).unwrap();
+    assert_eq!(on_the_canvas(&core, first), Rect::new(-700, 2000, 600, 500));
+    for window in [second, third] {
+        assert!(on_the_canvas(&core, window).width > 0);
+    }
+
+    desktop.windows.remove(&first);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(first))
+        .expect("gone");
+    let workspace = core.monitor_manager.get_focused_workspace(OUTPUT).unwrap();
+    assert!(!workspace.canvas.contains_key(&first));
+}

@@ -126,6 +126,11 @@ pub enum LayoutType {
     /// own and no other window changes its size; the view follows the
     /// keyboard.
     Scrolling,
+    /// A canvas larger than the display, of which the display shows a
+    /// part: every window has a place and a size of its own on it, one
+    /// that opens gets the nearest free room beside the window with the
+    /// keyboard and no other moves; the view follows the keyboard.
+    Space,
 }
 
 impl LayoutType {
@@ -143,6 +148,7 @@ impl LayoutType {
             LayoutType::Dwindle,
             LayoutType::Floating,
             LayoutType::Scrolling,
+            LayoutType::Space,
         ]
     }
 
@@ -160,6 +166,7 @@ impl LayoutType {
             LayoutType::Dwindle => "Dwindle",
             LayoutType::Floating => "Floating",
             LayoutType::Scrolling => "Scrolling",
+            LayoutType::Space => "Space",
         }
     }
 
@@ -178,6 +185,9 @@ impl LayoutType {
             LayoutType::Dwindle => "Corner dwindle pattern",
             LayoutType::Floating => "No tiling: windows float, new ones in the middle",
             LayoutType::Scrolling => "Columns on an endless strip; the view follows the keyboard",
+            LayoutType::Space => {
+                "Windows at places of their own on a canvas larger than the display"
+            }
         }
     }
 
@@ -195,6 +205,7 @@ impl LayoutType {
             LayoutType::Dwindle => "dwindle",
             LayoutType::Floating => "floating",
             LayoutType::Scrolling => "scrolling",
+            LayoutType::Space => "space",
         }
     }
 }
@@ -217,8 +228,9 @@ impl FromStr for LayoutType {
             "dwindle" => Ok(Self::Dwindle),
             "floating" | "float" => Ok(Self::Floating),
             "scrolling" | "scroll" => Ok(Self::Scrolling),
+            "space" | "canvas" => Ok(Self::Space),
             _ => Err(format!(
-                "Unknown layout '{value}'; use bsp, grid, columns, rows, monocle, ultrawide, master, centered, spiral, dwindle, floating, or scrolling"
+                "Unknown layout '{value}'; use bsp, grid, columns, rows, monocle, ultrawide, master, centered, spiral, dwindle, floating, scrolling, or space"
             )),
         }
     }
@@ -337,7 +349,8 @@ pub struct WindowSizes {
     /// Scrolling: how wide a column is when its window opens, as a share
     /// of the display's width (0.1 to 1.0). Columns wider than half leave
     /// the next one partly in view, cut off at the display's edge, until
-    /// the view moves along the strip.
+    /// the view moves along the strip. Space: how wide a window is when it
+    /// opens.
     pub column_width: f32,
     /// The sizes of the first windows, by their place (the first window,
     /// the second, ...), each a share of the display (0.1 to 1.0).

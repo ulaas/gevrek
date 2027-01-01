@@ -8,6 +8,7 @@ mod monocle;
 mod room;
 mod rows;
 mod scrolling;
+pub(crate) mod space;
 mod spiral;
 
 pub use bsp::{
@@ -269,6 +270,9 @@ pub fn apply_layout_configured(
         // Nothing is tiled: the workspace keeps no containers under this
         // layout (`Workspace::sync_floating_layout`).
         LayoutType::Floating => {}
+        // The workspace has the places and the view, and has put the
+        // containers there itself (`Workspace::lay_on_canvas`).
+        LayoutType::Space => {}
         LayoutType::Scrolling => {
             let layout = match config.scroll_offset {
                 Some(offset) => ScrollingLayout::at(offset),

@@ -20,6 +20,9 @@ impl Executor {
                 let rect = queries(window_manager)
                     .rect(active)
                     .map_err(anyhow::Error::msg)?;
+                if self.move_on_canvas(window_manager, monitor_manager, active, delta_x, delta_y) {
+                    return Ok(());
+                }
                 effect(
                     window_manager,
                     Effect::Configure {

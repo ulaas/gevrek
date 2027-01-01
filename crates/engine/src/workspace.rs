@@ -345,6 +345,28 @@ pub struct Workspace {
     #[serde(skip)]
     pub scroll_held: Option<usize>,
 
+    /// Under the space layout: where each window is on the canvas
+    /// (`layouts::space`), the gaps around it included. Kept while the
+    /// window is away (minimised, floating, on another workspace) and
+    /// while the workspace has another layout, until the window is gone.
+    #[serde(skip)]
+    pub canvas: HashMap<WindowHandle, Rect>,
+
+    /// Under the space layout: the point of the canvas at the top left
+    /// corner of the room the windows have on the display.
+    #[serde(skip)]
+    pub camera: (i32, i32),
+
+    /// As `scroll_held`, for the space: the container (its id) that had
+    /// the keyboard when the view was moved by itself.
+    #[serde(skip)]
+    pub camera_held: Option<usize>,
+
+    /// Under the space layout: the window that had the keyboard at the
+    /// last layout pass, beside which the next one opens.
+    #[serde(skip)]
+    pub canvas_last: Option<WindowHandle>,
+
     /// What the workspace shows changed, and the windows have not been
     /// shown and hidden to match yet: which columns are out of view, the
     /// tab in front of a group, a window that came (it may have been out
@@ -499,6 +521,10 @@ impl Workspace {
             scroll_offset: 0,
             scroll_whole_columns: crate::layouts::scrolling_whole_columns_only(),
             scroll_held: None,
+            canvas: HashMap::new(),
+            camera: (0, 0),
+            camera_held: None,
+            canvas_last: None,
             visibility_stale: false,
             expose_state: None,
         }
@@ -862,6 +888,10 @@ impl Workspace {
     /// first (it is done last), then the turn.
     fn edge_as_laid(&self, seen: EdgeDirection) -> EdgeDirection {
         use EdgeDirection::{Down, Left, Right, Up};
+        // (A space is neither turned nor mirrored.)
+        if self.layout == LayoutType::Space {
+            return seen;
+        }
         let unmirrored = match seen {
             Left if self.layout_flip_horizontal => Right,
             Right if self.layout_flip_horizontal => Left,
@@ -962,6 +992,9 @@ impl Workspace {
                 }
                 EdgeDirection::Up | EdgeDirection::Down => false,
             },
+            LayoutType::Space => {
+                self.resize_on_canvas(container_idx, direction, delta_px, work_area)
+            }
             _ => false,
         }
     }
@@ -1108,6 +1141,26 @@ impl Workspace {
             }
             LayoutType::Scrolling if axis.includes_horizontal() => {
                 self.resize_column(container_idx, delta_px, work_area)
+            }
+            LayoutType::Space => {
+                let mut resized = false;
+                if axis.includes_horizontal() {
+                    resized |= self.resize_on_canvas(
+                        container_idx,
+                        EdgeDirection::Right,
+                        delta_px,
+                        work_area,
+                    );
+                }
+                if axis.includes_vertical() {
+                    resized |= self.resize_on_canvas(
+                        container_idx,
+                        EdgeDirection::Down,
+                        delta_px,
+                        work_area,
+                    );
+                }
+                resized
             }
             _ => false,
         }
@@ -1714,8 +1767,8 @@ impl Workspace {
             self.sync_bsp_split_ratios(active_containers.len());
         }
 
-        // Out of view is the scrolling layout's word, said anew at every
-        // pass; under any other layout every container is in view.
+        // Out of view is the scrolling layout's word (and the space's),
+        // said anew at every pass; under any other layout every container is in view.
         for container in &mut active_containers {
             container.offscreen = false;
         }
@@ -1786,6 +1839,10 @@ impl Workspace {
             }
         }
 
+        if self.layout == LayoutType::Space {
+            self.lay_on_canvas(work_area, &mut active_containers);
+        }
+
         let config = LayoutConfig {
             scroll_first: self.scroll_first,
             scroll_offset: (self.layout == LayoutType::Scrolling && !self.scroll_whole_columns)
@@ -1820,7 +1877,9 @@ impl Workspace {
         // the gap at the sides that of the top's share of the height: on
         // a wide display, wider at the sides than above and below.)
         let room = work_area.with_padding(self.outer_gaps());
-        if self.layout_rotation != 0 {
+        // (Not a space: its windows are where they were put.)
+        let turns = self.layout != LayoutType::Space;
+        if turns && self.layout_rotation != 0 {
             for container in &mut active_containers {
                 container.rect = rotate_layout_rect(container.rect, room, self.layout_rotation);
             }
@@ -1828,7 +1887,7 @@ impl Workspace {
 
         // Flip: mirror the laid-out rects across the
         // workspace mid-axis, after rotation.
-        if self.layout_flip_horizontal || self.layout_flip_vertical {
+        if turns && (self.layout_flip_horizontal || self.layout_flip_vertical) {
             for container in &mut active_containers {
                 container.rect = flip_layout_rect(
                     container.rect,
@@ -1867,11 +1926,15 @@ impl Workspace {
 
         // A window that will not be as small as its tile gets the room
         // its neighbours can spare. (Not where one window has the whole
-        // display, nor on the strip, whose columns have their own widths.)
+        // display, nor on the strip or the canvas, whose windows have
+        // their own sizes.)
         if !self.smallest_sizes.is_empty()
             && !matches!(
                 self.layout,
-                LayoutType::Monocle | LayoutType::Floating | LayoutType::Scrolling
+                LayoutType::Monocle
+                    | LayoutType::Floating
+                    | LayoutType::Scrolling
+                    | LayoutType::Space
             )
         {
             // (A tile is as large as the largest that one of its windows
@@ -1933,6 +1996,9 @@ impl Workspace {
     /// layout; a wheel, fingers on a touchpad). It stays there until the
     /// keyboard goes to another column. Returns whether it moved.
     pub fn scroll_view(&mut self, by: i32, work_area: Rect) -> bool {
+        if self.layout == LayoutType::Space {
+            return !self.scroll_whole_columns && self.pan_view((by, 0), work_area);
+        }
         if self.layout != LayoutType::Scrolling || self.scroll_whole_columns {
             return false;
         }
@@ -2030,10 +2096,300 @@ impl Workspace {
         true
     }
 
-    /// Whether this workspace is a strip whose view can be moved by
-    /// itself (the scrolling layout, where part of a column can be shown).
+    /// Whether this workspace is a strip or a canvas whose view can be
+    /// moved by itself (where part of a window can be shown).
     pub fn scrolls_freely(&self) -> bool {
-        self.layout == LayoutType::Scrolling && !self.scroll_whole_columns
+        self.view_follows() && !self.scroll_whole_columns
+    }
+
+    /// Whether the display shows a part of what the workspace holds, and
+    /// that part follows the keyboard (the scrolling layout, the space).
+    pub fn view_follows(&self) -> bool {
+        matches!(self.layout, LayoutType::Scrolling | LayoutType::Space)
+    }
+
+    /// Where a container is on the canvas (the space layout).
+    pub fn canvas_place(&self, container_idx: usize) -> Option<Rect> {
+        self.containers
+            .get(container_idx)?
+            .windows
+            .iter()
+            .find_map(|window| self.canvas.get(window))
+            .copied()
+    }
+
+    fn set_canvas_place(&mut self, container_idx: usize, place: Rect) {
+        let Some(container) = self.containers.get(container_idx) else {
+            return;
+        };
+        for window in container.windows.iter() {
+            self.canvas.insert(*window, place);
+        }
+    }
+
+    /// The space layout: every container has a place on the canvas, the
+    /// view follows the keyboard, and the containers are put where they
+    /// are seen from there.
+    fn lay_on_canvas(&mut self, work_area: Rect, containers: &mut [Container]) {
+        use crate::layouts::space;
+        let room = work_area.with_padding(self.outer_gaps());
+        let room = Rect::new(room.x, room.y, room.width.max(1), room.height.max(1));
+        let size = (room.width, room.height);
+        let inner = self.inner_gaps();
+        let focused = self.containers.focused().map(|container| container.id);
+
+        let mut places: Vec<Option<Rect>> = Vec::with_capacity(containers.len());
+        for container in containers.iter() {
+            // (A window that left its group still has the group's place:
+            // it is given one of its own.)
+            let known = container
+                .windows
+                .iter()
+                .find_map(|window| self.canvas.get(window).copied())
+                .filter(|place| !places.contains(&Some(*place)));
+            places.push(known);
+        }
+        // The space was just chosen for windows that have been laid out:
+        // they stay where they are, but for those that lie on another.
+        if places.iter().all(Option::is_none) {
+            let mut order: Vec<usize> = (0..containers.len()).collect();
+            // (Of several on one another the one with the keyboard.)
+            order.sort_by_key(|index| Some(containers[*index].id) != focused);
+            for index in order {
+                let tile = containers[index].rect;
+                if tile.width <= 0 || tile.height <= 0 {
+                    continue;
+                }
+                let place = Rect::new(
+                    tile.x - inner.left / 2 - room.x + self.camera.0,
+                    tile.y - inner.top / 2 - room.y + self.camera.1,
+                    tile.width + inner.left / 2 + inner.right / 2,
+                    tile.height + inner.top / 2 + inner.bottom / 2,
+                );
+                let place = space::kept_to(place, size);
+                if !places
+                    .iter()
+                    .flatten()
+                    .any(|other| space::overlap(&place, other))
+                {
+                    places[index] = Some(place);
+                }
+            }
+        }
+        // The others in the nearest free room beside the window with the
+        // keyboard. (Free: also of the windows that may come back.)
+        let beside = containers
+            .iter()
+            .position(|container| Some(container.id) == focused)
+            .and_then(|index| places[index])
+            .or_else(|| {
+                let last = self.canvas_last?;
+                let index = containers
+                    .iter()
+                    .position(|container| container.contains_window(last))?;
+                places[index]
+            })
+            .or_else(|| places.iter().flatten().next().copied());
+        let mut beside = beside;
+        let mut taken: Vec<Rect> = self.canvas.values().copied().collect();
+        taken.extend(places.iter().flatten());
+        for (index, container) in containers.iter().enumerate() {
+            if places[index].is_some() {
+                continue;
+            }
+            let smallest = container
+                .windows
+                .iter()
+                .filter_map(|window| self.smallest_sizes.get(window))
+                .fold((0, 0), |most, size| {
+                    (most.0.max(size.0), most.1.max(size.1))
+                });
+            let width =
+                crate::layouts::scrolling_column_width(self.sizes.new_column_width(), room.width)
+                    .max(smallest.0 + inner.left / 2 + inner.right / 2);
+            let wanted = space::kept_to(
+                Rect::new(self.camera.0, self.camera.1, width, room.height),
+                size,
+            );
+            let place = match beside {
+                Some(beside) => space::free_place(beside, (wanted.width, wanted.height), &taken),
+                None => wanted,
+            };
+            beside = beside.or(Some(place));
+            taken.push(place);
+            places[index] = Some(place);
+        }
+
+        let places: Vec<Rect> = places.into_iter().flatten().collect();
+        for (container, place) in containers.iter().zip(&places) {
+            for window in container.windows.iter() {
+                self.canvas.insert(*window, *place);
+            }
+        }
+        // The view follows the keyboard, unless it was moved by itself
+        // and the keyboard is still where it was then.
+        if self.camera_held.is_none() || self.camera_held != focused {
+            self.camera_held = None;
+            let index = containers
+                .iter()
+                .position(|container| Some(container.id) == focused)
+                .unwrap_or(0);
+            if let Some(place) = places.get(index) {
+                let place = space::kept_to(*place, size);
+                self.camera = space::followed(self.camera, &place, size);
+            }
+        }
+        self.canvas_last = self.focused_window().or(self.canvas_last);
+        for (container, place) in containers.iter_mut().zip(&places) {
+            let (rect, out) = space::seen(
+                place,
+                self.camera,
+                &work_area,
+                &room,
+                self.scroll_whole_columns,
+            );
+            container.set_rect(rect);
+            container.offscreen = out;
+        }
+    }
+
+    /// Move the view over the canvas (the space layout), no further than
+    /// the windows go and not to where none is in view. It stays there
+    /// until the keyboard goes to another window; a window that left the
+    /// view hands the keyboard to the one nearest the view's middle.
+    /// Returns whether it moved.
+    pub fn pan_view(&mut self, by: (i32, i32), work_area: Rect) -> bool {
+        use crate::layouts::space;
+        if self.layout != LayoutType::Space {
+            return false;
+        }
+        let room = work_area.with_padding(self.outer_gaps());
+        let size = (room.width.max(1), room.height.max(1));
+        let places: Vec<(usize, Rect)> = self
+            .active_container_indices()
+            .into_iter()
+            .filter_map(|index| Some((index, self.canvas_place(index)?)))
+            .collect();
+        let all: Vec<Rect> = places.iter().map(|(_, place)| *place).collect();
+        let now = space::panned(self.camera, by, &all, size);
+        if now == self.camera {
+            return false;
+        }
+        let in_view: Vec<(usize, Rect)> = places
+            .into_iter()
+            .filter(|(_, place)| {
+                !space::seen(place, now, &work_area, &room, self.scroll_whole_columns).1
+            })
+            .collect();
+        let middle = |start: i32, length: i32| i64::from(start) * 2 + i64::from(length);
+        let Some((nearest, _)) = in_view.iter().min_by_key(|(_, place)| {
+            let x = middle(place.x, place.width) - middle(now.0, size.0);
+            let y = middle(place.y, place.height) - middle(now.1, size.1);
+            x.pow(2) + y.pow(2)
+        }) else {
+            return false;
+        };
+        let focused = self.containers.focused_idx();
+        if !in_view.iter().any(|(index, _)| *index == focused) {
+            self.containers.focus_at(*nearest);
+        }
+        self.camera = now;
+        self.camera_held = self.containers.focused().map(|container| container.id);
+        true
+    }
+
+    /// One edge of a window moved outwards by so many pixels (inwards: a
+    /// negative number). No other window gives or takes.
+    fn resize_on_canvas(
+        &mut self,
+        container_idx: usize,
+        edge: EdgeDirection,
+        by: i32,
+        work_area: Rect,
+    ) -> bool {
+        let room = work_area.with_padding(self.outer_gaps());
+        let Some(place) = self.canvas_place(container_idx) else {
+            return false;
+        };
+        let mut wanted = place;
+        match edge {
+            EdgeDirection::Left | EdgeDirection::Right => {
+                wanted.width = wanted.width.saturating_add(by);
+            }
+            EdgeDirection::Up | EdgeDirection::Down => {
+                wanted.height = wanted.height.saturating_add(by);
+            }
+        }
+        let mut wanted = crate::layouts::space::kept_to(wanted, (room.width, room.height));
+        // (The edge on the other side stays where it is.)
+        match edge {
+            EdgeDirection::Left => wanted.x = place.x + place.width - wanted.width,
+            EdgeDirection::Up => wanted.y = place.y + place.height - wanted.height,
+            EdgeDirection::Right | EdgeDirection::Down => {}
+        }
+        if wanted == place {
+            return false;
+        }
+        self.set_canvas_place(container_idx, wanted);
+        true
+    }
+
+    /// A window was moved or resized by hand (the space layout): what it
+    /// moved by on the display it moves by on the canvas. Under a lock it
+    /// keeps its size. Returns whether its place changed.
+    pub fn moved_on_canvas(
+        &mut self,
+        handle: WindowHandle,
+        from: Rect,
+        to: Rect,
+        work_area: Rect,
+    ) -> bool {
+        if self.layout != LayoutType::Space {
+            return false;
+        }
+        let Some(index) = self.find_container(handle) else {
+            return false;
+        };
+        let Some(place) = self.canvas_place(index) else {
+            return false;
+        };
+        let resized = (from.width, from.height) != (to.width, to.height);
+        if resized && self.layout_locked {
+            return false;
+        }
+        let room = work_area.with_padding(self.outer_gaps());
+        let wanted = Rect::new(
+            place.x.saturating_add(to.x.saturating_sub(from.x)),
+            place.y.saturating_add(to.y.saturating_sub(from.y)),
+            place
+                .width
+                .saturating_add(to.width.saturating_sub(from.width)),
+            place
+                .height
+                .saturating_add(to.height.saturating_sub(from.height)),
+        );
+        let wanted = crate::layouts::space::kept_to(wanted, (room.width, room.height));
+        if wanted == place {
+            return false;
+        }
+        self.set_canvas_place(index, wanted);
+        true
+    }
+
+    /// Two containers trade places, and the keyboard stays with the first:
+    /// in the layout's order, or on the canvas.
+    pub fn trade_places(&mut self, one: usize, other: usize) {
+        if self.layout == LayoutType::Space {
+            if let (Some(first), Some(second)) = (self.canvas_place(one), self.canvas_place(other))
+            {
+                self.set_canvas_place(one, second);
+                self.set_canvas_place(other, first);
+            }
+            self.containers.focus_at(one);
+            return;
+        }
+        self.containers.elements_mut().swap(one, other);
+        self.containers.focus_at(other);
     }
 
     /// No column is out of view any more (the layout is not applied:
@@ -2153,11 +2509,19 @@ impl Workspace {
 
     /// Swap focused container with next container
     pub fn swap_container_with_next(&mut self) {
+        if self.layout == LayoutType::Space && !self.containers.is_empty() {
+            let (at, count) = (self.containers.focused_idx(), self.containers.len());
+            return self.trade_places(at, (at + 1) % count);
+        }
         self.containers.swap_with_next();
     }
 
     /// Swap focused container with previous container
     pub fn swap_container_with_previous(&mut self) {
+        if self.layout == LayoutType::Space && !self.containers.is_empty() {
+            let (at, count) = (self.containers.focused_idx(), self.containers.len());
+            return self.trade_places(at, (at + count - 1) % count);
+        }
         self.containers.swap_with_previous();
     }
 

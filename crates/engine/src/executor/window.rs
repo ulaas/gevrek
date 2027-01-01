@@ -204,6 +204,78 @@ impl Executor {
         Some(primary * primary + perpendicular * perpendicular * 4)
     }
 
+    /// The space layout: the container that is next to a window's own on
+    /// the canvas in a direction. One that lies beyond the window's own
+    /// side there comes before one that only lies a little further that
+    /// way (two windows side by side, one a few pixels lower: down from
+    /// the other goes to what is below it, if anything is).
+    fn beside_on_canvas(
+        workspace: &crate::workspace::Workspace,
+        window: WindowHandle,
+        direction: Direction,
+    ) -> Option<usize> {
+        if workspace.layout != crate::layouts::LayoutType::Space {
+            return None;
+        }
+        let own = workspace.find_container(window)?;
+        let from = workspace.canvas_place(own)?;
+        let (x, y) = (from.x + from.width / 2, from.y + from.height / 2);
+        (0..workspace.containers.len())
+            .filter(|index| *index != own)
+            .filter_map(|index| {
+                let place = workspace.canvas_place(index)?;
+                let score = Self::directional_score(from, place, direction)?;
+                let (to_x, to_y) = (place.x + place.width / 2, place.y + place.height / 2);
+                let beyond = match direction {
+                    Direction::Left | Direction::Right => (to_x - x).abs() >= from.width / 2,
+                    _ => (to_y - y).abs() >= from.height / 2,
+                };
+                Some((!beyond, score, index))
+            })
+            .min()
+            .map(|(_, _, index)| index)
+    }
+
+    /// A window of a space moved by a command: its place on the canvas
+    /// moves, and the view follows it. `false` for a window that has no
+    /// place on the canvas of a workspace on screen.
+    pub(super) fn move_on_canvas(
+        &mut self,
+        window_manager: &dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        window: WindowHandle,
+        by_x: i32,
+        by_y: i32,
+    ) -> bool {
+        let Some((monitor, index)) = monitor_manager.find_window(window) else {
+            return false;
+        };
+        let Some(work_area) = monitor_manager.get_adjusted_work_area(monitor, window_manager)
+        else {
+            return false;
+        };
+        if monitor_manager
+            .get_workspaces(monitor)
+            .is_none_or(|workspaces| workspaces.focused_idx() != index)
+        {
+            return false;
+        }
+        let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor) else {
+            return false;
+        };
+        let on_canvas = workspace.layout == crate::layouts::LayoutType::Space
+            && workspace.find_container(window).is_some();
+        if !on_canvas {
+            return false;
+        }
+        let from = crate::container::Rect::new(0, 0, 1, 1);
+        let to = crate::container::Rect::new(by_x, by_y, 1, 1);
+        if workspace.moved_on_canvas(window, from, to, work_area) {
+            self.mark_layout_dirty(monitor);
+        }
+        true
+    }
+
     pub(super) fn focus_direction(
         &mut self,
         window_manager: &mut dyn Desktop,
@@ -239,6 +311,15 @@ impl Executor {
                 // (Brings its column into view before it has the keyboard.)
                 return self.focus_managed_window(window_manager, monitor_manager, target);
             }
+        }
+        // On the canvas the windows are where they are, in view or not.
+        if let Some(index) = Self::beside_on_canvas(workspace, active, direction) {
+            let target = workspace
+                .containers
+                .get(index)
+                .and_then(|container| container.focused_window())
+                .ok_or_else(|| anyhow::anyhow!("No window exists in the requested direction"))?;
+            return self.focus_managed_window(window_manager, monitor_manager, target);
         }
         let current_rect = queries(window_manager)
             .rect(active)
@@ -308,6 +389,8 @@ impl Executor {
                     }
                     _ => None,
                 }
+            } else if workspace.layout == crate::layouts::LayoutType::Space {
+                Self::beside_on_canvas(workspace, active, direction)
             } else {
                 workspace
                     .containers
@@ -328,11 +411,7 @@ impl Executor {
         let workspace = monitor_manager
             .get_focused_workspace_mut(monitor.handle)
             .ok_or_else(|| anyhow::anyhow!("The active monitor has no focused workspace"))?;
-        workspace
-            .containers
-            .elements_mut()
-            .swap(active_index, target_index);
-        workspace.containers.focus_at(target_index);
+        workspace.trade_places(active_index, target_index);
         self.apply_workspace_layout_and_position(workspace, work_area, window_manager)?;
         // (The view may have followed the column: scrolling layout.)
         self.settle_visibility(window_manager, monitor_manager)?;
@@ -1292,14 +1371,13 @@ impl Executor {
                 &mut changes,
             )?;
             self.apply_changes(window_manager, changes);
-            // Under the scrolling layout the view follows the keyboard:
-            // the window's column is brought into view (and shown) before
+            // Under the scrolling layout and the space the view follows
+            // the keyboard: the window (its column) is brought into view (and shown) before
             // it is given the keyboard.
             let scrolls = monitor_manager
                 .get_focused_workspace(found.output)
                 .is_some_and(|workspace| {
-                    workspace.layout == crate::layouts::LayoutType::Scrolling
-                        && workspace.find_container(target).is_some()
+                    workspace.view_follows() && workspace.find_container(target).is_some()
                 });
             if scrolls {
                 self.mark_layout_dirty(found.output);

@@ -135,6 +135,10 @@ pub struct WindowState {
     /// Container index within workspace (for tiled windows)
     #[serde(default)]
     pub container_index: Option<usize>,
+    /// Its place on its workspace's canvas (the space layout), where it
+    /// has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_place: Option<crate::container::Rect>,
 }
 
 /// The workspace a display showed when a session was saved.

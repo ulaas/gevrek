@@ -222,6 +222,8 @@ impl WmCore {
                         .iter()
                         .any(|w| *w == window.handle)
                 }),
+                canvas_place: workspace
+                    .and_then(|workspace| workspace.canvas.get(&window.handle).copied()),
                 container_index: workspace.and_then(|workspace| {
                     workspace
                         .containers
