@@ -1035,7 +1035,8 @@ pub fn ask(setting: Setting, wm: Value, typed: &str, patience: Duration) -> Vec<
             let sum = sum.map(|sum| Found::of_answer(&sum, Sign::Text));
             let mut found: Vec<Found> = sum.into_iter().collect();
             found.extend(tools.first(typed, &now));
-            found.extend(tools.after(typed));
+            let answered = !found.is_empty();
+            found.extend(tools.after(typed, answered));
             found
         });
         if !tools.waits() || begun.elapsed() > patience {
@@ -1254,8 +1255,9 @@ impl Tools {
     }
 
     /// What is found by a name without a tool's word, to stand after the
-    /// programs.
-    pub fn after(&mut self, typed: &str) -> Vec<Found> {
+    /// programs. `answered`: what is typed has an answer already, and files
+    /// have to be named so, not only to have its letters in their names.
+    pub fn after(&mut self, typed: &str, answered: bool) -> Vec<Found> {
         let typed = typed.trim();
         let mut found = Vec::new();
         if typed.is_empty() {
@@ -1350,9 +1352,13 @@ impl Tools {
         );
         let index = held(&INDEX).places.clone();
         found.extend(
-            files::find(&index, typed, 3)
-                .into_iter()
-                .map(|place| self.of_place(place, false)),
+            if answered {
+                files::find_named(&index, typed, 3)
+            } else {
+                files::find(&index, typed, 3)
+            }
+            .into_iter()
+            .map(|place| self.of_place(place, false)),
         );
         found[settled..].sort_by_key(|one| std::cmp::Reverse(self.used.count(&one.title)));
         found
@@ -3283,7 +3289,7 @@ mod tests {
         // Not yet: the word alone may be a program's name.
         assert!(tools.asked("emoji").is_none());
         assert!(tools.asked("nothing here").is_none());
-        assert_eq!(tools.after("emo")[0].act, Act::Type("emoji ".into()));
+        assert_eq!(tools.after("emo", false)[0].act, Act::Type("emoji ".into()));
     }
 
     #[test]
@@ -3322,7 +3328,7 @@ mod tests {
     #[test]
     fn a_snippet_asks_for_what_it_needs() {
         let mut tools = tools();
-        assert_eq!(tools.after(";sig")[0].act, Act::Copy("Best".into()));
+        assert_eq!(tools.after(";sig", false)[0].act, Act::Copy("Best".into()));
         assert_eq!(
             tools.asked("snip ;hi").unwrap()[0].act,
             Act::Type("snip ;hi ".into())
@@ -3350,7 +3356,7 @@ mod tests {
     fn a_script_is_run_once_it_has_what_it_needs() {
         let mut tools = tools();
         assert_eq!(
-            tools.after("lights")[0].act,
+            tools.after("lights", false)[0].act,
             Act::Type("run Lights off ".into())
         );
         assert_eq!(tools.asked("run lights off").unwrap()[0].act, Act::Nothing);
@@ -3490,12 +3496,12 @@ mod tests {
         let mut tools = tools();
         let pack = "schema = 1\nslug = \"a\"\ntitle = \"Work\"\n[[commands]]\nname = \"t\"\ntitle = \"Open ticket\"\nurl = \"https://t/{arg}\"\narg = \"Number\"\n[[commands]]\nname = \"b\"\ntitle = \"Open board\"\nurl = \"https://b\"\n";
         tools.packs = packs::read(pack, Path::new("x")).unwrap();
-        let ticket = &tools.after("open")[0];
+        let ticket = &tools.after("open", false)[0];
         assert_eq!(ticket.act, Act::Type("ext Open ticket ".into()));
         let found = tools.asked("ext open ticket 7 a").unwrap();
         assert_eq!(found[0].act, Act::Open("https://t/7%20a".into()));
         tools.chosen(&Act::Open("https://b".into()), "Open board");
-        assert_eq!(tools.after("open")[0].title, "Open board");
+        assert_eq!(tools.after("open", false)[0].title, "Open board");
     }
 
     #[test]
@@ -3569,7 +3575,7 @@ mod tests {
         );
         assert!(tools.first("github.com", &now).is_empty());
         assert_eq!(
-            tools.after("github.com")[0].act,
+            tools.after("github.com", false)[0].act,
             Act::Open("https://github.com".into())
         );
     }

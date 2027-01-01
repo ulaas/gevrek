@@ -669,9 +669,10 @@ for a pass of their own. Sizes as in 2f.
 
 **Faults**
 
-- [ ] **any** (S) G1 A tool that has an answer is not followed by files that
-      match loosely: `gevrek ask "72 f to c"` prints the degrees and then
-      files with those letters somewhere in their names. (Seen 2027-01-01.)
+- [x] **any** (S) G1 A tool that has an answer is not followed by files that
+      match loosely: `gevrek ask "72 f to c"` printed the degrees and then
+      files with those letters somewhere in their names. *(2027-01-01: with
+      an answer, every word has to begin a word of the file's name.)*
 - [ ] **W** (S-M) G2 Snippets are not put in where a password is typed: such
       a field is not told apart from others (`crates/system/src/typing.rs`).
 - [ ] **W** (M) G3 `menu` finds what is in a menu a program draws itself;

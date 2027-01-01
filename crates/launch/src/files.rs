@@ -201,6 +201,21 @@ pub fn find<'a>(places: &'a [Place], typed: &str, most: usize) -> Vec<&'a Place>
         .collect()
 }
 
+/// Of those, the ones that are named so: every word typed begins a word of
+/// the name.
+pub fn find_named<'a>(places: &'a [Place], typed: &str, most: usize) -> Vec<&'a Place> {
+    let words = plain(typed);
+    let mut found = find(places, typed, usize::MAX);
+    found.retain(|place| {
+        words.split_whitespace().all(|word| {
+            let mut parts = place.name.split(|c: char| !c.is_alphanumeric());
+            parts.any(|part| part.starts_with(word))
+        })
+    });
+    found.truncate(most);
+    found
+}
+
 /// What stands in a folder that is being typed (`~/doc`, `C:\Us`), folders
 /// first.
 pub fn beside(typed: &str, home: &Path, most: usize) -> Vec<Place> {
@@ -305,6 +320,23 @@ pub fn latest_download(folder: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_named_so_are_told_from_those_with_the_letters_somewhere() {
+        let place = |name: &str| Place {
+            path: PathBuf::from("/home/ada").join(name),
+            folder: false,
+            name: name.to_string(),
+        };
+        let places = [place("af72e5f-topics.txt"), place("oven 72 f to c.txt")];
+        let names = |found: Vec<&Place>| {
+            let names = found.iter().map(|place| place.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(find(&places, "72 f to c", 3).len(), 2);
+        let named = names(find_named(&places, "72 F to c", 3));
+        assert_eq!(named, ["oven 72 f to c.txt"]);
+    }
 
     #[test]
     fn the_newest_picture_is_first_and_what_is_none_is_left() {

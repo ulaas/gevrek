@@ -1062,7 +1062,7 @@ impl Launcher {
             Vec::new()
         };
         let first = found.len();
-        found.extend(self.tools.after(&typed));
+        found.extend(self.tools.after(&typed, first > 0));
         (found, first, false)
     }
 
