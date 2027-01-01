@@ -997,6 +997,7 @@ impl WlDesktop {
             has_owner: window.surface.has_parent(),
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: Default::default(),
             workspace: None,
             workspace_index: None,

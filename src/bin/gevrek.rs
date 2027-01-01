@@ -106,6 +106,15 @@ struct Cli {
     command: Commands,
 }
 
+/// What `gevrek unsaved` does with what is not in the file.
+#[derive(Subcommand, Debug, PartialEq)]
+enum UnsavedAction {
+    /// Write the running configuration into the file
+    Save,
+    /// Go back to what the file says
+    Drop,
+}
+
 /// What `gevrek wallpaper` changes.
 #[derive(Subcommand, Debug, PartialEq)]
 enum WallpaperAction {
@@ -497,6 +506,24 @@ enum Commands {
     Push {
         /// Path to the graph JSON file
         file: PathBuf,
+    },
+
+    /// Change one setting of the running configuration: for now, or with --save for good
+    Set {
+        /// Its place in the file: focus.history_size (see `gevrek schema --settings`)
+        setting: String,
+        /// What it is to be; without one, what it is now is printed
+        #[arg(allow_hyphen_values = true)]
+        value: Option<String>,
+        /// Write it into the configuration file too, with all else that runs
+        #[arg(long)]
+        save: bool,
+    },
+
+    /// What runs without being in the configuration file: list it, save it or drop it
+    Unsaved {
+        #[command(subcommand)]
+        action: Option<UnsavedAction>,
     },
 
     /// Export the complete live configuration to a JSON file
@@ -994,6 +1021,12 @@ enum Commands {
 
     /// Put the windows of a space (the layout Space) in even rows, none on another
     TidySpace,
+
+    /// Put the windows that float (all of them where tiling is off) side by side, this once
+    TileOnce {
+        /// How: grid (the default), columns, rows, bsp, master-stack and the other layouts
+        layout: Option<String>,
+    },
 
     /// Stack every window on the focused workspace into one group
     StackAll,
@@ -3712,6 +3745,34 @@ async fn fetch_live_config(address: &str) -> Result<(WMClient, gevrek_model::Con
     Ok((client, config))
 }
 
+/// Run a configuration that was made from the running one of `revision`:
+/// without writing it into the file (`unsaved`), or with.
+async fn send_running_config(
+    client: &mut WMClient,
+    json: &serde_json::Value,
+    revision: u64,
+    unsaved: bool,
+) -> Result<()> {
+    let config = gevrek_model::Config::from_json(&json.to_string())?;
+    validate_complete_config(&config)?;
+    let response = client
+        .update_configuration(gevrek_protocol::ConfigurationDocument {
+            json: serde_json::to_string_pretty(&config)?,
+            version: config.version.clone(),
+            base_revision: revision,
+            unsaved,
+            ..Default::default()
+        })
+        .await?;
+    if response.success {
+        Ok(())
+    } else {
+        Err(anyhow!(response.error.unwrap_or_else(|| {
+            "The configuration was not taken up".to_string()
+        })))
+    }
+}
+
 async fn apply_live_config(client: &mut WMClient, config: &gevrek_model::Config) -> Result<()> {
     validate_complete_config(config)?;
     let response = client
@@ -5804,6 +5865,84 @@ async fn run() -> Result<()> {
             }
         }
 
+        Commands::Set {
+            setting,
+            value,
+            save,
+        } => {
+            use gevrek::setting;
+            let mut client = WMClient::connect(cli.address).await?;
+            let document = client.get_configuration().await?;
+            let mut json: serde_json::Value = serde_json::from_str(&document.json)?;
+            let Some(place) = setting::place(&setting, &json) else {
+                let meant = setting::meant(&setting);
+                return Err(if meant.is_empty() {
+                    anyhow!("There is no setting {setting:?} (gevrek schema --settings lists them)")
+                } else {
+                    anyhow!(
+                        "There is no setting {setting:?}. Is it one of these?\n  {}",
+                        meant.join("\n  ")
+                    )
+                });
+            };
+            let now = json.pointer(&place).cloned();
+            let Some(value) = value else {
+                println!("{}", now.unwrap_or_default());
+                return Ok(());
+            };
+            let value = setting::value(&value, now.as_ref());
+            if !setting::put(&mut json, &place, value.clone()) {
+                return Err(anyhow!("There is no place {place} in the configuration"));
+            }
+            send_running_config(&mut client, &json, document.revision, !save).await?;
+            println!("{place}: {} -> {value}", now.unwrap_or_default());
+            if !save {
+                println!(
+                    "For now: `gevrek unsaved save` keeps it, `gevrek unsaved drop` undoes it"
+                );
+            }
+        }
+
+        Commands::Unsaved { action } => {
+            let mut client = WMClient::connect(cli.address).await?;
+            let document = client.get_configuration().await?;
+            let running: serde_json::Value = serde_json::from_str(&document.json)?;
+            let path = PathBuf::from(&document.path);
+            // (Without a file what runs is what gevrek is without one.)
+            let kept = if path.exists() {
+                gevrek_model::Config::load(&path)?
+            } else {
+                gevrek_model::Config::new()
+            };
+            // (By way of its text, as the running one came: a 0.3 is not
+            // the same number in both otherwise.)
+            let kept = serde_json::from_str(&serde_json::to_string(&kept)?)?;
+            let differences = gevrek::setting::differences(&kept, &running);
+            if differences.is_empty() {
+                println!("All that runs is in {}", path.display());
+                return Ok(());
+            }
+            match action {
+                None => {
+                    for (place, was, is) in differences {
+                        println!("{place}: {was} -> {is}");
+                    }
+                }
+                Some(UnsavedAction::Save) => {
+                    send_running_config(&mut client, &running, document.revision, false).await?;
+                    println!("{} settings saved to {}", differences.len(), path.display());
+                }
+                Some(UnsavedAction::Drop) => {
+                    send_running_config(&mut client, &kept, document.revision, true).await?;
+                    println!(
+                        "{} settings are as {} says",
+                        differences.len(),
+                        path.display()
+                    );
+                }
+            }
+        }
+
         Commands::ConfigPull { file } => {
             let mut client = WMClient::connect(cli.address).await?;
             let document = client.get_configuration().await?;
@@ -7114,6 +7253,17 @@ async fn run() -> Result<()> {
                 "Toggled layout resize lock",
             )
             .await?;
+        }
+
+        Commands::TileOnce { layout } => {
+            let layout = layout
+                .map(|layout| layout.parse::<LayoutType>())
+                .transpose()
+                .map_err(|message| anyhow!(message))?;
+            let mut request = dispatch_request(proto::DispatchType::TileOnce);
+            request.argument =
+                layout.map_or_else(String::new, |layout| layout.config_name().to_string());
+            dispatch_command(&cli.address, request, "The windows are side by side").await?;
         }
 
         Commands::TidySpace => {

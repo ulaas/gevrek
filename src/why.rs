@@ -19,15 +19,20 @@ fn all<'a>(of: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 /// Left, top, right, bottom.
-fn place(of: &Value) -> Option<(i64, i64, i64, i64)> {
-    let (at, size) = (&of["position"], &of["size"]);
-    let (x, y) = (at["x"].as_i64()?, at["y"].as_i64()?);
+fn place(at: &Value, size: &Value) -> Option<(i64, i64, i64, i64)> {
+    // (A place is published with a fraction, a size without.)
+    let whole = |of: &Value| of.as_f64().map(|number| number.round() as i64);
+    let (x, y) = (whole(&at["x"])?, whole(&at["y"])?);
     Some((
         x,
         y,
-        x + size["width"].as_i64()?,
-        y + size["height"].as_i64()?,
+        x + whole(&size["width"])?,
+        y + whole(&size["height"])?,
     ))
+}
+
+fn place_of(window: &Value) -> Option<(i64, i64, i64, i64)> {
+    place(&window["position"], &window["size"])
 }
 
 /// What a workspace is called, and what commands know it by.
@@ -112,14 +117,13 @@ fn lines(state: &Value, display: &Value, workspace: &Value, window: &Value) -> V
     if window["effective_opacity"] == 0 {
         lines.push("It is drawn with an opacity of 0: nothing of it is seen".to_string());
     }
-    let own = place(window);
+    let own = place_of(window);
     if let Some(own) = own {
-        let on_a_display =
-            all(state, "monitors")
-                .filter_map(place)
-                .any(|(left, top, right, bottom)| {
-                    own.0 < right && left < own.2 && own.1 < bottom && top < own.3
-                });
+        let on_a_display = all(state, "monitors")
+            .filter_map(|display| place(&display["work_position"], &display["work_size"]))
+            .any(|(left, top, right, bottom)| {
+                own.0 < right && left < own.2 && own.1 < bottom && top < own.3
+            });
         if !on_a_display {
             // (In a space, or in a strip of columns: beside the view.)
             let (x, y) = (own.0, own.1);
@@ -130,7 +134,7 @@ fn lines(state: &Value, display: &Value, workspace: &Value, window: &Value) -> V
                 && other["is_border_window"] != true
                 && other["is_minimized"] != true
                 && (other["is_focused"] == true || other["is_always_on_top"] == true)
-                && place(other).is_some_and(|(left, top, right, bottom)| {
+                && place_of(other).is_some_and(|(left, top, right, bottom)| {
                     left <= own.0 && top <= own.1 && own.2 <= right && own.3 <= bottom
                 })
         });
@@ -173,31 +177,76 @@ fn lines(state: &Value, display: &Value, workspace: &Value, window: &Value) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use gevrek_protocol::proto;
 
-    fn window(id: u64, title: &str, at: (i64, i64), more: Value) -> Value {
-        let mut window = json!({"window_id": id, "title": title, "class": "c", "exe": "e.exe",
-            "position": {"x": at.0, "y": at.1}, "size": {"width": 400, "height": 300},
-            "is_managed": true, "effective_opacity": 255});
-        for (key, value) in more.as_object().unwrap() {
-            window[key] = value.clone();
+    // (Of what is really published: written out by hand, this had places
+    // of another kind than the window manager's.)
+    fn window(id: u64, title: &str, at: (f32, f32)) -> proto::DetailedWindowInfo {
+        proto::DetailedWindowInfo {
+            window_id: id,
+            title: title.to_string(),
+            class: "c".to_string(),
+            exe: "e.exe".to_string(),
+            position: Some(proto::Position { x: at.0, y: at.1 }),
+            size: Some(proto::Size {
+                width: 400,
+                height: 300,
+            }),
+            is_managed: true,
+            effective_opacity: 255,
+            ..Default::default()
         }
-        window
+    }
+
+    fn workspace(
+        id: u32,
+        title: &str,
+        windows: Vec<proto::DetailedWindowInfo>,
+    ) -> proto::WorkspaceOverlayData {
+        proto::WorkspaceOverlayData {
+            id,
+            name: id.to_string(),
+            title: title.to_string(),
+            detailed_windows: windows,
+            ..Default::default()
+        }
     }
 
     fn state() -> Value {
-        let one = json!({"id": 1, "name": "1", "title": "Work", "detailed_windows": [
-            window(10, "Editor", (0, 0), json!({"is_focused": true})),
-            window(11, "Under it", (0, 0), json!({})),
-            window(12, "Away", (5000, 0), json!({"matched_rules": ["Left alone"], "is_managed": false})),
-            window(13, "Small", (0, 0), json!({"is_minimized": true})),
-        ]});
-        let two = json!({"id": 2, "name": "2", "title": "2", "detailed_windows": [
-            window(20, "Mail", (500, 0), json!({})),
-        ]});
-        json!({"monitors": [{"name": "DP-1", "position": {"x": 0, "y": 0},
-            "size": {"width": 1920, "height": 1080}, "workspace": one, "workspaces": [one, two]}],
-            "scratchpads": [{"id": "music", "enabled": true, "window_id": 30, "visible": false}]})
+        let mut editor = window(10, "Editor", (0.0, 0.0));
+        editor.is_focused = true;
+        let mut away = window(12, "Away", (5000.0, 0.0));
+        away.matched_rules = vec!["Left alone".to_string()];
+        away.is_managed = false;
+        let mut small = window(13, "Small", (0.0, 0.0));
+        small.is_minimized = true;
+        let one = workspace(
+            1,
+            "Work",
+            vec![editor, window(11, "Under it", (0.0, 0.0)), away, small],
+        );
+        let two = workspace(2, "2", vec![window(20, "Mail", (500.0, 0.0))]);
+        serde_json::to_value(proto::OverlayDataResponse {
+            monitors: vec![proto::MonitorOverlayData {
+                name: "DP-1".to_string(),
+                work_position: Some(proto::Position { x: 0.0, y: 0.0 }),
+                work_size: Some(proto::Size {
+                    width: 1920,
+                    height: 1080,
+                }),
+                workspace: Some(one.clone()),
+                workspaces: vec![one, two],
+                ..Default::default()
+            }],
+            scratchpads: vec![proto::ScratchpadState {
+                id: "music".to_string(),
+                enabled: true,
+                window_id: Some(30),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .expect("the state")
     }
 
     fn said(asked: &str) -> Vec<String> {
@@ -223,7 +272,10 @@ mod tests {
                 "A rule says that gevrek leaves it alone"
             ]
         );
-        assert!(said("editor")[0].starts_with("It is to be seen: on DP-1"));
+        assert_eq!(
+            said("editor"),
+            ["It is to be seen: on DP-1, on the workspace Work (1), at 0, 0"]
+        );
         assert_eq!(said("music"), ["It is put away; its key calls it"]);
         assert!(said("nothing like it").is_empty());
         assert_eq!(of(&state(), "e.exe").len(), 5);

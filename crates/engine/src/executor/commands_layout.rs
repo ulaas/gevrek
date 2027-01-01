@@ -46,6 +46,9 @@ impl Executor {
             | DispatchCommand::ToggleDwindlePreserveSplit) => {
                 self.apply_layout_command(window_manager, monitor_manager, &command)
             }
+            DispatchCommand::TileOnce { layout } => {
+                self.tile_once(window_manager, monitor_manager, layout)
+            }
             DispatchCommand::ResizeEdge { edge, sizing } => {
                 self.resize_edge(window_manager, monitor_manager, edge, sizing)
             }

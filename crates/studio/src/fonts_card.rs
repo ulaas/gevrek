@@ -207,14 +207,22 @@ impl FontPicker {
                         format!("{}  No font of the system's was found.", icons::INFO),
                     );
                 }
-                for font in families {
-                    if !needle.is_empty() && !font.family.to_lowercase().contains(&needle) {
+                // (Each family once; the weights of one that is looked for.)
+                let listed = if needle.is_empty() {
+                    families
+                } else {
+                    fonts::installed()
+                };
+                for font in listed {
+                    let name = if needle.is_empty() {
+                        font.family.clone()
+                    } else {
+                        font.full_name()
+                    };
+                    if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
                         continue;
                     }
-                    if ui
-                        .selectable_label(font.family == shown, &font.family)
-                        .clicked()
-                    {
+                    if ui.selectable_label(name == shown, &name).clicked() {
                         pick = Some(Pick::Font(font));
                     }
                 }

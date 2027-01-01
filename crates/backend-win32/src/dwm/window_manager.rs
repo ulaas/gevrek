@@ -9416,6 +9416,7 @@ impl WindowManager {
                 has_owner,
                 is_cloaked,
                 is_layered: (ex_style & WS_EX_LAYERED) != 0,
+                is_shared: false,
                 tags: BTreeSet::new(),
                 workspace: None,
                 workspace_index: None,

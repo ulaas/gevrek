@@ -141,6 +141,9 @@ pub struct WindowInfo {
     pub is_cloaked: bool,
     /// Window has WS_EX_LAYERED
     pub is_layered: bool,
+    /// Another program takes one picture of it after the other. Known to
+    /// the executor, which fills it in (`window_shared`).
+    pub is_shared: bool,
     pub tags: BTreeSet<String>,
     pub workspace: Option<String>,
     pub workspace_index: Option<usize>,
@@ -205,6 +208,7 @@ pub struct RuleResolution {
     pub no_focus: Option<bool>,
     pub no_follow_mouse: Option<bool>,
     pub stay_focused: Option<bool>,
+    pub hide_from_capture: Option<bool>,
     pub persistent_size: Option<bool>,
     pub opacity: Option<u8>,
     pub dim_inactive: Option<bool>,
@@ -266,6 +270,9 @@ impl RuleResolution {
         }
         if let Some(stay_focused) = self.stay_focused {
             effects.push(format!("stay focused {stay_focused}"));
+        }
+        if let Some(hidden) = self.hide_from_capture {
+            effects.push(format!("hide from capture {hidden}"));
         }
         if let Some(persistent_size) = self.persistent_size {
             effects.push(format!("persistent size {persistent_size}"));
@@ -502,6 +509,9 @@ impl RuleEngine {
                     }
                     RuleEffect::StayFocused(value) => {
                         resolution.stay_focused = Some(*value);
+                    }
+                    RuleEffect::HideFromCapture(value) => {
+                        resolution.hide_from_capture = Some(*value);
                     }
                     RuleEffect::PersistentSize(value) => {
                         resolution.persistent_size = Some(*value);
@@ -759,6 +769,10 @@ impl RuleEngine {
                 let expected = Self::rule_boolean(&rule.id);
                 window.is_layered == expected
             }
+            MatchKind::IsShared => {
+                let expected = Self::rule_boolean(&rule.id);
+                window.is_shared == expected
+            }
         }
     }
 
@@ -831,6 +845,7 @@ impl RuleEngine {
             MatchKind::HasOwner => window.has_owner == Self::expected_boolean(&predicate.value),
             MatchKind::IsCloaked => window.is_cloaked == Self::expected_boolean(&predicate.value),
             MatchKind::IsLayered => window.is_layered == Self::expected_boolean(&predicate.value),
+            MatchKind::IsShared => window.is_shared == Self::expected_boolean(&predicate.value),
         };
         matched != predicate.negate
     }
@@ -1461,6 +1476,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1621,6 +1637,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1695,6 +1712,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1720,6 +1738,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1749,6 +1768,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1784,6 +1804,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1824,6 +1845,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -1849,6 +1871,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: Some("media".to_string()),
             workspace_index: Some(2),
@@ -1932,6 +1955,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: Some("media".to_string()),
             workspace_index: Some(1),
@@ -2045,6 +2069,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: Some("communications".to_string()),
             workspace_index: Some(3),
@@ -2119,6 +2144,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -2146,6 +2172,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,
@@ -2190,6 +2217,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: Some("code".to_string()),
             workspace_index: Some(2),
@@ -2231,6 +2259,7 @@ mod tests {
             has_owner: false,
             is_cloaked: false,
             is_layered,
+            is_shared: false,
             tags: BTreeSet::new(),
             workspace: None,
             workspace_index: None,

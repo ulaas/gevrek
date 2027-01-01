@@ -373,6 +373,7 @@ impl WindowQueries for FakeDesktop {
             has_owner: false,
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: Default::default(),
             workspace: None,
             workspace_index: None,

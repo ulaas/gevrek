@@ -457,22 +457,26 @@ and becomes a test item in section 1 until it is seen.
 - [x] **L** A privacy module (`desktop.shell.privacy`, on Windows too): the microphone, the camera and the screen
       shared, and by which program (PipeWire's nodes and the portal's
       sessions on Linux; the Windows half after).
-- [ ] **any** A module's own font file, and with it its weight (its own
-      font family put into each surface's fonts).
+- [x] **any** A module's own font file, and with it its weight (its own
+      font family put into each surface's fonts) *(2027-01-01: `font` takes
+      `Inter SemiBold` or a file's path)*.
 
 ### 2b. For the window manager (from Noctalia)
 
 - [x] **any** Why a window is not shown directly (a rule, a workspace, a
       scratchpad), asked from the command line *(2027-01-01: `gevrek
       why`)*.
-- [ ] **any** Rules for the window shared, and a window kept out of
-      pictures of the screen.
+- [x] **any** Rules for the window shared, and a window kept out of
+      pictures of the screen *(2027-01-01: `IsShared`, `HideFromCapture`;
+      on Linux, where gevrek draws the pictures)*.
 - [ ] **L** What a screen share shows, changed while it runs.
 - [ ] **L** Virtual displays (for sharing one, or a headless session).
-- [ ] **any** Hidden tabs kept at full size.
-- [ ] **any** A one-off "tile these now".
-- [ ] **any** Settings changed while running kept in memory only, until
-      saved (the `panel` command does this for panels already).
+- [x] **any** Hidden tabs kept at full size *(they were: held by a test
+      since 2027-01-01)*.
+- [x] **any** A one-off "tile these now" *(2027-01-01: `gevrek
+      tile-once`)*.
+- [x] **any** Settings changed while running kept in memory only, until
+      saved *(2027-01-01: `gevrek set`, `gevrek unsaved`)*.
 - [x] **any** A configuration's fault shown on the screen while the last
       good one holds *(2027-01-01: the notice `configuration-fault`)*.
 - [ ] **L** Sandboxed programs kept from what they need not have.

@@ -471,8 +471,11 @@ many more as you add. Each panel has:
 **Text.** A panel's `font` (a font family's name, as `Inter`; empty: the
 font the appearance has for panels) and `text_size` (50 to 200 percent)
 are for all its modules. A module can have its own under `looks`: a
-`font`, and a `size` in percent of the panel's. In the studio both are on
-the panel's page, in the card "Text":
+`font`, and a `size` in percent of the panel's. A font is named with its
+weight where that is not the ordinary one (`Inter SemiBold`), or by its file
+(`/home/me/fonts/Mine.ttf`), which need not be installed. In the studio both
+are on the panel's page, in the card "Text"; look for `inter` there and its
+weights are listed:
 
   ```json
   "text_size": 110,
@@ -806,6 +809,12 @@ A scratchpad you call up over the desktop stays as you leave it. While the
 desktop is shown, `gevrek state` says so (`desktop_shown` in the state a
 client asks for), and the events
 `desktop.shown` and `desktop.hidden` (with the `reason` it ended) are told.
+
+**Side by side, once.** `gevrek tile-once` puts the windows that float on the
+shown workspace side by side (all of its windows, where tiling is off), and
+leaves them floating: nothing keeps them there. They are a grid, or what you
+name: `gevrek tile-once columns`. Dialogs and minimized windows stay as they
+are. In a binding it is `{ "command": "tile_once" }`.
 
 **Hot corners** (`desktop.hot_corners`; in the studio under *Mouse and
 gestures*). The pointer, put into a corner of a display and left there for a
@@ -1471,6 +1480,21 @@ or percentages of the monitor work area and are enforced while a floating
 window is resized. **Keep aspect ratio** follows the user's dominant resize
 axis while honoring those bounds.
 
+**Hide from capture** keeps a window out of every picture other programs take
+of the screen on Linux: screenshots, recordings and sharing show what is behind
+it, and it cannot be shared by itself. You see it as before.
+
+```json
+{ "name": "Passwords", "effects": [ { "HideFromCapture": true } ],
+  "predicates": [ { "kind": "AppId", "strategy": "Equals", "value": "org.keepassxc.KeePassXC" } ] }
+```
+
+Its title is still on the panel and on a strip of tabs, which are in the
+picture. On Windows and macOS a program can only do this for its own windows,
+and the effect does nothing there. The match **IsShared** (Linux too) is for a
+window that is shared or recorded by itself just now: a border of another
+colour, say, for as long as somebody is looking on.
+
 The same rule editor exposes three distinct focus policies: **No initial
 focus** prevents launch-time focus stealing, **Never focus** rejects every
 focus attempt, and **Ignore follow-mouse** exempts a window only from
@@ -1542,6 +1566,14 @@ target\release\gevrek.exe rule-upsert browser-rule.json
 target\release\gevrek.exe rule-remove "Browser"
 target\release\gevrek.exe log --json
 ```
+
+**A setting for now.** `gevrek set focus.history_size 50` changes one setting
+of what runs and leaves the file as it is: it is over with the next start, or
+when the file is read again. Without a value it prints what the setting is;
+`--save` writes it into the file at once. `gevrek unsaved` lists what runs
+without being in the file, `gevrek unsaved save` writes it there and `gevrek
+unsaved drop` goes back to the file. What the studio saves is all that runs,
+with what you were trying. `gevrek schema --settings` lists the places.
 
 Several typed actions can run as one uninterrupted WM batch. The file uses
 the same tagged command objects as bindings:

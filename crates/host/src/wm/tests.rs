@@ -393,6 +393,26 @@ fn an_apply_based_on_a_revision_that_no_longer_runs_is_refused() {
     assert_eq!(host.config.desktop.appearance.stackbar.enabled, stackbar);
     assert_ne!(host.config.desktop.focus.history_size, wanted);
 
+    // What is only tried runs, and nothing is said of the file.
+    let running = host.config.clone();
+    let mut tried = running.clone();
+    tried.desktop.focus.history_size += 9;
+    let now = watch.borrow().revision;
+    for (config, base_revision) in [(&tried, now), (&running, now + 1)] {
+        let request = ConfigRequest::Try {
+            config: Box::new(config.clone()),
+            base_revision,
+        };
+        assert!(!request.is_saved());
+        sender.send(request).unwrap();
+        host.apply_configuration_changes();
+        assert_eq!(
+            host.config.desktop.focus.history_size,
+            config.desktop.focus.history_size
+        );
+    }
+    let published = published + 2;
+
     // Made again from the revision that runs now, it is applied.
     edited.desktop.appearance.stackbar.enabled = stackbar;
     sender
@@ -405,10 +425,10 @@ fn an_apply_based_on_a_revision_that_no_longer_runs_is_refused() {
     let snapshot = watch.borrow().clone();
     assert_eq!(
         (snapshot.requests_applied, snapshot.last_request_revision),
-        (2, published + 2)
+        (4, published + 2)
     );
     assert_eq!(host.config.desktop.focus.history_size, wanted);
-    assert_eq!(host.told(RuntimeEventKind::ConfigurationReloaded), 1);
+    assert_eq!(host.told(RuntimeEventKind::ConfigurationReloaded), 3);
 }
 
 #[test]

@@ -1429,6 +1429,124 @@ fn the_floating_layout_floats_what_is_there_and_centres_what_comes() {
 }
 
 #[test]
+fn floating_windows_are_put_side_by_side_once_and_stay_floating() {
+    let (mut core, mut desktop) = setup(&["one"]);
+    let windows: Vec<_> = ["a", "b", "c"]
+        .map(|title| open(&mut core, &mut desktop, title))
+        .into();
+    // Nothing floats: there is nothing to do, and it is said.
+    let refused = core.dispatch(&mut desktop, DispatchCommand::TileOnce { layout: None });
+    assert!(refused.is_err());
+    for (window, x) in windows.iter().zip([900, 500, 100]) {
+        focus(&mut core, &mut desktop, *window);
+        command(&mut core, &mut desktop, DispatchCommand::ToggleFloating);
+        desktop
+            .apply(&Effect::Configure {
+                id: *window,
+                rect: Rect::new(x, 200, 600, 400),
+                states: Default::default(),
+            })
+            .unwrap();
+    }
+    command(
+        &mut core,
+        &mut desktop,
+        DispatchCommand::TileOnce {
+            layout: Some(LayoutType::Columns),
+        },
+    );
+    let rects: Vec<_> = windows
+        .iter()
+        .map(|window| desktop.window(*window).rect)
+        .collect();
+    // In the order they stood in from the left, none on another.
+    assert!(
+        rects[2].x + rects[2].width <= rects[1].x && rects[1].x + rects[1].width <= rects[0].x,
+        "{rects:?}"
+    );
+    assert!(rects.iter().all(|rect| rect.width > 500), "{rects:?}");
+    let floating = core
+        .monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .map_or(0, |workspace| workspace.floating_windows.len());
+    assert_eq!(floating, 3, "they float as before");
+    assert!(tiled(&core).is_empty());
+    // One more that opens moves none of them.
+    open(&mut core, &mut desktop, "d");
+    let after: Vec<_> = windows
+        .iter()
+        .map(|window| desktop.window(*window).rect)
+        .collect();
+    assert_eq!(after, rects);
+    // A layout that puts nothing side by side is refused.
+    assert!(core
+        .dispatch(
+            &mut desktop,
+            DispatchCommand::TileOnce {
+                layout: Some(LayoutType::Floating)
+            }
+        )
+        .is_err());
+}
+
+#[test]
+fn a_rule_for_a_window_that_is_shared_holds_while_it_is() {
+    use gevrek_model::rules::MatchKind;
+    use gevrek_model::settings::{RuleEffect, RulePredicate, WindowRuleProfile};
+    let window_rules = vec![
+        WindowRuleProfile {
+            name: "Shared".to_string(),
+            predicates: vec![RulePredicate {
+                kind: MatchKind::IsShared,
+                value: "true".to_string(),
+                ..Default::default()
+            }],
+            effects: vec![RuleEffect::AddTag("shared".to_string())],
+            ..Default::default()
+        },
+        WindowRuleProfile {
+            name: "Secret".to_string(),
+            predicates: vec![RulePredicate {
+                kind: MatchKind::Title,
+                value: "^passwords$".to_string(),
+                ..Default::default()
+            }],
+            effects: vec![RuleEffect::HideFromCapture(true)],
+            ..Default::default()
+        },
+    ];
+    let rules = Arc::new(Mutex::new(RuleEngine::new()));
+    rules.lock().unwrap().set_declarative_rules(window_rules);
+    let executor = Executor::new(NodeGraph::new(), Arc::new(Mutex::new(Vec::new())), rules);
+    let mut outputs = Outputs::with_workspace_count(0);
+    outputs.add_test_monitor(OUTPUT, "Primary");
+    outputs
+        .create_workspace(OUTPUT, "one".to_string(), LayoutType::BSP)
+        .expect("workspace created");
+    let mut core = WmCore::new(
+        executor,
+        outputs,
+        FocusManager::new(),
+        TileSwapper::new(Default::default()),
+    );
+    let mut desktop = FakeDesktop::new(OUTPUT);
+    let talk = open(&mut core, &mut desktop, "talk");
+    let secret = open(&mut core, &mut desktop, "passwords");
+    assert!(core.executor.hidden_from_capture(secret));
+    assert!(!core.executor.hidden_from_capture(talk));
+    assert!(core.executor.any_hidden_from_capture());
+
+    let tagged = |core: &WmCore| core.executor.rule_metadata.tags(talk).contains("shared");
+    assert!(!tagged(&core));
+    core.executor
+        .windows_shared(&mut desktop, &mut core.monitor_manager, &[talk]);
+    assert!(tagged(&core), "it is shared");
+    core.executor
+        .windows_shared(&mut desktop, &mut core.monitor_manager, &[]);
+    assert!(!tagged(&core), "and no longer");
+}
+
+#[test]
 fn floating_windows_go_out_of_the_way_and_come_back() {
     let (mut core, mut desktop) = setup(&["one", "two"]);
     let editor = open(&mut core, &mut desktop, "editor");

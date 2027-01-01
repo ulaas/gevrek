@@ -50,4 +50,8 @@ pub enum MatchKind {
     IsCloaked,
     /// Match layered windows (WS_EX_LAYERED)
     IsLayered,
+    /// Match a window that is shared or recorded by itself: another
+    /// program takes one picture of it after the other. (Linux; on
+    /// Windows and macOS a program does not tell, and no window is.)
+    IsShared,
 }

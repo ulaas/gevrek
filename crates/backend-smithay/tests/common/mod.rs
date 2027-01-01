@@ -420,7 +420,13 @@ impl ClientApp {
             .expect("shm file");
         let _ = std::fs::remove_file(&path);
         let bytes = width * height * 4;
-        file.set_len(bytes as u64).expect("shm size");
+        // (Grey and solid: a window that is see-through is in no picture.)
+        std::os::unix::fs::FileExt::write_all_at(
+            &file,
+            &[0xc0, 0xc0, 0xc0, 0xff].repeat((width * height) as usize),
+            0,
+        )
+        .expect("shm size");
         let pool = self
             .shm
             .as_ref()

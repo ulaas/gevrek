@@ -41,6 +41,13 @@ pub enum ConfigRequest {
         config: Box<Config>,
         base_revision: u64,
     },
+    /// Run this complete configuration without its being in the file:
+    /// what is tried, and is over with the next start or the next time the
+    /// file is read. Only if the runtime still runs `base_revision`.
+    Try {
+        config: Box<Config>,
+        base_revision: u64,
+    },
     /// Replace only the automation graph (`PushGraph`).
     ReplaceGraph(NodeGraph),
 }
@@ -49,9 +56,16 @@ impl ConfigRequest {
     /// The revision the request must apply onto, if it names one.
     pub fn base_revision(&self) -> Option<u64> {
         match self {
-            Self::ReplaceFrom { base_revision, .. } => Some(*base_revision),
+            Self::ReplaceFrom { base_revision, .. } | Self::Try { base_revision, .. } => {
+                Some(*base_revision)
+            }
             Self::Replace(_) | Self::ReplaceGraph(_) => None,
         }
+    }
+
+    /// Whether the server wrote it into the file before it asked.
+    pub fn is_saved(&self) -> bool {
+        !matches!(self, Self::Try { .. })
     }
 
     /// The configuration to run, resolved against the one running at the
@@ -61,7 +75,9 @@ impl ConfigRequest {
     /// have reverted it.
     pub fn resolve(self, running: &Config) -> Config {
         match self {
-            Self::Replace(config) | Self::ReplaceFrom { config, .. } => *config,
+            Self::Replace(config) | Self::ReplaceFrom { config, .. } | Self::Try { config, .. } => {
+                *config
+            }
             Self::ReplaceGraph(graph) => {
                 let mut config = running.clone();
                 config.node_graph = graph;

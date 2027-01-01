@@ -613,6 +613,7 @@ impl WindowQueries for MacDesktop {
             has_owner: window.subrole == "AXDialog",
             is_cloaked: false,
             is_layered: false,
+            is_shared: false,
             tags: Default::default(),
             workspace: None,
             workspace_index: None,

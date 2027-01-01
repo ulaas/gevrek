@@ -606,7 +606,7 @@ impl State {
         // of sight while the windows of their program are (a notification
         // that stays up does not stay over another workspace).
         for window in self.x11_overrides.iter().rev() {
-            if !self.x11_own_shown(window) {
+            if !self.x11_own_shown(window) || (self.capture_pass && self.x11_own_kept_out(window)) {
                 continue;
             }
             let Some(surface) = window.wl_surface() else {
@@ -689,6 +689,11 @@ impl State {
         let mut top: Vec<OutputElement<R>> = Vec::new();
         self.layer_elements(renderer, output, &[Layer::Top], &mut top);
         for id in self.desktop.drawn_in_order().into_iter().rev() {
+            // Another program's picture: without the windows a rule keeps
+            // out of those, their menus and all that is drawn for them.
+            if self.capture_pass && self.core.executor.hidden_from_capture(id) {
+                continue;
+            }
             let window = &self.desktop.windows[&id];
             // A window on a strip (the scrolling layout) is drawn on its
             // strip's display alone: where it reaches beyond that
@@ -1523,6 +1528,10 @@ impl State {
                 shown.rect.y + shown.rect.height / 2,
             );
             if self.desktop.output_at(middle.0, middle.1) != Some(output) {
+                continue;
+            }
+            // (Its title says what it is.)
+            if self.capture_pass && self.core.executor.hidden_from_capture(shown.window) {
                 continue;
             }
             let (x, y) = (shown.rect.x - screen.x, shown.rect.y - screen.y);

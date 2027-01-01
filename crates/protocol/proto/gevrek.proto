@@ -106,6 +106,11 @@ message ConfigurationDocument {
   // For UpdateConfiguration: who is changing it. Echoed in
   // ConfigurationChanged so a client can ignore its own change.
   string client_id = 5;
+  // For UpdateConfiguration: run it without writing it into the file. It
+  // is over with the next start, or when the file is read again.
+  bool unsaved = 6;
+  // From GetConfiguration: the file it is kept in.
+  string path = 7;
 }
 
 message UpdateConfigurationResponse {
@@ -306,6 +311,9 @@ enum DispatchType {
   DISPATCH_TYPE_TIDY_SPACE = 146;
   // `argument`: the window; `x`: 1 to minimize it, 0 to bring it back.
   DISPATCH_TYPE_SET_WINDOW_MINIMIZED = 147;
+  // The windows nothing tiles side by side, this once. `argument`: a
+  // layout, or empty for a grid.
+  DISPATCH_TYPE_TILE_ONCE = 148;
 }
 
 enum Direction {

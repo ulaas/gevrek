@@ -465,6 +465,16 @@ fn stacked_windows_get_a_tab_strip_and_a_tab_click_shows_its_window() {
     assert!(harness.shown(shown) && !harness.shown(hidden));
     let rect = harness.rect(shown);
     assert!(rect.width > side_by_side.width);
+    // The one behind it has the whole size too, and its program was told:
+    // its picture is ready before its tab is pressed.
+    assert_eq!(harness.rect(hidden), rect);
+    let sizes: Vec<_> = harness.clients[client]
+        .app
+        .windows
+        .iter()
+        .map(|window| window.pending)
+        .collect();
+    assert_eq!(sizes[0], sizes[1], "{sizes:?}");
     assert_eq!((bar_rect.x, bar_rect.width), (rect.x, rect.width));
     assert_eq!(
         rect.y,

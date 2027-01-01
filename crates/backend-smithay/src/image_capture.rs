@@ -385,6 +385,15 @@ impl State {
                 capture.frame.failed(FailureReason::Stopped);
                 continue;
             }
+            // Nor is one of a window a rule keeps out of pictures. (Not
+            // `Stopped`: the rule may stop to hold, and who shares the
+            // window tries again.)
+            if let Source::Window(window) = capture.source {
+                if self.core.executor.hidden_from_capture(window) {
+                    capture.frame.failed(FailureReason::Unknown);
+                    continue;
+                }
+            }
             let Some(size) = self.image_size(capture.source) else {
                 capture.frame.failed(FailureReason::Stopped);
                 continue;
@@ -502,10 +511,13 @@ impl State {
                 now.subsec_nanos(),
             );
             capture.frame.ready();
-            // (A picture of a display: one of a window, or of the
-            // pointer alone, shows nothing of the desktop.)
-            if let Source::Output(output) = capture.source {
-                self.picture_taken(output);
+            // (One of the pointer alone shows nothing of the desktop.)
+            match capture.source {
+                Source::Output(output) => self.picture_taken(output),
+                Source::Window(window) => {
+                    self.window_picture_taken(window, capture.session.frames.load(Ordering::SeqCst))
+                }
+                Source::Pointer(_) => {}
             }
         }
     }

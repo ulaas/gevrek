@@ -419,6 +419,7 @@ impl Executor {
             | DispatchCommand::ToggleMonocle
             | DispatchCommand::ToggleLayoutLock
             | DispatchCommand::TidySpace
+            | DispatchCommand::TileOnce { .. }
             | DispatchCommand::SetLayoutGap { .. }
             | DispatchCommand::AdjustLayoutGap { .. }
             | DispatchCommand::SetWorkspacePadding { .. }

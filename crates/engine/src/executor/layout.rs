@@ -550,6 +550,101 @@ impl Executor {
         Ok(())
     }
 
+    /// `TileOnce`: the windows of the shown workspace that nothing tiles
+    /// side by side as `layout` has them (a grid without one), this once.
+    /// Nothing of the workspace changes but where they are. A window that
+    /// belongs to another (a dialog) keeps its place over that one, and a
+    /// minimized one stays away.
+    pub(super) fn tile_once(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        layout: Option<crate::layouts::LayoutType>,
+    ) -> Result<()> {
+        let layout = layout.unwrap_or(crate::layouts::LayoutType::Grid);
+        if matches!(
+            layout,
+            crate::layouts::LayoutType::Floating
+                | crate::layouts::LayoutType::Space
+                | crate::layouts::LayoutType::Scrolling
+        ) {
+            anyhow::bail!(
+                "{} is no layout to put windows side by side in once",
+                layout.config_name()
+            );
+        }
+        let monitor = self
+            .active_monitor(window_manager, monitor_manager)
+            .ok_or_else(|| anyhow::anyhow!("Could not determine the active monitor"))?;
+        let work_area = monitor_manager
+            .get_adjusted_work_area(monitor, window_manager)
+            .ok_or_else(|| anyhow::anyhow!("Could not determine the monitor work area"))?;
+        let workspace = monitor_manager
+            .get_focused_workspace_mut(monitor)
+            .ok_or_else(|| anyhow::anyhow!("The active monitor has no focused workspace"))?;
+        let mut free: Vec<WindowHandle> = workspace.floating_windows.iter().copied().collect();
+        if !workspace.tiling_enabled {
+            free.extend(
+                workspace
+                    .containers
+                    .iter()
+                    .flat_map(|container| container.windows.iter().copied()),
+            );
+        }
+        let desktop = queries(window_manager);
+        let mut free: Vec<(WindowHandle, gevrek_model::geometry::Rect)> = free
+            .into_iter()
+            .filter(|window| {
+                desktop.exists(*window)
+                    && !desktop.is_minimized(*window)
+                    && desktop.parent(*window).is_none()
+            })
+            .filter_map(|window| desktop.rect(window).ok().map(|rect| (window, rect)))
+            .collect();
+        if free.is_empty() {
+            anyhow::bail!("No window floats on this workspace");
+        }
+        // Each about where it is: from the left, and from the top.
+        free.sort_by_key(|(_, rect)| (rect.x, rect.y));
+
+        // A workspace like this one, with these windows and no other, laid
+        // out as any is: its gaps and borders are the workspace's own.
+        let mut plan = crate::workspace::Workspace::new(workspace.id, workspace.name.clone());
+        plan.layout = layout;
+        plan.scale = workspace.scale;
+        plan.padding = workspace.padding;
+        plan.container_padding = workspace.container_padding;
+        plan.work_area_offset = workspace.work_area_offset;
+        plan.border_enabled = workspace.border_enabled;
+        plan.border_width = workspace.border_width;
+        plan.border_offset = workspace.border_offset;
+        plan.invisible_borders = workspace.invisible_borders;
+        for (window, _) in &free {
+            plan.add_window(*window, true);
+        }
+        plan.apply_layout(work_area);
+        let places: Vec<(WindowHandle, crate::container::Rect)> = plan
+            .containers
+            .iter()
+            .flat_map(|container| {
+                let rect = plan.content_rect(container.rect, container.windows.len());
+                container.windows.iter().map(move |window| (*window, rect))
+            })
+            .filter(|(_, rect)| rect.width > 0 && rect.height > 0)
+            .collect();
+        for (window, _) in &places {
+            // (One that was put out of the way is back with this.)
+            workspace.aside.remove(window);
+        }
+        Self::batch_move_resize_and_sync_borders(window_manager, &places)?;
+        log::debug!(
+            "{} windows of workspace '{}' put side by side",
+            places.len(),
+            workspace.name
+        );
+        Ok(())
+    }
+
     /// The floating windows that were put out of the way are where they
     /// were again. Nothing to do when none is.
     pub(super) fn bring_floating_back(

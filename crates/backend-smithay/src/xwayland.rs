@@ -509,6 +509,20 @@ impl State {
         in_sight_with_its_program(window.pid(), &of_x11_programs)
     }
 
+    /// Whether an X11 window that places itself is left out of another
+    /// program's picture of the display: any window of its program is. (A
+    /// menu does not always say which window it belongs to.)
+    pub(crate) fn x11_own_kept_out(&self, window: &X11Surface) -> bool {
+        self.core.executor.any_hidden_from_capture()
+            && self.desktop.windows.iter().any(|(id, record)| {
+                record.alive
+                    && matches!(&record.surface, WindowSurface::X11(other)
+                        if window.is_transient_for() == Some(other.window_id())
+                            || (record.pid.is_some() && record.pid == window.pid()))
+                    && self.core.executor.hidden_from_capture(*id)
+            })
+    }
+
     /// Whether what is topmost at a place is an X11 window that places
     /// itself: a press there is its program's alone, and no window under
     /// it is given the keyboard for it.

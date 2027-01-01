@@ -110,6 +110,8 @@ pub struct State {
     /// Which displays other programs take pictures of again and again:
     /// the screen is shared or recorded (`sharing.rs`).
     pub(crate) sharing: crate::sharing::Sharing<gevrek_engine::outputs::MonitorHandle>,
+    /// And which single windows are, for the rules (`MatchKind::IsShared`).
+    pub(crate) sharing_windows: crate::sharing::Sharing<gevrek_engine::WindowHandle>,
     /// How often each output was drawn anew (and all of them at once),
     /// for the capture sessions that wait for a change.
     pub(crate) capture_changes: std::collections::HashMap<gevrek_engine::outputs::MonitorHandle, u64>,
@@ -792,6 +794,7 @@ impl State {
             dnd_on: false,
             drag_asked: None,
             sharing: Default::default(),
+            sharing_windows: Default::default(),
             capture_changes: std::collections::HashMap::new(),
             capture_changes_everywhere: 0,
             window_changes: std::collections::HashMap::new(),

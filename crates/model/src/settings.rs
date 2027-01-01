@@ -1943,8 +1943,9 @@ pub struct PanelProfile {
     /// A pill behind each module it shows (none: no pills). A module that
     /// shows nothing has none, and gaps and lines never do.
     pub capsule: Option<PanelCapsule>,
-    /// The font of its words, by the family's name (`Inter`); empty: the
-    /// one the appearance has for panels.
+    /// The font of its words, by the family's name (`Inter`), with its
+    /// weight (`Inter SemiBold`), or a font file (`/home/me/Mine.ttf`);
+    /// empty: the one the appearance has for panels.
     pub font: String,
     /// How large the words and signs of its modules are, in percent
     /// (50-200); a module's own `size` is in percent of this.
@@ -5775,6 +5776,11 @@ pub enum RuleEffect {
     NoFollowMouse(bool),
     /// Keep focus on this window while it remains visible.
     StayFocused(bool),
+    /// Keep this window out of the pictures other programs take of the
+    /// screen, screenshots and sharing alike; it is not given by itself
+    /// either. (Linux. On Windows and macOS only a program can keep its
+    /// own windows out.)
+    HideFromCapture(bool),
     /// Remember and restore the floating size for matching future windows.
     PersistentSize(bool),
     Opacity(u8),
@@ -5904,6 +5910,7 @@ impl MatchKindExt for MatchKind {
                 | MatchKind::HasOwner
                 | MatchKind::IsCloaked
                 | MatchKind::IsLayered
+                | MatchKind::IsShared
         )
     }
 }

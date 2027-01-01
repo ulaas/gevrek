@@ -207,11 +207,11 @@ async fn health_and_capabilities_are_available() {
         .any(|name| name == "extension_events_v1"));
     // (Features only one backend has are covered by
     // `capabilities_name_the_backend_and_only_its_features`.)
-    // (Every typed dispatcher up to the newest, `show_desktop`: the two
-    // before it, putting the floating windows aside and a window to the
+    // (Every typed dispatcher up to the newest, `tile_once`: the two
+    // before `show_desktop`, putting the floating windows aside and a window to the
     // middle, are listed too. The three of the snap zones are gone since
     // schema 29.)
-    assert_eq!(capabilities.dispatchers.len(), 140);
+    assert_eq!(capabilities.dispatchers.len(), 143);
     assert!(capabilities
         .dispatchers
         .iter()

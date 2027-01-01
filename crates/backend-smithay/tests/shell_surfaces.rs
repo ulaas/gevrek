@@ -1122,6 +1122,47 @@ fn a_surface_whose_rule_says_so_is_left_out_of_pictures_of_the_screen() {
 }
 
 #[test]
+fn a_window_whose_rule_says_so_is_left_out_of_pictures_of_the_screen() {
+    let config = |hidden: bool| {
+        let mut config = Config::new();
+        if hidden {
+            config.desktop.window_rules = serde_json::from_value(serde_json::json!([{
+                "name": "Passwords",
+                "predicates": [
+                    { "kind": "AppId", "strategy": "Equals", "value": "org.test.secret" }
+                ],
+                "effects": [ { "HideFromCapture": true } ]
+            }]))
+            .expect("rules");
+        }
+        config
+    };
+    let mut seen = Vec::new();
+    for hidden in [false, true] {
+        let mut harness = Harness::new(config(hidden));
+        let mut renderer = PixmanRenderer::new().expect("a renderer in memory");
+        let mut target = gevrek_smithay::capture::CaptureTarget::default();
+        let mut client = connect(&mut harness);
+        pump(&mut harness, &mut client);
+        let empty = picture_of_the_display(&mut harness, &mut client, &mut renderer, &mut target);
+        let windows = harness.connect();
+        let (_, id) = harness.open(windows, "secret", "org.test.secret");
+        pump(&mut harness, &mut client);
+        harness.finish_transitions();
+        assert!(harness.shown(id), "it is on the display");
+        let drawn = harness
+            .state
+            .render_elements(&mut renderer, harness.output)
+            .len();
+        assert!(drawn > 0);
+        let with = picture_of_the_display(&mut harness, &mut client, &mut renderer, &mut target);
+        seen.push((empty, with));
+    }
+    assert_ne!(seen[0].0, seen[0].1, "a window is in the picture");
+    assert_eq!(seen[1].0, seen[1].1, "the one that is kept out is not");
+}
+
+#[test]
 fn the_room_the_zones_keep_is_told_apart_from_a_panels() {
     use gevrek_engine::shell_room::Side;
     use gevrek_smithay::protocols::kept_side;

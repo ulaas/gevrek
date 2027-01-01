@@ -99,6 +99,7 @@ fn window(index: usize) -> WindowInfo {
         has_owner: false,
         is_cloaked: false,
         is_layered: false,
+        is_shared: false,
         tags: Default::default(),
         workspace: Some("1".to_string()),
         workspace_index: Some(0),

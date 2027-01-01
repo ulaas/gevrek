@@ -300,6 +300,49 @@ impl Executor {
         self.window_state.get(handle).suppresses_initial_focus()
     }
 
+    /// Whether a rule keeps this window out of the pictures other programs
+    /// take of the screen.
+    pub fn hidden_from_capture(&self, handle: WindowHandle) -> bool {
+        self.window_state.get(handle).hide_from_capture.enabled()
+    }
+
+    /// Whether any window is kept out of such pictures.
+    pub fn any_hidden_from_capture(&self) -> bool {
+        !self
+            .window_state
+            .ids_where(|state| state.hide_from_capture.enabled())
+            .is_empty()
+    }
+
+    /// The windows other programs take pictures of by themselves, one
+    /// after the other (shared, recorded): all there are. The rules are
+    /// held again against those for which that changed.
+    pub fn windows_shared(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+        shared: &[WindowHandle],
+    ) {
+        let mut changed = self.window_state.ids_where(|state| state.shared);
+        changed.retain(|window| !shared.contains(window));
+        for window in changed.iter().copied() {
+            self.window_state.get_mut(window).shared = false;
+        }
+        for window in shared.iter().copied() {
+            if self.window_state.get(window).known && !self.window_state.get(window).shared {
+                self.window_state.get_mut(window).shared = true;
+                changed.push(window);
+            }
+        }
+        for window in changed {
+            if let Err(error) =
+                self.reevaluate_dynamic_rules(window_manager, monitor_manager, window)
+            {
+                log::warn!("The rules of {window:?} were not applied again: {error:#}");
+            }
+        }
+    }
+
     pub fn no_focus_enabled(&self, handle: WindowHandle) -> bool {
         self.window_state.get(handle).rejects_focus()
     }
@@ -543,6 +586,7 @@ impl Executor {
         self.rule_metadata.apply_static(handle, &static_resolution);
         let state = self.window_state.get_mut(handle);
         *state.stay_focused.source_mut(false) = static_resolution.stay_focused;
+        *state.hide_from_capture.source_mut(false) = static_resolution.hide_from_capture;
         *state.no_initial_focus.source_mut(false) = static_resolution.no_initial_focus;
         *state.no_focus.source_mut(false) = static_resolution.no_focus;
         *state.no_follow_mouse.source_mut(false) = static_resolution.no_follow_mouse;
@@ -607,6 +651,7 @@ impl Executor {
         self.rule_metadata.apply_dynamic(handle, &resolution);
         let state = self.window_state.get_mut(handle);
         *state.stay_focused.source_mut(true) = resolution.stay_focused;
+        *state.hide_from_capture.source_mut(true) = resolution.hide_from_capture;
         *state.no_initial_focus.source_mut(true) = resolution.no_initial_focus;
         *state.no_focus.source_mut(true) = resolution.no_focus;
         *state.no_follow_mouse.source_mut(true) = resolution.no_follow_mouse;
@@ -705,6 +750,7 @@ impl Executor {
         };
         window.workspace = workspace;
         window.workspace_index = workspace_index;
+        window.is_shared = self.window_state.get(handle).shared;
         let Ok(engine) = self.rule_engine.lock() else {
             return RuleResolution::default();
         };

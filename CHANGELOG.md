@@ -42,6 +42,17 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   once its workspace has a window.
 - **Why a window is not to be seen.** `gevrek why firefox` says whether it is on
   another workspace, minimized, under another window or changed by a rule.
+- **Windows kept out of screenshots on Linux.** The rule effect
+  `HideFromCapture` leaves a window out of every picture and recording of the
+  screen; `IsShared` matches a window that is being shared.
+- **A font's weight, or its file, for a panel.** `font` of a panel or a module
+  takes `Inter SemiBold` or the path of a font file.
+- **The remote desktop on Windows no longer ends by itself.** It could when two
+  of its threads looked at the clipboard at once.
+- **Side by side, once.** `gevrek tile-once` arranges the floating windows and
+  leaves them floating.
+- **A setting for now.** `gevrek set focus.history_size 50` changes what runs
+  and not the file. `gevrek unsaved` lists, saves or drops such changes.
 - **A mistake in the configuration file is shown.** The panel says what is wrong
   with it while what was read last goes on running.
 - **The camera in the launcher.** `camera` shows your camera's picture on

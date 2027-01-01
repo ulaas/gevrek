@@ -120,7 +120,7 @@ impl PanelText {
             };
             let id = format!("panel text {label}");
             match self.picker.show(ui, &id, shown, default, None) {
-                Some(Pick::Font(picked)) => font = picked.family.clone(),
+                Some(Pick::Font(picked)) => font = picked.full_name(),
                 Some(Pick::Default | Pick::Builtin) => font.clear(),
                 None => {}
             }

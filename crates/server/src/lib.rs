@@ -740,20 +740,22 @@ impl WMServer {
         file: &Config,
         request: ConfigRequest,
     ) -> Result<u64, Status> {
-        self.ensure_config_writable().inspect_err(|error| {
-            log::debug!("the configuration was not written: {}", error.message())
-        })?;
-        file.save(&self.config_path).map_err(|error| {
-            log::warn!(
-                "the configuration could not be saved to {}: {error}",
+        if request.is_saved() {
+            self.ensure_config_writable().inspect_err(|error| {
+                log::debug!("the configuration was not written: {}", error.message())
+            })?;
+            file.save(&self.config_path).map_err(|error| {
+                log::warn!(
+                    "the configuration could not be saved to {}: {error}",
+                    self.config_path.display()
+                );
+                Status::internal(format!("Failed to save configuration: {error}"))
+            })?;
+            log::debug!(
+                "the configuration was saved to {}; it is handed to the window manager",
                 self.config_path.display()
             );
-            Status::internal(format!("Failed to save configuration: {error}"))
-        })?;
-        log::debug!(
-            "the configuration was saved to {}; it is handed to the window manager",
-            self.config_path.display()
-        );
+        }
         self.runtime_config_sender.send(request).map_err(|_| {
             log::debug!("the configuration was not handed over: the window manager's loop is gone");
             Status::unavailable("Window manager runtime is not running")
@@ -1257,6 +1259,12 @@ fn dispatch_request_to_core(request: DispatchRequest) -> Result<DispatchCommand,
         DispatchType::ToggleMonocle => DispatchCommand::ToggleMonocle,
         DispatchType::ToggleLayoutLock => DispatchCommand::ToggleLayoutLock,
         DispatchType::TidySpace => DispatchCommand::TidySpace,
+        DispatchType::TileOnce => DispatchCommand::TileOnce {
+            layout: match request.argument.trim() {
+                "" => None,
+                layout => Some(layout.parse().map_err(Status::invalid_argument)?),
+            },
+        },
         DispatchType::StackAll => DispatchCommand::StackAll,
         DispatchType::UnstackAll => DispatchCommand::UnstackAll,
         DispatchType::ToggleStackbar => DispatchCommand::ToggleStackbar,
@@ -1549,6 +1557,7 @@ fn dispatcher_argument_kind(command: DispatchType) -> &'static str {
         | DispatchType::MoveWorkspaceToMonitor
         | DispatchType::SwapActiveWorkspaces => "monitor_selector",
         DispatchType::SetLayout => "layout",
+        DispatchType::TileOnce => "optional_layout",
         DispatchType::ResizeEdge => "direction_and_sizing",
         DispatchType::ResizeAxis => "axis_and_sizing",
         DispatchType::SetResizeDelta => "pixels",
@@ -1725,6 +1734,7 @@ impl WMService for WMServer {
             json,
             version: snapshot.config.version.clone(),
             revision: snapshot.revision,
+            path: self.config_path.display().to_string(),
             ..Default::default()
         }))
     }
@@ -1770,7 +1780,12 @@ impl WMService for WMServer {
                     conflict: true,
                 }));
             }
-            let request = if document.base_revision == 0 {
+            let request = if document.unsaved {
+                ConfigRequest::Try {
+                    config: Box::new(config.clone()),
+                    base_revision: running,
+                }
+            } else if document.base_revision == 0 {
                 ConfigRequest::Replace(Box::new(config.clone()))
             } else {
                 // The runtime checks again: it may have changed the
@@ -2312,7 +2327,7 @@ impl WMService for WMServer {
         _request: Request<Empty>,
     ) -> Result<Response<CapabilitiesResponse>, Status> {
         // Up to the newest command; a new one goes at the end.
-        let dispatchers = (1..=DispatchType::ShowDesktop as i32)
+        let dispatchers = (1..=DispatchType::TileOnce as i32)
             .filter_map(|value| DispatchType::try_from(value).ok())
             .map(|command| {
                 let id = command
@@ -3480,6 +3495,17 @@ mod overlay_conversion_tests {
             dispatch_request_to_core(request(DispatchType::TidySpace, "")).unwrap(),
             DispatchCommand::TidySpace
         );
+        assert_eq!(
+            dispatch_request_to_core(request(DispatchType::TileOnce, "")).unwrap(),
+            DispatchCommand::TileOnce { layout: None }
+        );
+        assert_eq!(
+            dispatch_request_to_core(request(DispatchType::TileOnce, "columns")).unwrap(),
+            DispatchCommand::TileOnce {
+                layout: Some(gevrek_model::layout::LayoutType::Columns)
+            }
+        );
+        assert!(dispatch_request_to_core(request(DispatchType::TileOnce, "heap")).is_err());
         assert_eq!(
             dispatch_request_to_core(request(DispatchType::StackAll, "")).unwrap(),
             DispatchCommand::StackAll

@@ -388,6 +388,10 @@ pub struct WindowState {
     pub opening_baseline: Option<DynamicRuleBaseline>,
     /// Reclaim focus while visible.
     pub stay_focused: RuleSetting<bool>,
+    /// Left out of the pictures other programs take.
+    pub hide_from_capture: RuleSetting<bool>,
+    /// Another program takes one picture of it after the other.
+    pub shared: bool,
     /// Do not take focus when it opens.
     pub no_initial_focus: RuleSetting<bool>,
     /// Never take focus.

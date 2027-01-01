@@ -40,7 +40,8 @@ pub trait Configuration: WmHost {
                 );
                 // The server already saved the refused configuration; the
                 // running one is put back so the watcher does not load it.
-                if let Some(watcher) = &mut parts.host.watcher {
+                let saved = request.as_ref().is_some_and(|request| request.is_saved());
+                if let Some(watcher) = parts.host.watcher.as_mut().filter(|_| saved) {
                     if let Err(error) = parts.config.save(watcher.path()) {
                         log::warn!("Could not restore the configuration file: {error}");
                     }
@@ -61,10 +62,14 @@ pub trait Configuration: WmHost {
                 Some(request) => {
                     // The server wrote the file before asking: not an edit
                     // from outside.
-                    if let Some(watcher) = &mut parts.host.watcher {
-                        watcher.acknowledge();
+                    // (One that is only tried is not in the file, and says
+                    // nothing of what is there.)
+                    if request.is_saved() {
+                        if let Some(watcher) = &mut parts.host.watcher {
+                            watcher.acknowledge();
+                        }
+                        fault = Some(None);
                     }
-                    fault = Some(None);
                     Some(request.resolve(parts.config))
                 }
                 None => parts.host.watcher.as_mut().and_then(|watcher| {

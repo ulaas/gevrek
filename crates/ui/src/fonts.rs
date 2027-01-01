@@ -305,7 +305,7 @@ fn base_id() -> egui::Id {
     egui::Id::unique("gevrek's installed fonts")
 }
 
-/// Makes these families of the system's fonts ready to be written in on
+/// Makes these fonts (see [`find`]) ready to be written in on
 /// `ctx`, each with the context's other fonts behind it for what it lacks.
 /// One that was not there yet may be ready only in the next frame, which is
 /// asked for; [`family`] says whether it is. One the system does not have
@@ -313,7 +313,7 @@ fn base_id() -> egui::Id {
 pub fn with_families<'a>(ctx: &egui::Context, wanted: impl IntoIterator<Item = &'a str>) {
     let fonts: Vec<(&'static Installed, &'static [u8])> = wanted
         .into_iter()
-        .filter_map(find_family)
+        .filter_map(find)
         .filter_map(|font| Some((font, file(&font.path)?)))
         .collect();
     if fonts.iter().all(|(font, _)| is_ready(ctx, font)) {
@@ -330,7 +330,7 @@ pub fn with_families<'a>(ctx: &egui::Context, wanted: impl IntoIterator<Item = &
         .cloned()
         .unwrap_or_default();
     for (font, bytes) in fonts {
-        let name = format!("family-{}", font.family);
+        let name = format!("family-{}", font.full_name());
         all.font_data
             .insert(name.clone(), egui::FontData::from_static(bytes).into());
         let mut chain = vec![name];
@@ -341,20 +341,50 @@ pub fn with_families<'a>(ctx: &egui::Context, wanted: impl IntoIterator<Item = &
     ctx.request_repaint();
 }
 
-/// The font of this family, where the system has it and `ctx` can write in
-/// it by now (see [`with_families`]).
+/// The font of this name (see [`find`]), where it is there and `ctx` can
+/// write in it by now (see [`with_families`]).
 pub fn family(ctx: &egui::Context, name: &str) -> Option<&'static Installed> {
-    find_family(name).filter(|font| is_ready(ctx, font))
+    find(name).filter(|font| is_ready(ctx, font))
 }
 
-fn find_family(name: &str) -> Option<&'static Installed> {
+/// The font a configuration names: a family the system has (`Inter`), one
+/// with its weight or style (`Inter SemiBold`), or a font file of one's own
+/// (`/home/me/fonts/Mine.ttf`).
+pub fn find(name: &str) -> Option<&'static Installed> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
+    if is_font_file(Path::new(name)) {
+        return file_named(name);
+    }
     families()
         .iter()
         .find(|font| font.family.eq_ignore_ascii_case(name))
+        .or_else(|| {
+            installed()
+                .iter()
+                .find(|font| font.full_name().eq_ignore_ascii_case(name))
+        })
+}
+
+/// A font file that is named by its path, looked at once. It goes by that
+/// path: the system may have another font of the name that is in it.
+fn file_named(path: &str) -> Option<&'static Installed> {
+    type Cache = Mutex<HashMap<String, Option<&'static Installed>>>;
+    static KNOWN: OnceLock<Cache> = OnceLock::new();
+    let mut known = KNOWN.get_or_init(Default::default).lock().ok()?;
+    *known.entry(path.to_owned()).or_insert_with(|| {
+        if read_names(Path::new(path)).is_none() {
+            log::warn!("The font {path} is not there, or is no font");
+            return None;
+        }
+        Some(Box::leak(Box::new(Installed {
+            family: path.to_owned(),
+            style: String::new(),
+            path: path.into(),
+        })))
+    })
 }
 
 fn is_ready(ctx: &egui::Context, font: &Installed) -> bool {
@@ -483,9 +513,19 @@ pub struct Installed {
 }
 
 impl Installed {
-    /// What egui knows its family by, once [`with_families`] added it.
+    /// The family, and the style where it is not the ordinary one:
+    /// "Inter", "Inter Bold". What a font is named by in the configuration.
+    pub fn full_name(&self) -> String {
+        if is_regular(&self.style) {
+            self.family.clone()
+        } else {
+            format!("{} {}", self.family, self.style)
+        }
+    }
+
+    /// What egui knows it by, once [`with_families`] added it.
     pub fn egui_family(&self) -> FontFamily {
-        FontFamily::Name(self.family.as_str().into())
+        FontFamily::Name(self.full_name().into())
     }
 }
 
@@ -791,6 +831,42 @@ mod tests {
             "{} looks as the built-in font",
             other.family
         );
+    }
+
+    #[test]
+    fn a_font_is_found_by_its_family_its_weight_and_its_file() {
+        assert!(find("").is_none() && find("No Such Font At All").is_none());
+        assert!(find("/no/such/font.ttf").is_none());
+        let Some(font) = families().first() else {
+            return;
+        };
+        assert_eq!(find(&font.family.to_uppercase()), Some(font));
+        // A weight has a family of egui's own: both can be written in at
+        // once.
+        if let Some(bold) = installed()
+            .iter()
+            .find(|font| font.style == "Bold" && find(&font.family).is_some_and(|f| f != *font))
+        {
+            let name = bold.full_name();
+            let found = find(&name).expect("the bold one");
+            assert_eq!(found.path, bold.path, "{name}");
+            assert_ne!(
+                found.egui_family(),
+                find(&bold.family).expect("the plain one").egui_family()
+            );
+        }
+        // By its file, which goes by its path.
+        let path = font.path.display().to_string();
+        let own = find(&path).expect("the file");
+        assert_eq!((&own.path, &own.family), (&font.path, &path));
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| {
+            with_families(ui.ctx(), [path.as_str()]);
+        });
+        output.textures_delta.clear();
+        let mut output = context.run_ui(Default::default(), |_| {});
+        output.textures_delta.clear();
+        assert!(family(&context, &path).is_some());
     }
 
     #[test]

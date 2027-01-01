@@ -597,6 +597,14 @@ pub enum DispatchCommand {
     /// The windows of a space in even rows, none on another, each about
     /// where it stood.
     TidySpace,
+    /// The windows of the shown workspace that nothing tiles (those that
+    /// float; all of them where tiling is off) side by side, this once:
+    /// they stay as free as they were, and the next one that opens moves
+    /// none of them. Without a layout, in a grid.
+    TileOnce {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<LayoutType>,
+    },
     SetLayoutGap {
         gap: i32,
     },
@@ -1048,6 +1056,7 @@ impl DispatchCommand {
             Self::ToggleMonocle => "Toggle monocle",
             Self::ToggleLayoutLock => "Toggle layout resize lock",
             Self::TidySpace => "Tidy the space",
+            Self::TileOnce { .. } => "Tile the floating windows, this once",
             Self::SetLayoutGap { .. } => "Set layout gap",
             Self::AdjustLayoutGap { .. } => "Adjust layout gap",
             Self::PromoteToMaster => "Promote to master",
@@ -1386,6 +1395,10 @@ mod tests {
             DispatchCommand::ToggleMonocle,
             DispatchCommand::ToggleLayoutLock,
             DispatchCommand::TidySpace,
+            DispatchCommand::TileOnce { layout: None },
+            DispatchCommand::TileOnce {
+                layout: Some(LayoutType::Columns),
+            },
             DispatchCommand::StackAll,
             DispatchCommand::UnstackAll,
             DispatchCommand::ToggleStackbar,

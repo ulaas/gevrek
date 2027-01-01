@@ -16,8 +16,10 @@
 //!   they are drawn on the display and not in the picture
 //!   ([`kept_out_of_captures`]).
 //!
-//! A picture of one window never shows a shell's surface, and counts
-//! for neither.
+//! A window is kept out by a window rule (`HideFromCapture`), and is then
+//! not given by itself either. A window of which a program takes one
+//! picture after the other is a shared one: rules can ask for that
+//! (`IsShared`). A picture of one window never shows a shell's surface.
 
 use crate::state::State;
 use gevrek_engine::outputs::MonitorHandle;
@@ -154,9 +156,40 @@ impl State {
         self.host_soon();
     }
 
+    /// A picture of one window was handed to another program, in a session
+    /// that has had `frames`. (One with a single frame is a screenshot, or
+    /// the small picture on the panel, which is taken again and again in a
+    /// session of its own each time.)
+    pub(crate) fn window_picture_taken(&mut self, of: gevrek_engine::WindowHandle, frames: u32) {
+        if frames > 1 {
+            self.sharing_windows.picture(of, Instant::now());
+            self.host_soon();
+        }
+    }
+
+    /// What the rules are told of the windows that are shared now.
+    fn tick_shared_windows(&mut self, now: Instant) {
+        if !self.sharing_windows.watches() {
+            return;
+        }
+        let waited: Vec<gevrek_engine::WindowHandle> = self
+            .image_captures
+            .iter()
+            .filter_map(|capture| capture.window_waited_for())
+            .collect();
+        self.sharing_windows.tick(now, |of| waited.contains(&of));
+        let shared = self.sharing_windows.shared();
+        self.core.executor.windows_shared(
+            &mut self.desktop,
+            &mut self.core.monitor_manager,
+            &shared,
+        );
+    }
+
     /// Look whether a display is shared no longer. Called from the
     /// host's passes; `now` is a parameter so that tests can move time.
     pub fn tick_sharing(&mut self, now: Instant) {
+        self.tick_shared_windows(now);
         if !self.sharing.watches() {
             return;
         }

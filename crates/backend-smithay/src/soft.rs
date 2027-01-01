@@ -331,6 +331,12 @@ impl State {
         output: MonitorHandle,
         part: Rectangle<i32, Logical>,
     ) -> Option<(Picture, (i32, i32))> {
+        // (The soft picture was made for the display, with every window
+        // in it: in another program's picture the ones that are kept out
+        // would be seen through what is soft.)
+        if self.capture_pass && self.core.executor.any_hidden_from_capture() {
+            return None;
+        }
         let mut soft = self.soft.borrow_mut();
         let parts = soft.wanted.entry(output).or_default();
         if !parts.contains(&part) {
