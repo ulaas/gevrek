@@ -20,5 +20,8 @@ gevrek-letters = { path = "../letters" }
 toml = "1.2.3"
 # What Alfred writes out is a packed file.
 miniz_oxide = "0.9.1"
+# What Raycast writes out may have a password.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+scrypt = { version = "0.12.0", default-features = false }
 # Passwords and names made up for the person: from the system's own source.
 getrandom = "0.4.4"

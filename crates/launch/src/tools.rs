@@ -7,6 +7,7 @@
 //! `hear` says when there is more.
 
 use crate::agenda::{self, Event, Person};
+use crate::combos::Combo;
 use crate::frames::{self, Frame};
 use crate::layouts::{self, Layouts, Stood};
 use crate::machine::{self, Do};
@@ -18,8 +19,8 @@ use crate::spots::{self, Spot, Spots};
 use crate::timers::{self, Timer, Timers};
 use crate::used::Used;
 use crate::{
-    addresses, copies, emoji, files, imports, inspect, packs, processes, scripts, snippets, space,
-    text, web, Answer,
+    addresses, combos, copies, emoji, files, imports, inspect, packs, processes, scripts, shots,
+    snippets, space, text, web, Answer,
 };
 use gevrek_model::command::DispatchCommand;
 use gevrek_model::workflow::{self, Workflow};
@@ -229,8 +230,11 @@ pub enum Job {
     ForgetWorkflow(String),
     KeepNote(String),
     ForgetNote(Note),
-    /// The snippets of a file, to one's own.
-    Import(PathBuf),
+    /// The snippets of a file, to one's own; and its password, or nothing.
+    Import(PathBuf, String),
+    /// Emoji in a row are kept under a name, or forgotten.
+    KeepCombo(Combo),
+    ForgetCombo(String),
     /// A text that was copied is kept, or no longer.
     KeepCopy(String, bool),
     /// The stopwatch is started, or stopped.
@@ -412,6 +416,18 @@ pub const TOOLS: &[Tool] = &[
         name: "Quit a program",
         detail: "Every window of it is asked to close",
         find: Tools::quit,
+    },
+    Tool {
+        words: &["hide"],
+        name: "Hide a program",
+        detail: "Its windows in sight are minimized; show brings them back",
+        find: Tools::hide,
+    },
+    Tool {
+        words: &["show"],
+        name: "Show a program again",
+        detail: "Its minimized windows come back",
+        find: Tools::show,
     },
     Tool {
         words: &["monitor"],
@@ -652,12 +668,16 @@ pub struct Setting {
     pub online: bool,
     /// The gap between windows.
     pub gap: i32,
+    /// A half asked for again goes on to the next display.
+    pub half_on: bool,
     /// The addresses of calendars.
     pub calendars: Vec<String>,
     /// The folders pictures of the screen go into.
     pub shots: Vec<PathBuf>,
-    /// The person's key for KLIPY's moving pictures; empty: none.
+    /// The person's keys for KLIPY's and GIPHY's moving pictures; empty:
+    /// none.
     pub gifs_key: String,
+    pub giphy_key: String,
     /// What the shell asks of the system; none in a test.
     pub system: Option<System>,
 }
@@ -863,6 +883,10 @@ pub fn notes_file(config: &Path) -> PathBuf {
     config.join("notes.md")
 }
 
+pub fn combos_file(config: &Path) -> PathBuf {
+    config.join("emoji-combos.json")
+}
+
 pub fn layouts_file(config: &Path) -> PathBuf {
     config.join("window-layouts.json")
 }
@@ -1016,8 +1040,16 @@ impl Job {
                 .map_err(|error| error.to_string())?,
             Job::KeepCopy(text, kept) => copies::keep(&kept_file(&setting.config), &text, kept)
                 .map_err(|error| error.to_string())?,
-            Job::Import(from) => {
-                let found = imports::read(&from)?;
+            Job::KeepCombo(combo) => {
+                combos::keep(&combos_file(&setting.config), &combo)?;
+                return Ok(Told::Say(
+                    format!("{} is kept", combo.emoji),
+                    format!("Found with emoji {}", combo.name),
+                ));
+            }
+            Job::ForgetCombo(emoji) => combos::forget(&combos_file(&setting.config), &emoji)?,
+            Job::Import(from, password) => {
+                let found = imports::read(&from, &password)?;
                 let mut all = snippets::load(&file).map_err(|error| error.to_string())?;
                 let before = all.len();
                 // (One's own word stays one's own.)
@@ -1139,6 +1171,8 @@ pub struct Tools {
     /// What can be pressed in which window.
     pressed: Later<Vec<(u64, Pressed)>>,
     round: u64,
+    /// That of the words in the pictures, as it was seen last.
+    shots_round: u64,
 }
 
 const LISTED: usize = 200;
@@ -1183,6 +1217,8 @@ impl Tools {
     pub fn hear(&mut self) -> bool {
         let round = held(&INDEX).round;
         let files = std::mem::replace(&mut self.round, round) != round;
+        let read = shots::round();
+        let shots = std::mem::replace(&mut self.shots_round, read) != read;
         // (Each is asked: none is left waiting for the others.)
         let heard = [
             self.running.hear(),
@@ -1199,7 +1235,7 @@ impl Tools {
             self.sessions.hear(),
             self.pressed.hear(),
         ];
-        files || heard.contains(&true)
+        files || shots || heard.contains(&true)
     }
 
     pub fn waits(&self) -> bool {
@@ -1217,6 +1253,7 @@ impl Tools {
             || self.sessions.waits()
             || self.pressed.waits()
             || held(&INDEX).walking
+            || shots::progress().0 > 0
     }
 
     /// The tool whose word is typed first, and what comes after it.
@@ -1741,6 +1778,68 @@ impl Tools {
             .collect()
     }
 
+    fn hide(&mut self, typed: &str) -> Vec<Found> {
+        self.hidden(typed, true)
+    }
+
+    fn show(&mut self, typed: &str) -> Vec<Found> {
+        self.hidden(typed, false)
+    }
+
+    /// The programs with windows to minimize, or to bring back; the one in
+    /// use first.
+    fn hidden(&self, typed: &str, hide: bool) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        let monitors = self.wm["monitors"].as_array().into_iter().flatten();
+        let windows = monitors
+            .flat_map(|monitor| monitor["workspaces"].as_array().into_iter().flatten())
+            .flat_map(|workspace| workspace["detailed_windows"].as_array())
+            .flatten()
+            .filter(|window| window["is_border_window"] != true)
+            .filter(|window| (window["is_minimized"] == true) != hide);
+        let mut programs: Vec<(&str, Vec<u64>, &str, bool)> = Vec::new();
+        for window in windows {
+            let text = |name: &str| window[name].as_str().unwrap_or("");
+            let (class, title, used) = (text("class"), text("title"), window["is_focused"] == true);
+            let Some(id) = window["window_id"].as_u64().filter(|_| !class.is_empty()) else {
+                continue;
+            };
+            match programs.iter_mut().find(|(known, ..)| *known == class) {
+                Some((_, ids, _, in_use)) => {
+                    ids.push(id);
+                    *in_use |= used;
+                }
+                None => programs.push((class, vec![id], title, used)),
+            }
+        }
+        programs.sort_by_key(|(.., in_use)| !in_use);
+        let found: Vec<Found> = programs
+            .into_iter()
+            .filter(|(class, _, title, _)| {
+                format!("{class} {title}").to_lowercase().contains(&lower)
+            })
+            .map(|(class, ids, title, _)| {
+                let each = ids.iter().map(|id| {
+                    json!({"command": "set_window_minimized", "selector": handle(*id), "enabled": hide})
+                });
+                let detail = match ids.len() {
+                    1 => title.to_string(),
+                    many => format!("{many} windows"),
+                };
+                Found::new(class, detail, Sign::Window, Act::Dispatch(each.collect()))
+            })
+            .collect();
+        if found.is_empty() && typed.is_empty() && !hide {
+            return vec![Found::new(
+                "No window is minimized",
+                "",
+                Sign::Window,
+                Act::Nothing,
+            )];
+        }
+        found
+    }
+
     fn monitor(&mut self, typed: &str) -> Vec<Found> {
         let Some(system) = self.setting.system else {
             return Vec::new();
@@ -1907,25 +2006,59 @@ impl Tools {
         };
         let found = found.clone();
         let typed = gevrek_letters::plain(typed);
-        found
+        if let Some(system) = self.setting.system.filter(|_| !typed.trim().is_empty()) {
+            let cache = &self.setting.cache;
+            let file = if cache.as_os_str().is_empty() {
+                PathBuf::new()
+            } else {
+                cache.join("words-in-pictures.json")
+            };
+            shots::read(&found, &file, system.words);
+        }
+        let mut all: Vec<Found> = found
             .iter()
-            .filter(|place| {
-                let name = place.path.file_name().unwrap_or_default();
-                let name = gevrek_letters::plain(&name.to_string_lossy());
-                typed.split_whitespace().all(|word| name.contains(word))
-            })
+            .filter_map(|place| Some((place, shots::has(&place.path, &typed)?)))
             .take(LISTED)
-            .map(|place| self.of_place(place, false))
-            .collect()
+            .map(|(place, line)| {
+                let mut found = self.of_place(place, false);
+                if let Some(line) = line {
+                    found.detail = line;
+                }
+                found
+            })
+            .collect();
+        if typed.trim().is_empty() {
+            return all;
+        }
+        let (left, why) = shots::progress();
+        if left > 0 {
+            all.push(Found::new(
+                format!("The words in {left} more are being read"),
+                "On this machine; they are found by them afterwards",
+                Sign::Text,
+                Act::Nothing,
+            ));
+        } else if let (Some(why), true) = (why, all.is_empty()) {
+            all.push(Found::new(
+                "The words in the pictures cannot be read",
+                why,
+                Sign::Text,
+                Act::Nothing,
+            ));
+        }
+        all
     }
 
     fn gifs(&mut self, typed: &str) -> Vec<Found> {
-        let key = self.setting.gifs_key.trim().to_string();
-        if key.is_empty() {
+        let keys = web::Keys {
+            klipy: self.setting.gifs_key.trim().to_string(),
+            giphy: self.setting.giphy_key.trim().to_string(),
+        };
+        if keys.klipy.is_empty() && keys.giphy.is_empty() {
             let page = "https://klipy.com/developers".to_string();
             return vec![Found::new(
                 "A key of your own is needed",
-                "Get one from KLIPY, and put it into gifs_key of the launcher",
+                "From KLIPY (gifs_key of the launcher) or GIPHY (giphy_key)",
                 Sign::Web,
                 Act::Open(page),
             )];
@@ -1938,7 +2071,7 @@ impl Tools {
         let hour = Duration::from_secs(3600);
         let asked = words.clone();
         let found = self.gifs.get(&words, RESTS, hour, move || {
-            web::gifs(&key, &asked, &folder)
+            web::gifs(&keys, &asked, &folder)
         });
         match found {
             None => vec![asking("Moving pictures")],
@@ -2301,7 +2434,12 @@ impl Tools {
                     .all(|word| name.to_lowercase().contains(word))
             })
             .filter_map(|name| {
-                let to = frames::placed_again(name, window, &rooms, on, self.setting.gap)?;
+                let place = if self.setting.half_on {
+                    frames::placed_on
+                } else {
+                    frames::placed_again
+                };
+                let to = place(name, window, &rooms, on, self.setting.gap)?;
                 Some(Found::new(
                     name,
                     format!("{} \u{d7} {}", to.width, to.height),
@@ -2389,20 +2527,103 @@ impl Tools {
             .collect()
     }
 
+    /// `emoji add fire, dog = Name`: a few in a row, kept under a name.
+    fn combo_made(&self, typed: &str) -> Vec<Found> {
+        let made = combos::making(typed);
+        let row = made.emoji.concat();
+        let first = made.emoji.first().cloned().unwrap_or_default();
+        if made.emoji.len() > combos::MOST {
+            let title = format!("No more than {} in a row", combos::MOST);
+            return vec![Found::new(title, row, Sign::Emoji(first), Act::Nothing)];
+        }
+        let mut found = Vec::new();
+        if let Some(name) = made.name.filter(|name| !name.is_empty()) {
+            if made.rest.is_empty() && !row.is_empty() {
+                let combo = Combo { emoji: row, name };
+                found.push(Found::new(
+                    combo.name.clone(),
+                    format!("Keep {} under this name", combo.emoji),
+                    Sign::Emoji(first),
+                    Act::Do(Job::KeepCombo(combo)),
+                ));
+            }
+            return found;
+        }
+        if !row.is_empty() && made.rest.is_empty() {
+            found.push(Found::new(
+                "Give them a name",
+                format!("{row}   or go on with the name of another"),
+                Sign::Emoji(first),
+                Act::Type(format!("emoji add {row} = ")),
+            ));
+        }
+        if made.emoji.len() < combos::MOST {
+            let next = emoji::find(&made.rest).into_iter().take(LISTED);
+            found.extend(next.map(|one| {
+                Found::new(
+                    one.name,
+                    format!("{row}{}", one.emoji),
+                    Sign::Emoji(one.emoji.to_string()),
+                    Act::Type(format!("emoji add {row}{}, ", one.emoji)),
+                )
+            }));
+        }
+        found
+    }
+
     fn emoji(&mut self, typed: &str) -> Vec<Found> {
+        let adds = |rest: &&str| rest.is_empty() || rest.starts_with(' ');
+        if let Some(rest) = typed.strip_prefix("add").filter(adds) {
+            return self.combo_made(rest);
+        }
+        let mut found: Vec<Found> = match combos::load(&combos_file(&self.setting.config)) {
+            Ok(all) => combos::find(&all, typed)
+                .into_iter()
+                .map(|one| Found {
+                    more: vec![
+                        (
+                            "Another name\u{2026}".to_string(),
+                            Act::Type(format!("emoji add {} = {}", one.emoji, one.name)),
+                        ),
+                        (
+                            "Forget it".to_string(),
+                            Act::Do(Job::ForgetCombo(one.emoji.clone())),
+                        ),
+                    ],
+                    ..Found::new(
+                        one.name,
+                        one.emoji.clone(),
+                        Sign::Emoji(
+                            combos::pieces(&one.emoji)
+                                .map_or(one.emoji.clone(), |pieces| pieces[0].clone()),
+                        ),
+                        Act::Copy(one.emoji),
+                    )
+                })
+                .collect(),
+            Err(why) => vec![Found::new(
+                "The emoji put together",
+                why,
+                Sign::Text,
+                Act::Nothing,
+            )],
+        };
         let mut all = emoji::find(typed);
         if typed.is_empty() {
             // (Those that are used often, first.)
             all.sort_by_key(|one| std::cmp::Reverse(self.used.count(one.emoji)));
         }
-        all.into_iter()
-            .take(LISTED)
-            .map(|one| Found {
+        found.extend(all.into_iter().take(LISTED).map(|one| {
+            Found {
                 more: emoji::TONES
                     .iter()
                     .map(|(name, tone)| (name, emoji::toned(one.emoji, *tone)))
                     .filter(|(_, toned)| toned != one.emoji)
                     .map(|(name, toned)| (format!("{toned}   {name}"), Act::Copy(toned)))
+                    .chain([(
+                        "Put together with others\u{2026}".to_string(),
+                        Act::Type(format!("emoji add {}, ", one.emoji)),
+                    )])
                     .collect(),
                 ..Found::new(
                     one.name,
@@ -2410,8 +2631,9 @@ impl Tools {
                     Sign::Emoji(one.emoji.to_string()),
                     Act::Copy(one.emoji.to_string()),
                 )
-            })
-            .collect()
+            }
+        }));
+        found
     }
 
     fn of_snippet(&self, snippet: &Snippet, rest: &str) -> Found {
@@ -2855,7 +3077,15 @@ impl Tools {
     fn snips(&mut self, typed: &str) -> Vec<Found> {
         // `import ~/Downloads/snippets.json`: those of another program.
         if let Some(rest) = typed.strip_prefix("import") {
-            let rest = rest.trim();
+            // (`… backup.rayconfig the password`)
+            const PACKED: &str = ".rayconfig ";
+            let (rest, password) = match rest.to_ascii_lowercase().find(PACKED) {
+                Some(at) => {
+                    let (file, password) = rest.split_at(at + PACKED.len());
+                    (file.trim(), password.trim())
+                }
+                None => (rest.trim(), ""),
+            };
             let found = files::beside(rest, &self.setting.home, LISTED);
             let mut lines: Vec<Found> = found
                 .into_iter()
@@ -2872,8 +3102,15 @@ impl Tools {
                             Act::Type(into),
                         ))
                     } else if imports::KINDS.iter().any(|one| kind == *one) {
-                        let act = Act::Do(Job::Import(place.path.clone()));
-                        Some(Found::new(name, "Take its snippets in", Sign::File, act))
+                        let act = Act::Do(Job::Import(place.path.clone(), password.to_string()));
+                        let detail = match (kind == "rayconfig", password.is_empty()) {
+                            (true, true) => {
+                                "Take its snippets in; its password, if it has one, after it"
+                            }
+                            (true, false) => "Take its snippets in, with this password",
+                            _ => "Take its snippets in",
+                        };
+                        Some(Found::new(name, detail, Sign::File, act))
                     } else {
                         None
                     }
@@ -3493,6 +3730,49 @@ mod tests {
     }
 
     #[test]
+    fn a_programs_windows_are_hidden_and_shown_again() {
+        let window = |id: u64, class: &str, used: bool, away: bool| {
+            json!({"window_id": id, "class": class, "title": "One", "is_focused": used,
+                "is_minimized": away})
+        };
+        let windows = json!([
+            window(1, "mail", false, false),
+            window(2, "editor", true, false),
+            window(3, "editor", false, false),
+            window(4, "mail", false, true),
+        ]);
+        let wm = json!({"monitors": [{"workspaces": [{"detailed_windows": windows}]}]});
+        let mut tools = Tools::new(Setting::default(), String::new(), wm);
+        let told = |found: &Found| -> Vec<(u64, bool)> {
+            let Act::Dispatch(all) = &found.act else {
+                panic!()
+            };
+            // (Each is a command the window manager knows.)
+            all.iter()
+                .map(|one| serde_json::from_value::<DispatchCommand>(one.clone()).unwrap())
+                .map(|one| match one {
+                    DispatchCommand::SetWindowMinimized {
+                        selector: gevrek_model::command::WindowSelector::Handle(id),
+                        enabled,
+                    } => (id as u64, enabled),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        let found = tools.asked("hide ").unwrap();
+        assert_eq!(titles(&found), ["editor", "mail"]);
+        assert_eq!(told(&found[0]), [(2, true), (3, true)]);
+        assert_eq!(told(&found[1]), [(1, true)]);
+        let found = tools.asked("show ").unwrap();
+        assert_eq!(titles(&found), ["mail"]);
+        assert_eq!(told(&found[0]), [(4, false)]);
+        assert_eq!(
+            Tools::default().asked("show ").unwrap()[0].act,
+            Act::Nothing
+        );
+    }
+
+    #[test]
     fn closing_every_other_window_leaves_the_one_in_use() {
         let all = tools().commands();
         let others = all
@@ -3832,6 +4112,34 @@ mod tests {
     }
 
     #[test]
+    fn emoji_are_put_together_and_found_by_their_name() {
+        let config = std::env::temp_dir().join(format!("gevrek-row-{}", std::process::id()));
+        let setting = Setting {
+            config: config.clone(),
+            ..Default::default()
+        };
+        let mut tools = Tools::new(setting.clone(), String::new(), Value::Null);
+        let found = tools.asked("emoji add partying face").unwrap();
+        let Act::Type(next) = &found[0].act else {
+            panic!("{found:?}");
+        };
+        assert_eq!(next, "emoji add \u{1F973}, ");
+        let found = tools
+            .asked("emoji add \u{1F973}, fire = Good news")
+            .unwrap();
+        let Act::Do(job) = found[0].act.clone() else {
+            panic!("{found:?}");
+        };
+        job.run(&setting).unwrap();
+        let found = tools.asked("emoji news").unwrap();
+        assert_eq!(found[0].title, "Good news");
+        assert_eq!(found[0].act, Act::Copy("\u{1F973}\u{1F525}".to_string()));
+        let many = format!("emoji add {}", "\u{1F525}".repeat(7));
+        assert_eq!(tools.asked(&many).unwrap()[0].act, Act::Nothing);
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
     fn a_note_is_offered_as_it_is_typed_and_a_machine_that_is_not_known() {
         let mut tools = Tools::default();
         let found = tools.asked("note buy milk").unwrap();
@@ -3870,7 +4178,9 @@ mod tests {
         };
         Job::KeepSnippet(own).run(&setting).unwrap();
         for _ in 0..2 {
-            Job::Import(from.clone()).run(&setting).unwrap();
+            Job::Import(from.clone(), String::new())
+                .run(&setting)
+                .unwrap();
         }
         let all = snippets::load(&snippets_file(&folder)).unwrap();
         let texts: Vec<_> = all.iter().map(|one| one.text.as_str()).collect();

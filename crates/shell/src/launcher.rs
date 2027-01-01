@@ -354,6 +354,8 @@ pub struct Launcher {
     /// The programs' icons in this one colour (`desktop.shell.icon_tint`);
     /// the icons given it are then grey.
     pub tint: Option<egui::Color32>,
+    /// What moves stands still.
+    still: bool,
     pub typed: String,
     pub chosen: usize,
     apps: Vec<App>,
@@ -546,6 +548,7 @@ impl Launcher {
             on_row: None,
             remote: Default::default(),
             tint: None,
+            still: false,
             tools: Tools::default(),
             others_of: None,
             armed: None,
@@ -567,13 +570,21 @@ impl Launcher {
         setting.state = gevrek_model::paths::state_dir();
         setting.system = Some(system());
         setting.gifs_key = self.profile.gifs_key.clone();
+        setting.giphy_key = self.profile.giphy_key.clone();
         setting.shots_also(shots);
         setting.online = self.profile.online;
         setting.gap = gap;
+        setting.half_on = self.profile.half_again == gevrek_model::settings::HalfAgain::Displays;
         setting.calendars = self.profile.calendars.clone();
         let copied = self.copied.first().cloned().unwrap_or_default();
         self.tools = Tools::new(setting, copied, wm.cloned().unwrap_or_default());
         self.invalidate();
+        self
+    }
+
+    /// Nothing in it moves (the person wants it so).
+    pub fn still(mut self, still: bool) -> Self {
+        self.still = still;
         self
     }
 
@@ -1495,12 +1506,20 @@ fn found_of_picture(picture: &gevrek_system::copied_pictures::Picture) -> Found 
 #[derive(Clone)]
 enum Shown {
     Picture(egui::TextureHandle),
+    /// A moving one: its pictures, and until when each is seen, from the
+    /// beginning.
+    Moving(Arc<Vec<(egui::TextureHandle, f64)>>),
     Text(String),
 }
 
 /// The side of a small picture, and the most of a large one, in dots.
 const SMALL: u32 = 60;
 const LARGE: u32 = 560;
+
+/// The most of a large one that moves, in dots, and how many pictures of a
+/// moving one are kept.
+const MOVING: u32 = 320;
+const PICTURES: usize = 48;
 
 /// How much of a file's text is shown, in bytes.
 const SHOWN_TEXT: u64 = 3000;
@@ -1509,9 +1528,10 @@ const SHOWN_TEXT: u64 = 3000;
 /// kept with the surface it is drawn on. Made beside the drawing; until it
 /// is there, there is none.
 fn shown_of(context: &egui::Context, of: &Pictured, large: bool) -> Option<Shown> {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
     enum Read {
         Picture(egui::ColorImage),
+        Moving(Vec<(egui::ColorImage, f64)>),
         Text(String),
     }
     type Made = Arc<Mutex<Option<Read>>>;
@@ -1524,11 +1544,18 @@ fn shown_of(context: &egui::Context, of: &Pictured, large: bool) -> Option<Shown
         let made = Made::default();
         context.data_mut(|data| data.insert_temp(key, made.clone()));
         let (context, of) = (context.clone(), of.clone());
+        let still = context
+            .data(|data| data.get_temp(egui::Id::unique(STILL)))
+            .unwrap_or(false);
         std::thread::spawn(move || {
-            let read = match picture_in(&of, large) {
-                Some(picture) => Some(Read::Picture(picture)),
-                None if large => text_in(&of).map(Read::Text),
-                None => None,
+            let moving = (!still).then(|| moving_in(&of, large)).flatten();
+            let read = match moving {
+                Some(pictures) => Some(Read::Moving(pictures)),
+                None => match picture_in(&of, large) {
+                    Some(picture) => Some(Read::Picture(picture)),
+                    None if large => text_in(&of).map(Read::Text),
+                    None => None,
+                },
             };
             *made.lock().unwrap_or_else(|error| error.into_inner()) = read;
             context.request_repaint();
@@ -1539,12 +1566,17 @@ fn shown_of(context: &egui::Context, of: &Pictured, large: bool) -> Option<Shown
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .take()?;
+    let load = |picture: egui::ColorImage| {
+        context.load_texture("a line's picture", picture, egui::TextureOptions::LINEAR)
+    };
     let shown = match read {
-        Read::Picture(picture) => Shown::Picture(context.load_texture(
-            "a line's picture",
-            picture,
-            egui::TextureOptions::LINEAR,
-        )),
+        Read::Picture(picture) => Shown::Picture(load(picture)),
+        Read::Moving(pictures) => {
+            let each = pictures.into_iter();
+            Shown::Moving(Arc::new(
+                each.map(|(one, until)| (load(one), until)).collect(),
+            ))
+        }
         Read::Text(text) => Shown::Text(text),
     };
     context.data_mut(|data| data.insert_temp(key, shown.clone()));
@@ -1552,17 +1584,40 @@ fn shown_of(context: &egui::Context, of: &Pictured, large: bool) -> Option<Shown
 }
 
 fn small_picture(context: &egui::Context, of: &Pictured) -> Option<egui::TextureHandle> {
-    match shown_of(context, of, false)? {
-        Shown::Picture(picture) => Some(picture),
+    picture_now(context, &shown_of(context, of, false)?)
+}
+
+/// The picture to be seen now; a moving one asks to be drawn again when its
+/// next is due.
+fn picture_now(context: &egui::Context, shown: &Shown) -> Option<egui::TextureHandle> {
+    match shown {
+        Shown::Picture(picture) => Some(picture.clone()),
+        Shown::Moving(pictures) => {
+            let ends: Vec<f64> = pictures.iter().map(|(_, until)| *until).collect();
+            let (at, left) = due(&ends, context.input(|input| input.time))?;
+            context.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            Some(pictures[at].0.clone())
+        }
         Shown::Text(_) => None,
     }
 }
 
-/// A whole picture, or the middle of it where it is small. (All of a wide
-/// one would be a thin line.)
-fn picture_in(of: &Pictured, large: bool) -> Option<egui::ColorImage> {
-    let bytes = match of {
-        Pictured::Copied(id) => gevrek_system::copied_pictures::of(*id)?.png,
+/// Which of some pictures is seen at a time, where each is until `ends`
+/// and they begin again after the last; and how long it still is.
+fn due(ends: &[f64], now: f64) -> Option<(usize, f64)> {
+    let whole = *ends.last().filter(|whole| **whole > 0.0)?;
+    let now = now.rem_euclid(whole);
+    let at = ends.iter().position(|end| now < *end)?;
+    Some((at, (ends[at] - now).max(0.005)))
+}
+
+/// Under this name the surface knows whether what moves is to stand still.
+const STILL: &str = "the launcher's pictures stand still";
+
+/// The bytes of a picture that is not too large to be read whole.
+fn bytes_of(of: &Pictured) -> Option<Arc<Vec<u8>>> {
+    match of {
+        Pictured::Copied(id) => Some(gevrek_system::copied_pictures::of(*id)?.png),
         Pictured::File(file) => {
             // (A photograph, and not a whole map; what is no picture by
             // its name is not read whole.)
@@ -1570,24 +1625,69 @@ fn picture_in(of: &Pictured, large: bool) -> Option<egui::ColorImage> {
             if std::fs::metadata(file).ok()?.len() > 40 << 20 {
                 return None;
             }
-            std::fs::read(file).ok()?.into()
+            Some(std::fs::read(file).ok()?.into())
+        }
+    }
+}
+
+/// As large as it is drawn: whole, or the middle of it where it is small.
+/// (All of a wide one would be a thin line.)
+fn sized(whole: image::DynamicImage, large: Option<u32>) -> egui::ColorImage {
+    let made = match large {
+        Some(most) if whole.width() > most || whole.height() > most => whole.thumbnail(most, most),
+        Some(_) => whole,
+        None => {
+            let small = whole.thumbnail(4 * SMALL, 4 * SMALL);
+            small.resize_to_fill(SMALL, SMALL, image::imageops::FilterType::Triangle)
         }
     };
-    let whole = image::load_from_memory(&bytes).ok()?;
-    let made = if large {
-        if whole.width() > LARGE || whole.height() > LARGE {
-            whole.thumbnail(LARGE, LARGE)
-        } else {
-            whole
-        }
-    } else {
-        let small = whole.thumbnail(4 * SMALL, 4 * SMALL);
-        small.resize_to_fill(SMALL, SMALL, image::imageops::FilterType::Triangle)
-    };
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+    egui::ColorImage::from_rgba_unmultiplied(
         [made.width() as usize, made.height() as usize],
         &made.to_rgba8(),
-    ))
+    )
+}
+
+/// The pictures of a moving one (a GIF), each with when it ends, in
+/// seconds. Of a long one some are left out, and the time stays what it is.
+fn moving_in(of: &Pictured, large: bool) -> Option<Vec<(egui::ColorImage, f64)>> {
+    use image::AnimationDecoder;
+    if !matches!(of, Pictured::File(file)
+        if file.extension().is_some_and(|end| end.eq_ignore_ascii_case("gif")))
+    {
+        return None;
+    }
+    let bytes = bytes_of(of)?;
+    let frames = || {
+        let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes[..]));
+        read.map(|read| read.into_frames().map_while(Result::ok))
+            .ok()
+    };
+    // (Counted first: the whole of a long one would take much memory.)
+    let count = frames()?.take(2000).count();
+    if count < 2 {
+        return None;
+    }
+    let each = count.div_ceil(PICTURES);
+    let mut all: Vec<(egui::ColorImage, f64)> = Vec::new();
+    let mut ends = 0.0;
+    for (at, frame) in frames()?.take(count).enumerate() {
+        let (over, under) = frame.delay().numer_denom_ms();
+        let lasts = f64::from(over) / f64::from(under.max(1)) / 1000.0;
+        // (None at all, or next to none, is a tenth, as browsers have it.)
+        ends += if lasts < 0.015 { 0.1 } else { lasts };
+        if at % each == 0 {
+            let whole = image::DynamicImage::ImageRgba8(frame.into_buffer());
+            all.push((sized(whole, large.then_some(MOVING)), ends));
+        } else if let Some(last) = all.last_mut() {
+            last.1 = ends;
+        }
+    }
+    Some(all)
+}
+
+fn picture_in(of: &Pictured, large: bool) -> Option<egui::ColorImage> {
+    let whole = image::load_from_memory(&bytes_of(of)?).ok()?;
+    Some(sized(whole, large.then_some(LARGE)))
 }
 
 /// The beginning of a file, where it is a text.
@@ -1901,13 +2001,14 @@ pub fn remember_by(profile: &LauncherProfile) {
 /// longer.
 #[cfg(windows)]
 pub fn keys_by(profile: &LauncherProfile, twice: impl FnMut() + Send + 'static) {
-    use gevrek_model::settings::DoubleTap;
+    use gevrek_model::settings::{DoubleTap, HyperAlone, HyperKey};
     use gevrek_system::hyper::{self, Listening, Wanted};
+    use gevrek_system::hyper::{Alone, Held};
     use std::sync::Mutex;
     static KEPT: Mutex<(Wanted, Option<Listening>)> = Mutex::new((
         Wanted {
             twice: None,
-            hyper: false,
+            hyper: None,
         },
         None,
     ));
@@ -1918,7 +2019,23 @@ pub fn keys_by(profile: &LauncherProfile, twice: impl FnMut() + Send + 'static) 
             DoubleTap::Ctrl => Some(0x11),
             DoubleTap::Alt => Some(0x12),
         },
-        hyper: profile.hyper,
+        hyper: profile.hyper.then_some(Held {
+            key: match profile.hyper_key {
+                HyperKey::CapsLock => 0x14,
+                HyperKey::RightCtrl => 0xA3,
+                HyperKey::RightAlt => 0xA5,
+                HyperKey::RightShift => 0xA1,
+                HyperKey::RightWin => 0x5C,
+                HyperKey::ScrollLock => 0x91,
+                HyperKey::Insert => 0x2D,
+            },
+            shift: profile.hyper_shift,
+            alone: match profile.hyper_alone {
+                HyperAlone::Itself => Alone::Itself,
+                HyperAlone::Escape => Alone::Key(0x1B),
+                HyperAlone::Nothing => Alone::Nothing,
+            },
+        }),
     };
     let mut kept = KEPT.lock().unwrap_or_else(|error| error.into_inner());
     if kept.0 == wanted {
@@ -2133,6 +2250,7 @@ pub fn draw(
     let context = ui.ctx().clone();
     let mut asked = Asked::default();
     let tint = launcher.tint;
+    context.data_mut(|data| data.insert_temp(egui::Id::unique(STILL), launcher.still));
     let icon = &mut |context: &egui::Context, entry: &Entry| match &entry.picture {
         Some(of) => small_picture(context, of),
         None => icon(context, entry),
@@ -2710,7 +2828,10 @@ fn draw_beside(ui: &egui::Ui, palette: &theme::Palette, shown: &Shown, room: egu
     ui.painter().rect_filled(room, 9.0, palette.control);
     let inner = room.shrink(10.0);
     match shown {
-        Shown::Picture(picture) => {
+        Shown::Picture(_) | Shown::Moving(_) => {
+            let Some(picture) = picture_now(ui.ctx(), shown) else {
+                return;
+            };
             let size = picture.resolution_vec2();
             let scale = (inner.width() / size.x)
                 .min(inner.height() / size.y)
@@ -3361,7 +3482,7 @@ mod tests {
         assert!(launcher.entries()[0].more);
         assert!(launcher.open_actions());
         let tones = launcher.entries();
-        assert_eq!(tones.len(), 5);
+        assert_eq!(tones.len(), 6);
         assert_eq!(tones[0].copy.as_deref(), Some("\u{1F44D}\u{1F3FB}"));
         assert!(launcher.close_actions());
         assert_eq!(launcher.entries()[0].copy.as_deref(), Some("\u{1F44D}"));
@@ -3936,5 +4057,40 @@ mod tests {
             assert_eq!(usage.recent(), ["firefox".to_string()]);
         }
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_moving_picture_goes_through_its_pictures_and_begins_again() {
+        let ends = [0.1, 0.3, 0.4];
+        let at = |now: f64| due(&ends, now).unwrap();
+        assert_eq!((at(0.0).0, at(0.2).0, at(0.35).0, at(0.45).0), (0, 1, 2, 0));
+        assert!((at(0.2).1 - 0.1).abs() < 1e-9);
+        assert_eq!(due(&[], 1.0), None);
+        // A file of many: fewer are kept, and it lasts as long.
+        let file = std::env::temp_dir().join(format!("gevrek-moves-{}.gif", std::process::id()));
+        let frames = (0..100u8).map(|n| {
+            image::Frame::from_parts(
+                image::RgbaImage::from_pixel(80, 40, image::Rgba([n, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            )
+        });
+        let made = std::fs::File::create(&file).unwrap();
+        image::codecs::gif::GifEncoder::new(made)
+            .encode_frames(frames)
+            .unwrap();
+        let of = Pictured::File(file.clone());
+        let small = moving_in(&of, false).unwrap();
+        assert!(
+            small.len() > 20 && small.len() <= PICTURES,
+            "{}",
+            small.len()
+        );
+        assert!((small.last().unwrap().1 - 5.0).abs() < 0.01);
+        assert_eq!(small[0].0.resolution(), [SMALL as usize; 2]);
+        assert_eq!(moving_in(&of, true).unwrap()[0].0.resolution(), [80, 40]);
+        std::fs::remove_file(&file).unwrap();
+        assert!(moving_in(&of, true).is_none());
     }
 }

@@ -135,25 +135,38 @@ pub struct Gif {
     pub small: std::path::PathBuf,
 }
 
-/// What KLIPY answers, as title, name, address and the address of a small
-/// one. What is an advertisement is left out, and what is not its own.
-fn gifs_in(answer: &Value) -> Vec<(String, String, String, String)> {
+/// A moving picture as a service tells of it: its title, a name for its
+/// file, its address, and that of a small one.
+type Told = (String, String, String, String);
+
+/// An address of a service's own, and of nobody else.
+fn own_address(address: &str, service: &str) -> Option<String> {
+    let host = address.strip_prefix("https://")?.split('/').next()?;
+    let own = host == service
+        || host
+            .strip_suffix(service)
+            .is_some_and(|before| before.ends_with('.'));
+    (own && !address.contains(char::is_whitespace)).then(|| address.to_string())
+}
+
+/// Whether a file can be called this.
+fn is_name(slug: &str) -> bool {
+    let fits = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !slug.is_empty() && slug.len() <= 200 && slug.chars().all(fits)
+}
+
+/// What KLIPY answers. What is an advertisement is left out, and what is
+/// not its own.
+fn gifs_in(answer: &Value) -> Vec<Told> {
     let all = answer["data"]["data"].as_array().into_iter().flatten();
     all.filter(|one| one["type"] != "ad")
         .filter_map(|one| {
             let of = |sizes: &[&str]| {
                 sizes.iter().find_map(|size| {
-                    let address = one["file"][*size]["gif"]["url"].as_str()?;
-                    let host = address.strip_prefix("https://")?.split('/').next()?;
-                    let own = host == "klipy.com" || host.ends_with(".klipy.com");
-                    (own && !address.contains(char::is_whitespace)).then(|| address.to_string())
+                    own_address(one["file"][*size]["gif"]["url"].as_str()?, "klipy.com")
                 })
             };
-            let slug = one["slug"].as_str().unwrap_or("");
-            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-            if slug.is_empty() || slug.len() > 200 || !slug.chars().all(is_name) {
-                return None;
-            }
+            let slug = one["slug"].as_str().filter(|slug| is_name(slug))?;
             let title = one["title"].as_str().filter(|title| !title.is_empty());
             Some((
                 crate::text::one_line(title.unwrap_or(slug)),
@@ -165,26 +178,75 @@ fn gifs_in(answer: &Value) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-/// Moving pictures for some words, from KLIPY, with the person's own key;
-/// the small ones are put into `folder`.
-pub fn gifs(key: &str, words: &str, folder: &Path) -> Result<Vec<Gif>, String> {
-    if !key
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-    {
-        return Err("This is no key of KLIPY's".to_string());
-    }
-    let what = if words.is_empty() {
-        "trending?".to_string()
-    } else {
-        format!("search?q={}&", crate::text::address_encoded(words))
+/// What GIPHY answers, by the same rules.
+fn giphys_in(answer: &Value) -> Vec<Told> {
+    let all = answer["data"].as_array().into_iter().flatten();
+    all.filter_map(|one| {
+        let of = |sizes: &[&str]| {
+            sizes.iter().find_map(|size| {
+                let address = one["images"][*size]["url"].as_str()?;
+                // (What comes after the `?` only tells who asked.)
+                let address = address.split('?').next()?;
+                own_address(address, "giphy.com")
+            })
+        };
+        let name = one["id"].as_str().filter(|id| is_name(id))?;
+        let title = one["title"].as_str().filter(|title| !title.is_empty());
+        Some((
+            crate::text::one_line(title.unwrap_or("A moving picture")),
+            format!("giphy-{name}"),
+            of(&["downsized", "fixed_height", "original"])?,
+            of(&["fixed_width_small", "fixed_width", "downsized"])?,
+        ))
+    })
+    .collect()
+}
+
+/// The person's own keys for the services; an empty one is not asked.
+#[derive(Debug, Clone, Default)]
+pub struct Keys {
+    pub klipy: String,
+    pub giphy: String,
+}
+
+/// Moving pictures for some words, with the person's own keys; the small
+/// ones are put into `folder`.
+pub fn gifs(keys: &Keys, words: &str, folder: &Path) -> Result<Vec<Gif>, String> {
+    let asked = |key: &str, service: &str, address: String, read: fn(&Value) -> Vec<Told>| {
+        let is_key = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+        if !key.chars().all(is_key) {
+            return Err(format!("This is no key of {service}'s"));
+        }
+        // (What curl says of an address would show the key.)
+        let answer = get(&address).map_err(|why| why.replace(key, "\u{2026}"))?;
+        Ok(read(&answer))
     };
-    let address = format!(
-        "https://api.klipy.com/api/v1/{key}/gifs/{what}page=1&per_page=24&content_filter=medium&format_filter=gif"
-    );
-    // (What curl says of an address would show the key.)
-    let answer = get(&address).map_err(|why| why.replace(key, "\u{2026}"))?;
-    let found = gifs_in(&answer);
+    let encoded = crate::text::address_encoded(words);
+    let mut all = Vec::new();
+    let klipy = keys.klipy.trim();
+    if !klipy.is_empty() {
+        let what = if words.is_empty() {
+            "trending?".to_string()
+        } else {
+            format!("search?q={encoded}&")
+        };
+        let address = format!(
+            "https://api.klipy.com/api/v1/{klipy}/gifs/{what}page=1&per_page=24&content_filter=medium&format_filter=gif"
+        );
+        all.push(asked(klipy, "KLIPY", address, gifs_in));
+    }
+    let giphy = keys.giphy.trim();
+    if !giphy.is_empty() {
+        let what = if words.is_empty() {
+            "trending?".to_string()
+        } else {
+            format!("search?q={encoded}&")
+        };
+        let address =
+            format!("https://api.giphy.com/v1/gifs/{what}api_key={giphy}&limit=24&rating=pg-13");
+        all.push(asked(giphy, "GIPHY", address, giphys_in));
+    }
+    let found = in_turn(all)?;
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     // (Those of other days go: this is no library.)
     for old in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -223,6 +285,30 @@ pub fn gifs(key: &str, words: &str, folder: &Path) -> Result<Vec<Gif>, String> {
         return Err("Nothing was found".to_string());
     }
     Ok(gifs)
+}
+
+/// What several services found, one of each in turn. Where one of them
+/// failed the others are taken; where all did, why the first did.
+fn in_turn(all: Vec<Result<Vec<Told>, String>>) -> Result<Vec<Told>, String> {
+    let mut lists = Vec::new();
+    let mut why = None;
+    for one in all {
+        match one {
+            Ok(found) => lists.push(found.into_iter()),
+            Err(error) => why = why.or(Some(error)),
+        }
+    }
+    if lists.is_empty() {
+        return Err(why.unwrap_or_else(|| "No service is asked".to_string()));
+    }
+    let mut found = Vec::new();
+    loop {
+        let before = found.len();
+        found.extend(lists.iter_mut().filter_map(Iterator::next));
+        if found.len() == before {
+            return Ok(found);
+        }
+    }
 }
 
 /// What one dollar is in every other money, crypto among them.
@@ -612,7 +698,49 @@ mod tests {
             ("happy-cat", own)
         );
         assert!(gifs_in(&Value::Null).is_empty());
-        assert!(gifs("a/b", "x", Path::new("none")).is_err());
+        let keys = Keys {
+            klipy: "a/b".to_string(),
+            giphy: String::new(),
+        };
+        assert!(gifs(&keys, "x", Path::new("none")).is_err());
+        assert!(gifs(&Keys::default(), "x", Path::new("none")).is_err());
+    }
+
+    #[test]
+    fn giphys_pictures_are_read_by_the_same_rules_and_go_in_turn() {
+        let one = |id: &str, address: &str| {
+            serde_json::json!({"id": id, "title": "", "images": {
+                "downsized": {"url": address}, "fixed_width_small": {"url": address}}})
+        };
+        let own = "https://media2.giphy.com/media/a/giphy.gif";
+        let answer = serde_json::json!({"data": [
+            one("a1", &format!("{own}?cid=7&rid=x")),
+            one("../b", own),
+            one("c1", "https://notgiphy.com/a.gif"),
+            one("d1", "http://media.giphy.com/a.gif"),
+        ]});
+        let found = giphys_in(&answer);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].1.as_str(), found[0].2.as_str()),
+            ("giphy-a1", own)
+        );
+        assert!(giphys_in(&Value::Null).is_empty());
+
+        let of = |name: &str| {
+            (
+                name.to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+        };
+        let names = |all: Vec<Told>| all.into_iter().map(|one| one.0).collect::<Vec<_>>();
+        let two = vec![Ok(vec![of("a"), of("b"), of("c")]), Ok(vec![of("x")])];
+        assert_eq!(names(in_turn(two).unwrap()), ["a", "x", "b", "c"]);
+        let one = vec![Err("no".to_string()), Ok(vec![of("x")])];
+        assert_eq!(names(in_turn(one).unwrap()), ["x"]);
+        assert_eq!(in_turn(vec![Err("no".to_string())]), Err("no".to_string()));
     }
     use serde_json::json;
 

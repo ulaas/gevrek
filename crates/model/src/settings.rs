@@ -307,6 +307,48 @@ pub enum DoubleTap {
     Shift,
 }
 
+/// The key that is held for several at once.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HyperKey {
+    #[default]
+    CapsLock,
+    RightCtrl,
+    RightAlt,
+    RightShift,
+    RightWin,
+    ScrollLock,
+    Insert,
+}
+
+/// What that key does when it is pressed and let go with no other.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HyperAlone {
+    /// What it always does.
+    #[default]
+    Itself,
+    Escape,
+    Nothing,
+}
+
+/// What a window does that is told to take the half it has already.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HalfAgain {
+    /// It takes two thirds, then a third, then the half.
+    #[default]
+    Sizes,
+    /// It goes on to the other half of the display on that side.
+    Displays,
+}
+
 /// What the launcher finds besides programs, windows and commands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -362,6 +404,9 @@ pub struct LauncherProfile {
     /// Your own key for KLIPY (klipy.com/developers), whose moving pictures
     /// `gif` finds. Empty: none are asked for.
     pub gifs_key: String,
+    /// Your own key for GIPHY (developers.giphy.com), for the same: with
+    /// both, those of both are found. Empty: none are asked for.
+    pub giphy_key: String,
     /// Only the field is there until something is typed.
     pub compact: bool,
     /// The launcher is missing in pictures of the screen, and where it is
@@ -371,9 +416,19 @@ pub struct LauncherProfile {
     /// The launcher opens when this key is pressed twice, quickly and alone
     /// (Windows).
     pub double_tap: DoubleTap,
-    /// Caps Lock held is Ctrl, Alt, Shift and the Windows key together;
-    /// pressed alone it is Caps Lock still (Windows).
+    /// Caps Lock (or `hyper_key`) held is Ctrl, Alt, Shift and the Windows
+    /// key together (Windows).
     pub hyper: bool,
+    /// The key that does it (Windows).
+    pub hyper_key: HyperKey,
+    /// What that key does when it is pressed with no other (Windows).
+    pub hyper_alone: HyperAlone,
+    /// Shift is among the keys it holds; without it, it holds Ctrl, Alt and
+    /// the Windows key, and Shift is free to make more of them (Windows).
+    pub hyper_shift: bool,
+    /// A window told to take a half again (`window left half`): it goes
+    /// through two thirds and a third, or on to the next display.
+    pub half_again: HalfAgain,
     /// Keys this version does not know: kept, and written back as they were.
     #[serde(flatten)]
     pub extra: crate::Extra,
@@ -422,10 +477,15 @@ impl Default for LauncherProfile {
             calendars: Vec::new(),
             online: true,
             gifs_key: String::new(),
+            giphy_key: String::new(),
             compact: false,
             private: false,
             double_tap: DoubleTap::None,
             hyper: false,
+            hyper_key: HyperKey::CapsLock,
+            hyper_alone: HyperAlone::Itself,
+            hyper_shift: true,
+            half_again: HalfAgain::Sizes,
             extra: Default::default(),
         }
     }
@@ -3484,6 +3544,7 @@ impl DesktopConfig {
                 | DispatchCommand::MoveWindow { selector, .. }
                 | DispatchCommand::ResizeWindow { selector, .. }
                 | DispatchCommand::SetWindowPinned { selector, .. }
+                | DispatchCommand::SetWindowMinimized { selector, .. }
                 | DispatchCommand::SetWindowFloating { selector, .. }
                 | DispatchCommand::MoveWindowToWorkspace {
                     window: selector, ..
@@ -3674,6 +3735,7 @@ impl DesktopConfig {
                 | DispatchCommand::MoveWindow { selector, .. }
                 | DispatchCommand::ResizeWindow { selector, .. }
                 | DispatchCommand::SetWindowPinned { selector, .. }
+                | DispatchCommand::SetWindowMinimized { selector, .. }
                 | DispatchCommand::SetWindowFloating { selector, .. }
                 | DispatchCommand::MoveWindowToWorkspace {
                     window: selector, ..

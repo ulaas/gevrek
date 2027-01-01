@@ -225,6 +225,17 @@ const AGAIN: &[(&str, [Spot; 2])] = &[
 /// are as wide as their letters).
 const NEAR: i32 = 12;
 
+fn near(one: &Frame, window: &Frame) -> bool {
+    [
+        one.x - window.x,
+        one.y - window.y,
+        one.width - window.width,
+        one.height - window.height,
+    ]
+    .iter()
+    .all(|off| off.abs() <= NEAR)
+}
+
 /// Where the window goes when a place is asked for: a half it is in
 /// already becomes two thirds, then a third.
 pub fn placed_again(
@@ -244,18 +255,57 @@ pub fn placed_again(
             .iter()
             .filter_map(|spot| put_in(*spot, window, rooms, on, gap)),
     );
-    let near = |one: &Frame| {
-        [
-            one.x - window.x,
-            one.y - window.y,
-            one.width - window.width,
-            one.height - window.height,
-        ]
+    let at = all
         .iter()
-        .all(|off| off.abs() <= NEAR)
-    };
-    let at = all.iter().position(near).map_or(0, |at| at + 1);
+        .position(|one| near(one, &window))
+        .map_or(0, |at| at + 1);
     Some(all[at % all.len()])
+}
+
+/// As [`placed_again`], for who has the windows go on: a half a window is
+/// in already becomes the other half of the display on that side, where
+/// there is one. With a single display it goes through the sizes.
+pub fn placed_on(name: &str, window: Frame, rooms: &[Frame], on: usize, gap: i32) -> Option<Frame> {
+    let usual = placed(name, window, rooms, on, gap)?;
+    let (way, other) = match name {
+        "Left half" => ((-1, 0), "Right half"),
+        "Right half" => ((1, 0), "Left half"),
+        "Top half" => ((0, -1), "Bottom half"),
+        "Bottom half" => ((0, 1), "Top half"),
+        _ => return Some(usual),
+    };
+    if rooms.len() < 2 {
+        return placed_again(name, window, rooms, on, gap);
+    }
+    if !near(&usual, &window) {
+        return Some(usual);
+    }
+    let Some(next) = beside(rooms, on, way) else {
+        return Some(usual);
+    };
+    placed(other, window, rooms, next, gap)
+}
+
+/// The display next to another on one side: one that lies there and has a
+/// part of its edge across from it, the nearest of them.
+fn beside(rooms: &[Frame], on: usize, way: (i32, i32)) -> Option<usize> {
+    let from = rooms.get(on)?;
+    let far = |room: &Frame| match way {
+        (-1, _) => from.x - (room.x + room.width),
+        (1, _) => room.x - (from.x + from.width),
+        (_, -1) => from.y - (room.y + room.height),
+        _ => room.y - (from.y + from.height),
+    };
+    let across = |room: &Frame| {
+        if way.0 != 0 {
+            room.y < from.y + from.height && from.y < room.y + room.height
+        } else {
+            room.x < from.x + from.width && from.x < room.x + room.width
+        }
+    };
+    (0..rooms.len())
+        .filter(|at| *at != on && far(&rooms[*at]) >= 0 && across(&rooms[*at]))
+        .min_by_key(|at| far(&rooms[*at]))
 }
 
 /// The display a window is on: the one with the most of it, else the
@@ -304,6 +354,47 @@ mod tests {
         }
         let corner = placed("Centre", room, &[room], 0, 0);
         assert_eq!(placed_again("Centre", room, &[room], 0, 0), corner);
+    }
+
+    #[test]
+    fn a_half_asked_for_again_goes_on_across_the_displays() {
+        let room = |x: i32, y: i32, width: i32, height: i32| Frame {
+            x,
+            y,
+            width,
+            height,
+        };
+        // A wide one left, a lower one right of it, and one above.
+        let rooms = [
+            room(0, 0, 2000, 1000),
+            room(2000, 200, 1000, 800),
+            room(0, -600, 800, 600),
+        ];
+        let go = |name: &str, window: Frame| {
+            let on = display_of(window, &rooms);
+            placed_on(name, window, &rooms, on, 0).unwrap()
+        };
+        let first = go("Right half", room(100, 100, 300, 300));
+        assert_eq!(first, room(1000, 0, 1000, 1000));
+        let second = go("Right half", first);
+        assert_eq!(second, room(2000, 200, 500, 800));
+        let third = go("Right half", second);
+        assert_eq!(third, room(2500, 200, 500, 800));
+        // Nothing lies further on: it stays.
+        assert_eq!(go("Right half", third), third);
+        // And back the same way.
+        assert_eq!(go("Left half", third), second);
+        assert_eq!(go("Left half", second), first);
+        let top = go("Top half", first);
+        assert_eq!(top, room(0, 0, 2000, 500));
+        assert_eq!(go("Top half", top), room(0, -300, 800, 300));
+        // With one display it goes through the sizes.
+        let one = [rooms[0]];
+        let half = placed_on("Left half", rooms[1], &one, 0, 0).unwrap();
+        assert_eq!(
+            placed_on("Left half", half, &one, 0, 0).unwrap().width,
+            1333
+        );
     }
 
     const ROOM: Frame = Frame {

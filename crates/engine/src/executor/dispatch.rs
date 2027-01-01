@@ -346,6 +346,7 @@ impl Executor {
             | DispatchCommand::ResizeActive { .. }
             | DispatchCommand::CloseActive
             | DispatchCommand::MinimizeActive
+            | DispatchCommand::SetWindowMinimized { .. }
             | DispatchCommand::ToggleMaximized
             | DispatchCommand::ToggleFullscreen
             | DispatchCommand::ToggleWindowFullscreen { .. }

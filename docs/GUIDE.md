@@ -860,15 +860,17 @@ A tool is asked by its word, with what it is to find after it:
 | `files report` | Files and folders by name; `~/Doc` or `C:\Us` goes on along a path |
 | `space ~/Downloads` | What takes the room in a folder, the largest first |
 | `emoji party` | Emoji by name; Right has the skin tones |
+| `emoji add dog, fire = This is fine` | Up to six emoji in a row, kept under a name (`emoji-combos.json`) and found by it as any emoji is; Right renames and forgets them |
 | `text hello world` | The text in another case, style or code; alone, of what was copied last |
-| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`), Alfred (`.alfredsnippets`), TextExpander, Espanso (`.yml`), macOS' text replacements or a table (`.csv`) |
+| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`, and `.rayconfig`, with its password after the file's name), Alfred (`.alfredsnippets`), TextExpander, Espanso (`.yml`), macOS' text replacements or a table (`.csv`) |
 | `note buy milk`, `notes` | Keeps a note, finds them again (`notes.md` in gevrek's configuration folder) |
 | `run` | Scripts of your own, from `scripts` in the same folder |
 | `timer 12m tea`, `alarm 7:30`, `remind me to call at 3pm` | Told when it is due; `timers` lists them, `stopwatch` measures |
 | `agenda` | What is to come, with the meeting to join: the `.ics` files in `calendars`, and the addresses in the settings |
 | `contact ada` | People from the `.vcf` files in `contacts`; their birthdays are in the agenda |
-| `window left half` | Puts the window in use there. Asked for again, a half becomes two thirds, then a third. `window beside notes` puts another window beside it. `window save work` keeps where all windows stand, `window layout work` puts them there again |
+| `window left half` | Puts the window in use there. Asked for again, a half becomes two thirds, then a third; with `"half_again": "displays"` it goes on to the next display on that side instead. `window beside notes` puts another window beside it. `window save work` keeps where all windows stand, `window layout work` puts them there again |
 | `quit mail` | Asks every window of a program to close |
+| `hide mail`, `show mail` | Minimizes the windows of a program that are in sight, and brings them back. Alone, `hide` has the program in use first |
 | `kill`, `port 8080` | Programs that run and what listens on a port, to end one |
 | `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser or Firefox, pages of the system's settings |
 | `beacon work` | The sessions of the terminal Beacon (1.0.9 or later), those that wait for you first, found by their names and by what runs in them: goes to the one on show, opens the one that is not, or makes one of that name (with the tabs Beacon's `[[layout]]` of that name has). `gevrek launcher "beacon work" --run` does it with a key. What runs in a pane beside others (`beacon cargo`) can have a window of its own, without bars, which is tiled as any other (Beacon 1.0.15 or later) |
@@ -876,11 +878,11 @@ A tool is asked by its word, with what it is to find after it:
 | `sums` | Answers that were copied lately |
 | `menu save` | What the menus of the window in use have (Windows); menus a program draws itself are found by their titles only |
 | `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows) |
-| `shots` | Pictures of the screen, the newest first |
+| `shots`, `shots invoice` | Pictures of the screen, the newest first; by a word in their name or in the picture itself. The words are read on this machine (on Linux and macOS with `tesseract`) when you first look for one, the newest thousand pictures, and kept in gevrek's cache folder |
 | `monitor` | How busy the machine is, and the programs that take the most memory |
 | `uninstall tool` | Begins a program's own way to be taken off (Windows) |
 | `sound`, `bluetooth` | The device that is used, and those that are connected |
-| `gif happy` | Moving pictures from KLIPY, with a key of your own (`gifs_key`) |
+| `gif happy` | Moving pictures from KLIPY and GIPHY, with a key of your own for either (`gifs_key`, `giphy_key`). They move in the list, unless less is to move |
 | `ext` | Extensions, see below |
 | `100 usd in eur`, `weather oslo`, `define word`, `$AAPL`, `speed` | Asked of other machines, see below |
 | `translate tr good morning` | Opens Google Translate |
@@ -921,7 +923,10 @@ program says that it is one: a terminal that asks for one does not.
 **Keys.** `"double_tap": "ctrl"` (`alt`, `shift`) opens the launcher when that
 key is pressed twice, quickly and alone. `"hyper": true` makes Caps Lock, held,
 Ctrl, Alt, Shift and the Windows key together; pressed alone it is Caps Lock
-still. Both on Windows; on Linux `caps:hyper` among the keyboard's options does
+still, or Escape or nothing with `"hyper_alone": "escape"` or `"nothing"`.
+`hyper_key` has another key do it (`right_ctrl`, `right_alt`, `right_shift`,
+`right_win`, `scroll_lock`, `insert`), and `"hyper_shift": false` leaves Shift
+out of it. Both on Windows; on Linux `caps:hyper` among the keyboard's options does
 the second. The Copilot key of newer keyboards is Win+Shift+F23, and can be
 bound as that. Any line of the launcher can have a key of its own: bind it to
 the command `{"command": "launcher", "typed": "window left half", "run": true}`.
@@ -1007,6 +1012,7 @@ state folder.
   "calendars": [],
   "online": true,
   "gifs_key": "",
+  "giphy_key": "",
   "compact": false,
   "private": false,
   "double_tap": "none",

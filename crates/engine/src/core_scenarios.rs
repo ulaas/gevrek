@@ -2284,6 +2284,42 @@ fn a_minimized_tile_is_listed_in_its_place_and_a_press_brings_it_back() {
     assert_eq!(listed_on(&published(&core, &desktop), "main").len(), 3);
 }
 
+/// A window named is minimized and brought back; one of a workspace that
+/// is not shown is out of sight already and stays as it is.
+#[test]
+fn a_window_named_is_minimized_and_brought_back() {
+    let (mut core, mut desktop) = setup(&["main", "two"]);
+    let away = open(&mut core, &mut desktop, "away");
+    switch_to(&mut core, &mut desktop, "two");
+    let editor = open(&mut core, &mut desktop, "editor");
+    let notes = open(&mut core, &mut desktop, "notes");
+    let told = |core: &mut WmCore, desktop: &mut FakeDesktop, window: WindowHandle, enabled| {
+        core.dispatch(
+            desktop,
+            DispatchCommand::SetWindowMinimized {
+                selector: gevrek_model::command::WindowSelector::Handle(window.0 as i64),
+                enabled,
+            },
+        )
+        .expect("told");
+        core.flush_pending_layouts(desktop).expect("layout");
+    };
+    told(&mut core, &mut desktop, away, true);
+    assert!(!desktop.window(away).minimized);
+    // (Nothing to bring back: the keyboard stays where it is.)
+    told(&mut core, &mut desktop, editor, false);
+    assert_eq!(desktop.focused, Some(notes));
+
+    told(&mut core, &mut desktop, editor, true);
+    assert!(desktop.window(editor).minimized);
+    // (The system tells of it, as it does.)
+    core.handle_window_event(&mut desktop, WindowEvent::Minimized(editor))
+        .expect("minimized");
+    assert!(!tiled(&core).contains(&editor));
+    told(&mut core, &mut desktop, editor, false);
+    assert!(!desktop.window(editor).minimized && tiled(&core).contains(&editor));
+}
+
 /// One minimized on a workspace that is then put away is listed under
 /// that workspace (as its other windows are), and a press shows its
 /// workspace and brings it back there, not to the one shown.

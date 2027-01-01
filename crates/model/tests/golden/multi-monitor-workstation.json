@@ -1037,10 +1037,15 @@
         "calendars": [],
         "online": true,
         "gifs_key": "",
+        "giphy_key": "",
         "compact": false,
         "private": false,
         "double_tap": "none",
-        "hyper": false
+        "hyper": false,
+        "hyper_key": "caps_lock",
+        "hyper_alone": "itself",
+        "hyper_shift": true,
+        "half_again": "sizes"
       },
       "dictation": {
         "command": [

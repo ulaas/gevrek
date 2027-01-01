@@ -7,6 +7,7 @@
 pub mod addresses;
 pub mod agenda;
 pub mod colour;
+pub mod combos;
 pub mod copies;
 pub mod dates;
 pub mod emoji;
@@ -22,7 +23,9 @@ pub mod notes;
 pub mod numbers;
 pub mod packs;
 pub mod processes;
+pub mod rayconfig;
 pub mod scripts;
+pub mod shots;
 pub mod snippets;
 pub mod space;
 pub mod spots;
@@ -42,6 +45,30 @@ pub(crate) fn write_whole(file: &std::path::Path, text: &str) -> std::io::Result
     let new = file.with_extension(format!("{}.new", std::process::id()));
     std::fs::write(&new, text)?;
     std::fs::rename(&new, file).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
+}
+
+/// The same, for what only the person is to read.
+pub(crate) fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension(format!("{}.new", std::process::id()));
+    let _ = std::fs::remove_file(&new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&new)
+        .and_then(|mut open| open.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&new, file));
+    written.inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })
 }

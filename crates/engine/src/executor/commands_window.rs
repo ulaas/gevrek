@@ -88,6 +88,31 @@ impl Executor {
                 self.window_state.get_mut(active).minimized = true;
                 Ok(())
             }
+            DispatchCommand::SetWindowMinimized { selector, enabled } => {
+                let target =
+                    self.resolve_window_selector(window_manager, monitor_manager, &selector)?;
+                let minimized = queries(window_manager).is_minimized(target)
+                    || self.window_state.get(target).minimized;
+                if !enabled {
+                    return if minimized {
+                        self.focus_managed_window(window_manager, monitor_manager, target)
+                    } else {
+                        Ok(())
+                    };
+                }
+                if minimized || self.window_state.get(target).hidden_by_wm {
+                    return Ok(());
+                }
+                effect(
+                    window_manager,
+                    Effect::State {
+                        id: target,
+                        change: StateChange::Minimized(true),
+                    },
+                )?;
+                self.window_state.get_mut(target).minimized = true;
+                Ok(())
+            }
             DispatchCommand::ToggleMaximized => {
                 let active = queries(window_manager)
                     .active_window()

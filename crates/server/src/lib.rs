@@ -997,6 +997,10 @@ fn dispatch_request_to_core(request: DispatchRequest) -> Result<DispatchCommand,
         DispatchType::SetPinned => DispatchCommand::SetPinned {
             enabled: required_boolean(request.x, "SetPinned")?,
         },
+        DispatchType::SetWindowMinimized => DispatchCommand::SetWindowMinimized {
+            selector: window_selector()?,
+            enabled: required_boolean(request.x, "SetWindowMinimized")?,
+        },
         DispatchType::SetWindowPinned => DispatchCommand::SetWindowPinned {
             selector: window_selector()?,
             enabled: required_boolean(request.x, "SetWindowPinned")?,
@@ -1516,9 +1520,9 @@ fn dispatcher_argument_kind(command: DispatchType) -> &'static str {
         DispatchType::FocusWindowGroupIndex => "window_selector_and_integer",
         DispatchType::FocusGroupIndex => "integer",
         DispatchType::MoveGroupWindow => "boolean",
-        DispatchType::SetWindowPinned | DispatchType::SetWindowFloating => {
-            "window_selector_and_boolean"
-        }
+        DispatchType::SetWindowPinned
+        | DispatchType::SetWindowMinimized
+        | DispatchType::SetWindowFloating => "window_selector_and_boolean",
         DispatchType::MoveWindow | DispatchType::ResizeWindow => {
             "window_selector_xy_and_coordinate_mode"
         }

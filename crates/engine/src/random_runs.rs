@@ -571,7 +571,7 @@ fn by_selector(
     .clone();
     let on = chance.below(2) == 0;
     let far = [0, 1, -40, 300, i32::MAX, i32::MIN][chance.below(6)];
-    match chance.below(28) {
+    match chance.below(29) {
         0 => DispatchCommand::FocusWindow { selector },
         1 => DispatchCommand::ForceFocusWindow { selector },
         2 => DispatchCommand::MoveWindow {
@@ -638,6 +638,10 @@ fn by_selector(
         26 => DispatchCommand::CycleWindowGroup {
             selector,
             forward: on,
+        },
+        27 => DispatchCommand::SetWindowMinimized {
+            selector,
+            enabled: on,
         },
         _ => DispatchCommand::MoveWindowInGroup {
             selector,

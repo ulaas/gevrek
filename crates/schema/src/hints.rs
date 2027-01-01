@@ -336,6 +336,31 @@ const ONLY: &[(&str, System, &str)] = &[
         "On Windows alone: on Linux gevrek is the session, and no window is there before it.",
     ),
     (
+        "/desktop/shell/launcher/double_tap",
+        System::Windows,
+        "On Windows alone, where gevrek can hear a key before any program does.",
+    ),
+    (
+        "/desktop/shell/launcher/hyper",
+        System::Windows,
+        "On Windows alone. On Linux `caps:hyper` among the keyboard's options does it.",
+    ),
+    (
+        "/desktop/shell/launcher/hyper_key",
+        System::Windows,
+        "On Windows alone, with the setting it belongs to.",
+    ),
+    (
+        "/desktop/shell/launcher/hyper_alone",
+        System::Windows,
+        "On Windows alone, with the setting it belongs to.",
+    ),
+    (
+        "/desktop/shell/launcher/hyper_shift",
+        System::Windows,
+        "On Windows alone, with the setting it belongs to.",
+    ),
+    (
         "/desktop/restore_session_on_startup",
         System::Windows,
         "On Windows alone: on Linux the windows of a session end with it.",

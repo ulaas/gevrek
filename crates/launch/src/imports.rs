@@ -15,13 +15,15 @@ pub const KINDS: &[&str] = &[
     "alfredsnippets",
     "textexpander",
     "plist",
+    "rayconfig",
 ];
 
 /// No file of snippets is larger, packed or not.
 const LONGEST: usize = 32 << 20;
 
-/// The snippets of a file, by what kind of file it is.
-pub fn read(file: &Path) -> Result<Vec<Snippet>, String> {
+/// The snippets of a file, by what kind of file it is. `password`: for one
+/// of Raycast's that has one; else empty.
+pub fn read(file: &Path, password: &str) -> Result<Vec<Snippet>, String> {
     let kind = file.extension().unwrap_or_default().to_string_lossy();
     let kind = kind.to_ascii_lowercase();
     if !KINDS.contains(&kind.as_str()) {
@@ -33,6 +35,8 @@ pub fn read(file: &Path) -> Result<Vec<Snippet>, String> {
     }
     let found = if kind == "alfredsnippets" {
         of_alfred(&bytes)?
+    } else if kind == "rayconfig" {
+        crate::rayconfig::read(&bytes, password)?
     } else {
         if bytes.starts_with(b"bplist") {
             return Err("It is a binary list: plutil -convert xml1 writes it as text".to_string());

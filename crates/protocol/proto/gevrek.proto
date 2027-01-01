@@ -304,6 +304,8 @@ enum DispatchType {
   DISPATCH_TYPE_SHOW_DESKTOP = 145;
   // The windows of a space in even rows, none on another.
   DISPATCH_TYPE_TIDY_SPACE = 146;
+  // `argument`: the window; `x`: 1 to minimize it, 0 to bring it back.
+  DISPATCH_TYPE_SET_WINDOW_MINIMIZED = 147;
 }
 
 enum Direction {

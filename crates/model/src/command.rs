@@ -362,6 +362,12 @@ pub enum DispatchCommand {
         selector: WindowSelector,
     },
     MinimizeActive,
+    /// Minimize a window that is in sight, or bring one back. (One whose
+    /// workspace is not shown is out of sight already, and stays as it is.)
+    SetWindowMinimized {
+        selector: WindowSelector,
+        enabled: bool,
+    },
     ToggleMaximized,
     ToggleFullscreen,
     ToggleWindowFullscreen {
@@ -953,6 +959,8 @@ impl DispatchCommand {
             Self::CloseActive => "Close active window",
             Self::CloseWindow { .. } => "Close selected window",
             Self::MinimizeActive => "Minimize active window",
+            Self::SetWindowMinimized { enabled: true, .. } => "Minimize selected window",
+            Self::SetWindowMinimized { enabled: false, .. } => "Bring back selected window",
             Self::ToggleMaximized => "Toggle maximized",
             Self::ToggleFullscreen => "Toggle fullscreen",
             Self::ToggleWindowFullscreen { .. } => "Toggle selected window fullscreen",
@@ -1202,6 +1210,10 @@ mod tests {
             },
             DispatchCommand::ToggleWindowFloating {
                 selector: WindowSelector::Tag("scratch".to_string()),
+            },
+            DispatchCommand::SetWindowMinimized {
+                selector: WindowSelector::Class("Tool".to_string()),
+                enabled: true,
             },
             DispatchCommand::SetWindowPinned {
                 selector: WindowSelector::Class("Tool".to_string()),

@@ -3550,6 +3550,7 @@ fn make_launcher(state: &State) -> Launcher {
                 .unwrap_or_default(),
         )
         .with_tools(state.wm.as_ref(), gap, "")
+        .still(state.settings.reduce_motion)
 }
 
 /// The launcher with a text in it; `run`: the line that text finds first

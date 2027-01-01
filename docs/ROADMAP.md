@@ -749,20 +749,24 @@ for a pass of their own. Sizes as in 2f.
 
 **Small, in any order**
 
-- [ ] **any** (S) G4 A half goes on across the displays when asked for
-      again; now it goes through a half, two thirds and a third.
-- [ ] **any** (S) G5 Hiding a program's windows, and showing them again.
+- [x] **any** (S) G4 A half goes on across the displays when asked for
+      again, where `half_again` says so *(2027-01-01)*; else it goes through
+      a half, two thirds and a third.
+- [x] **any** (S) G5 Hiding a program's windows, and showing them again:
+      `hide` and `show` *(2027-01-01)*.
 - [ ] **W** (S) G6 Caps Lock as four keys: another key instead of it,
-      without Shift, and what a tap alone does
-      (`crates/system/src/hyper.rs`).
-- [ ] **any** (M) G7 `shots` finds a picture of the screen by the words in
-      it, not only by its file's name (`words` in `read_picture.rs`).
+      without Shift, and what a tap alone does. *(Built 2027-01-01:
+      `hyper_key`, `hyper_shift`, `hyper_alone`. Left: pressed by hand.)*
+- [x] **any** (M) G7 `shots` finds a picture of the screen by the words in
+      it, not only by its file's name *(2027-01-01: `shots.rs`)*.
 - [ ] **any** (S-M) G8 GIFs move in the list; GIPHY as a second source.
+      *(Built 2027-01-01. Left: asked with a real key of each.)*
 - [ ] **any** (M) G9 Files dragged out of the launcher.
-- [ ] **any** (S-M) G10 `.rayconfig` files read by the import.
-- [ ] **any** (S-M) G11 Emoji put together: up to six in a row kept under a
+- [x] **any** (S-M) G10 `.rayconfig` files read by the import *(2027-01-01:
+      the snippets, `rayconfig.rs`; its quicklinks and clipboard are left)*.
+- [x] **any** (S-M) G11 Emoji put together: up to six in a row kept under a
       name, found as any emoji is and copied whole. Switchblade's:
-      `src/emoji/emoji_combos.blood`.
+      `src/emoji/emoji_combos.blood`. *(2027-01-01: `combos.rs`.)*
 - [ ] **any** (S) G12 A page with what is new. gevrek keeps no list of
       changes yet: that comes first ("0.7.0 for people", section 6).
 - [ ] **any** (S) G13 A page on keeping the settings the same on several

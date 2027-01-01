@@ -1,6 +1,7 @@
 //! Two things the keyboard can do besides its keys: a modifier pressed and
-//! let go twice is a key of its own, and Caps Lock held is Ctrl, Alt, Shift
-//! and the Windows key together (pressed alone it is Caps Lock still).
+//! let go twice is a key of its own, and Caps Lock (or another key) held is
+//! Ctrl, Alt, Shift and the Windows key together; pressed alone it is itself
+//! still, another key, or nothing.
 //!
 //! Windows only. On Wayland the compositor has the keyboard (`caps:hyper`
 //! among the options of the keyboard's layout does the second there), and
@@ -49,27 +50,27 @@ impl Taps {
     }
 }
 
-/// Caps Lock as four modifiers in one.
+/// One key as four modifiers.
 #[derive(Debug, Default)]
 pub struct Hyper {
     held: bool,
     used: bool,
 }
 
-/// What is pressed in Caps Lock's place.
+/// What is pressed in that key's place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Instead {
     Nothing,
     /// The four go down.
     Hold,
-    /// The four come up; `caps`: and Caps Lock is pressed after all.
+    /// The four come up; `alone`: nothing else was pressed meanwhile.
     Release {
-        caps: bool,
+        alone: bool,
     },
 }
 
 impl Hyper {
-    pub fn caps(&mut self, down: bool) -> Instead {
+    pub fn key(&mut self, down: bool) -> Instead {
         match (down, self.held) {
             (true, false) => {
                 *self = Self {
@@ -80,7 +81,7 @@ impl Hyper {
             }
             (false, true) => {
                 self.held = false;
-                Instead::Release { caps: !self.used }
+                Instead::Release { alone: !self.used }
             }
             _ => Instead::Nothing,
         }
@@ -92,13 +93,50 @@ impl Hyper {
     }
 }
 
+/// What the held key does when it was pressed with no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alone {
+    Itself,
+    Nothing,
+    Key(u16),
+}
+
+/// The key that is held for several, by Windows' numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub key: u16,
+    /// Shift is among them.
+    pub shift: bool,
+    pub alone: Alone,
+}
+
+impl Held {
+    /// The keys that go down for it: Ctrl, Alt, Shift and the Windows key,
+    /// at the left.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = u16> {
+        const FOUR: [u16; 4] = [0xA2, 0xA4, 0xA0, 0x5B];
+        let shift = self.shift;
+        FOUR.into_iter().filter(move |key| shift || *key != 0xA0)
+    }
+
+    /// What is pressed after them when it was alone.
+    pub fn after(&self, alone: bool) -> Option<u16> {
+        match self.alone {
+            _ if !alone => None,
+            Alone::Itself => Some(self.key),
+            Alone::Key(key) => Some(key),
+            Alone::Nothing => None,
+        }
+    }
+}
+
 /// What is wanted of the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Wanted {
     /// The modifier that is tapped twice, by Windows' number for it (`0x11`
     /// Ctrl, `0x12` Alt, `0x10` Shift).
     pub twice: Option<u16>,
-    pub hyper: bool,
+    pub hyper: Option<Held>,
 }
 
 #[cfg(windows)]
@@ -106,7 +144,7 @@ pub use self::windows::{listen, Listening};
 
 #[cfg(windows)]
 mod windows {
-    use super::{Hyper, Instead, Taps, Wanted};
+    use super::{Held, Hyper, Instead, Taps, Wanted};
     use crate::every_key::OWN_MARK;
     use std::cell::RefCell;
     use std::sync::mpsc;
@@ -115,16 +153,13 @@ mod windows {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
         KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
     };
 
-    const CAPS: u16 = 0x14;
-    /// Ctrl, Alt, Shift and the Windows key, at the left.
-    const FOUR: [u16; 4] = [0xA2, 0xA4, 0xA0, 0x5B];
     /// A key that is none: after it Windows does not take the modifiers
     /// that come up for a press of their own (the start menu, Office).
     const NONE: u16 = 0xE8;
@@ -200,18 +235,18 @@ mod windows {
                 let _ = UnhookWindowsHookEx(hook);
             }
             // (Not one of the four stays down when this ends.)
-            let held = STATE.with_borrow_mut(|state| state.take().is_some_and(|s| s.hyper.held));
-            if held {
-                press(&released());
+            let held = STATE.with_borrow_mut(|state| state.take().filter(|s| s.hyper.held));
+            if let Some(held) = held.and_then(|state| state.wanted.hyper) {
+                press(&released(held));
             }
         });
         let thread = is_ready.recv().ok().flatten()?;
         Some(Listening { thread })
     }
 
-    fn released() -> Vec<(u16, bool)> {
+    fn released(held: Held) -> Vec<(u16, bool)> {
         let none = [(NONE, true), (NONE, false)];
-        let up = FOUR.iter().rev().map(|key| (*key, false));
+        let up = held.keys().rev().map(|key| (key, false));
         none.into_iter().chain(up).collect()
     }
 
@@ -225,11 +260,7 @@ mod windows {
                     ki: KEYBDINPUT {
                         wVk: VIRTUAL_KEY(*key),
                         wScan: 0,
-                        dwFlags: if *down {
-                            KEYBD_EVENT_FLAGS(0)
-                        } else {
-                            KEYEVENTF_KEYUP
-                        },
+                        dwFlags: sent_as(*key, *down),
                         time: 0,
                         dwExtraInfo: OWN_MARK,
                     },
@@ -238,6 +269,20 @@ mod windows {
             .collect();
         // SAFETY: plain key events.
         unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+    }
+
+    /// How a key is told to Windows. (Those at the right, the Windows keys
+    /// and Insert are told apart from others by their being extended.)
+    fn sent_as(key: u16, down: bool) -> KEYBD_EVENT_FLAGS {
+        let extended = match key {
+            0xA3 | 0xA5 | 0x5B | 0x5C | 0x2D => KEYEVENTF_EXTENDEDKEY,
+            _ => KEYBD_EVENT_FLAGS(0),
+        };
+        if down {
+            extended
+        } else {
+            extended | KEYEVENTF_KEYUP
+        }
     }
 
     /// The modifier a key is, whichever side it is on.
@@ -279,27 +324,25 @@ mod windows {
             } else {
                 state.taps.other();
             }
-            if !state.wanted.hyper {
-                return None;
-            }
-            if key == CAPS {
-                return Some(state.hyper.caps(down));
+            let held = state.wanted.hyper?;
+            if key == held.key {
+                return Some((held, state.hyper.key(down)));
             }
             if down {
                 state.hyper.other();
             }
             None
         });
-        let Some(instead) = instead else {
+        let Some((held, instead)) = instead else {
             return CallNextHookEx(None, code, wparam, lparam);
         };
         match instead {
             Instead::Nothing => {}
-            Instead::Hold => press(&FOUR.map(|key| (key, true))),
-            Instead::Release { caps } => {
-                let mut keys = released();
-                if caps {
-                    keys.extend([(CAPS, true), (CAPS, false)]);
+            Instead::Hold => press(&held.keys().map(|key| (key, true)).collect::<Vec<_>>()),
+            Instead::Release { alone } => {
+                let mut keys = released(held);
+                if let Some(key) = held.after(alone) {
+                    keys.extend([(key, true), (key, false)]);
                 }
                 press(&keys);
             }
@@ -346,13 +389,33 @@ mod tests {
     #[test]
     fn caps_lock_is_four_keys_while_it_is_held_and_itself_alone() {
         let mut hyper = Hyper::default();
-        assert_eq!(hyper.caps(true), Instead::Hold);
+        assert_eq!(hyper.key(true), Instead::Hold);
         // (Held, it is told again and again.)
-        assert_eq!(hyper.caps(true), Instead::Nothing);
+        assert_eq!(hyper.key(true), Instead::Nothing);
         hyper.other();
-        assert_eq!(hyper.caps(false), Instead::Release { caps: false });
-        assert_eq!(hyper.caps(true), Instead::Hold);
-        assert_eq!(hyper.caps(false), Instead::Release { caps: true });
-        assert_eq!(hyper.caps(false), Instead::Nothing);
+        assert_eq!(hyper.key(false), Instead::Release { alone: false });
+        assert_eq!(hyper.key(true), Instead::Hold);
+        assert_eq!(hyper.key(false), Instead::Release { alone: true });
+        assert_eq!(hyper.key(false), Instead::Nothing);
+    }
+
+    #[test]
+    fn another_key_without_shift_does_what_it_is_told_to_alone() {
+        let held = |shift: bool, alone: Alone| Held {
+            key: 0xA3,
+            shift,
+            alone,
+        };
+        let keys = |held: Held| held.keys().collect::<Vec<_>>();
+        assert_eq!(keys(held(true, Alone::Itself)), [0xA2, 0xA4, 0xA0, 0x5B]);
+        assert_eq!(keys(held(false, Alone::Itself)), [0xA2, 0xA4, 0x5B]);
+        for (alone, then) in [
+            (Alone::Itself, Some(0xA3)),
+            (Alone::Key(0x1B), Some(0x1B)),
+            (Alone::Nothing, None),
+        ] {
+            assert_eq!(held(true, alone).after(true), then);
+            assert_eq!(held(true, alone).after(false), None, "another was pressed");
+        }
     }
 }

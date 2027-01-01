@@ -7101,6 +7101,7 @@ mod linux {
                     .unwrap_or_default(),
             )
             .with_tools(state.wm.as_ref(), gap, &state.screenshots.folder)
+            .still(state.settings.reduce_motion)
     }
 
     /// The launcher with a text in it; `run`: the line that text finds

@@ -143,6 +143,11 @@ pub fn dispatch_command_to_proto(
             request.command = proto::DispatchType::SetPinned as i32;
             request.x = i32::from(enabled);
         }
+        DispatchCommand::SetWindowMinimized { selector, enabled } => {
+            request.command = proto::DispatchType::SetWindowMinimized as i32;
+            request.argument = selector.expression();
+            request.x = i32::from(enabled);
+        }
         DispatchCommand::SetWindowPinned { selector, enabled } => {
             request.command = proto::DispatchType::SetWindowPinned as i32;
             request.argument = selector.expression();
