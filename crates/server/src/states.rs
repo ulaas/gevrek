@@ -86,6 +86,8 @@ pub(super) fn workspace_overlay_to_proto(
                 is_managed: window.is_managed,
                 is_tiled: window.is_tiled,
                 is_floating: window.is_floating,
+                group: window.group.unwrap_or(0),
+                group_front: window.group_front,
                 is_always_on_top: window.is_always_on_top,
                 is_urgent: window.is_urgent,
                 has_border: window.has_border,

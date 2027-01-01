@@ -7,6 +7,7 @@ use aes_gcm::aead::consts::{U12, U16};
 use aes_gcm::aead::{Aead, KeyInit, Nonce};
 use aes_gcm::aes::Aes256;
 use aes_gcm::AesGcm;
+use gevrek_model::settings::LauncherLink;
 use serde_json::Value;
 
 /// None is larger once it is unpacked.
@@ -19,20 +20,81 @@ const OTHER: &str = "It is of a kind that is not known here: Raycast's own \
                      \u{201c}Export Snippets\u{201d} writes one that is";
 pub const ASKS: &str = "It has a password: type it after the file's name";
 
-/// The snippets of one.
-pub fn read(bytes: &[u8], password: &str) -> Result<Vec<Snippet>, String> {
+/// The snippets of one, and the pages it opens by a word.
+pub fn read(bytes: &[u8], password: &str) -> Result<(Vec<Snippet>, Vec<LauncherLink>), String> {
     let all = opened(bytes, password)?;
+    Ok((snippets(&all), links(&all)))
+}
+
+/// Raycast's quicklinks, as links of the launcher's. What they open that is
+/// no address (a folder, a program) is left out.
+pub(crate) fn links(all: &Value) -> Vec<LauncherLink> {
+    let list = [
+        all,
+        &all["quicklinks"],
+        &all["builtin_package_quicklinks"],
+        &all["builtin_package_quickLinks"],
+    ]
+    .into_iter()
+    .find_map(|one| {
+        let list = one.as_array().or(one["quicklinks"].as_array())?;
+        list.iter()
+            .any(|one| one["link"].is_string())
+            .then_some(list)
+    });
+    let mut found: Vec<LauncherLink> = Vec::new();
+    for one in list.into_iter().flatten() {
+        let text = |name: &str| one[name].as_str().unwrap_or("").trim().to_string();
+        let name = text("name");
+        // The word it is found by: its alias, else its name in one piece.
+        let word = [text("alias"), name.clone()]
+            .into_iter()
+            .find(|word| !word.is_empty());
+        let word = word.unwrap_or_default().to_lowercase();
+        let word = word.split_whitespace().collect::<Vec<_>>().join("-");
+        let link = LauncherLink {
+            keyword: word,
+            name,
+            address: with_query(&text("link")),
+        };
+        if link.is_address() && !link.keyword.is_empty() {
+            found.push(link);
+        }
+    }
+    found
+}
+
+/// Where Raycast puts what is typed (`{Query}`, `{argument name="q"}`) is
+/// gevrek's `{query}`.
+fn with_query(address: &str) -> String {
+    let mut out = String::new();
+    let mut rest = address;
+    while let Some((before, after)) = rest.split_once('{') {
+        let Some((inside, behind)) = after.split_once('}') else {
+            break;
+        };
+        out.push_str(before);
+        let word = inside.split([' ', '|']).next().unwrap_or("").to_lowercase();
+        match word.as_str() {
+            "query" | "argument" => out.push_str("{query}"),
+            _ => out.push_str(&format!("{{{inside}}}")),
+        }
+        rest = behind;
+    }
+    out + rest
+}
+
+fn snippets(all: &Value) -> Vec<Snippet> {
     // (The second version: `snippets`, a list or with a list of that name
     // in it; the first: under the name of a package.)
-    let list = [&all, &all["snippets"], &all["builtin_package_snippets"]]
+    let list = [all, &all["snippets"], &all["builtin_package_snippets"]]
         .into_iter()
         .find_map(|one| one.as_array().or(one["snippets"].as_array()));
     let of = |one: &Value, names: [&str; 2]| {
         let found = names.iter().find_map(|name| one[*name].as_str());
         found.unwrap_or("").to_string()
     };
-    Ok(list
-        .into_iter()
+    list.into_iter()
         .flatten()
         .map(|one| Snippet {
             keyword: of(one, ["keyword", "alias"]).trim().to_string(),
@@ -40,7 +102,7 @@ pub fn read(bytes: &[u8], password: &str) -> Result<Vec<Snippet>, String> {
             text: of(one, ["text", "content"]),
         })
         .filter(|one| !one.text.is_empty())
-        .collect())
+        .collect()
 }
 
 fn opened(bytes: &[u8], password: &str) -> Result<Value, String> {
@@ -196,15 +258,38 @@ mod tests {
         let file = of_hex(LONG_IV).unwrap();
         assert_eq!(read(&file, ""), Err(ASKS.to_string()));
         assert!(read(&file, "wrong").unwrap_err().contains("another"));
-        let found = read(&file, "correct-horse-99").unwrap();
+        let found = read(&file, "correct-horse-99").unwrap().0;
         assert!(!found.is_empty() && found.iter().all(|one| !one.text.is_empty()));
-        let found = read(&of_hex(SHORT_IV).unwrap(), "passphrase-12").unwrap();
+        let found = read(&of_hex(SHORT_IV).unwrap(), "passphrase-12").unwrap().0;
         assert_eq!(found[0].keyword, ";yo");
-        let found = read(&of_hex(ENVELOPE).unwrap(), "envelope-pass").unwrap();
+        let found = read(&of_hex(ENVELOPE).unwrap(), "envelope-pass").unwrap().0;
         assert_eq!(found[0].keyword, ";v2");
         let mut broken = file.clone();
         *broken.last_mut().unwrap() ^= 1;
         assert!(read(&broken, "correct-horse-99").is_err());
+    }
+
+    #[test]
+    fn a_quicklink_has_its_words_where_gevrek_puts_them() {
+        let all = serde_json::json!([
+            {"name": "Search the Docs", "link": "https://e.org/?q={Query}&x={argument name=\"a b\"}"},
+            {"name": "Maps", "alias": "m", "link": "https://maps.example/{query}"},
+            {"name": "Braces", "link": "https://e.org/{id}/{"},
+            {"name": "Home", "link": "~/Documents"},
+            {"name": "Disk", "link": "file:///C:/"},
+            {"link": "https://no.name"},
+        ]);
+        let found: Vec<_> = links(&all)
+            .into_iter()
+            .map(|one| (one.keyword, one.address))
+            .collect();
+        let expected = [
+            ("search-the-docs", "https://e.org/?q={query}&x={query}"),
+            ("m", "https://maps.example/{query}"),
+            ("braces", "https://e.org/{id}/{"),
+        ];
+        let expected = expected.map(|(word, to)| (word.to_string(), to.to_string()));
+        assert_eq!(found, expected);
     }
 
     #[test]
@@ -216,7 +301,13 @@ mod tests {
         file.extend((head.len() as u32).to_le_bytes());
         file.extend(head);
         file.extend(body);
-        let found = read(&file, "").unwrap();
+        let (found, links) = read(&file, "").unwrap();
+        let link = |word: &str, name: &str, address: &str| LauncherLink {
+            keyword: word.to_string(),
+            name: name.to_string(),
+            address: address.to_string(),
+        };
+        assert_eq!(links, [link("docs", "Docs", "https://example.com")]);
         assert_eq!(found.len(), 1);
         assert_eq!((&*found[0].name, &*found[0].keyword), ("Hi", ";hi"));
         // The first version's, packed.
@@ -225,7 +316,7 @@ mod tests {
         packed.extend(b"backup.json\0");
         packed.extend(miniz_oxide::deflate::compress_to_vec(first, 6));
         packed.extend([0; 8]);
-        assert_eq!(read(&packed, "").unwrap()[0].keyword, ";sig");
+        assert_eq!(read(&packed, "").unwrap().0[0].keyword, ";sig");
         for none in [
             &b"Salted__12345678"[..],
             b"",

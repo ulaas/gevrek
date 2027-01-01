@@ -45,6 +45,12 @@ pub struct WorkflowWindow {
     /// Space, on the canvas.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<Rect>,
+    /// Windows with the same number here share one place, as tabs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
+    /// Of those, the one that is seen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_front: bool,
     #[serde(flatten)]
     pub extra: crate::Extra,
 }
@@ -54,7 +60,11 @@ impl WorkflowWindow {
     pub fn started(&self) -> LaunchProfile {
         let mut launch = self.launch.clone();
         if let Some(session) = &self.session {
+            // (A window for one pane alone has no bars, and keeps none.)
+            let bare = ["--pane", "--focus-mode"];
+            let bare = launch.args.iter().any(|one| bare.contains(&one.as_str()));
             launch.args = vec!["--session".to_string(), session.clone()];
+            launch.args.extend(bare.then(|| "--focus-mode".to_string()));
         }
         launch
     }
@@ -158,6 +168,12 @@ mod tests {
             }],
             extra: Default::default(),
         };
+        let mut alone = site.windows[0].clone();
+        alone.launch.args = vec!["--pane".to_string(), "7".to_string()];
+        let started = alone.started().args;
+        assert_eq!(started, ["--session", "site", "--focus-mode"]);
+        alone.launch.args = started;
+        assert_eq!(alone.started().args.len(), 3, "the same the next time");
         save(&config, &site).unwrap();
         assert_eq!(load(&config, "my site"), Ok(site.clone()));
         assert_eq!(site.windows[0].started().args, ["--session", "site"]);

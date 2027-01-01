@@ -470,6 +470,11 @@ pub struct DetailedWindowInfo {
     pub is_managed: bool,  // Whether window is managed by WM
     pub is_tiled: bool,    // Window is in tiling layout (not floating)
     pub is_floating: bool, // Window is floating
+    /// It shares its place with others, as tabs: which of its workspace's
+    /// groups that is, from 1.
+    pub group: Option<u32>,
+    /// It is the one of them that is seen.
+    pub group_front: bool,
     /// It is kept above the other windows (always on top).
     pub is_always_on_top: bool,
     /// It asks for attention (`WindowQueries::demands_attention`).
@@ -621,6 +626,8 @@ mod change_tests {
             is_managed: true,
             is_tiled: false,
             is_floating: true,
+            group: None,
+            group_front: false,
             is_always_on_top: false,
             is_urgent: false,
             has_border: false,

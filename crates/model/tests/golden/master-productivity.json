@@ -1058,7 +1058,8 @@
           "{file}"
         ],
         "model": "",
-        "language": "auto"
+        "language": "auto",
+        "live": false
       }
     },
     "input": {

@@ -111,7 +111,10 @@ fn noted_with(
         } else {
             window["window_id"].as_u64().and_then(on_canvas)
         };
+        let group = window["group"].as_u64().filter(|group| *group != 0);
         windows.push(WorkflowWindow {
+            group: group.map(|group| group as u32),
+            in_front: group.is_some() && window["group_front"] == true,
             app,
             launch,
             session: session.map(|session| session.name.clone()),
@@ -170,6 +173,11 @@ mod tests {
                 "is_floating": floating, "position": {"x": 150.0, "y": 90.0},
                 "size": {"width": 400, "height": 300}})
         };
+        let grouped = |mut window: Value, front: bool| {
+            window["group"] = json!(1);
+            window["group_front"] = json!(front);
+            window
+        };
         let state = json!({"monitors": [
             {"is_focused": false, "workspace": {"detailed_windows": [window(9, "other", 9, false)]}},
             {"is_focused": true, "work_position": {"x": 100.0, "y": 40.0},
@@ -178,8 +186,8 @@ mod tests {
                     {"window_id": 2, "x": 900, "y": -20, "width": 700, "height": 500}]},
                 "detailed_windows": [
                     window(1, "beacon", 11, true),
-                    window(2, "kitty", 12, false),
-                    window(3, "beacon", 13, false),
+                    grouped(window(2, "kitty", 12, false), true),
+                    grouped(window(3, "beacon", 13, false), false),
                     window(4, "secret", 14, false),
                     window(5, "nobody", 0, false),
                     {"window_id": 6, "is_border_window": true}]}}]});
@@ -213,6 +221,12 @@ mod tests {
                 ("beacon", None, false)
             ]
         );
+        let tabs: Vec<_> = found
+            .windows
+            .iter()
+            .map(|one| (one.group, one.in_front))
+            .collect();
+        assert_eq!(tabs, [(None, false), (Some(1), true), (Some(1), false)]);
         assert_eq!(found.windows[0].place, Some(Rect::new(50, 50, 400, 300)));
         assert_eq!(found.windows[1].place, Some(Rect::new(900, -20, 700, 500)));
         assert_eq!(found.windows[2].place, None);

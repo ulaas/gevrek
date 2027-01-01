@@ -18,6 +18,10 @@ pub struct DictationProfile {
     /// The language spoken, as the program names it (`en`, `de`, `tr`), or
     /// `auto`.
     pub language: String,
+    /// What is heard is shown while one speaks. The program is then
+    /// started again and again until the key is pressed: work for the
+    /// machine, and money where the program asks a service that costs it.
+    pub live: bool,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -41,6 +45,7 @@ impl Default for DictationProfile {
             command: command.map(str::to_string).to_vec(),
             model: String::new(),
             language: "auto".to_string(),
+            live: false,
             extra: Default::default(),
         }
     }
@@ -285,7 +290,7 @@ impl Default for LauncherProfile {
 }
 
 /// A page the launcher opens for a word and what is typed after it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct LauncherLink {
     /// The word it is found by, without blanks.
@@ -297,6 +302,21 @@ pub struct LauncherLink {
 }
 
 impl LauncherProfile {
+    /// Take in links from elsewhere. One whose address is here already is
+    /// left, as is one whose word is taken. Tells how many are new.
+    pub fn take_links(&mut self, links: &[LauncherLink]) -> usize {
+        let before = self.links.len();
+        for link in links {
+            let taken = |known: &LauncherLink| {
+                known.address == link.address || known.keyword.eq_ignore_ascii_case(&link.keyword)
+            };
+            if !self.links.iter().any(taken) {
+                self.links.push(link.clone());
+            }
+        }
+        self.links.len() - before
+    }
+
     /// What of it cannot work as it is written: told, and nothing is
     /// held up by it (a link just added has no address yet).
     pub(super) fn doubts(&self) -> Vec<ConfigIssue> {

@@ -1629,6 +1629,8 @@ pub enum News {
     Copy(String),
     /// A command for the window manager.
     Dispatch(String),
+    /// Links for the configuration, and what is said besides.
+    Links(Vec<gevrek_model::settings::LauncherLink>, String),
     /// The notifications on the screen go.
     PutAway,
     Confetti,
@@ -2398,6 +2400,7 @@ pub fn work(job: tools::Job, setting: tools::Setting, tell: impl FnOnce(News) + 
             Ok(tools::Told::Say(title, text)) => tell(said(title, text)),
             Ok(tools::Told::Copy(text)) => tell(News::Copy(text)),
             Ok(tools::Told::Dispatch(command)) => tell(News::Dispatch(command.to_string())),
+            Ok(tools::Told::Links(links, says)) => tell(News::Links(links, says)),
             Ok(tools::Told::Window(process)) => {
                 tell(News::Dispatch(crate::panel::go_to_window_of(process)))
             }
@@ -2407,6 +2410,29 @@ pub fn work(job: tools::Job, setting: tools::Setting, tell: impl FnOnce(News) + 
             }
         }
     });
+}
+
+/// Put links from elsewhere into the configuration, and say what came of it.
+pub fn take_links(
+    shell: &mut impl crate::panel_menus::PanelShell,
+    links: &[gevrek_model::settings::LauncherLink],
+    says: String,
+) -> String {
+    let mut new = None;
+    shell.change_configuration(&mut |config| {
+        let count = config.desktop.shell.launcher.take_links(links);
+        new = Some(count);
+        count > 0
+    });
+    let of_links = match new {
+        Some(new) => format!("{new} links are new; those whose word was taken were left"),
+        None => "Its links need the window manager, which is not running".to_string(),
+    };
+    [says, of_links]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(". ")
 }
 
 /// Tell of every timer when it is due, for as long as the shell runs.

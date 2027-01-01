@@ -918,7 +918,7 @@ A tool is asked by its word, with what it is to find after it:
 | `emoji party` | Emoji by name; Right has the skin tones |
 | `emoji add dog, fire = This is fine` | Up to six emoji in a row, kept under a name (`emoji-combos.json`) and found by it as any emoji is; Right renames and forgets them |
 | `text hello world` | The text in another case, style or code; alone, of what was copied last |
-| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`, and `.rayconfig`, with its password after the file's name), Alfred (`.alfredsnippets`), TextExpander, Espanso (`.yml`), macOS' text replacements or a table (`.csv`) |
+| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`, and `.rayconfig`, with its password after the file's name), Alfred (`.alfredsnippets`), TextExpander, Espanso (`.yml`), macOS' text replacements or a table (`.csv`). Raycast's quicklinks become links of the launcher |
 | `note buy milk`, `notes` | Keeps a note, finds them again (`notes.md` in gevrek's configuration folder) |
 | `run` | Scripts of your own, from `scripts` in the same folder |
 | `timer 12m tea`, `alarm 7:30`, `remind me to call at 3pm` | Told when it is due; `timers` lists them, `stopwatch` measures |
@@ -1219,6 +1219,11 @@ recording is a file only you can read, deleted once the program has read it.
 2. In the studio, "Shell", "Dictation": the model's file, and the language
    you speak, or `auto`.
 
+With `live` on, what was heard until then is shown while you speak. The
+program is started again and again for that, which is work for the machine, so
+it is off until you want it; a program that asks a service on the internet
+would ask it each time.
+
 Any other program does as well: `command` in the same place is its command
 line, with `{file}` for the recording, and it has to write the words and
 nothing else. Where they cannot be typed they are put on the clipboard. A recording ends by itself after five minutes. macOS
@@ -1334,7 +1339,7 @@ tell the graph as well:
 
 A workflow is a workspace to come back to: its programs with what they were
 started with and the folders they were in, its layout and the order of its
-windows, where the floating ones stood, and under the layout Space the places
+windows, which of them share a tile as tabs, where the floating ones stood, and under the layout Space the places
 on the canvas.
 
 ```
@@ -1355,8 +1360,7 @@ key, bind the command "Start a program" to `gevrek workflow open site`.
   program's name. What is in a program (its tabs, its documents) is the
   program's own to bring back.
 - Left out, and said so when it is saved: folders of Windows' Explorer, older
-  Store apps, and programs that run as an administrator. Windows that share a
-  tile as a group open side by side.
+  Store apps, and programs that run as an administrator.
 
 Each is a file, `workflows/site.json` in gevrek's configuration folder, to be
 changed by hand as well. A program's arguments are written there as they

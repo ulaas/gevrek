@@ -359,6 +359,9 @@ pub enum Told {
     Window(u32),
     /// A command for the window manager.
     Dispatch(Value),
+    /// Links for the configuration, where their words and addresses are
+    /// new; and what is said besides.
+    Links(Vec<gevrek_model::settings::LauncherLink>, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1233,7 +1236,8 @@ impl Job {
             }
             Job::ForgetCombo(emoji) => combos::forget(&combos_file(&setting.config), &emoji)?,
             Job::Import(from, password) => {
-                let found = imports::read(&from, &password)?;
+                let (found, links) = imports::read(&from, &password)?;
+                let nothing = found.is_empty();
                 let mut all = snippets::load(&file).map_err(|error| error.to_string())?;
                 let before = all.len();
                 // (One's own word stays one's own.)
@@ -1247,10 +1251,16 @@ impl Job {
                 }
                 let new = all.len() - before;
                 snippets::save(&file, &all).map_err(|error| error.to_string())?;
-                return Ok(Told::Say(
-                    "Snippets".to_string(),
-                    format!("{new} are new; those whose word was taken were left"),
-                ));
+                let says = match nothing {
+                    true => String::new(),
+                    false => {
+                        format!("{new} snippets are new; those whose word was taken were left")
+                    }
+                };
+                return Ok(match links.is_empty() {
+                    true => Told::Say("Snippets".to_string(), says),
+                    false => Told::Links(links, says),
+                });
             }
             Job::KeepLayout(name, windows) => {
                 let told = windows.as_ref().map(|windows| windows.len());

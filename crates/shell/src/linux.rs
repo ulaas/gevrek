@@ -980,6 +980,11 @@ pub fn run() -> anyhow::Result<()> {
                 Message::Tool(crate::launcher::News::Dispatch(command)) => {
                     listening.borrow().link.send(Request::Dispatch(command));
                 }
+                Message::Tool(crate::launcher::News::Links(links, says)) => {
+                    let says =
+                        crate::launcher::take_links(&mut *listening.borrow_mut(), &links, says);
+                    tell(&listening, "Taken in", &says, control);
+                }
                 Message::Tool(crate::launcher::News::Confetti) => {
                     throw_confetti(&listening, control)
                 }

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn links_from_elsewhere_leave_ones_own_as_they_are() {
+    let link = |keyword: &str, address: &str| LauncherLink {
+        keyword: keyword.to_string(),
+        name: keyword.to_string(),
+        address: address.to_string(),
+    };
+    let mut launcher = LauncherProfile {
+        links: vec![link("g", "https://own.example/{query}")],
+        ..Default::default()
+    };
+    let more = [
+        link("G", "https://other.example/{query}"),
+        link("same", "https://own.example/{query}"),
+        link("new", "https://new.example/"),
+        link("new", "https://twice.example/"),
+    ];
+    assert_eq!(launcher.take_links(&more), 1);
+    assert_eq!(launcher.take_links(&more), 0);
+    let words: Vec<_> = launcher
+        .links
+        .iter()
+        .map(|one| one.keyword.as_str())
+        .collect();
+    assert_eq!(words, ["g", "new"]);
+    assert_eq!(launcher.links[0].address, "https://own.example/{query}");
+}
+
+#[test]
 fn the_on_screen_display_shows_the_volume_unless_it_is_said_not_to() {
     let shell = |text: &str| -> ShellConfig { serde_json::from_str(text).expect("a shell") };
     assert!(shell("{}").osd.volume);

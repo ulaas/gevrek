@@ -5442,6 +5442,76 @@ fn a_workflow_is_opened_with_every_window_at_its_place() {
     assert_eq!(desktop.launched.len(), 4);
 }
 
+/// Windows that were tabs of one group are that again, in their order and
+/// with the same one in front, in whatever order they open.
+#[test]
+fn a_workflows_tabs_share_one_place_again() {
+    use gevrek_model::settings::LaunchProfile;
+    use gevrek_model::workflow::{Workflow, WorkflowWindow};
+    let window = |app: &str, group: Option<u32>, in_front: bool| WorkflowWindow {
+        app: app.to_string(),
+        launch: LaunchProfile {
+            program: format!("run-{app}"),
+            ..Default::default()
+        },
+        group,
+        in_front,
+        ..Default::default()
+    };
+    for come in [
+        ["one", "two", "three", "alone"],
+        ["three", "alone", "two", "one"],
+        ["alone", "two", "one", "three"],
+    ] {
+        let (mut core, mut desktop) = setup(&["main"]);
+        let workflow = Workflow {
+            name: "site".to_string(),
+            layout: Some(LayoutType::Columns),
+            windows: vec![
+                window("one", Some(1), false),
+                window("two", Some(1), true),
+                window("three", Some(1), false),
+                window("alone", None, false),
+            ],
+            extra: Default::default(),
+        };
+        core.dispatch(
+            &mut desktop,
+            DispatchCommand::OpenWorkflow {
+                workflow: Box::new(workflow),
+            },
+        )
+        .expect("opened");
+        let mut ids = std::collections::HashMap::new();
+        for name in come {
+            let id = desktop.open(name, &format!("{name}.exe"));
+            core.handle_window_event(&mut desktop, WindowEvent::Created(id))
+                .expect("created");
+            core.flush_pending_layouts(&mut desktop).expect("layout");
+            ids.insert(name, id);
+        }
+        let workspace = core.monitor_manager.get_focused_workspace(OUTPUT).unwrap();
+        let tabs: Vec<Vec<WindowHandle>> = workspace
+            .containers
+            .iter()
+            .map(|container| container.all_windows())
+            .collect();
+        assert_eq!(
+            tabs,
+            [
+                vec![ids["one"], ids["two"], ids["three"]],
+                vec![ids["alone"]]
+            ],
+            "{come:?}"
+        );
+        let front = workspace.containers.get(0).unwrap().focused_window();
+        assert_eq!(front, Some(ids["two"]), "{come:?}");
+        for (name, seen) in [("one", false), ("two", true), ("three", false)] {
+            assert_eq!(desktop.windows[&ids[name]].visible, seen, "{come:?} {name}");
+        }
+    }
+}
+
 /// The windows come while the person is on another workspace; one is a
 /// splash screen first; and a program that is not there is told of, with
 /// the others started.

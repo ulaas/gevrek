@@ -1108,6 +1108,11 @@ message DetailedWindowInfo {
   bool is_urgent = 25;
   // The process it belongs to; 0 where that is not known.
   uint32 pid = 26;
+  // It shares its place with others, as tabs: which of its workspace's
+  // groups that is, from 1; 0 where it has a place of its own.
+  uint32 group = 27;
+  // It is the one of them that is seen.
+  bool group_front = 28;
 }
 
 // ============================================================================

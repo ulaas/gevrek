@@ -57,6 +57,8 @@ fn state_snapshot_includes_inactive_workspaces_and_their_windows() {
         is_managed: true,
         is_tiled: false,
         is_floating: true,
+        group: Some(2),
+        group_front: true,
         is_always_on_top: false,
         is_urgent: false,
         has_border: true,

@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How it is recorded: what programs for speech want. One channel.
@@ -37,6 +37,8 @@ pub struct Hearing {
     pub command: Vec<String>,
     pub model: String,
     pub language: String,
+    /// What is heard is told while one speaks (`Step::Heard`).
+    pub live: bool,
 }
 
 /// How far it is.
@@ -44,6 +46,8 @@ pub struct Hearing {
 pub enum Step {
     /// The microphone is heard from now on.
     Listening,
+    /// What was heard until now, while it goes on.
+    Heard(String),
     /// That is over, and it is being written down.
     Writing,
     /// It was typed. Nothing more is told.
@@ -59,7 +63,7 @@ pub enum Step {
 impl Step {
     /// Whether nothing more is told after it.
     pub fn is_last(&self) -> bool {
-        !matches!(self, Self::Listening | Self::Writing)
+        !matches!(self, Self::Listening | Self::Heard(_) | Self::Writing)
     }
 }
 
@@ -70,7 +74,7 @@ pub struct Dictation {
 
 impl Dictation {
     /// Begin to listen, beside the caller. `tell` hears how it goes.
-    pub fn start(hearing: Hearing, tell: impl Fn(Step) + Send + 'static) -> Self {
+    pub fn start(hearing: Hearing, tell: impl Fn(Step) + Send + Sync + 'static) -> Self {
         let ended = Arc::new(AtomicBool::new(false));
         let over = ended.clone();
         let run = move || tell(listened(&hearing, &over, &tell).unwrap_or_else(Step::Failed));
@@ -95,20 +99,88 @@ impl Drop for Dictation {
     }
 }
 
-fn listened(hearing: &Hearing, over: &AtomicBool, tell: &impl Fn(Step)) -> Result<Step, String> {
+/// Of a long recording only the end is heard while one speaks.
+const LIVE: usize = RATE as usize * 25;
+
+/// How much more has to be said before it is heard again.
+const LIVE_STEP: usize = RATE as usize;
+
+/// A program that needs longer than this for the little it is given is none
+/// to ask while one speaks.
+const LIVE_PATIENCE: Duration = Duration::from_secs(8);
+
+/// Tell what is heard until now, again and again until it is over.
+fn heard_meanwhile(
+    hearing: &Hearing,
+    samples: &Mutex<Vec<i16>>,
+    over: &AtomicBool,
+    tell: &impl Fn(Step),
+) {
+    let is_over = || over.load(Ordering::Relaxed);
+    let (mut until, mut rest) = (0, Duration::ZERO);
+    while !is_over() {
+        // (The key that ends it is looked for as often as the recorder does.)
+        std::thread::sleep(Duration::from_millis(50));
+        rest = rest.saturating_sub(Duration::from_millis(50));
+        let part = {
+            let samples = samples.lock().unwrap_or_else(|error| error.into_inner());
+            if !rest.is_zero() || samples.len() < until + LIVE_STEP {
+                continue;
+            }
+            until = samples.len();
+            samples[until.saturating_sub(LIVE)..].to_vec()
+        };
+        if !is_speech(&part) {
+            continue;
+        }
+        let begun = Instant::now();
+        match written(hearing, &part, &|| {
+            is_over() || begun.elapsed() > LIVE_PATIENCE
+        }) {
+            _ if is_over() => {}
+            Ok(text) if text.is_empty() => {}
+            Ok(text) => tell(Step::Heard(text)),
+            Err(why) => {
+                // (What is wrong is told at the end, by the one that counts.)
+                log::info!("nothing is shown while one speaks: {why}");
+                return;
+            }
+        }
+        // (Half of the time it rests: this is beside what one does.)
+        rest = begun.elapsed();
+    }
+}
+
+fn listened(
+    hearing: &Hearing,
+    over: &AtomicBool,
+    tell: &(impl Fn(Step) + Sync),
+) -> Result<Step, String> {
     // (What is missing is said before, not after one has spoken.)
     command_for(hearing, Path::new("speech.wav"))?;
     let begun = Instant::now();
-    let samples = recorder::record(
-        || tell(Step::Listening),
-        || over.load(Ordering::Relaxed) || begun.elapsed() >= MOST,
-    )?;
-    over.store(true, Ordering::Relaxed);
+    let samples = Mutex::default();
+    let recorded = std::thread::scope(|threads| {
+        if hearing.live {
+            threads.spawn(|| heard_meanwhile(hearing, &samples, over, tell));
+        }
+        let recorded = recorder::record(
+            || tell(Step::Listening),
+            || over.load(Ordering::Relaxed) || begun.elapsed() >= MOST,
+            &samples,
+        );
+        over.store(true, Ordering::Relaxed);
+        recorded
+    });
+    recorded?;
+    let samples = samples
+        .into_inner()
+        .unwrap_or_else(|error| error.into_inner());
     if !is_speech(&samples) {
         return Ok(Step::Silence);
     }
     tell(Step::Writing);
-    let text = written(hearing, &samples)?;
+    let text = written(hearing, &samples, &|| false)?;
     if text.is_empty() {
         return Ok(Step::Silence);
     }
@@ -218,8 +290,13 @@ impl Drop for Kept {
     }
 }
 
-/// What the program hears in a recording.
-fn written(hearing: &Hearing, samples: &[i16]) -> Result<String, String> {
+/// What the program hears in a recording. `enough`: it is not waited for
+/// any longer.
+fn written(
+    hearing: &Hearing,
+    samples: &[i16],
+    enough: &dyn Fn() -> bool,
+) -> Result<String, String> {
     let file = Kept::new(&wav(samples)).map_err(|error| format!("It cannot be kept: {error}"))?;
     let words = command_for(hearing, &file.0)?;
     let name = &words[0];
@@ -255,7 +332,7 @@ fn written(hearing: &Hearing, samples: &[i16]) -> Result<String, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if begun.elapsed() < PATIENCE => {
+            Ok(None) if begun.elapsed() < PATIENCE && !enough() => {
                 // (A child is waited for with a limit only by looking.)
                 std::thread::sleep(Duration::from_millis(30));
             }
@@ -343,8 +420,12 @@ mod recorder {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    /// Record from the default microphone until `over`.
-    pub fn record(begun: impl FnOnce(), over: impl Fn() -> bool) -> Result<Vec<i16>, String> {
+    /// Record from the default microphone into `samples` until `over`.
+    pub fn record(
+        begun: impl FnOnce(),
+        over: impl Fn() -> bool,
+        samples: &Mutex<Vec<i16>>,
+    ) -> Result<(), String> {
         let why = |error: pulseaudio::ClientError| format!("The microphone is not heard: {error}");
         let client = pulseaudio::Client::from_env(c"gevrek").map_err(why)?;
         let heard: Arc<Mutex<Vec<u8>>> = Arc::default();
@@ -378,21 +459,32 @@ mod recorder {
         };
         let stream = pollster::block_on(client.create_record_stream(wanted, keep)).map_err(why)?;
         begun();
+        // (Only whole samples are taken over; half of one waits for its
+        // other half.)
+        let take = || {
+            let mut heard = heard.lock().unwrap_or_else(|error| error.into_inner());
+            let whole = heard.len() / 2 * 2;
+            let mut samples = samples.lock().unwrap_or_else(|error| error.into_inner());
+            samples.extend(super::samples_of(&heard[..whole]));
+            heard.drain(..whole);
+        };
         while !over() {
             // (Until the key is let go, which the caller looks for.)
             std::thread::sleep(Duration::from_millis(20));
+            take();
         }
         // (The last word is still on its way.)
         std::thread::sleep(Duration::from_millis(150));
         let _ = pollster::block_on(stream.delete());
-        let heard = std::mem::take(&mut *heard.lock().unwrap_or_else(|error| error.into_inner()));
-        Ok(super::samples_of(&heard).collect())
+        take();
+        Ok(())
     }
 }
 
 #[cfg(windows)]
 mod recorder {
     use super::RATE;
+    use std::sync::Mutex;
     use std::time::Duration;
     use windows::core::Result;
     use windows::Win32::Media::Audio::{
@@ -405,15 +497,20 @@ mod recorder {
         CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
 
-    /// Record from the default microphone until `over`.
+    /// Record from the default microphone into `samples` until `over`.
     pub fn record(
         begun: impl FnOnce(),
         over: impl Fn() -> bool,
-    ) -> std::result::Result<Vec<i16>, String> {
-        heard(begun, over).map_err(|error| format!("The microphone is not heard: {error}"))
+        samples: &Mutex<Vec<i16>>,
+    ) -> std::result::Result<(), String> {
+        heard(begun, over, samples).map_err(|error| format!("The microphone is not heard: {error}"))
     }
 
-    fn heard(begun: impl FnOnce(), over: impl Fn() -> bool) -> Result<Vec<i16>> {
+    fn heard(
+        begun: impl FnOnce(),
+        over: impl Fn() -> bool,
+        samples: &Mutex<Vec<i16>>,
+    ) -> Result<()> {
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
@@ -423,7 +520,6 @@ mod recorder {
             wBitsPerSample: 16,
             cbSize: 0,
         };
-        let mut samples = Vec::new();
         // SAFETY: the calls of the system's interfaces, on a thread of this
         // module's own; what is read lies in the buffer the system gave for
         // as many samples as it says, and is copied before it goes back.
@@ -453,8 +549,10 @@ mod recorder {
                 while capture.GetNextPacketSize()? > 0 {
                     let (mut data, mut count, mut flags) = (std::ptr::null_mut(), 0, 0);
                     capture.GetBuffer(&mut data, &mut count, &mut flags, None, None)?;
+                    let mut samples = samples.lock().unwrap_or_else(|error| error.into_inner());
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                        samples.resize(samples.len() + count as usize, 0);
+                        let silent = samples.len() + count as usize;
+                        samples.resize(silent, 0);
                     } else {
                         let given = std::slice::from_raw_parts(data, count as usize * 2);
                         samples.extend(super::samples_of(given));
@@ -467,13 +565,17 @@ mod recorder {
             }
             client.Stop()?;
         }
-        Ok(samples)
+        Ok(())
     }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod recorder {
-    pub fn record(_: impl FnOnce(), _: impl Fn() -> bool) -> Result<Vec<i16>, String> {
+    pub fn record(
+        _: impl FnOnce(),
+        _: impl Fn() -> bool,
+        _: &std::sync::Mutex<Vec<i16>>,
+    ) -> Result<(), String> {
         Err("macOS has dictation itself: press the microphone's key".to_string())
     }
 }
@@ -534,6 +636,42 @@ mod tests {
     }
 
     #[test]
+    fn what_is_heard_is_told_while_one_speaks_and_ends_with_the_key() {
+        let echo: &[&str] = match cfg!(windows) {
+            true => &["cmd", "/c", "echo so far"],
+            false => &["sh", "-c", "echo so far"],
+        };
+        let (over, samples) = (AtomicBool::new(false), Mutex::new(vec![1000; 16_000]));
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let tell = |step| told.send(step).unwrap();
+            let meanwhile = {
+                let (over, samples) = (&over, &samples);
+                threads.spawn(move || heard_meanwhile(&hearing(echo), samples, over, &tell))
+            };
+            let long = Duration::from_secs(60);
+            assert_eq!(
+                heard.recv_timeout(long),
+                Ok(Step::Heard("so far".to_string()))
+            );
+            // Nothing more is said: nothing more is asked.
+            assert!(heard.recv_timeout(Duration::from_millis(400)).is_err());
+            samples.lock().unwrap().extend([1000; 16_000]);
+            assert!(heard.recv_timeout(long).is_ok());
+            over.store(true, Ordering::Relaxed);
+            meanwhile.join().unwrap();
+        });
+        // One that is at work is not waited for once the key was pressed.
+        let slow: &[&str] = match cfg!(windows) {
+            true => &["ping", "-n", "60", "127.0.0.1"],
+            false => &["sleep", "60"],
+        };
+        let begun = Instant::now();
+        let why = written(&hearing(slow), &[1000; 16_000], &|| true);
+        assert!(why.is_err() && begun.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
     fn a_program_is_given_the_file_which_is_gone_after() {
         let samples = [1000; 16_000];
         // (Says the file's name: that is what it "hears".)
@@ -541,16 +679,16 @@ mod tests {
             true => &["cmd", "/c", "if exist {file} echo {file}"],
             false => &["sh", "-c", "test -s {file} && echo {file}"],
         };
-        let heard = written(&hearing(echo), &samples).unwrap();
+        let heard = written(&hearing(echo), &samples, &|| false).unwrap();
         assert!(heard.ends_with(".wav"), "{heard:?}");
         assert!(!Path::new(&heard).exists(), "the recording stays behind");
         let fails: &[&str] = match cfg!(windows) {
             true => &["cmd", "/c", "echo no model>&2& exit 3"],
             false => &["sh", "-c", "echo no model >&2; exit 3"],
         };
-        let why = written(&hearing(fails), &samples).unwrap_err();
+        let why = written(&hearing(fails), &samples, &|| false).unwrap_err();
         assert!(why.ends_with(": no model"), "{why:?}");
-        let why = written(&hearing(&["gevrek-no-such-program"]), &samples).unwrap_err();
+        let why = written(&hearing(&["gevrek-no-such-program"]), &samples, &|| false).unwrap_err();
         assert!(why.ends_with("is not installed"), "{why:?}");
     }
 }

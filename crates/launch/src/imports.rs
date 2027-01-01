@@ -3,6 +3,7 @@
 //! replacements, and any table of them (CSV).
 
 use crate::snippets::Snippet;
+use gevrek_model::settings::LauncherLink;
 use serde_json::Value;
 use std::path::Path;
 
@@ -21,9 +22,10 @@ pub const KINDS: &[&str] = &[
 /// No file of snippets is larger, packed or not.
 const LONGEST: usize = 32 << 20;
 
-/// The snippets of a file, by what kind of file it is. `password`: for one
-/// of Raycast's that has one; else empty.
-pub fn read(file: &Path, password: &str) -> Result<Vec<Snippet>, String> {
+/// The snippets of a file, by what kind of file it is, and, of Raycast's,
+/// the pages opened by a word. `password`: for one of Raycast's that has
+/// one; else empty.
+pub fn read(file: &Path, password: &str) -> Result<(Vec<Snippet>, Vec<LauncherLink>), String> {
     let kind = file.extension().unwrap_or_default().to_string_lossy();
     let kind = kind.to_ascii_lowercase();
     if !KINDS.contains(&kind.as_str()) {
@@ -33,26 +35,33 @@ pub fn read(file: &Path, password: &str) -> Result<Vec<Snippet>, String> {
     if bytes.len() > LONGEST {
         return Err("It is too large for a file of snippets".to_string());
     }
+    let mut links = Vec::new();
     let found = if kind == "alfredsnippets" {
         of_alfred(&bytes)?
     } else if kind == "rayconfig" {
-        crate::rayconfig::read(&bytes, password)?
+        let (snippets, pages) = crate::rayconfig::read(&bytes, password)?;
+        links = pages;
+        snippets
     } else {
         if bytes.starts_with(b"bplist") {
             return Err("It is a binary list: plutil -convert xml1 writes it as text".to_string());
         }
         let text = String::from_utf8(bytes).map_err(|_| "It is no text".to_string())?;
         match kind.as_str() {
-            "json" => of_json(&text)?,
+            "json" => {
+                let all = serde_json::from_str(&text).unwrap_or_default();
+                links = crate::rayconfig::links(&all);
+                of_json(&text)?
+            }
             "csv" => of_table(&text),
             "textexpander" | "plist" => of_plist(&text)?,
             _ => of_espanso(&text),
         }
     };
-    if found.is_empty() {
+    if found.is_empty() && links.is_empty() {
         return Err("There is no snippet in it".to_string());
     }
-    Ok(found)
+    Ok((found, links))
 }
 
 /// What Alfred writes out: a packed file with a JSON for each, and an

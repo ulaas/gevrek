@@ -9,7 +9,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   where you put them, their edges meet, and Super+O zooms out to where they
   really are.
 - **Workflows.** A workspace is saved under a name, with its programs and
-  where their windows stand, and opened again.
+  where their windows stand, and opened again. Windows that were tabs of one
+  group are tabs again.
 - **What programs are doing.** A program can say that it works or waits; its
   window and a module of the panel show it, and a key goes to what waits for
   you. `gevrek ask` puts a question on a card.
@@ -21,7 +22,7 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **More that automations start with.** What happens outside the windows,
   such as a display that is connected or a time of the day.
 - **Dictation.** What is said is typed into the window in use, by a speech
-  program on this machine.
+  program on this machine. With `live`, the words are shown while you speak.
 - **A launcher with tools.** Emoji, snippets, files, scripts, timers, sums,
   money, the weather, notes, bookmarks and more, each found by its word; `/`
   lists them.
@@ -30,7 +31,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **Emoji put together.** `emoji add dog, fire = This is fine` keeps up to six
   under a name.
 - **Snippets of other programs.** Those of Raycast, Alfred, TextExpander,
-  Espanso and macOS are taken in by `snip import`.
+  Espanso and macOS are taken in by `snip import`, and Raycast's quicklinks
+  with them.
 - **Files out of the launcher.** A file it found can be dragged into another
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows

@@ -450,8 +450,12 @@ impl WmCore {
 
         let states = &self.executor.window_state;
         // (`place`: where among the others it is listed; at the end
-        // without one.)
-        let mut collect_window = |handle: WindowHandle, is_tiled: bool, place: Option<usize>| {
+        // without one. `group`: which one it is a tab of, and whether it
+        // is the one seen.)
+        let mut collect_window = |handle: WindowHandle,
+                                  is_tiled: bool,
+                                  place: Option<usize>,
+                                  group: Option<(u32, bool)>| {
             let Some(window_info) = known.get(&handle) else {
                 return;
             };
@@ -491,6 +495,8 @@ impl WmCore {
                 is_managed: !desktop.ignored_by_rules(handle),
                 is_tiled,
                 is_floating: !is_tiled,
+                group: group.map(|(group, _)| group),
+                group_front: group.is_some_and(|(_, front)| front),
                 is_always_on_top: desktop.is_always_on_top(handle),
                 // (Not by `is_focused`: every workspace has one of those,
                 // the window it remembers. The last used one of a
@@ -515,13 +521,18 @@ impl WmCore {
             detailed_windows.insert(at, detailed);
         };
 
+        let mut groups = 0;
         for container in workspace.containers.iter() {
+            let grouped = container.windows.len() > 1;
+            groups += u32::from(grouped);
+            let front = container.focused_window();
             for handle in container.windows.iter().copied() {
-                collect_window(handle, true, None);
+                let group = grouped.then_some((groups, front == Some(handle)));
+                collect_window(handle, true, None, group);
             }
         }
         for handle in workspace.floating_windows.iter().copied() {
-            collect_window(handle, false, None);
+            collect_window(handle, false, None, None);
         }
         // A tiled window the person minimized left the layout, and is
         // still this workspace's: it is listed (so a panel can give it
@@ -542,7 +553,7 @@ impl WmCore {
             .collect();
         minimized.sort();
         for (place, handle) in minimized {
-            collect_window(handle, true, Some(place));
+            collect_window(handle, true, Some(place), None);
         }
 
         WorkspaceData {

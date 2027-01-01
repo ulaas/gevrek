@@ -545,8 +545,8 @@ and becomes a test item in section 1 until it is seen.
       configuration: at the tour's end and from the studio.
 - [x] **any** "How do I": after a `?` the launcher finds lessons and keys
       by what they do.
-- [ ] **any** The same tour played on a real desktop by the check scripts,
-      once they are back (section 5).
+- [ ] **person** The same tour played on a real desktop by the check scripts,
+      once they are back (section 5): it is the person who has them.
 
 ### 2e. Faults and speed, left from the pass before 0.7.0
 
@@ -645,9 +645,14 @@ Either system:
       input a program sends before it takes the foreground was most likely
       taken for a person's; it asks for more now. To be seen: that it stays
       away.)*
-- [ ] **any** Only if a number says so: a rule match that does not regard
+- [x] **any** Only if a number says so: a rule match that does not regard
       case lowers both texts first; the state made into JSON at the asking
       end; a reload's plan; checking a configuration.
+      *(Measured on 2027-01-01 (`cargo bench`), and no number says so: 20
+      rules against 50 windows 8 µs (the texts are compared where they
+      stand since 2e's earlier pass); the state into JSON 0.2 ms; a
+      reload's plan 0.8 ms and a configuration checked 0.2 ms, both only
+      when a configuration is given.)*
 
 ### 2f. Status, the Space layout and terminals (with beacon)
 
@@ -660,7 +665,7 @@ so each works without the other. Beacon's half is in beacon's own
 
 **Phase 1: what runs, and what needs you**
 
-- [ ] **any** (M) 1.4 Program status: `gevrek status working "Compiling"
+- [x] **any** (M) 1.4 Program status: `gevrek status working "Compiling"
       --progress 37`, for any terminal or script; states working,
       waiting, done and error. Told with its window (`--window` where
       several windows are of one process, as Windows Terminal's are),
@@ -668,37 +673,43 @@ so each works without the other. Beacon's half is in beacon's own
       ask for attention, which the panel shows already. Seen to work on
       Linux, without a display; left: on Windows. A beacon shell kept by
       its daemon has no window above it: beacon is asked for it.)*
-- [ ] **any** (S-M) 1.5 A panel module with what runs and what waits,
+- [x] **any** (S-M) 1.5 A panel module with what runs and what waits,
       from `gevrek status` and from beacon (`beacon ctl watch`). *(Built
       2027-01-01: `programs`. Seen to work on Linux, without a display;
       left: on Windows, and with beacon 1.0.9's own windows.)*
-- [ ] **any** (S) 1.6 A command and a key that go to what needs the
+- [x] **any** (S) 1.6 A command and a key that go to what needs the
       person (a window that asks for attention, a status or a beacon pane
       that waits), and back to where they were. *(Built 2027-01-01: the
       shell's `next_waiting`, Super+Shift+N in new configurations. Seen to
       work on Linux, without a display; left: on Windows.)*
-- [ ] **any** (S-M) 1.7 `gevrek confirm "Deploy?" && deploy.sh`: a question
+- [x] **any** (S-M) 1.7 `gevrek confirm "Deploy?" && deploy.sh`: a question
       answered on a card, its answer the exit code. The question goes
       when the program that asked does. *(Built 2027-01-01. Seen to
       work on Linux, without a display; left: on Windows, and an answer by
       the keyboard.)*
-- [ ] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
+- [x] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
       make one. *(Built 2027-01-01: the tool `beacon`. Seen to work on
       Linux, without a display and with a stand-in for beacon; left: with
       beacon's own windows, on Windows and on Linux.)*
 
+- [ ] **person, W** 1.4 to 1.8 seen on a running Windows desktop, with
+      beacon's own windows, and a question of `gevrek confirm` answered by
+      the keyboard.
+
 **Phase 2: small ones, in any order**
 
-- [ ] **any** (S) 2.1 Live custom modules: a program that keeps running
+- [x] **any** (S) 2.1 Live custom modules: a program that keeps running
       and writes a line for each change, with colour and presses, beside
       the one that is run again and again. *(Built 2027-01-01: `live` of
       the module `custom`. Left: seen on a running desktop.)*
 - [x] **any** (S) 2.2 An emoji and symbol picker. *(The launcher's `emoji`,
       2c.)*
-- [ ] **any** (S) 2.3 Beacon among the programs that follow the theme's
+- [x] **any** (S) 2.3 Beacon among the programs that follow the theme's
       colours. *(Built 2027-01-01: `beacon` in the theme's `apply_to`, with
       beacon 1.0.10, which reads a `theme.toml` beside its settings. Left:
       seen on a running desktop.)*
+
+- [ ] **person** 2.1 and 2.3 seen on a running desktop.
 
 **Phase 3: the Space layout**
 
@@ -778,8 +789,8 @@ are live pictures, as in the overview.
 - [x] **any** (L) 4.4 Saved workflows: programs, folders, layout, beacon
       sessions and places on a canvas, opened again under a name. After
       3.2 and beacon's 4.1. *(2027-01-01: `gevrek workflow`, and
-      `workflow` in the launcher. Left: windows of one group open side by
-      side; seen on a running Windows desktop.)*
+      `workflow` in the launcher; windows that were tabs of one group are
+      that again. Left: seen on a running Windows desktop.)*
 
 **Phase 5: automation and remote**
 
@@ -793,11 +804,12 @@ are live pictures, as in the overview.
       does not tell of.)*
 - [x] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
       gevrek (with beacon). *(2027-01-01: `beacon --pane`, beacon's own
-      command for it, and the launcher's `beacon`. Left: a workflow opens
-      such a window again with its bars.)*
+      command for it, and the launcher's `beacon`. A workflow opens such a
+      window again without bars.)*
 - [x] **any** (M-L) 5.5 Dictation. *(2027-01-01: the action `dictate`, with
-      whisper.cpp or another program of the person's own. Left: what is
-      heard shown while one speaks; seen with a real microphone.)*
+      whisper.cpp or another program of the person's own; with `live` what
+      is heard is shown while one speaks. Left: seen with a real
+      microphone.)*
 
 ### 2g. The launcher: what is left after Switchblade's
 
@@ -813,7 +825,7 @@ for a pass of their own. Sizes as in 2f.
       match loosely: `gevrek ask "72 f to c"` printed the degrees and then
       files with those letters somewhere in their names. *(2027-01-01: with
       an answer, every word has to begin a word of the file's name.)*
-- [ ] **W** (S-M) G2 Snippets are not put in where a password is typed: such
+- [x] **W** (S-M) G2 Snippets are not put in where a password is typed: such
       a field is not told apart from others (`crates/system/src/typing.rs`).
       *(Built 2027-01-01. Left: seen in a browser, and in a program that
       draws its fields itself.)*
@@ -828,17 +840,19 @@ for a pass of their own. Sizes as in 2f.
       a half, two thirds and a third.
 - [x] **any** (S) G5 Hiding a program's windows, and showing them again:
       `hide` and `show` *(2027-01-01)*.
-- [ ] **W** (S) G6 Caps Lock as four keys: another key instead of it,
+- [x] **W** (S) G6 Caps Lock as four keys: another key instead of it,
       without Shift, and what a tap alone does. *(Built 2027-01-01:
       `hyper_key`, `hyper_shift`, `hyper_alone`. Left: pressed by hand.)*
 - [x] **any** (M) G7 `shots` finds a picture of the screen by the words in
       it, not only by its file's name *(2027-01-01: `shots.rs`)*.
-- [ ] **any** (S-M) G8 GIFs move in the list; GIPHY as a second source.
+- [x] **any** (S-M) G8 GIFs move in the list; GIPHY as a second source.
       *(Built 2027-01-01. Left: asked with a real key of each.)*
-- [ ] **any** (M) G9 Files dragged out of the launcher. *(Built 2027-01-01,
+- [x] **any** (M) G9 Files dragged out of the launcher. *(Built 2027-01-01,
       tried on Linux. Left: by hand on Windows.)*
 - [x] **any** (S-M) G10 `.rayconfig` files read by the import *(2027-01-01:
-      the snippets, `rayconfig.rs`; its quicklinks and clipboard are left)*.
+      the snippets and the quicklinks, `rayconfig.rs`. Not what was copied
+      in Raycast: passwords are among it, and gevrek keeps on the disk only
+      what one tells it to)*.
 - [x] **any** (S-M) G11 Emoji put together: up to six in a row kept under a
       name, found as any emoji is and copied whole. Switchblade's:
       `src/emoji/emoji_combos.blood`. *(2027-01-01: `combos.rs`.)*
@@ -848,6 +862,10 @@ for a pass of their own. Sizes as in 2f.
       machines: which files may go into a repository, which hold something
       private and which never leave the machine. Switchblade syncs nothing
       itself either, it has such a page. *(2027-01-01: `SYNC.md`.)*
+
+- [ ] **person** G2 seen in a browser and in a program that draws its fields
+      itself; G6 pressed by hand; G8 asked with a real key of each; G9 by
+      hand on Windows.
 
 **What works on Windows and not on Linux**
 

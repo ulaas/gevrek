@@ -337,6 +337,53 @@ pub fn merge(
     Ok(location)
 }
 
+/// Put `window` into the group `with` is in, behind the tab that is seen,
+/// or in front with `in_front`. The tabs stand in the order of `order`,
+/// where that names them. Returns whether it came there.
+pub fn join(
+    workspace: &mut Workspace,
+    window: WindowId,
+    with: WindowId,
+    in_front: bool,
+    order: &[WindowId],
+) -> bool {
+    let (Some(from), Some(to)) = (
+        workspace.find_container(window),
+        workspace.find_container(with),
+    ) else {
+        return false;
+    };
+    if from == to {
+        return false;
+    }
+    let Some(source) = workspace.containers.remove_at(from) else {
+        return false;
+    };
+    workspace.container_left(from);
+    let to = to - usize::from(from < to);
+    let Some(target) = workspace.containers.get_mut(to) else {
+        return false;
+    };
+    let seen = target.focused_window();
+    let mut tabs = target.all_windows();
+    tabs.extend(source.all_windows());
+    let place = |tab: &WindowId| order.iter().position(|one| one == tab);
+    tabs.sort_by_key(|tab| place(tab).unwrap_or(usize::MAX));
+    for tab in target.all_windows() {
+        target.remove_window(tab);
+    }
+    for tab in tabs {
+        target.add_window(tab);
+    }
+    target.focus_window(if in_front {
+        window
+    } else {
+        seen.unwrap_or(window)
+    });
+    workspace.split_ratios.clear();
+    true
+}
+
 /// Take `window` out of its group into its own container, right after the
 /// group, and focus it.
 pub fn ungroup(

@@ -734,6 +734,10 @@ pub fn run() -> anyhow::Result<()> {
         Message::Tool(launcher::News::Dispatch(command)) => {
             state.borrow().link.send(Request::Dispatch(command));
         }
+        Message::Tool(launcher::News::Links(links, says)) => {
+            let says = launcher::take_links(&mut *state.borrow_mut(), &links, says);
+            tell(&state, "Taken in", &says, -1, control);
+        }
         Message::Tool(launcher::News::Confetti) => {
             let (accent, still) = {
                 let state = state.borrow();

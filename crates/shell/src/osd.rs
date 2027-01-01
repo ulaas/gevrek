@@ -91,6 +91,11 @@ impl Osd {
                 Self::words(icons::MICROPHONE, "Listening. Same key types it"),
                 dictation::MOST,
             ),
+            // (The end of it: the last words are the ones just said.)
+            Step::Heard(text) => (
+                Self::words(icons::MICROPHONE, last_words(text, HEARD)),
+                dictation::MOST,
+            ),
             Step::Writing => (
                 Self::words(icons::MICROPHONE, "Writing it down"),
                 dictation::MOST,
@@ -128,6 +133,25 @@ impl Osd {
     }
 }
 
+/// As many letters of what is heard as there is room for.
+const HEARD: usize = 30;
+
+/// The end of a text, from a word on, in at most `most` letters.
+fn last_words(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_string();
+    }
+    // (One letter of room is the dots'.)
+    let from = text.char_indices().nth(count - (most - 1));
+    let (before, end) = text.split_at(from.map_or(0, |(at, _)| at));
+    let end = match end.split_once(' ') {
+        Some((_, rest)) if !before.ends_with(' ') => rest,
+        _ => end,
+    };
+    format!("\u{2026}{end}")
+}
+
 /// What writes down what is said, out of the settings.
 pub fn hearing(
     set: &gevrek_model::settings::DictationProfile,
@@ -136,6 +160,7 @@ pub fn hearing(
         command: set.command.clone(),
         model: set.model.clone(),
         language: set.language.clone(),
+        live: set.live,
     }
 }
 
@@ -221,6 +246,18 @@ mod tests {
         assert_eq!(Osd::said("Grid", None).level, None);
         assert_eq!(Osd::said("Grid", Some("loud")).level, None);
         assert_eq!(Osd::said("Grid", None).text, "Grid");
+    }
+
+    #[test]
+    fn of_what_is_heard_the_last_words_are_shown() {
+        assert_eq!(last_words("one two", 30), "one two");
+        assert_eq!(last_words("one two three four", 11), "\u{2026}three four");
+        assert_eq!(
+            last_words("\u{fc}ber \u{fc}ber \u{fc}ber", 7),
+            "\u{2026}\u{fc}ber"
+        );
+        let unbroken = last_words(&"a".repeat(50), 30);
+        assert_eq!(unbroken.chars().count(), 30);
     }
 
     #[test]

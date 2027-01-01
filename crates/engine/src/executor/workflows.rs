@@ -15,6 +15,8 @@ pub(super) struct Awaited {
     app: String,
     floating: bool,
     place: Option<gevrek_model::geometry::Rect>,
+    group: Option<u32>,
+    in_front: bool,
     since: std::time::Instant,
     /// The window that came for it. (Where that goes soon, it was a splash
     /// screen, and the next one is the program's.)
@@ -100,6 +102,8 @@ impl Executor {
                     app: window.app.clone(),
                     floating: window.floating,
                     place: window.place,
+                    group: window.group,
+                    in_front: window.in_front,
                     since: std::time::Instant::now(),
                     window: None,
                 }),
@@ -224,6 +228,15 @@ impl Executor {
             .filter(|one| one.workspace == workspace_id)
             .filter_map(|one| one.window)
             .collect();
+        // Those it shares its place with, as tabs, and all in their order.
+        let group = self.awaited[at].group;
+        let in_front = self.awaited[at].in_front;
+        let tabs: Vec<WindowHandle> = self
+            .awaited
+            .iter()
+            .filter(|one| one.workspace == workspace_id && one.group == group)
+            .filter_map(|one| one.window)
+            .collect();
         let work_area = monitor_manager.get_adjusted_work_area(monitor, window_manager);
         let Some(workspace) = monitor_manager
             .get_workspaces_mut(monitor)
@@ -253,6 +266,35 @@ impl Executor {
                 );
             }
         } else {
+            // (One of them that the person made float meanwhile is none.)
+            let beside = tabs
+                .iter()
+                .find(|tab| group.is_some() && **tab != handle && !workspace.floats(**tab));
+            if beside
+                .is_some_and(|beside| groups::join(workspace, handle, *beside, in_front, &tabs))
+            {
+                let seen = workspace
+                    .find_container(handle)
+                    .and_then(|at| workspace.containers.get(at)?.focused_window());
+                if let Some(area) = work_area {
+                    self.apply_workspace_layout_and_position(workspace, area, window_manager)?;
+                }
+                if groups::locate(monitor_manager, handle)?.visible {
+                    // (Those behind the tab that is seen are put out of
+                    // sight, and the keyboard is not left with one.)
+                    let workspace = monitor_manager
+                        .get_workspaces(monitor)
+                        .and_then(|workspaces| workspaces.get(index));
+                    if let Some(workspace) = workspace {
+                        self.sync_group_visibility(workspace, window_manager)?;
+                    }
+                    if window_manager.active_window() == Some(handle) && seen != Some(handle) {
+                        effect(window_manager, Effect::Focus(seen))?;
+                    }
+                }
+                self.mark_layout_dirty(monitor);
+                return Ok(());
+            }
             if let Some(place) =
                 place.filter(|_| workspace.layout == crate::layouts::LayoutType::Space)
             {
