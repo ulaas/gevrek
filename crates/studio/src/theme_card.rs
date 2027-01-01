@@ -595,6 +595,7 @@ fn program_title(name: &str) -> &str {
     match name {
         "gtk" => "GTK apps (and the desktop's dark or light wish)",
         "qt" => "Qt and KDE apps",
+        "beacon" => "Beacon (1.0.10 or later)",
         "kitty" => "kitty",
         "foot" => "foot",
         "alacritty" => "Alacritty",

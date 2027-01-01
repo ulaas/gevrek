@@ -26,9 +26,23 @@ use std::time::{Duration, Instant};
 /// The programs gevrek knows how to give its colours to, on this system.
 pub fn known() -> &'static [&'static str] {
     if cfg!(windows) {
-        &["alacritty", "wezterm", "windows-terminal", "windows"]
+        &[
+            "beacon",
+            "alacritty",
+            "wezterm",
+            "windows-terminal",
+            "windows",
+        ]
     } else {
-        &["gtk", "qt", "kitty", "foot", "alacritty", "wezterm"]
+        &[
+            "gtk",
+            "qt",
+            "beacon",
+            "kitty",
+            "foot",
+            "alacritty",
+            "wezterm",
+        ]
     }
 }
 
@@ -36,6 +50,7 @@ pub fn known() -> &'static [&'static str] {
 pub const ALL_KNOWN: &[&str] = &[
     "gtk",
     "qt",
+    "beacon",
     "kitty",
     "foot",
     "alacritty",
@@ -505,6 +520,40 @@ pub fn alacritty_toml(colours: &Colours) -> String {
     text
 }
 
+/// Beacon's `theme.toml`, which it reads beside its settings: the window's
+/// colours and the terminal's.
+pub fn beacon_toml(colours: &Colours) -> String {
+    let b = &colours.base;
+    let mut text = format!(
+        "# Written by gevrek from its theme's palette ({}).\n",
+        colours.name
+    );
+    for (name, colour) in [
+        ("background", b[0x00]),
+        ("foreground", b[0x05]),
+        ("cursor", b[0x05]),
+        ("selection", b[0x02]),
+        ("chrome", b[0x01]),
+        ("tab", b[0x02]),
+        ("panel", b[0x01]),
+        ("text", b[0x05]),
+        ("text-dim", b[0x04]),
+        ("accent", colours.accent),
+        ("danger", b[0x08]),
+    ] {
+        text.push_str(&format!("{name} = \"{}\"\n", hex(colour)));
+    }
+    text.push_str("\n[palette]\n");
+    let ansi = colours.ansi();
+    for (bright, from) in [("", 0), ("bright-", 8)] {
+        for (index, name) in ANSI_NAMES.iter().enumerate() {
+            let colour = hex(ansi[from + index]);
+            text.push_str(&format!("{bright}{name} = \"{colour}\"\n"));
+        }
+    }
+    text
+}
+
 pub fn wezterm_toml(colours: &Colours) -> String {
     let b = &colours.base;
     let ansi = colours.ansi();
@@ -720,6 +769,20 @@ pub fn plan(name: &str, colours: &Colours, places: &Places) -> Result<Option<Pla
             plan.files.push((file, foot_ini(colours)));
             plan.notes
                 .push("foot: windows opened from now on have the colours.".into());
+        }
+        "beacon" => {
+            // (It looks for the file itself, and takes it as it changes: its
+            // settings need no line. Earlier than 1.0.10 it passes it by.)
+            let folder = places.config.join(if cfg!(target_os = "linux") {
+                "beacon"
+            } else {
+                "Beacon"
+            });
+            if !folder.is_dir() {
+                return Ok(None);
+            }
+            plan.files
+                .push((folder.join("theme.toml"), beacon_toml(colours)));
         }
         "alacritty" => {
             let folder = places.config.join("alacritty");
@@ -1727,6 +1790,31 @@ mod tests {
     }
 
     #[test]
+    fn beacon_is_given_a_file_of_its_own_and_its_settings_are_not_touched() {
+        let (_folder, places) = places("beacon");
+        let name = if cfg!(target_os = "linux") {
+            "beacon"
+        } else {
+            "Beacon"
+        };
+        let folder = places.config.join(name);
+        // Not there: nothing is made for it.
+        let record = carry_out(Some(&ocean()), &names(&["beacon"]), &places);
+        assert!(record.applied.is_empty() && !folder.exists());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("config.toml"), "[font]\nsize = 14.0\n").unwrap();
+        let record = carry_out(Some(&ocean()), &names(&["beacon"]), &places);
+        assert_eq!(record.applied, names(&["beacon"]));
+        let given = std::fs::read_to_string(folder.join("theme.toml")).unwrap();
+        assert!(given.contains("background = \"#2b303b\""));
+        // No longer named: its own colours again.
+        carry_out(Some(&ocean()), &[], &places);
+        assert!(!folder.join("theme.toml").exists());
+        let settings = std::fs::read_to_string(folder.join("config.toml")).unwrap();
+        assert_eq!(settings, "[font]\nsize = 14.0\n");
+    }
+
+    #[test]
     fn a_file_changed_by_another_is_left_and_one_made_for_a_line_goes() {
         let (_folder, places) = places("gtk");
         std::fs::create_dir_all(&places.config).unwrap();
@@ -1884,5 +1972,9 @@ mod tests {
         assert!(foot_ini(&colours).contains("regular1=bf616a"));
         assert!(alacritty_toml(&colours).contains("[colors.bright]"));
         assert!(wezterm_toml(&colours).contains("name = \"gevrek\""));
+        let beacon = beacon_toml(&colours);
+        assert!(beacon.contains("\naccent = \"#8fa1b3\"\n"));
+        assert!(beacon.contains("\nbackground = \"#2b303b\"\n"));
+        assert!(beacon.contains("[palette]\nblack = ") && beacon.contains("\nbright-white = "));
     }
 }

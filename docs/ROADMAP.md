@@ -623,7 +623,9 @@ so each works without the other. Beacon's half is in beacon's own
 - [x] **any** (S) 2.2 An emoji and symbol picker. *(The launcher's `emoji`,
       2c.)*
 - [ ] **any** (S) 2.3 Beacon among the programs that follow the theme's
-      colours.
+      colours. *(Built 2027-01-01: `beacon` in the theme's `apply_to`, with
+      beacon 1.0.10, which reads a `theme.toml` beside its settings. Left:
+      seen on a running desktop.)*
 
 **Phase 3: the Space layout**
 
@@ -862,10 +864,6 @@ Nothing here is decided; move one up when it is wanted.
 
 ## Found on the way
 
-- `ThemeProfile::apply_to`'s comment (`crates/model/src/settings.rs`) says
-  a template is `templates/<name>.toml`; the code reads
-  `templates/<name>.json` (`crates/system/src/app_colours.rs`). The
-  comment is wrong, and the studio shows it.
 - **W** The CI's Windows job failed once (run 48434548482, on `6f09453`,
   which changed only `Cargo.lock`) at
   `zones::windows::tests::recent_files_and_downloads_are_told_whole_from_folders_of_the_tests_own`:

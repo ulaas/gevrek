@@ -4200,9 +4200,9 @@ pub struct ThemeProfile {
     /// Other programs given the palette's colours, by name: `gtk` (GTK 3
     /// and 4, and the desktop's dark or light wish), `qt` (KDE's colour
     /// scheme, qt5ct and qt6ct), `kitty`, `foot`, `alacritty`, `wezterm`,
-    /// `windows-terminal` (a colour scheme called gevrek), `windows`
-    /// (Windows' own accent colour and dark or light apps), or a template
-    /// of one's own (`templates/<name>.toml` beside the configuration).
+    /// `beacon` (1.0.10 or later), `windows-terminal` (a colour scheme
+    /// called gevrek), `windows` (Windows' own accent colour and dark or light apps), or a template
+    /// of one's own (`templates/<name>.json` beside the configuration).
     /// What gevrek wrote for one that is no longer named is taken back.
     pub apply_to: Vec<String>,
     /// Other programs are given the light version of the palette.
