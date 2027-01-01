@@ -984,6 +984,9 @@ enum Commands {
     /// Lock or unlock the workspace layout against ratio changes
     ToggleLayoutLock,
 
+    /// Put the windows of a space (the layout Space) in even rows, none on another
+    TidySpace,
+
     /// Stack every window on the focused workspace into one group
     StackAll,
 
@@ -7006,6 +7009,15 @@ async fn run() -> Result<()> {
             .await?;
         }
 
+        Commands::TidySpace => {
+            dispatch_command(
+                &cli.address,
+                dispatch_request(proto::DispatchType::TidySpace),
+                "Tidied the space",
+            )
+            .await?;
+        }
+
         Commands::StackAll => {
             dispatch_command(
                 &cli.address,
@@ -8684,6 +8696,10 @@ mod tests {
         assert!(matches!(
             read(["gevrek", "toggle-layout-lock"]).unwrap().command,
             Commands::ToggleLayoutLock
+        ));
+        assert!(matches!(
+            read(["gevrek", "tidy-space"]).unwrap().command,
+            Commands::TidySpace
         ));
         assert!(matches!(
             read(["gevrek", "stack-all"]).unwrap().command,

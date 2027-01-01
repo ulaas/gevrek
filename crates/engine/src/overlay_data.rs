@@ -408,6 +408,14 @@ pub fn listed_amiss(monitors: &[MonitorData]) -> Option<String> {
     None
 }
 
+/// The canvas of a space (`layouts::space`): the part of it in view, and
+/// its windows (of a group the tab in front).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasData {
+    pub view: gevrek_model::geometry::Rect,
+    pub windows: Vec<(WindowHandle, gevrek_model::geometry::Rect)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct WorkspaceData {
     pub id: usize,
@@ -419,6 +427,8 @@ pub struct WorkspaceData {
     pub configured: bool,
     /// It stays when it is left empty.
     pub persistent: bool,
+    /// Under the space layout.
+    pub canvas: Option<CanvasData>,
     pub layout_type: String,
     pub total_windows: usize,
     pub tiled_windows: usize,
@@ -485,6 +495,7 @@ mod change_tests {
             title: name.to_string(),
             configured: false,
             persistent: true,
+            canvas: None,
             layout_type: layout.to_string(),
             total_windows: 0,
             tiled_windows: 0,

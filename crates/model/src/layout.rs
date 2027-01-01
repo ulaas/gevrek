@@ -491,6 +491,8 @@ pub struct LayoutDefaults {
     pub rows: PlacesDefaults,
     /// Scrolling.
     pub scrolling: ScrollingDefaults,
+    /// Space.
+    pub space: SpaceDefaults,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -513,6 +515,7 @@ impl Default for LayoutDefaults {
             columns: PlacesDefaults::default(),
             rows: PlacesDefaults::default(),
             scrolling: ScrollingDefaults::default(),
+            space: SpaceDefaults::default(),
             extra: Default::default(),
         }
     }
@@ -644,6 +647,27 @@ impl Default for ScrollingDefaults {
             column_width: WindowSizes::COLUMN_WIDTH,
             by_place: Vec::new(),
         }
+    }
+}
+
+/// Space's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SpaceDefaults {
+    /// The edges of a window that is let go of this near to another's
+    /// edges, in pixels, meet them (0 to 200; 0: it stays exactly where
+    /// it was let go of).
+    pub snap: i32,
+}
+
+impl SpaceDefaults {
+    /// No window is caught from further away.
+    pub const FURTHEST_SNAP: i32 = 200;
+}
+
+impl Default for SpaceDefaults {
+    fn default() -> Self {
+        Self { snap: 16 }
     }
 }
 

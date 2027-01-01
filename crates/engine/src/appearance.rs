@@ -547,6 +547,7 @@ impl WmCore {
             title: workspace.label().to_string(),
             configured: workspace.configured,
             persistent: workspace.persistent,
+            canvas: workspace.canvas_seen(),
             window_container_behaviour: workspace
                 .window_container_behaviour
                 .display_name()

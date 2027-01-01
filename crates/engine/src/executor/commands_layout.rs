@@ -33,6 +33,7 @@ impl Executor {
             | DispatchCommand::FlipLayout { .. }
             | DispatchCommand::ToggleMonocle
             | DispatchCommand::ToggleLayoutLock
+            | DispatchCommand::TidySpace
             | DispatchCommand::SetLayoutGap { .. }
             | DispatchCommand::AdjustLayoutGap { .. }
             | DispatchCommand::SetWorkspacePadding { .. }

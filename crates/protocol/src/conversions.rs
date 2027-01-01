@@ -369,6 +369,7 @@ pub fn dispatch_command_to_proto(
         DispatchCommand::ToggleMonocle => {
             request.command = proto::DispatchType::ToggleMonocle as i32
         }
+        DispatchCommand::TidySpace => request.command = proto::DispatchType::TidySpace as i32,
         DispatchCommand::ToggleLayoutLock => {
             request.command = proto::DispatchType::ToggleLayoutLock as i32
         }

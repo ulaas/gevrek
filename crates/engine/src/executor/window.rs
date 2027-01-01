@@ -270,7 +270,7 @@ impl Executor {
         }
         let from = crate::container::Rect::new(0, 0, 1, 1);
         let to = crate::container::Rect::new(by_x, by_y, 1, 1);
-        if workspace.moved_on_canvas(window, from, to, work_area) {
+        if workspace.moved_on_canvas(window, from, to, 0, work_area) {
             self.mark_layout_dirty(monitor);
         }
         true

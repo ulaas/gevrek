@@ -135,6 +135,28 @@ fn workspace_overlay_to_proto(
         title: workspace.title.clone(),
         configured: workspace.configured,
         persistent: workspace.persistent,
+        canvas: workspace.canvas.as_ref().map(canvas_state),
+    }
+}
+
+fn canvas_state(
+    canvas: &gevrek_engine::overlay_data::CanvasData,
+) -> gevrek_protocol::proto::CanvasState {
+    let place =
+        |window_id: u64, rect: &gevrek_model::geometry::Rect| gevrek_protocol::proto::CanvasPlace {
+            window_id,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        };
+    gevrek_protocol::proto::CanvasState {
+        view: Some(place(0, &canvas.view)),
+        windows: canvas
+            .windows
+            .iter()
+            .map(|(window, rect)| place(window.0 as u64, rect))
+            .collect(),
     }
 }
 
@@ -218,6 +240,7 @@ fn overlay_state_to_proto(data: &gevrek_engine::overlay_data::OverlayData) -> St
                 title: workspace.title.clone(),
                 configured: workspace.configured,
                 persistent: workspace.persistent,
+                canvas: workspace.canvas.as_ref().map(canvas_state),
             });
             windows.extend(workspace.detailed_windows.iter().map(|window| WindowInfo {
                 window_id: window.handle.0 as u64,
@@ -1228,6 +1251,7 @@ fn dispatch_request_to_core(request: DispatchRequest) -> Result<DispatchCommand,
         },
         DispatchType::ToggleMonocle => DispatchCommand::ToggleMonocle,
         DispatchType::ToggleLayoutLock => DispatchCommand::ToggleLayoutLock,
+        DispatchType::TidySpace => DispatchCommand::TidySpace,
         DispatchType::StackAll => DispatchCommand::StackAll,
         DispatchType::UnstackAll => DispatchCommand::UnstackAll,
         DispatchType::ToggleStackbar => DispatchCommand::ToggleStackbar,
@@ -2831,6 +2855,7 @@ mod overlay_conversion_tests {
             title: String::new(),
             configured: false,
             persistent: true,
+            canvas: None,
             windows: Vec::new(),
             detailed_windows: Vec::new(),
         }
@@ -3444,6 +3469,10 @@ mod overlay_conversion_tests {
         assert_eq!(
             dispatch_request_to_core(request(DispatchType::ToggleLayoutLock, "")).unwrap(),
             DispatchCommand::ToggleLayoutLock
+        );
+        assert_eq!(
+            dispatch_request_to_core(request(DispatchType::TidySpace, "")).unwrap(),
+            DispatchCommand::TidySpace
         );
         assert_eq!(
             dispatch_request_to_core(request(DispatchType::StackAll, "")).unwrap(),

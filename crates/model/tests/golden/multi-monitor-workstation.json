@@ -265,6 +265,9 @@
       "scrolling": {
         "column_width": 0.5,
         "by_place": []
+      },
+      "space": {
+        "snap": 16
       }
     },
     "workspaces": [

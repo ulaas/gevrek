@@ -264,6 +264,8 @@ pub struct View {
     /// The windows of every workspace of the display, workspace by
     /// workspace (the taskbar's buttons where it is set to show all).
     pub all_tasks: Vec<Task>,
+    /// The canvas of the shown workspace, where it is a space.
+    pub map: Option<crate::canvas_map::CanvasMap>,
     /// The panel stands beside the display's notch: where the camera's
     /// housing begins and ends along it, in points. Nothing stands there.
     pub camera: Option<(f32, f32)>,
@@ -590,6 +592,7 @@ pub fn view_at(monitor: &Value, index: Option<usize>) -> View {
                     .and_then(|window| window["title"].as_str())
                     .map(str::to_string)
             };
+            found.map = crate::canvas_map::of(workspace);
             found.tasks = tasks_of(workspace, true);
             found.title = focused_of(&workspace["detailed_windows"])
                 .or_else(|| focused_of(&workspace["windows"]))
@@ -5760,6 +5763,43 @@ fn draw_module(
                     &says(Sign::Font(icons::GRAPHICS_CARD), Some(&said), colour),
                 )
                 .hint(hint);
+            }
+        }
+        PanelModule::Map => {
+            let Some(map) = &view.map else {
+                return;
+            };
+            let size = map.size(across_of(ui, ink.upright) - 4.0, ink.upright);
+            let (room, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            let painter = ui.painter();
+            let under = response.hover_pos().and_then(|at| map.at(at, room));
+            let focused = view.tasks.iter().find(|task| task.focused);
+            for place in &map.windows {
+                let colour = if focused.is_some_and(|task| task.id == place.window) {
+                    ink.accent
+                } else {
+                    text.gamma_multiply(if under == Some(place.window) {
+                        0.7
+                    } else {
+                        0.35
+                    })
+                };
+                // (A hair between two that stand side by side.)
+                painter.rect_filled(map.on_map(place, room).shrink(0.75), 1.5, colour);
+            }
+            painter.rect_stroke(
+                map.on_map(&map.view, room),
+                2.0,
+                egui::Stroke::new(1.0, text.gamma_multiply(0.9)),
+                egui::StrokeKind::Inside,
+            );
+            let named = under
+                .and_then(|window| view.tasks.iter().find(|task| task.id == window))
+                .map(|task| task.title.clone());
+            let response = response
+                .hint(named.unwrap_or_else(|| "The space, and the part of it in view".to_string()));
+            if response.clicked() {
+                asked.go = under;
             }
         }
         PanelModule::RemoteWindows => {
@@ -15308,6 +15348,7 @@ mod tests {
                 PanelModule::Gpu,
                 PanelModule::RemoteWindows,
                 PanelModule::Programs,
+                PanelModule::Map,
                 PanelModule::Separator,
                 PanelModule::Sound,
                 PanelModule::Clock,
@@ -15373,6 +15414,7 @@ mod tests {
             app: String::new(),
         };
         let view = View {
+            map: Some(crate::canvas_map::tests::some()),
             tabs: vec![
                 tab("1", false, 2),
                 tab("Web", true, 3),

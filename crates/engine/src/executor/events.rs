@@ -1444,7 +1444,11 @@ impl Executor {
         };
         monitor_manager
             .get_focused_workspace_mut(monitor)
-            .is_some_and(|workspace| workspace.moved_on_canvas(handle, from, to, work_area))
+            .is_some_and(|workspace| {
+                // (Its edges meet those they were let go of near to.)
+                let snap = workspace.seen(workspace.canvas_snap());
+                workspace.moved_on_canvas(handle, from, to, snap, work_area)
+            })
     }
 
     /// A tiled window was let go: with tile swapping's key held over

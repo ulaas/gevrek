@@ -581,6 +581,9 @@ pub enum DispatchCommand {
     },
     ToggleMonocle,
     ToggleLayoutLock,
+    /// The windows of a space in even rows, none on another, each about
+    /// where it stood.
+    TidySpace,
     SetLayoutGap {
         gap: i32,
     },
@@ -1020,6 +1023,7 @@ impl DispatchCommand {
             Self::SetResizeDelta { .. } => "Set resize delta",
             Self::ToggleMonocle => "Toggle monocle",
             Self::ToggleLayoutLock => "Toggle layout resize lock",
+            Self::TidySpace => "Tidy the space",
             Self::SetLayoutGap { .. } => "Set layout gap",
             Self::AdjustLayoutGap { .. } => "Adjust layout gap",
             Self::PromoteToMaster => "Promote to master",
@@ -1352,6 +1356,7 @@ mod tests {
             DispatchCommand::SetResizeDelta { pixels: 75 },
             DispatchCommand::ToggleMonocle,
             DispatchCommand::ToggleLayoutLock,
+            DispatchCommand::TidySpace,
             DispatchCommand::StackAll,
             DispatchCommand::UnstackAll,
             DispatchCommand::ToggleStackbar,

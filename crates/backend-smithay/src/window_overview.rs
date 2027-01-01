@@ -61,9 +61,10 @@ pub fn is_its_key(name: &str) -> bool {
     )
 }
 
-/// Whether a key makes a space nearer or further, or shows all of it.
+/// Whether a key makes a space nearer or further, shows all of it, or
+/// tidies it.
 pub fn is_a_far_views_key(name: &str) -> bool {
-    matches!(name, "EQUALS" | "MINUS" | "0")
+    matches!(name, "EQUALS" | "MINUS" | "0" | "T")
 }
 
 /// How wide the title of a picture so wide may be. (Wider than a narrow
@@ -348,6 +349,14 @@ impl State {
                 if let Some(far) = self.desktop.far.as_mut() {
                     let zoomed = far.zoom_by_key(marked, steps);
                     self.far_view_zoomed(zoomed);
+                }
+            }
+            "T" => {
+                if self.desktop.far.as_mut().is_some_and(|far| far.tidy()) {
+                    if let Some(far) = &self.desktop.far {
+                        self.desktop.canvas_changes.extend(far.changes());
+                    }
+                    self.far_view_moved();
                 }
             }
             "0" => {

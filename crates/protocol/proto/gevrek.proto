@@ -302,6 +302,8 @@ enum DispatchType {
   // bring the windows back: `argument` is "on", "off", or empty (or
   // "toggle") for whichever is not the case now.
   DISPATCH_TYPE_SHOW_DESKTOP = 145;
+  // The windows of a space in even rows, none on another.
+  DISPATCH_TYPE_TIDY_SPACE = 146;
 }
 
 enum Direction {
@@ -744,6 +746,24 @@ message WorkspaceState {
   bool configured = 15;
   // It stays when it is left empty.
   bool persistent = 16;
+  // Under the Space layout: its canvas.
+  CanvasState canvas = 17;
+}
+
+// The canvas of a space (the Space layout): the part of it in view, and its
+// windows, counted in the display's pixels from the canvas' own origin.
+message CanvasState {
+  CanvasPlace view = 1;
+  repeated CanvasPlace windows = 2;
+}
+
+message CanvasPlace {
+  // (None for the view.)
+  uint64 window_id = 1;
+  int32 x = 2;
+  int32 y = 3;
+  int32 width = 4;
+  int32 height = 5;
 }
 
 message WindowInfo {
@@ -1036,6 +1056,8 @@ message WorkspaceOverlayData {
   bool configured = 16;
   // It stays when it is left empty.
   bool persistent = 17;
+  // Under the Space layout: its canvas.
+  CanvasState canvas = 18;
 }
 
 message DetailedWindowInfo {

@@ -1549,6 +1549,10 @@ pub enum PanelModule {
     /// terminal beacon): the one that wants you most, and how many more; a
     /// press lists them, to go to. Nothing where nothing runs.
     Programs,
+    /// A small map of the shown workspace's canvas where it is a space:
+    /// its windows, and the part that is in view; a press on a window goes
+    /// to it. Nothing under any other layout.
+    Map,
     /// Words of the person's own, or the first line a program of theirs
     /// writes (the panel's `custom`).
     Custom,
@@ -1586,6 +1590,7 @@ impl PanelModule {
             Self::Gpu,
             Self::RemoteWindows,
             Self::Programs,
+            Self::Map,
             Self::Custom,
         ]
     }
@@ -5020,6 +5025,8 @@ struct LayoutChecks {
     widths: Vec<(String, f32)>,
     places: Vec<(String, Vec<f32>)>,
     splits: Vec<(String, f32)>,
+    /// Space: how near edges meet.
+    snap: Option<i32>,
 }
 
 impl LayoutChecks {
@@ -5059,6 +5066,7 @@ impl LayoutChecks {
             .into_iter()
             .filter_map(|(name, split)| Some((named(name), split?)))
             .collect(),
+            snap: Some(defaults.space.snap),
         }
     }
 
@@ -5117,6 +5125,13 @@ impl LayoutChecks {
                     ));
                 }
             }
+        }
+        let most = crate::layout::SpaceDefaults::FURTHEST_SNAP;
+        if self.snap.is_some_and(|snap| !(0..=most).contains(&snap)) {
+            issues.push(ConfigIssue::error(
+                format!("{path}.space.snap"),
+                format!("Edges meet from 0 to {most} pixels away"),
+            ));
         }
         let (least, most) = WindowSizes::SPLIT_RANGE;
         for (name, split) in &self.splits {
@@ -7038,6 +7053,10 @@ mod odd_value_tests {
         told(
             &|desktop| desktop.layouts.scrolling.column_width = 2.0,
             "layouts.scrolling.column_width",
+        );
+        told(
+            &|desktop| desktop.layouts.space.snap = 500,
+            "layouts.space.snap",
         );
         told(
             &|desktop| desktop.layouts.rows.by_place = vec![0.05],

@@ -75,8 +75,9 @@ mod portal;
 mod power;
 // The menus a panel opens next to itself, the same on every system.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-mod panel_menus;
+mod canvas_map;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod panel_menus;
 mod programs;
 mod questions;
 mod remote_windows;

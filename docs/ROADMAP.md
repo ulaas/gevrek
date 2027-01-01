@@ -689,7 +689,16 @@ are live pictures, as in the overview.
         ended an overview by going over a picture.*
       - *Held by tests on Windows and Linux; not yet seen on a running
         Windows desktop, nor with a touchpad.)*
-- [ ] **any** (M) 3.5 Snapping, tidying up, a small map.
+- [x] **any** (M) 3.5 Snapping, tidying up, a small map.
+      *(2027-01-01:*
+      - *Edges let go of near to another's meet them, at full size and from
+        far away (`desktop.layouts.space.snap`; `space::caught`). Not for a
+        window moved by a key: a small step would be taken back.*
+      - *`gevrek tidy-space`, and `T` from far away: even rows, none on
+        another; what is tidy stays (`space::tidied`).*
+      - *The panel's module `map`; the state tells of the canvas (`canvas`).*
+      - *Seen on a headless Linux desktop with real windows; not yet on a
+        running Windows desktop.)*
 
 **Phase 4: nothing is lost**
 

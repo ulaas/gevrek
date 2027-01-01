@@ -32,6 +32,7 @@ const PLACES: &[(&str, Hint)] = &[
     // The layout settings of every workspace (`desktop.layouts`).
     ("/desktop/layouts/gaps_in", of(0.0, 100.0, 1.0, "px")),
     ("/desktop/layouts/gaps_out", of(0.0, 100.0, 1.0, "px")),
+    ("/desktop/layouts/space/snap", of(0.0, 100.0, 1.0, "px")),
     ("/desktop/layouts/master/ratio", of(0.1, 0.9, 0.01, "")),
     ("/desktop/layouts/centered/ratio", of(0.1, 0.9, 0.01, "")),
     ("/desktop/layouts/ultrawide/ratio", of(0.1, 0.9, 0.01, "")),
@@ -448,6 +449,7 @@ mod tests {
             ("/desktop/appearance/border_width", 1.0, 32.0),
             ("/desktop/layouts/gaps_in", 0.0, 500.0),
             ("/desktop/layouts/gaps_out", 0.0, 500.0),
+            ("/desktop/layouts/space/snap", 0.0, 200.0),
             ("/desktop/layouts/master/ratio", 0.1, 0.9),
             ("/desktop/layouts/centered/ratio", 0.1, 0.9),
             ("/desktop/layouts/ultrawide/ratio", 0.1, 0.9),

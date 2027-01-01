@@ -365,6 +365,13 @@ The wheel goes nearer and further around the pointer, as do the keys `=` and
 display is there, at full size. A window that floats can be chosen there and
 not dragged.
 
+The edges of a window that is let go of near to another's meet them, at full
+size and from far away (`desktop.layouts.space.snap`: from how many pixels
+away, 16 by itself, 0 for not at all). `gevrek tidy-space`, or `T` from far
+away, puts the windows in even rows, none on another, each about where it
+stood. The panel's module `map` (add it in the studio's "Panels") is a small
+map of the canvas with the part in view; a press on a window goes to it.
+
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets
 a container of its own (`window_container_behaviour`), and each layout's own
@@ -436,7 +443,7 @@ many more as you add. Each panel has:
   `load` (processor and memory), `gpu` (the graphics card: how busy, how
   full its memory and, on Linux, how warm), `remote_windows` (windows of
   other machines, to be shown here and hidden: [REMOTE.md](REMOTE.md)),
-  `programs` (what programs are doing, below),
+  `programs` (what programs are doing, below), `map` (a space's canvas, below),
   `custom` (words of your own,
   or the first line a program of yours writes: the panel's `custom`),
   `spacer` and `separator`; a module more than once as a copy (below);

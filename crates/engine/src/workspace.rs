@@ -357,6 +357,11 @@ pub struct Workspace {
     #[serde(skip)]
     pub camera: (i32, i32),
 
+    /// Under the space layout: how large the part of the canvas in view is
+    /// (the room the windows have on the display).
+    #[serde(skip)]
+    pub canvas_room: (i32, i32),
+
     /// As `scroll_held`, for the space: the container (its id) that had
     /// the keyboard when the view was moved by itself.
     #[serde(skip)]
@@ -523,6 +528,7 @@ impl Workspace {
             scroll_held: None,
             canvas: HashMap::new(),
             camera: (0, 0),
+            canvas_room: (0, 0),
             camera_held: None,
             canvas_last: None,
             visibility_stale: false,
@@ -2135,6 +2141,7 @@ impl Workspace {
         let room = work_area.with_padding(self.outer_gaps());
         let room = Rect::new(room.x, room.y, room.width.max(1), room.height.max(1));
         let size = (room.width, room.height);
+        self.canvas_room = size;
         let inner = self.inner_gaps();
         let focused = self.containers.focused().map(|container| container.id);
 
@@ -2320,6 +2327,65 @@ impl Workspace {
             self.scroll_whole_columns,
             windows,
         )
+        .map(|far| far.snapping(self.seen(self.canvas_snap())))
+    }
+
+    /// How near to another's edges those of a window that is let go of meet
+    /// them (`SpaceDefaults::snap`), before the display's scale.
+    pub fn canvas_snap(&self) -> i32 {
+        self.layout_defaults
+            .space
+            .snap
+            .clamp(0, gevrek_model::layout::SpaceDefaults::FURTHEST_SNAP)
+    }
+
+    /// The canvas as the state tells it (the space layout).
+    pub fn canvas_seen(&self) -> Option<crate::overlay_data::CanvasData> {
+        if self.layout != LayoutType::Space || !self.tiling_enabled || self.canvas_room.0 <= 0 {
+            return None;
+        }
+        let windows = self
+            .active_container_indices()
+            .into_iter()
+            .filter_map(|index| {
+                let window = self.containers.get(index)?.focused_window()?;
+                Some((window, self.canvas_place(index)?))
+            })
+            .collect();
+        Some(crate::overlay_data::CanvasData {
+            view: Rect::new(
+                self.camera.0,
+                self.camera.1,
+                self.canvas_room.0,
+                self.canvas_room.1,
+            ),
+            windows,
+        })
+    }
+
+    /// The windows on the canvas in even rows, none on another, each about
+    /// where it stood (`space::tidied`). Returns whether any moved.
+    pub fn tidy_canvas(&mut self) -> bool {
+        if self.layout != LayoutType::Space {
+            return false;
+        }
+        let places: Vec<(usize, Rect)> = self
+            .active_container_indices()
+            .into_iter()
+            .filter_map(|index| Some((index, self.canvas_place(index)?)))
+            .collect();
+        let before: Vec<Rect> = places.iter().map(|(_, place)| *place).collect();
+        let after = crate::layouts::space::tidied(&before);
+        if after == before {
+            return false;
+        }
+        for ((index, _), place) in places.into_iter().zip(after) {
+            self.set_canvas_place(index, place);
+        }
+        // (The view is with the keyboard again: where it was held there
+        // may be nothing now.)
+        self.camera_held = None;
+        true
     }
 
     /// Give a window this place on the canvas (the space layout). Returns
@@ -2451,12 +2517,14 @@ impl Workspace {
 
     /// A window was moved or resized by hand (the space layout): what it
     /// moved by on the display it moves by on the canvas. Under a lock it
-    /// keeps its size. Returns whether its place changed.
+    /// keeps its size. The edges that moved meet another window's that are
+    /// no further than `snap` away. Returns whether its place changed.
     pub fn moved_on_canvas(
         &mut self,
         handle: WindowHandle,
         from: Rect,
         to: Rect,
+        snap: i32,
         work_area: Rect,
     ) -> bool {
         if self.layout != LayoutType::Space {
@@ -2483,6 +2551,13 @@ impl Workspace {
                 .height
                 .saturating_add(to.height.saturating_sub(from.height)),
         );
+        let others: Vec<Rect> = self
+            .active_container_indices()
+            .into_iter()
+            .filter(|other| *other != index)
+            .filter_map(|other| self.canvas_place(other))
+            .collect();
+        let wanted = crate::layouts::space::caught(&place, wanted, &others, snap);
         let wanted = crate::layouts::space::kept_to(wanted, (room.width, room.height));
         if wanted == place {
             return false;

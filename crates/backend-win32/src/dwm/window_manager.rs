@@ -5160,6 +5160,8 @@ impl WindowManager {
                     zoomed = far.zoom_by_key(marked.map(|(window, _)| *window), steps);
                 }
                 (Said::Key(0x30 | 0x60), Some(far)) => changed = far.fit(),
+                // T: the windows in even rows.
+                (Said::Key(0x54), Some(far)) => changed = far.tidy(),
                 // The arrows, and Tab for the next.
                 (Said::Key(key @ (0x25..=0x28 | 0x09)), far) => {
                     let count = places.len();

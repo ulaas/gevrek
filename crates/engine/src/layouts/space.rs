@@ -198,6 +198,116 @@ pub fn nearest(
         .map(|(index, _)| index)
 }
 
+/// A place that was `from` and is let go of at `to`, its edges near to
+/// those of `others`: each edge that moved and is no further than `reach`
+/// from an edge of another meets it. One that was moved whole keeps its
+/// size.
+pub fn caught(from: &Rect, to: Rect, others: &[Rect], reach: i32) -> Rect {
+    if reach <= 0 {
+        return to;
+    }
+    // Along one side: where the place begins and ends, and the edges there
+    // are to meet.
+    let along = |was: (i32, i32), now: (i32, i32), edges: &[i32]| {
+        let way = |end: i32| {
+            edges
+                .iter()
+                .map(|edge| edge - end)
+                .filter(|way| way.abs() <= reach)
+                .min_by_key(|way| way.abs())
+        };
+        let (start, end) = (was.0 != now.0, was.1 != now.1);
+        match (start, end) {
+            (true, true) if was.1 - was.0 == now.1 - now.0 => {
+                let by = match (way(now.0), way(now.1)) {
+                    (Some(one), Some(other)) if other.abs() < one.abs() => other,
+                    (Some(one), _) | (None, Some(one)) => one,
+                    (None, None) => 0,
+                };
+                (now.0 + by, now.1 + by)
+            }
+            _ => {
+                let moved =
+                    |moved: bool, end: i32| end + moved.then(|| way(end)).flatten().unwrap_or(0);
+                let met = (moved(start, now.0), moved(end, now.1));
+                // (Never so that nothing is left of it.)
+                if met.1 - met.0 >= SMALLEST_TILE {
+                    met
+                } else {
+                    now
+                }
+            }
+        }
+    };
+    let across: Vec<i32> = others
+        .iter()
+        .flat_map(|other| [other.x, other.x + other.width])
+        .collect();
+    let down: Vec<i32> = others
+        .iter()
+        .flat_map(|other| [other.y, other.y + other.height])
+        .collect();
+    let x = along(
+        (from.x, from.x + from.width),
+        (to.x, to.x + to.width),
+        &across,
+    );
+    let y = along(
+        (from.y, from.y + from.height),
+        (to.y, to.y + to.height),
+        &down,
+    );
+    Rect::new(x.0, y.0, x.1 - x.0, y.1 - y.0)
+}
+
+/// These places in even rows, none on another: those that stand beside
+/// each other become a row, each right after the one before, and the rows
+/// stand right under each other. A row begins where its first window
+/// stood, or at an edge above that is near. What is tidy stays as it is.
+pub fn tidied(places: &[Rect]) -> Vec<Rect> {
+    let mut order: Vec<usize> = (0..places.len()).collect();
+    order.sort_by_key(|index| {
+        let place = &places[*index];
+        (place.y, -place.height, place.x)
+    });
+    // Beside the first of a row: as high up for half of the lower one.
+    let beside = |one: &Rect, other: &Rect| {
+        let shared = (one.y + one.height).min(other.y + other.height) - one.y.max(other.y);
+        shared * 2 >= one.height.min(other.height)
+    };
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for index in order {
+        match rows.last_mut() {
+            Some(row) if beside(&places[row[0]], &places[index]) => row.push(index),
+            _ => rows.push(vec![index]),
+        }
+    }
+    let mut tidy = places.to_vec();
+    let mut edges: Vec<i32> = Vec::new();
+    let mut top = places.iter().map(|place| place.y).min().unwrap_or(0);
+    for mut row in rows {
+        row.sort_by_key(|index| (places[*index].x, places[*index].y));
+        let first = &places[row[0]];
+        let mut x = edges
+            .iter()
+            .copied()
+            .min_by_key(|edge| (edge - first.x).abs())
+            .filter(|edge| (edge - first.x).abs() * 2 <= first.width)
+            .unwrap_or(first.x);
+        edges.push(x);
+        let mut height = 0;
+        for index in row {
+            tidy[index].x = x;
+            tidy[index].y = top;
+            x += tidy[index].width;
+            height = height.max(tidy[index].height);
+            edges.push(x);
+        }
+        top += height;
+    }
+    tidy
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,12 +463,14 @@ mod tests {
             WindowHandle(2),
             Rect::new(1000, 0, 1000, 1000),
             Rect::new(600, 0, 1000, 1000),
+            0,
             AREA,
         );
         workspace.moved_on_canvas(
             WindowHandle(3),
             Rect::new(0, 0, 1000, 1000),
             Rect::new(-400, 0, 1000, 1000),
+            0,
             AREA,
         );
         workspace.apply_layout(AREA);
@@ -396,14 +508,14 @@ mod tests {
         let from = rect(&workspace, 1);
         let to = Rect::new(from.x + 50, from.y + 500, from.width, from.height);
         workspace.focus_window(WindowHandle(1));
-        assert!(workspace.moved_on_canvas(WindowHandle(1), from, to, AREA));
+        assert!(workspace.moved_on_canvas(WindowHandle(1), from, to, 0, AREA));
         workspace.apply_layout(AREA);
         assert_eq!(place(&workspace, 1), Rect::new(50, 500, 1000, 1000));
         assert_eq!(workspace.camera, (0, 500));
         // Locked, it can be moved and not resized.
         workspace.layout_locked = true;
         let wider = Rect::new(to.x, to.y, to.width + 100, to.height);
-        assert!(!workspace.moved_on_canvas(WindowHandle(1), to, wider, AREA));
+        assert!(!workspace.moved_on_canvas(WindowHandle(1), to, wider, 0, AREA));
     }
 
     #[test]
@@ -527,6 +639,81 @@ mod tests {
         assert_eq!(in_view(&workspace), [1, 2]);
         assert_ne!(workspace.focused_window(), Some(WindowHandle(3)));
         assert!(!workspace.view_at((0, 0), AREA));
+    }
+
+    #[test]
+    fn an_edge_meets_the_one_it_was_let_go_of_near_to() {
+        let others = [Rect::new(0, 0, 1000, 800), Rect::new(3000, 50, 500, 500)];
+        let from = Rect::new(5000, 5000, 600, 400);
+        // Moved whole: beside the first and in line with its top; its size
+        // stays.
+        let near = Rect::new(1012, -9, 600, 400);
+        assert_eq!(
+            caught(&from, near, &others, 16),
+            Rect::new(1000, 0, 600, 400)
+        );
+        // The nearer of two edges has it, and its far side counts too.
+        let between = Rect::new(2390, 300, 600, 400);
+        assert_eq!(caught(&from, between, &others, 16).x, 2400);
+        // Too far, or told not to.
+        let far = Rect::new(1020, 300, 600, 400);
+        assert_eq!(caught(&from, far, &others, 16), far);
+        assert_eq!(caught(&from, near, &others, 0), near);
+        // One edge dragged: that one alone.
+        let was = Rect::new(1300, 300, 600, 400);
+        let wider = Rect::new(1009, 300, 891, 400);
+        assert_eq!(
+            caught(&was, wider, &others, 16),
+            Rect::new(1000, 300, 900, 400)
+        );
+        // On the workspace, as a drop has it.
+        let mut workspace = space(2, false);
+        let from = rect(&workspace, 2);
+        let to = Rect::new(from.x + 11, from.y + 500, from.width, from.height);
+        assert!(workspace.moved_on_canvas(WindowHandle(2), from, to, 16, AREA));
+        assert_eq!(place(&workspace, 2), Rect::new(1000, 500, 1000, 1000));
+    }
+
+    #[test]
+    fn a_space_is_tidied_into_rows_and_what_is_tidy_stays() {
+        // Two above, on one another and not quite level; one far below the
+        // second; one far to the right of the first two.
+        let places = [
+            Rect::new(0, 0, 1000, 800),
+            Rect::new(700, 60, 1000, 600),
+            Rect::new(950, 2500, 500, 500),
+            Rect::new(4000, -40, 300, 800),
+        ];
+        let tidy = tidied(&places);
+        assert_eq!(
+            tidy,
+            [
+                Rect::new(0, -40, 1000, 800),
+                Rect::new(1000, -40, 1000, 600),
+                Rect::new(1000, 760, 500, 500),
+                Rect::new(2000, -40, 300, 800),
+            ]
+        );
+        assert_eq!(tidied(&tidy), tidy);
+        assert!(tidied(&[]).is_empty());
+
+        let mut workspace = space(3, true);
+        assert!(!workspace.tidy_canvas(), "windows open tidily");
+        let to = Rect::new(1200, 1400, 1000, 1000);
+        assert!(workspace.place_on_canvas(WindowHandle(2), to, AREA));
+        workspace.apply_layout(AREA);
+        assert!(workspace.tidy_canvas());
+        workspace.apply_layout(AREA);
+        assert_eq!(place(&workspace, 1), Rect::new(0, 0, 1000, 1000));
+        assert_eq!(place(&workspace, 3), Rect::new(1000, 0, 1000, 1000));
+        assert_eq!(place(&workspace, 2), Rect::new(1000, 1000, 1000, 1000));
+        // The state tells of it all, and of the part in view.
+        let told = workspace.canvas_seen().unwrap();
+        assert_eq!(told.windows.len(), 3);
+        assert_eq!((told.view.width, told.view.height), (2000, 1000));
+        workspace.layout = LayoutType::Grid;
+        assert!(!workspace.tidy_canvas());
+        assert!(workspace.canvas_seen().is_none());
     }
 
     #[test]

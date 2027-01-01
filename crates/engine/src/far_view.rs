@@ -120,6 +120,8 @@ pub struct FarView {
     /// As far away as one can go.
     furthest: f64,
     press: Option<Press>,
+    /// How near (as seen here) the edges of a dragged window meet another's.
+    snap: i32,
 }
 
 impl FarView {
@@ -147,10 +149,44 @@ impl FarView {
             corner: (0.0, 0.0),
             furthest: 0.0,
             press: None,
+            snap: 0,
         };
         far.fit();
         far.furthest = far.measure / 2.0;
         Some(far)
+    }
+
+    /// The edges of a window that is dragged meet another's from so many
+    /// pixels away, as seen here.
+    pub fn snapping(mut self, snap: i32) -> Self {
+        self.snap = snap;
+        self
+    }
+
+    /// The windows in even rows (`space::tidied`), and all of them in view.
+    /// Returns whether the pictures are elsewhere.
+    pub fn tidy(&mut self) -> bool {
+        if self.press.is_some() {
+            return false;
+        }
+        let places: Vec<Rect> = self
+            .windows
+            .iter()
+            .filter(|one| one.on_canvas)
+            .map(|one| one.place)
+            .collect();
+        let tidy = space::tidied(&places);
+        let mut moved = tidy != places;
+        for (one, place) in self
+            .windows
+            .iter_mut()
+            .filter(|one| one.on_canvas)
+            .zip(tidy)
+        {
+            one.place = place;
+        }
+        moved |= self.fit();
+        moved
     }
 
     pub fn windows(&self) -> &[Standing] {
@@ -310,13 +346,21 @@ impl FarView {
         };
         // (On top of the others while it is dragged, and after.)
         let mut one = self.windows.remove(index);
+        let others: Vec<Rect> = self
+            .windows
+            .iter()
+            .filter(|other| other.on_canvas)
+            .map(|other| other.place)
+            .collect();
+        let to = Rect::new(
+            (f64::from(stood.x) + by.0).round() as i32,
+            (f64::from(stood.y) + by.1).round() as i32,
+            stood.width,
+            stood.height,
+        );
+        let reach = (f64::from(self.snap) / self.measure).round() as i32;
         one.place = space::kept_to(
-            Rect::new(
-                (f64::from(stood.x) + by.0).round() as i32,
-                (f64::from(stood.y) + by.1).round() as i32,
-                stood.width,
-                stood.height,
-            ),
+            space::caught(&stood, to, &others, reach),
             (self.room.width.max(1), self.room.height.max(1)),
         );
         self.windows.push(one);
@@ -580,6 +624,28 @@ mod tests {
             far.home(window(3), (1000, 0)),
             Some(Rect::new(AREA.x + 1000, AREA.y, 1000, 1000))
         );
+    }
+
+    #[test]
+    fn a_dragged_window_meets_its_neighbour_and_all_are_tidied() {
+        let mut far = far().snapping(16);
+        let second = middle(picture(&far, 2));
+        // Ten pixels off its line down, and far away from it across.
+        far.press(second);
+        assert!(far.drag((second.0 + 60, second.1 + 10)));
+        let place = far.windows().last().unwrap().place;
+        assert_eq!(place.y, 0);
+        assert!(place.x > 1000);
+        assert!(!far.tidy(), "not while one is held");
+        // Let go of half below the others and tidied: under them, in line.
+        assert!(far.drag((second.0, second.1 + 260)));
+        far.let_go();
+        assert!(far.tidy());
+        let CanvasChange::Placed { place, .. } = far.changes()[0] else {
+            panic!("{:?}", far.changes());
+        };
+        assert_eq!((place.x % 1000, place.y % 1000), (0, 0));
+        assert!(!far.tidy());
     }
 
     #[test]

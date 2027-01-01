@@ -43,6 +43,7 @@ pub fn layout_scope(command: &DispatchCommand) -> Option<LayoutScope> {
         | FlipLayout { .. }
         | ToggleMonocle
         | ToggleLayoutLock
+        | TidySpace
         | SetWorkspacePadding { .. }
         | AdjustWorkspacePadding { .. }
         | SetContainerPadding { .. }
@@ -106,6 +107,15 @@ pub fn apply_layout_command(
                 enabled(active),
                 workspace.name
             );
+        }
+        TidySpace => {
+            if !workspace.tidy_canvas() {
+                log::debug!(
+                    "Workspace '{}' has nothing to tidy (layout {:?})",
+                    workspace.name,
+                    workspace.layout
+                );
+            }
         }
         ToggleLayoutLock => {
             workspace.layout_locked = !workspace.layout_locked;
