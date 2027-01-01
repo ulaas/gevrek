@@ -662,7 +662,18 @@ are live pictures, as in the overview.
         `cut_columns_at_displays` is on, as on the strip.*
       - *Seen on a headless Linux desktop with real windows (12 checks);
         not yet on a running Windows desktop.)*
-- [ ] **any** (M) 3.3 Super+O zooms out to where the windows really are.
+- [x] **any** (M) 3.3 Super+O zooms out to where the windows really are.
+      *(2027-01-01, `Workspace::zoomed_out` and `layouts/space.rs`:*
+      - *Every window of the canvas is seen at once, all smaller by one
+        measure, those out of view included; floating ones lie over the
+        part that was in view.*
+      - *A window that is chosen has the view go to it, and the pictures
+        land where the windows will be. Left without a choice, everything
+        is as it was.*
+      - *On Windows a window out of view is shown, see-through, for as long
+        as it has a picture, and hidden again after.*
+      - *Seen on a headless Linux desktop with real windows; on Windows
+        with windows of the tests' own, not yet on a running desktop.)*
 - [ ] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
 - [ ] **any** (M) 3.5 Snapping, tidying up, a small map.
 

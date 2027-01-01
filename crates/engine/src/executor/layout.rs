@@ -137,48 +137,13 @@ impl Executor {
         // Collect all window positions
         let mut operations: Vec<(WindowHandle, Rect)> = Vec::new();
 
-        // A visible stackbar reserves the top strip of its container:
-        // the container's windows get the layout rect minus
-        // the bar height.
-        let stackbar_height = if workspace.stackbar.enabled {
-            workspace.stackbar_seen().height
-        } else {
-            0
-        };
-
         for container in workspace.containers.iter() {
             // Skip containers with invalid/zero rects (inactive containers)
             if container.rect.width == 0 || container.rect.height == 0 {
                 continue;
             }
 
-            let rect = if stackbar_height > 0 && container.windows.len() >= 2 {
-                let (x, y, width, height) = stackbar_content_rect(
-                    (
-                        container.rect.x,
-                        container.rect.y,
-                        container.rect.width,
-                        container.rect.height,
-                    ),
-                    stackbar_height,
-                );
-                Rect::new(x, y, width, height)
-            } else {
-                container.rect
-            };
-
-            // Invisible borders: reserve a
-            // transparent band around every tiled window, exactly like the
-            // space a border of that width would need, but draw nothing.
-            let rect = if workspace.invisible_borders.enabled {
-                let (x, y, width, height) = crate::decoration::invisible_border_content_rect(
-                    (rect.x, rect.y, rect.width, rect.height),
-                    workspace.seen(workspace.invisible_borders.size),
-                );
-                Rect::new(x, y, width, height)
-            } else {
-                rect
-            };
+            let rect = workspace.content_rect(container.rect, container.windows.len());
 
             // Add focused window
             if let Some(window_handle) = container.focused_window() {

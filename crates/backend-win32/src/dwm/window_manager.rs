@@ -650,6 +650,9 @@ struct Overview {
     /// The window that had the keyboard before.
     before: Option<WindowHandle>,
     opened: Instant,
+    /// Of a space: what the engine says of each window. Empty for the
+    /// overview of any other workspace.
+    space: Vec<gevrek_engine::contract::ZoomedOut>,
 }
 
 /// How an overview ends.
@@ -761,6 +764,15 @@ pub struct WindowManager {
     /// The windows of an overview that is over, whose pictures are on
     /// their way back: the borders are back when they have arrived.
     overview_leaving: HashSet<WindowHandle>,
+    /// Of those, the windows of a space: their pictures are on their way
+    /// to where the windows will be, and keep to it whatever the layout
+    /// does with the windows meanwhile.
+    space_landing: HashSet<WindowHandle>,
+    /// Windows gevrek has hidden that are shown, see-through, for as long
+    /// as an overview has a picture of them (a hidden window's picture
+    /// does not go on). They count as hidden all the while, and are hidden
+    /// again when their picture goes.
+    shown_for_pictures: HashSet<WindowHandle>,
     /// What was hidden along with the window it belongs to (the dialogs a
     /// window has open, when the window is put away with its workspace):
     /// shown again when that window is.
@@ -1064,6 +1076,8 @@ impl WindowManager {
             first_paint: HashMap::new(),
             overview: OverviewShown::default(),
             overview_leaving: HashSet::new(),
+            space_landing: HashSet::new(),
+            shown_for_pictures: HashSet::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
@@ -1117,6 +1131,8 @@ impl WindowManager {
             first_paint: HashMap::new(),
             overview: OverviewShown::default(),
             overview_leaving: HashSet::new(),
+            space_landing: HashSet::new(),
+            shown_for_pictures: HashSet::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
@@ -2696,6 +2712,7 @@ impl WindowManager {
     pub fn shown_while_put_away(&self, handle: WindowHandle) -> bool {
         super::hidden_journal::is_hidden(handle)
             && !super::hidden_journal::changed_by_wm_lately(handle)
+            && !self.shown_for_pictures.contains(&handle)
             && !self.going_out.leaving.contains_key(&handle)
             && !self
                 .going_out
@@ -2764,6 +2781,26 @@ impl WindowManager {
     /// Hide a window (for workspace switching)
     pub fn hide_window(&mut self, handle: WindowHandle) -> Result<()> {
         self.coming_into_sight.remove(&handle);
+        // A window of a space whose picture is on its way out of view: it
+        // is unseen already, and is hidden when the picture is there.
+        // (Not one that goes with its workspace: that hides it its own way.)
+        if !self.going_out.expected
+            && self.space_landing.contains(&handle)
+            && self.stand_ins.has(handle)
+        {
+            if let Ok(place) = self.get_window_rect(handle) {
+                self.hidden_places
+                    .borrow_mut()
+                    .entry(handle)
+                    .or_insert(place);
+            }
+            self.shown_for_pictures.insert(handle);
+            super::hidden_journal::record_hidden(handle, false);
+            self.hide_owned_windows(handle);
+            self.hide_border(handle)?;
+            self.hide_stackbar(handle);
+            return Ok(());
+        }
         // SAFETY: the window may be gone, or another program's: Windows
         // refuses each of these for a handle that names none, and nothing is
         // read or written through the handle here.
@@ -2826,6 +2863,8 @@ impl WindowManager {
         self.stop_going_out(handle, false);
         self.solid_again(handle);
         self.put_back_where_it_belongs(handle);
+        // (Its picture goes on; it is no longer hidden after it.)
+        self.shown_for_pictures.remove(&handle);
         // Forget the window even when it is gone, so the journal never keeps
         // dead handles. A window hidden by a cloak path (e.g. the graph's
         // workspace nodes) needs an uncloak; SW_SHOW alone leaves it invisible.
@@ -4558,6 +4597,17 @@ impl WindowManager {
         // (Its movement was the picture's: the window is already there,
         // or goes there now, behind the picture's last moment.)
         self.animation_scheduler.cancel_rect(handle);
+        self.space_landing.remove(&handle);
+        // One that was shown for its picture alone is hidden again, and is
+        // as solid as it was once it is.
+        if self.shown_for_pictures.remove(&handle) {
+            super::hidden_journal::record_hidden(handle, false);
+            super::reach::show_window_async(handle.to_hwnd(), SW_HIDE);
+            self.solid_later
+                .insert(handle, (alpha, Instant::now() + HIDDEN_AT_THE_LATEST));
+            self.window_alphas.insert(handle, alpha);
+            return;
+        }
         if let Some(place) = settles {
             let there = self.get_window_rect(handle).is_ok_and(|now| now == place);
             if !there && self.window_exists(handle) {
@@ -4605,7 +4655,9 @@ impl WindowManager {
             // was there all at once instead of coming in.)
             let shown = unsafe {
                 IsWindow(Some(hwnd)).as_bool()
-                    && (IsWindowVisible(hwnd).as_bool() || self.coming_into_sight.contains(&handle))
+                    && (IsWindowVisible(hwnd).as_bool()
+                        || self.coming_into_sight.contains(&handle)
+                        || self.shown_for_pictures.contains(&handle))
                     && !IsIconic(hwnd).as_bool()
             };
             // A window that went out with its workspace as a picture is
@@ -4664,11 +4716,6 @@ impl WindowManager {
             self.close_window_overview(OverviewEnd::Back);
             return false;
         }
-        // (One that is still on its way out is out.)
-        for handle in std::mem::take(&mut self.overview_leaving) {
-            self.end_stand_in(handle);
-        }
-        let now = Instant::now();
         let there: Vec<(WindowHandle, crate::dwm::container::Rect)> = windows
             .iter()
             .filter_map(|handle| {
@@ -4686,6 +4733,67 @@ impl WindowManager {
                 (rect.width > 0 && rect.height > 0).then_some((*handle, rect))
             })
             .collect();
+        let places = gevrek_engine::expose::arrange(&there, area)
+            .into_iter()
+            .filter_map(|(handle, place)| {
+                let (_, home) = there.iter().find(|(known, _)| *known == handle)?;
+                Some((handle, *home, place))
+            })
+            .collect();
+        self.open_overview(places, Vec::new(), area)
+    }
+
+    /// As `toggle_window_overview`, of a space: each picture where its
+    /// window is on the canvas. A window that is out of view is hidden;
+    /// it is shown for its picture, see-through, and hidden again after.
+    pub fn toggle_space_overview(
+        &mut self,
+        windows: &[gevrek_engine::contract::ZoomedOut],
+        area: crate::dwm::container::Rect,
+    ) -> bool {
+        if self.overview.0.is_some() {
+            self.close_window_overview(OverviewEnd::Back);
+            return false;
+        }
+        let space: Vec<gevrek_engine::contract::ZoomedOut> = windows
+            .iter()
+            .copied()
+            .filter(|one| {
+                let hwnd = one.window.to_hwnd();
+                // SAFETY: plain questions about a window that may be gone.
+                let there = unsafe {
+                    IsWindow(Some(hwnd)).as_bool()
+                        && !IsIconic(hwnd).as_bool()
+                        && (IsWindowVisible(hwnd).as_bool()
+                            || super::hidden_journal::is_hidden(one.window))
+                };
+                there && !is_hung(hwnd)
+            })
+            .collect();
+        let places = space
+            .iter()
+            .map(|one| (one.window, one.home, one.place))
+            .collect();
+        self.open_overview(places, space, area)
+    }
+
+    /// Show an overview of these windows: each with where it is seen now
+    /// and where its picture goes.
+    fn open_overview(
+        &mut self,
+        places: Vec<(
+            WindowHandle,
+            crate::dwm::container::Rect,
+            crate::dwm::container::Rect,
+        )>,
+        space: Vec<gevrek_engine::contract::ZoomedOut>,
+        area: crate::dwm::container::Rect,
+    ) -> bool {
+        // (One that is still on its way out is out.)
+        for handle in std::mem::take(&mut self.overview_leaving) {
+            self.end_stand_in(handle);
+        }
+        let now = Instant::now();
         // SAFETY: a plain question.
         let foreground = unsafe { GetForegroundWindow() };
         // (Not in a test: the keyboard is whoever runs it's, and stays.)
@@ -4694,11 +4802,8 @@ impl WindowManager {
         // The pictures first, each where its window is; then what is
         // behind them, and the pictures over that.
         let mut items = Vec::new();
-        for (handle, place) in gevrek_engine::expose::arrange(&there, area) {
-            let Some((_, home)) = there.iter().find(|(known, _)| *known == handle) else {
-                continue;
-            };
-            if self.picture_for_overview(handle, *home, place, now) {
+        for (handle, home, place) in places {
+            if self.picture_for_overview(handle, home, place, now) {
                 items.push((handle, place));
             }
         }
@@ -4741,6 +4846,7 @@ impl WindowManager {
             marked,
             before,
             opened: now,
+            space,
         });
         true
     }
@@ -4765,7 +4871,12 @@ impl WindowManager {
         if layered && !self.gevrek_layered_windows.contains(&handle) {
             return false;
         }
-        let alpha = self.window_alphas.get(&handle).copied().unwrap_or(255);
+        // (One that waits to be hidden to be solid again is see-through
+        // now, and goes on so.)
+        let alpha = match self.solid_later.remove(&handle) {
+            Some((alpha, _)) => alpha,
+            None => self.window_alphas.get(&handle).copied().unwrap_or(255),
+        };
         if alpha == 0 {
             return false;
         }
@@ -4782,6 +4893,11 @@ impl WindowManager {
             return false;
         }
         self.window_alphas.insert(handle, alpha);
+        // (See-through by now: nothing of it is seen where it waits.)
+        if super::hidden_journal::is_hidden(handle) {
+            self.shown_for_pictures.insert(handle);
+            super::reach::show_window_async(hwnd, SW_SHOWNA);
+        }
         if !self.animation_scheduler.schedule_rect(
             handle,
             from,
@@ -4802,12 +4918,37 @@ impl WindowManager {
             return;
         };
         let now = Instant::now();
+        // The pictures of a space go to where the windows will be: the
+        // view moves to the one that was chosen.
+        let of_space = |handle: WindowHandle| {
+            overview
+                .space
+                .iter()
+                .find(|one| one.window == handle)
+                .copied()
+        };
+        let view_moves = match end {
+            OverviewEnd::Chosen(chosen) => of_space(chosen).map_or((0, 0), |one| one.view_moves),
+            OverviewEnd::Back | OverviewEnd::Away => (0, 0),
+        };
         for (handle, place) in &overview.items {
             if !self.stand_ins.has(*handle) {
                 continue;
             }
             let from = self.stand_ins.rect(*handle).unwrap_or(*place);
-            let moves = self.get_window_rect(*handle).is_ok_and(|home| {
+            let home = match of_space(*handle).filter(|one| one.on_canvas) {
+                Some(one) => Ok(crate::dwm::container::Rect::new(
+                    one.home.x - view_moves.0,
+                    one.home.y - view_moves.1,
+                    one.home.width,
+                    one.home.height,
+                )),
+                None => self.get_window_rect(*handle),
+            };
+            if end != OverviewEnd::Away && of_space(*handle).is_some_and(|one| one.on_canvas) {
+                self.space_landing.insert(*handle);
+            }
+            let moves = home.is_ok_and(|home| {
                 self.animation_scheduler.schedule_rect(
                     *handle,
                     from,
@@ -4882,7 +5023,8 @@ impl WindowManager {
         let places: Vec<crate::dwm::container::Rect> =
             overview.items.iter().map(|(_, place)| *place).collect();
         let at = |x: i32, y: i32| {
-            places.iter().position(|place| {
+            // (Of two on one another the one on top: the last.)
+            places.iter().rposition(|place| {
                 x >= place.x
                     && x < place.x + place.width
                     && y >= place.y
@@ -4991,6 +5133,19 @@ impl WindowManager {
             .collect();
         operations.retain(|(handle, _)| !self.stand_ins.has(*handle));
         for (handle, target) in pictured {
+            // (On its way from an overview of a space: the window goes to
+            // its place, and the picture keeps to its way, which ends
+            // there, or out of view where the window only waits.)
+            if self.space_landing.contains(&handle) {
+                let _ = self.batch_move_resize(&[(handle, target)]);
+                if let (Some(now), Some(part)) = (
+                    self.stand_ins.rect(handle),
+                    self.seen_part(handle.to_hwnd()),
+                ) {
+                    self.stand_ins.place(handle, now, part);
+                }
+                continue;
+            }
             if self.animation_scheduler.rect_target(handle) == Some(target) {
                 continue;
             }
@@ -11548,6 +11703,141 @@ mod exit_animation_tests {
         unsafe {
             let _ = DestroyWindow(HWND(one.0 as _));
         }
+    }
+
+    /// Three windows of a space: one in view, one out of view and hidden,
+    /// and how each is seen from far away.
+    fn a_space_from_far_away(
+        window_manager: &mut WindowManager,
+    ) -> (
+        WindowHandle,
+        WindowHandle,
+        Vec<gevrek_engine::contract::ZoomedOut>,
+        Rect,
+    ) {
+        window_manager.set_animation_profile(workspace_slide_profile(false, false));
+        let (seen, away) = (shown_window_out_of_sight(), shown_window_out_of_sight());
+        // (Known to gevrek: else the one is taken for what the program
+        // shows beside the other, and is hidden with it.)
+        window_manager.register_for_tests(seen, "seen");
+        window_manager.register_for_tests(away, "away");
+        let area = Rect::new(-30000, -30000, 1600, 900);
+        let home = Rect::new(-30000, -30000, 800, 900);
+        window_manager
+            .batch_move_resize(&[(seen, home), (away, home)])
+            .unwrap();
+        window_manager.hide_window(away).unwrap();
+        runs_until(window_manager, |_| !is_shown(away));
+        assert!(!is_shown(away));
+        let of = |window, x, place, view_moves| gevrek_engine::contract::ZoomedOut {
+            window,
+            home: Rect::new(x, -30000, 800, 900),
+            place,
+            view_moves,
+            on_canvas: true,
+        };
+        let windows = vec![
+            of(seen, -30000, Rect::new(-29900, -29800, 300, 337), (0, 0)),
+            of(away, -28400, Rect::new(-29200, -29800, 300, 337), (800, 0)),
+        ];
+        (seen, away, windows, area)
+    }
+
+    fn runs_until(window_manager: &mut WindowManager, done: impl Fn(&WindowManager) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !done(window_manager) && Instant::now() < deadline {
+            window_manager.tick_runtime_animations().unwrap();
+            messages_are_heard();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn destroyed(windows: &[WindowHandle]) {
+        for window in windows {
+            super::super::hidden_journal::record_shown(*window);
+            // SAFETY: a window this test made, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(HWND(window.0 as _));
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_window_of_a_space_is_shown_unseen_for_its_picture_alone() {
+        let mut window_manager = WindowManager::new();
+        let (seen, away, windows, area) = a_space_from_far_away(&mut window_manager);
+        assert!(window_manager.toggle_space_overview(&windows, area));
+        runs_until(&mut window_manager, |manager| {
+            is_shown(away)
+                && [seen, away]
+                    .iter()
+                    .all(|window| manager.animation_scheduler.rect_target(*window).is_none())
+        });
+        // Both have a picture; the hidden one is there, see-through, and
+        // still counts as hidden, not as shown by its program.
+        assert_eq!(window_manager.stand_ins.count(), 2);
+        assert!(is_shown(away));
+        assert_eq!(layered_alpha(away), Some(0));
+        assert!(super::super::hidden_journal::is_hidden(away));
+        assert!(!window_manager.shown_while_put_away(away));
+        assert_eq!(window_manager.stand_ins.rect(away), Some(windows[1].place));
+        // Put away: hidden again, and as solid as it was.
+        assert!(!window_manager.toggle_space_overview(&windows, area));
+        runs_until(&mut window_manager, |manager| {
+            manager.stand_ins.count() == 0 && manager.solid_later.is_empty() && !is_shown(away)
+        });
+        assert_eq!(window_manager.stand_ins.count(), 0);
+        assert!(!is_shown(away));
+        assert!(super::super::hidden_journal::is_hidden(away));
+        assert_eq!(layered_alpha(away), None);
+        assert!(is_shown(seen));
+        assert_eq!(layered_alpha(seen), None);
+        assert!(window_manager.shown_for_pictures.is_empty());
+        assert!(window_manager.space_landing.is_empty());
+        destroyed(&[seen, away]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_space_land_where_the_view_goes() {
+        let mut window_manager = WindowManager::new();
+        let (seen, away, windows, area) = a_space_from_far_away(&mut window_manager);
+        assert!(window_manager.toggle_space_overview(&windows, area));
+        runs_until(&mut window_manager, |manager| {
+            is_shown(away)
+                && [seen, away]
+                    .iter()
+                    .all(|window| manager.animation_scheduler.rect_target(*window).is_none())
+        });
+        window_manager.close_window_overview(super::OverviewEnd::Chosen(away));
+        // The layout follows at once, as the engine has it: the one chosen
+        // is shown in its place, the other is out of view and hidden.
+        let place = Rect::new(-29200, -30000, 800, 900);
+        window_manager.show_window(away).unwrap();
+        window_manager.hide_window(seen).unwrap();
+        window_manager
+            .apply_animated_rectangles(&[(away, place)], crate::dwm::TransitionScope::Layout)
+            .unwrap();
+        // The pictures keep to their way, by as much as the view moves.
+        assert_eq!(window_manager.stand_ins.count(), 2);
+        assert_eq!(
+            window_manager.animation_scheduler.rect_target(away),
+            Some(place)
+        );
+        assert_eq!(
+            window_manager.animation_scheduler.rect_target(seen),
+            Some(Rect::new(-30800, -30000, 800, 900))
+        );
+        assert!(is_shown(seen), "not hidden before its picture is there");
+        runs_until(&mut window_manager, |manager| {
+            manager.stand_ins.count() == 0 && manager.solid_later.is_empty() && !is_shown(seen)
+        });
+        assert!(is_shown(away) && !is_shown(seen));
+        assert!(!super::super::hidden_journal::is_hidden(away));
+        assert!(super::super::hidden_journal::is_hidden(seen));
+        assert_eq!(layered_alpha(away), None);
+        assert_eq!(layered_alpha(seen), None);
+        assert_eq!(window_manager.get_window_rect(away).unwrap(), place);
+        destroyed(&[seen, away]);
     }
 
     #[test]

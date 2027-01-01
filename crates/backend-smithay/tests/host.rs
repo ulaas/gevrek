@@ -599,6 +599,98 @@ fn ctrl_alt_f_keys_are_ordinary_chords_unless_gevrek_owns_a_virtual_terminal() {
 }
 
 #[test]
+fn a_space_from_far_away_shows_the_windows_that_are_out_of_view_too() {
+    const KEY_ENTER: u32 = 28;
+    const KEY_LEFT: u32 = 105;
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    harness
+        .state
+        .run_command(DispatchCommand::SetLayout {
+            layout: gevrek_model::layout::LayoutType::Space,
+        })
+        .expect("the space layout");
+    let windows: Vec<_> = (0..5)
+        .map(|n| harness.open(client, &format!("w{n}"), "org.test.w").1)
+        .collect();
+    harness.pump();
+    let hidden = |harness: &Harness| -> Vec<_> {
+        windows
+            .iter()
+            .copied()
+            .filter(|id| harness.state.desktop.windows[id].hidden_by_wm)
+            .collect()
+    };
+    let away = hidden(&harness);
+    assert!(!away.is_empty(), "some are out of view");
+    let before: Vec<_> = windows.iter().map(|id| harness.rect(*id)).collect();
+    let toggle = |harness: &mut Harness| {
+        harness
+            .state
+            .run_command(DispatchCommand::ToggleExpose)
+            .unwrap();
+        harness.pump();
+        harness.state.sync_window_overview();
+    };
+
+    // All of them are seen, none over another, and none is asked for
+    // another size.
+    toggle(&mut harness);
+    assert!(harness.state.window_overview_is_up());
+    let shown: Vec<_> = harness
+        .state
+        .window_overview
+        .shown
+        .iter()
+        .map(|shown| shown.rect)
+        .collect();
+    assert_eq!(shown.len(), windows.len());
+    for (n, one) in shown.iter().enumerate() {
+        for other in &shown[n + 1..] {
+            assert!(
+                one.x + one.width <= other.x
+                    || other.x + other.width <= one.x
+                    || one.y + one.height <= other.y
+                    || other.y + other.height <= one.y,
+                "{one:?} lies over {other:?}"
+            );
+        }
+    }
+
+    // Away again, everything is as it was.
+    toggle(&mut harness);
+    assert!(!harness.state.window_overview_is_up());
+    assert_eq!(hidden(&harness), away);
+    let after: Vec<_> = windows.iter().map(|id| harness.rect(*id)).collect();
+    assert_eq!(after, before);
+
+    // One that was out of view is chosen: the view goes to it, and those
+    // out of view from there are hidden.
+    toggle(&mut harness);
+    for _ in 0..windows.len() {
+        if harness
+            .state
+            .window_overview
+            .marked
+            .is_some_and(|marked| away.contains(&marked))
+        {
+            break;
+        }
+        harness.chord(&[KEY_LEFT]);
+    }
+    let chosen = harness.state.window_overview.marked.expect("one is marked");
+    assert!(away.contains(&chosen), "the keys reach one out of view");
+    harness.chord(&[KEY_ENTER]);
+    harness.pump();
+    harness.state.sync_window_overview();
+    assert!(!harness.state.window_overview_is_up());
+    assert_eq!(harness.state.desktop.focused, Some(chosen));
+    let now = hidden(&harness);
+    assert!(!now.contains(&chosen));
+    assert!(!now.is_empty() && now != away, "the view moved");
+}
+
+#[test]
 fn the_overview_of_the_windows_has_titles_a_mark_and_keys() {
     // evdev: Escape, Enter, the right arrow.
     const KEY_ESC: u32 = 1;

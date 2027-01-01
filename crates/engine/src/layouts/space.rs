@@ -159,6 +159,57 @@ pub fn seen(
     (at, out)
 }
 
+/// Where the pictures of windows at these places go when all of them are
+/// seen at once in `area`: where the windows are to each other, all smaller
+/// by the same measure, the whole in the middle. Each leaves room for its
+/// title at its foot, and keeps its shape.
+pub fn zoomed_out(places: &[Rect], area: Rect) -> Vec<Rect> {
+    use crate::expose::{PICTURE_LARGEST, PICTURE_TITLE};
+    let (Some(left), Some(top), Some(right), Some(bottom)) = (
+        places.iter().map(|place| place.x).min(),
+        places.iter().map(|place| place.y).min(),
+        places.iter().map(|place| place.x + place.width).max(),
+        places.iter().map(|place| place.y + place.height).max(),
+    ) else {
+        return Vec::new();
+    };
+    let margin = ((area.width / 14).max(24), (area.height / 14).max(24));
+    let room = (
+        f64::from((area.width - 2 * margin.0).max(1)),
+        f64::from((area.height - 2 * margin.1).max(1)),
+    );
+    let whole = (
+        f64::from((right - left).max(1)),
+        f64::from((bottom - top).max(1)),
+    );
+    let measure = (room.0 / whole.0)
+        .min(room.1 / whole.1)
+        .min(PICTURE_LARGEST);
+    let from = (
+        f64::from(area.x) + (f64::from(area.width) - whole.0 * measure) / 2.0,
+        f64::from(area.y) + (f64::from(area.height) - whole.1 * measure) / 2.0,
+    );
+    places
+        .iter()
+        .map(|place| {
+            let x = from.0 + f64::from(place.x - left) * measure;
+            let y = from.1 + f64::from(place.y - top) * measure;
+            let wide = f64::from(place.width) * measure;
+            let high = f64::from(place.height) * measure;
+            // (One too small for a title has none.)
+            let title = f64::from(PICTURE_TITLE);
+            let title = if high >= 4.0 * title { title } else { 0.0 };
+            let shown = (high - title) / high.max(1.0);
+            Rect::new(
+                (x + wide * (1.0 - shown) / 2.0).round() as i32,
+                y.round() as i32,
+                ((wide * shown).round() as i32).max(1),
+                ((high * shown).round() as i32).max(1),
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +460,66 @@ mod tests {
         workspace.add_window_at(WindowHandle(3), second + 1);
         workspace.apply_layout(AREA);
         assert!(!overlap(&place(&workspace, 3), &place(&workspace, 2)));
+    }
+
+    #[test]
+    fn from_far_away_every_window_is_where_it_is_on_the_canvas() {
+        let mut workspace = space(3, true);
+        go_to(&mut workspace, 2);
+        open(&mut workspace, 4);
+        let seen = workspace.zoomed_out(AREA, &[]);
+        assert_eq!(seen.len(), 4);
+        let of = |window: isize| {
+            *seen
+                .iter()
+                .find(|one| one.window == WindowHandle(window))
+                .unwrap()
+        };
+        // One, two and three in a row, four below the second.
+        let places: Vec<Rect> = (1..=4).map(|window| of(window).place).collect();
+        assert!(places[0].x + places[0].width <= places[1].x);
+        assert!(places[1].x + places[1].width <= places[2].x);
+        assert_eq!(places[0].y, places[2].y);
+        assert_eq!(places[3].x, places[1].x);
+        assert!(places[1].y + places[1].height <= places[3].y);
+        for place in &places {
+            assert!(place.x >= AREA.x && place.x + place.width <= AREA.width);
+            assert!(place.y >= AREA.y && place.y + place.height <= AREA.height);
+        }
+        // At home each is where it would be seen were the display larger,
+        // also where a hidden one waits inside it.
+        assert_eq!(workspace.camera, (1000, 1000));
+        assert_eq!(of(1).home, Rect::new(-1000, -1000, 1000, 1000));
+        assert_eq!(of(4).home, Rect::new(0, 0, 1000, 1000));
+        // Chosen, the view goes just as far as it says.
+        for window in [3, 1, 4, 2] {
+            let seen = workspace.zoomed_out(AREA, &[]);
+            let told = seen
+                .iter()
+                .find(|one| one.window == WindowHandle(window))
+                .unwrap();
+            let before = workspace.camera;
+            go_to(&mut workspace, window);
+            assert_eq!(
+                workspace.camera,
+                (before.0 + told.view_moves.0, before.1 + told.view_moves.1)
+            );
+            assert_eq!(
+                rect(&workspace, window),
+                Rect::new(
+                    told.home.x - told.view_moves.0,
+                    told.home.y - told.view_moves.1,
+                    told.home.width,
+                    told.home.height
+                )
+            );
+        }
+        // One that floats is shown over the part that is in view.
+        let floats = Rect::new(100, 100, 300, 200);
+        let seen = workspace.zoomed_out(AREA, &[(WindowHandle(9), floats)]);
+        let last = seen.last().unwrap();
+        assert_eq!((last.window, last.home), (WindowHandle(9), floats));
+        assert!(!last.on_canvas && last.view_moves == (0, 0));
     }
 
     #[test]

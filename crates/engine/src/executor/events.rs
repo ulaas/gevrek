@@ -1084,6 +1084,11 @@ impl Executor {
                         self.last_expose_transition = Instant::now();
                     }
                     self.expose_workspaces.remove(&workspace_id);
+                    // (The view of a space goes to the one chosen, and what
+                    // is out of view then is hidden again.)
+                    if workspace.view_follows() {
+                        self.mark_layout_dirty(monitor_handle);
+                    }
                     try_effect(window_manager, Effect::DecorationsVisible(true));
                     try_effect(
                         window_manager,

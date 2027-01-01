@@ -355,6 +355,11 @@ open. On Windows a window that would be cut off at the display's edge is
 hidden until the view reaches it, unless
 `desktop.platform.windows.cut_columns_at_displays` is on, as for Scrolling.
 
+Super+O on a space goes far enough away to see all of it: a live picture of
+every window, those out of view included, each where the window really is.
+The arrow keys and the mouse choose one, and the view goes to it; Escape or
+Super+O leaves the view where it was.
+
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets
 a container of its own (`window_container_behaviour`), and each layout's own

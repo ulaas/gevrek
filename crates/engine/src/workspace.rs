@@ -2253,6 +2253,107 @@ impl Workspace {
         }
     }
 
+    /// Every window of the space as it is seen from so far away that all
+    /// are in view, in `work_area`: those on the canvas (of a group the
+    /// tab in front), then those that float, over them. `floating`: the
+    /// windows that float, and where they are on the display.
+    pub fn zoomed_out(
+        &self,
+        work_area: Rect,
+        floating: &[(WindowHandle, Rect)],
+    ) -> Vec<crate::contract::ZoomedOut> {
+        use crate::layouts::space;
+        let room = work_area.with_padding(self.outer_gaps());
+        let size = (room.width.max(1), room.height.max(1));
+        let inner = self.inner_gaps();
+        let held = self.camera_held.is_some();
+        let focused = self.containers.focused_idx();
+        let mut places = Vec::new();
+        let mut windows = Vec::new();
+        for index in self.active_container_indices() {
+            let (Some(container), Some(place)) =
+                (self.containers.get(index), self.canvas_place(index))
+            else {
+                continue;
+            };
+            let Some(window) = container.focused_window() else {
+                continue;
+            };
+            let place = space::kept_to(place, size);
+            let (tile, _) = space::seen(&place, self.camera, &work_area, &room, false);
+            let tile = Rect::new(
+                tile.x + inner.left / 2,
+                tile.y + inner.top / 2,
+                (tile.width - inner.left / 2 - inner.right / 2).max(1),
+                (tile.height - inner.top / 2 - inner.bottom / 2).max(1),
+            );
+            let tile = match self.pseudotile_sizes.get(&window) {
+                Some((width, height)) => pseudotile_rect(tile, *width, *height),
+                None => tile,
+            };
+            let home = self.content_rect(tile, container.windows.len());
+            let now = space::followed(self.camera, &place, size);
+            let stays = held && index == focused;
+            places.push(place);
+            windows.push(crate::contract::ZoomedOut {
+                window,
+                home,
+                place: home,
+                view_moves: if stays {
+                    (0, 0)
+                } else {
+                    (now.0 - self.camera.0, now.1 - self.camera.1)
+                },
+                on_canvas: true,
+            });
+        }
+        for (window, rect) in floating {
+            places.push(Rect::new(
+                rect.x.saturating_sub(room.x).saturating_add(self.camera.0),
+                rect.y.saturating_sub(room.y).saturating_add(self.camera.1),
+                rect.width.max(1),
+                rect.height.max(1),
+            ));
+            windows.push(crate::contract::ZoomedOut {
+                window: *window,
+                home: *rect,
+                place: *rect,
+                view_moves: (0, 0),
+                on_canvas: false,
+            });
+        }
+        let pictures = space::zoomed_out(&places, work_area);
+        for (window, picture) in windows.iter_mut().zip(pictures) {
+            window.place = picture;
+        }
+        windows
+    }
+
+    /// Where the windows of a container of so many are in its room: under
+    /// the strip of its tabs, and within the band of borders that are not
+    /// drawn.
+    pub fn content_rect(&self, room: Rect, windows: usize) -> Rect {
+        let strip = if self.stackbar.enabled {
+            self.stackbar_seen().height
+        } else {
+            0
+        };
+        let mut rect = (room.x, room.y, room.width, room.height);
+        if strip > 0 && windows >= 2 {
+            rect = crate::decoration::stackbar_content_rect(rect, strip);
+        }
+        // Invisible borders: reserve a transparent band around every tiled
+        // window, exactly like the space a border of that width would
+        // need, but draw nothing.
+        if self.invisible_borders.enabled {
+            rect = crate::decoration::invisible_border_content_rect(
+                rect,
+                self.seen(self.invisible_borders.size),
+            );
+        }
+        Rect::new(rect.0, rect.1, rect.2, rect.3)
+    }
+
     /// Move the view over the canvas (the space layout), no further than
     /// the windows go and not to where none is in view. It stays there
     /// until the keyboard goes to another window; a window that left the

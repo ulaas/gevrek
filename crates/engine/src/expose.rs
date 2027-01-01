@@ -203,6 +203,29 @@ pub fn activate(
     Some(moves)
 }
 
+/// As [`activate`], with the places given: the windows of a space, each
+/// where it is on the canvas (`Workspace::zoomed_out`).
+pub fn activate_at(
+    workspace: &mut Workspace,
+    places: &[(WindowId, Rect)],
+    current: impl Fn(WindowId) -> Option<Rect>,
+) -> Option<Moves> {
+    if places.is_empty() {
+        return None;
+    }
+    workspace.expose_state = Some(ExposeState {
+        original_rects: places
+            .iter()
+            .filter_map(|(window, _)| Some((*window, current(*window)?)))
+            .collect(),
+        grid_rects: places.iter().copied().collect(),
+        promoted_window: None,
+        promoted_rect: None,
+        promoted_rects: HashMap::new(),
+    });
+    Some(places.to_vec())
+}
+
 /// Where the windows of an overview go: each at its own shape, all made
 /// smaller by the same measure ([`arrange`]), from where they were when
 /// the overview came up. Where one of them is not known to be anywhere
@@ -294,7 +317,9 @@ pub fn window_destroyed(
         workspace.expose_state = None;
         return AfterDestroy::Ended;
     }
-    let Some(work_area) = work_area else {
+    // (On a space the others stay where they are.)
+    let stays = workspace.layout == crate::layouts::LayoutType::Space;
+    let Some(work_area) = work_area.filter(|_| !stays) else {
         return AfterDestroy::Regrid(Vec::new());
     };
     let mut remaining: Vec<WindowId> = expose.grid_rects.keys().copied().collect();

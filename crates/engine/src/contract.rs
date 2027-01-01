@@ -286,6 +286,23 @@ pub enum WindowsEffect {
     },
 }
 
+/// A window of a space that is seen from far away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoomedOut {
+    pub window: WindowId,
+    /// Where it is at full size, seen from where the view is: beyond the
+    /// display for one that is out of view.
+    pub home: Rect,
+    /// Where its picture goes.
+    pub place: Rect,
+    /// How far the view moves when this window is chosen. (Every window
+    /// of the canvas moves by as much the other way.)
+    pub view_moves: (i32, i32),
+    /// It stands on the canvas. One that floats stays where it is on the
+    /// display when the view moves.
+    pub on_canvas: bool,
+}
+
 /// What the graph's query nodes may ask about windows. The interpreter
 /// reads through this, so it does not depend on a particular backend; a
 /// backend answers from the live desktop.
@@ -475,6 +492,12 @@ pub trait Desktop: WindowQueries {
     /// are. `None`: this desktop cannot, and the windows themselves are
     /// arranged instead (`expose::activate`).
     fn toggle_window_overview(&mut self, _windows: &[WindowId], _area: Rect) -> Option<bool> {
+        None
+    }
+    /// As `toggle_window_overview`, of a space: the whole canvas from far
+    /// away, each window's picture where the window really is on it. Those
+    /// out of view are hidden, and are hidden again afterwards.
+    fn toggle_space_overview(&mut self, _windows: &[ZoomedOut], _area: Rect) -> Option<bool> {
         None
     }
     fn begin_workspace_transition(

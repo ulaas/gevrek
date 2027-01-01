@@ -9,7 +9,6 @@ use crate::contract::{
     BorderChange, Desktop, Effect, PlatformEffect, StackOp, StackbarContainerState, StateChange,
     WindowStates, WindowsEffect,
 };
-use crate::decoration::stackbar_content_rect;
 use crate::events::WindowEvent;
 use crate::expose::{self, AfterDestroy};
 use crate::focus::{self, FocusDecision, InitialFocus};

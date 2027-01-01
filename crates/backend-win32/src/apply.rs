@@ -389,6 +389,14 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         Some(WindowManager::toggle_window_overview(self, windows, area))
     }
 
+    fn toggle_space_overview(
+        &mut self,
+        windows: &[gevrek_engine::contract::ZoomedOut],
+        area: gevrek_model::geometry::Rect,
+    ) -> Option<bool> {
+        Some(WindowManager::toggle_space_overview(self, windows, area))
+    }
+
     fn begin_workspace_transition(
         &mut self,
         operations: &[(crate::dwm::WindowHandle, gevrek_model::geometry::Rect)],

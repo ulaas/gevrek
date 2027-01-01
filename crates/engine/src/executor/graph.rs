@@ -1041,6 +1041,27 @@ impl Executor {
         Ok(())
     }
 
+    /// A workspace whose windows stand on a canvas now. (Not where nothing
+    /// is laid out: its windows are wherever they were put.)
+    fn is_a_space(workspace: &crate::workspace::Workspace) -> bool {
+        workspace.layout == crate::layouts::LayoutType::Space && workspace.tiling_enabled
+    }
+
+    /// The windows of a space as they are seen from far away in `area`.
+    fn zoomed_out(
+        workspace: &crate::workspace::Workspace,
+        window_manager: &dyn Desktop,
+        area: crate::container::Rect,
+    ) -> Vec<crate::contract::ZoomedOut> {
+        let floating: Vec<_> = workspace
+            .floating_windows
+            .iter()
+            .filter(|window| queries(window_manager).is_visible(**window))
+            .filter_map(|window| Some((*window, queries(window_manager).rect(*window).ok()?)))
+            .collect();
+        workspace.zoomed_out(area, &floating)
+    }
+
     /// Enter or leave the window overview on the active window's workspace. Shared by the graph node and the dispatch command.
     pub(super) fn action_toggle_expose(
         &mut self,
@@ -1066,7 +1087,15 @@ impl Executor {
                     .get_focused_workspace(monitor.handle)
                     .map(|workspace| workspace.all_windows())
                     .unwrap_or_default();
-                if let Some(up) = window_manager.toggle_window_overview(&windows, area) {
+                // (A space from far away: every window where it is.)
+                let shown = match monitor_manager.get_focused_workspace(monitor.handle) {
+                    Some(workspace) if Self::is_a_space(workspace) => {
+                        let windows = Self::zoomed_out(workspace, window_manager, area);
+                        window_manager.toggle_space_overview(&windows, area)
+                    }
+                    _ => window_manager.toggle_window_overview(&windows, area),
+                };
+                if let Some(up) = shown {
                     log::debug!(
                         "The overview of {} window(s) is {}",
                         windows.len(),
@@ -1104,18 +1133,41 @@ impl Executor {
                         self.expose_workspaces.remove(&ws_id);
                         // Restore borders after exiting expose
                         try_effect(window_manager, Effect::DecorationsVisible(true));
+                        // (What is out of view of a space is hidden again.)
+                        if Self::is_a_space(workspace) {
+                            self.mark_layout_dirty(monitor_handle);
+                        }
                     } else {
+                        // A space from far away: every window where it is,
+                        // those out of view too, which are shown for it.
+                        let zoomed = Self::is_a_space(workspace)
+                            .then(|| Self::zoomed_out(workspace, window_manager, work_area));
+                        if zoomed.is_some() && workspace.bring_all_into_view() {
+                            workspace.visibility_stale = false;
+                            self.sync_group_visibility(workspace, window_manager)?;
+                        }
+
                         // Hide borders during expose
                         try_effect(window_manager, Effect::DecorationsVisible(false));
 
                         // Activate expose: capture positions and arrange in grid
                         let window_count = workspace.all_windows().len();
-                        let grid = expose::activate(workspace, work_area, |window| {
+                        let current = |window| {
                             queries(window_manager)
                                 .rect(window)
                                 .map_err(anyhow::Error::msg)
                                 .ok()
-                        });
+                        };
+                        let grid = match zoomed {
+                            Some(zoomed) => {
+                                let places: Vec<_> = zoomed
+                                    .iter()
+                                    .map(|zoomed| (zoomed.window, zoomed.place))
+                                    .collect();
+                                expose::activate_at(workspace, &places, current)
+                            }
+                            None => expose::activate(workspace, work_area, current),
+                        };
                         if let Some(ops) = grid {
                             if !ops.is_empty() {
                                 if let Err(error) =
