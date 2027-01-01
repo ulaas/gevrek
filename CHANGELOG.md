@@ -46,7 +46,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   `gevrek ext install` asks; `ext list` and `ext remove` do the rest.
 - **Windows at the edge of a display.** Under Scrolling and Space on Windows, a
   window that reaches past its display's edge is cut there instead of hidden,
-  its border and glow with it, and is whole in the overview.
+  its border, its glow and the outline Windows draws with it, and is whole in
+  the overview.
   `cut_columns_at_displays` switches it off.
 - **Files out of the launcher.** A file it found can be dragged into another
   window.

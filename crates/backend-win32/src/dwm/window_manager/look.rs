@@ -627,12 +627,17 @@ impl WindowManager {
 
             // DWMWA_WINDOW_CORNER_PREFERENCE = 33
             let corner_value: i32 = corner as i32;
-            let _ = super::super::reach::dwm_set_window_attribute(
-                hwnd,
-                DWMWINDOWATTRIBUTE(33), // DWMWA_WINDOW_CORNER_PREFERENCE
-                &corner_value as *const _ as *const _,
-                std::mem::size_of::<i32>() as u32,
-            );
+            // (One cut at its display's edge is square until it is whole
+            // again, and has these then.)
+            if let Some(asked) = self.squared.borrow_mut().get_mut(&handle) {
+                *asked = corner_value;
+            } else {
+                super::out_of_sight::give_corners(hwnd, corner_value);
+                // (Cut already: looked at again with the next pass.)
+                self.cut.borrow_mut().entry(handle).and_modify(|cut| {
+                    cut.0 = Place::default();
+                });
+            }
 
             log::trace!("Set corner preference {:?} for window {}", corner, handle.0);
         }

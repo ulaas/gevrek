@@ -705,6 +705,11 @@ pub struct WindowManager {
     /// while they are cut (the bar it draws takes no shape), and told to
     /// again when they are whole.
     plain_frame: RefCell<HashSet<WindowHandle>>,
+    /// Those of them that asked the system for round corners, and how they
+    /// asked: square while they are cut. (Around a window that asked, the
+    /// system draws its thin outline as large as the window is, whatever
+    /// its shape: it was seen on the display beside.)
+    squared: RefCell<HashMap<WindowHandle, i32>>,
     border_windows: HashMap<WindowHandle, BorderInfo>, // Maps target window -> border info
     border_hwnd_set: HashSet<WindowHandle>,            // O(1) lookup for "is this a border window?"
     /// Shadow, glow, gradient border and tint of the bordered windows.
@@ -962,6 +967,7 @@ impl WindowManager {
             trimmed: RefCell::new(HashMap::new()),
             to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
+            squared: RefCell::new(HashMap::new()),
             border_windows: HashMap::new(),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
@@ -1020,6 +1026,7 @@ impl WindowManager {
             trimmed: RefCell::new(HashMap::new()),
             to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
+            squared: RefCell::new(HashMap::new()),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
             swap_marks: Default::default(),

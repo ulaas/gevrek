@@ -23,6 +23,34 @@ fn shape(hwnd: HWND, part: Option<Place>) {
     }
 }
 
+/// The corners a window asked the system for (`WindowCorner`): none in
+/// particular where the system does not say, or knows of none.
+pub(super) fn corners_asked(hwnd: HWND) -> i32 {
+    let mut asked = WindowCorner::Default as i32;
+    // SAFETY: a plain question; the answer is ours, of the size told.
+    let _ = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(33), // DWMWA_WINDOW_CORNER_PREFERENCE
+            &mut asked as *mut _ as *mut _,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    asked
+}
+
+pub(super) fn give_corners(hwnd: HWND, corners: i32) {
+    // SAFETY: a number of the size told. A window that is gone takes none.
+    let _ = unsafe {
+        super::super::reach::dwm_set_window_attribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(33), // DWMWA_WINDOW_CORNER_PREFERENCE
+            &corners as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+}
+
 pub(super) fn rect_of(hwnd: HWND) -> Option<Place> {
     let mut rect = RECT::default();
     // SAFETY: a plain query.
@@ -89,8 +117,11 @@ impl WindowManager {
             .filter(|(window, _)| !self.is_overview_picture(*window))
             .copied()
             .collect();
-        self.cut_windows(&seen);
+        // (Gevrek's own first: a program is asked to take its shape, and may
+        // be slow to answer. The borders waited for that meanwhile, and
+        // were seen on the display beside.)
         self.trim_around(&all);
+        self.cut_windows(&seen);
     }
 
     fn is_overview_picture(&self, window: WindowHandle) -> bool {
@@ -115,6 +146,9 @@ impl WindowManager {
         shape(window.to_hwnd(), None);
         if self.plain_frame.borrow_mut().remove(&window) {
             self.system_frame(window, true);
+        }
+        if let Some(asked) = self.squared.borrow_mut().remove(&window) {
+            give_corners(window.to_hwnd(), asked);
         }
     }
 
@@ -193,6 +227,48 @@ impl WindowManager {
             } else if trimmed.remove(window).is_some() {
                 self.whole_around(*window);
             }
+        }
+    }
+
+    /// What is around this window was placed or drawn anew: cut at once,
+    /// where the window is one of those to be cut. Left for the next look
+    /// (`cut_at_displays`), it was seen on the display beside until then.
+    pub(super) fn trim_as_placed(&self, window: WindowHandle) {
+        let Some(display) = self.to_cut.borrow().get(&window).copied() else {
+            return;
+        };
+        let mut any = false;
+        for hwnd in self.around(window) {
+            let Some(place) = rect_of(hwnd) else {
+                continue;
+            };
+            let part = part_on_display(place, display);
+            any |= part.is_some();
+            let has = shape_box(hwnd);
+            // (What the compositor draws has no shape but this one.)
+            if has != part && (part.is_some() || composed::draws(hwnd)) {
+                shape(hwnd, part);
+            }
+        }
+        if any {
+            self.trimmed.borrow_mut().insert(window, display);
+        }
+    }
+
+    /// A border is about to be moved there: cut for that place first, so
+    /// that it is never seen past its display's edge on the way.
+    pub(super) fn trim_before_it_moves(&self, window: WindowHandle, border: HWND, to: (i32, i32)) {
+        let Some(display) = self.to_cut.borrow().get(&window).copied() else {
+            return;
+        };
+        let Some((left, top, right, bottom)) = rect_of(border) else {
+            return;
+        };
+        let there = (to.0, to.1, to.0 + right - left, to.1 + bottom - top);
+        let part = part_on_display(there, display);
+        if part.is_some() && shape_box(border) != part {
+            shape(border, part);
+            self.trimmed.borrow_mut().insert(window, display);
         }
     }
 
@@ -275,6 +351,13 @@ impl WindowManager {
         if !plain && has_title_bar(hwnd) {
             self.plain_frame.borrow_mut().insert(window);
             self.system_frame(window, false);
+        }
+        if !self.squared.borrow().contains_key(&window) {
+            let asked = corners_asked(hwnd);
+            if asked != WindowCorner::Default as i32 && asked != WindowCorner::DoNotRound as i32 {
+                self.squared.borrow_mut().insert(window, asked);
+                give_corners(hwnd, WindowCorner::DoNotRound as i32);
+            }
         }
         shape(hwnd, Some(part));
         self.cut.borrow_mut().insert(window, (place, display));

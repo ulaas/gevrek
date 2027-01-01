@@ -636,6 +636,9 @@ impl WindowManager {
             }
             self.insets_in_motion.set(false);
             if !only_moved.is_empty() {
+                for (handle, border, _, x, y) in &only_moved {
+                    self.trim_before_it_moves(*handle, *border, (*x, *y));
+                }
                 if !Self::move_borders_together(&only_moved) {
                     // (Not together: each by itself, as it would have been.)
                     for (_, border, target, x, y) in &only_moved {

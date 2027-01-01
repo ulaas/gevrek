@@ -267,6 +267,12 @@ impl WindowManager {
 
     /// Draw what surrounds `target` for its current place, colour and focus.
     pub(super) fn sync_effects(&self, target: WindowHandle) {
+        self.place_effects(target);
+        // (Whoever places a border comes by here.)
+        self.trim_as_placed(target);
+    }
+
+    fn place_effects(&self, target: WindowHandle) {
         let mut auras = self.auras.borrow_mut();
         if !auras.effects().any() && auras.count() == (0, 0) {
             return;

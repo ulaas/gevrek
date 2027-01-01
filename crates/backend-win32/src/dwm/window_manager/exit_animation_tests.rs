@@ -821,6 +821,334 @@ fn what_is_around_a_window_ends_at_its_displays_edge() {
     }
 }
 
+/// A border is cut with the step that places it, and not only at the next
+/// look at all windows: it was seen on the display beside until then.
+#[test]
+fn a_border_is_cut_as_it_is_placed() {
+    use super::out_of_sight::{rect_of, shape_box};
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    let mut window_manager = WindowManager::new();
+    let mut effects = gevrek_model::settings::WindowEffectsProfile::default();
+    effects.glow.enabled = true;
+    window_manager.set_window_effects(effects);
+    let (window, home) = bordered_test_window(&mut window_manager);
+    let border = window_manager.border_windows[&window].border_hwnd;
+    border_is_seen_once_drawn(&mut window_manager, border);
+    let display = (-31000, -31000, -29200, -28000);
+    window_manager.cut_at_displays(&[(window, display)]);
+    let ends = |manager: &WindowManager| {
+        for hwnd in manager.around(window) {
+            let wanted = part_on_display(rect_of(hwnd).unwrap(), display);
+            assert!(wanted.is_some());
+            assert_eq!(shape_box(hwnd), wanted);
+        }
+    };
+    // Placed by itself, as large as before and larger.
+    for (x, width) in [(300, 600), (500, 600), (400, 900)] {
+        window_manager
+            .update_border_position_explicit(window, home.x + x, home.y, width, 400)
+            .unwrap();
+        ends(&window_manager);
+    }
+    // Before a move, for where it goes.
+    let border = border.to_hwnd();
+    let (left, top, right, bottom) = rect_of(border).unwrap();
+    window_manager.trim_before_it_moves(window, border, (left + 90, top));
+    let there = (left + 90, top, right + 90, bottom);
+    assert_eq!(shape_box(border), part_on_display(there, display));
+    window_manager.remove_border(window).unwrap();
+    // SAFETY: the window this test made, destroyed once.
+    unsafe {
+        let _ = DestroyWindow(window.to_hwnd());
+    }
+}
+
+/// Nothing of a cut window's border is on the display past the edge:
+/// not as it is cut, coloured anew, moved or made larger. (Needs a display
+/// somebody could look at: run it with `--ignored`.)
+#[test]
+#[ignore = "looks at the display"]
+fn the_display_shows_nothing_of_a_border_past_the_edge() {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, HWND_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+    // SAFETY: a plain window of the test's own, destroyed at its end.
+    let behind = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            windows::core::w!("STATIC"),
+            windows::core::w!(""),
+            WS_POPUP | WS_VISIBLE,
+            40,
+            40,
+            1200,
+            560,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    let mut window_manager = WindowManager::new();
+    let mut effects = gevrek_model::settings::WindowEffectsProfile::default();
+    effects.glow.enabled = true;
+    window_manager.set_window_effects(effects);
+    let (window, _) = bordered_test_window(&mut window_manager);
+    let border = window_manager.border_windows[&window].border_hwnd;
+    border_is_seen_once_drawn(&mut window_manager, border);
+    const EDGE: i32 = 500;
+    let display = (0, 0, EDGE, 2000);
+    let at = Rect::new(120, 100, 600, 400);
+    // SAFETY: the window this test made.
+    unsafe {
+        SetWindowPos(
+            window.to_hwnd(),
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+        .unwrap();
+    }
+    window_manager.batch_move_resize(&[(window, at)]).unwrap();
+    window_manager
+        .apply_border_visual(window, (255, 0, 255), 255)
+        .unwrap();
+    assert!(
+        magenta_seen(EDGE, 1200) > 0,
+        "whole, the border is seen there"
+    );
+    let mut wrong = Vec::new();
+    let mut look = |what: &str| {
+        let (on, past) = (magenta_seen(60, EDGE), magenta_seen(EDGE, 1200));
+        println!("{what}: {on} on its display, {past} past the edge");
+        if on == 0 || past > 0 {
+            wrong.push(what.to_string());
+        }
+    };
+    window_manager.cut_at_displays(&[(window, display)]);
+    look("cut");
+    window_manager
+        .apply_border_visual(window, (240, 0, 250), 255)
+        .unwrap();
+    look("coloured anew");
+    for (what, x, width) in [
+        ("moved out", 260, 600),
+        ("moved in", 160, 600),
+        ("larger", 160, 800),
+    ] {
+        let to = Rect::new(x, 100, width, 400);
+        window_manager.batch_move_resize(&[(window, to)]).unwrap();
+        window_manager
+            .update_border_position_explicit(window, x, 100, width, 400)
+            .unwrap();
+        look(what);
+    }
+    let _ = window_manager.hide_border(window);
+    window_manager.show_border(window).unwrap();
+    look("hidden and shown");
+    window_manager.cut_at_displays(&[(window, display)]);
+    look("looked at again");
+    window_manager.remove_border(window).unwrap();
+    // SAFETY: the windows this test made, each destroyed once.
+    unsafe {
+        let _ = DestroyWindow(window.to_hwnd());
+        let _ = DestroyWindow(behind);
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A program that draws its own title bar and asks for round corners: the
+/// system's outline around it ends at the display's edge with it, and it has
+/// its corners back once it is whole. (Needs a display somebody could look
+/// at: run it with `--ignored`.)
+#[test]
+#[ignore = "looks at the display"]
+fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
+    use super::out_of_sight::{corners_asked, give_corners};
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, RegisterClassW, HWND_TOPMOST, NCCALCSIZE_PARAMS, WM_NCCALCSIZE, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+    /// Its frame at the sides and below is the system's; its top is its own.
+    unsafe extern "system" fn own_title(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+            let sizes = lparam.0 as *mut NCCALCSIZE_PARAMS;
+            let top = (*sizes).rgrc[0].top;
+            DefWindowProcW(hwnd, msg, wparam, lparam);
+            (*sizes).rgrc[0].top = top;
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+    // SAFETY: a window of the test's own, destroyed at its end.
+    let hwnd = unsafe {
+        let class = windows::core::w!("Gevrek_OwnTitleTest");
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(own_title),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class,
+            windows::core::w!(""),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            120,
+            100,
+            600,
+            400,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            120,
+            100,
+            600,
+            400,
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+        .unwrap();
+        // (The outline in a colour that nothing else there has.)
+        let colour = 0x00ff_00ffu32;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(34), // DWMWA_BORDER_COLOR
+            &colour as *const _ as *const _,
+            4,
+        )
+        .unwrap();
+        hwnd
+    };
+    let window = WindowHandle(hwnd.0 as isize);
+    let round = WindowCorner::Round as i32;
+    give_corners(hwnd, round);
+    assert!(magenta_seen(500, 1200) > 0, "whole, the outline is seen");
+    let mut window_manager = WindowManager::new();
+    window_manager.cut_at_displays(&[(window, (0, 0, 500, 2000))]);
+    assert_eq!(magenta_seen(500, 1200), 0);
+    // A rule or the configuration asks for corners meanwhile.
+    let small = WindowCorner::RoundSmall;
+    window_manager
+        .set_window_corner_preference(window, small)
+        .unwrap();
+    window_manager.cut_at_displays(&[(window, (0, 0, 500, 2000))]);
+    assert_eq!(magenta_seen(500, 1200), 0);
+    window_manager.cut_at_displays(&[]);
+    assert_eq!(corners_asked(hwnd), small as i32);
+    assert!(magenta_seen(500, 1200) > 0, "whole again");
+    // SAFETY: the window this test made, destroyed once.
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// A cut window that asked for round corners is square until it is whole.
+#[test]
+fn a_cut_window_has_its_corners_back() {
+    use super::out_of_sight::{corners_asked, give_corners};
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    let mut window_manager = WindowManager::new();
+    let window = titled_window_not_seen(Rect::new(120, 90, 600, 400));
+    let hwnd = window.to_hwnd();
+    let (round, square) = (WindowCorner::Round as i32, WindowCorner::DoNotRound as i32);
+    give_corners(hwnd, round);
+    // (Before Windows 11 there are no corners to ask for.)
+    if corners_asked(hwnd) == round {
+        let half = [(window, (0, 0, 400, 2000))];
+        window_manager.cut_at_displays(&half);
+        assert_eq!(corners_asked(hwnd), square);
+        window_manager.cut_at_displays(&[]);
+        assert_eq!(corners_asked(hwnd), round);
+        // Asked for by a rule while it is cut, and it had none before.
+        give_corners(hwnd, WindowCorner::Default as i32);
+        window_manager.cut_at_displays(&half);
+        window_manager
+            .set_window_corner_preference(window, WindowCorner::Round)
+            .unwrap();
+        window_manager.cut_at_displays(&half);
+        assert_eq!(corners_asked(hwnd), square);
+        window_manager.cut_at_displays(&[]);
+        assert_eq!(corners_asked(hwnd), round);
+    }
+    // SAFETY: the window this test made, destroyed once.
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// How much of the display between these columns, near its top, has the
+/// colour the tests give a border, which nothing else there has.
+fn magenta_seen(from: i32, to: i32) -> usize {
+    use windows::Win32::Graphics::Dwm::DwmFlush;
+    use windows::Win32::Graphics::Gdi::*;
+    messages_are_heard();
+    // SAFETY: the display is only read, into a bitmap that is let go of.
+    let pixels = unsafe {
+        for _ in 0..4 {
+            let _ = DwmFlush();
+        }
+        let (wide, high) = (to - from, 480);
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, wide, high);
+        let before = SelectObject(memory, bitmap.into());
+        BitBlt(memory, 0, 0, wide, high, Some(screen), from, 60, SRCCOPY).unwrap();
+        SelectObject(memory, before);
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: wide,
+                biHeight: -high,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u32; (wide * high) as usize];
+        let lines = GetDIBits(
+            memory,
+            bitmap,
+            0,
+            high as u32,
+            Some(pixels.as_mut_ptr() as *mut _),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        assert_eq!(lines, high);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        pixels
+    };
+    let count = pixels
+        .iter()
+        .filter(|pixel| {
+            let (r, g, b) = (*pixel >> 16 & 255, *pixel >> 8 & 255, *pixel & 255);
+            r > 90 && b > 90 && g < 60
+        })
+        .count();
+    count
+}
+
 /// A window that is asked to hide again while it is on its way out
 /// with its workspace belongs where it did before it set out, not
 /// where its way out ends.
