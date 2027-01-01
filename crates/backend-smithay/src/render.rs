@@ -249,6 +249,40 @@ pub fn stretch(
     })
 }
 
+/// The steps of one turn of the gradient.
+fn gradient_steps(spin_seconds: f32) -> f32 {
+    (spin_seconds * 20.0).clamp(8.0, 120.0).floor()
+}
+
+/// How long until the next of `steps` steps of a turn of this length, this
+/// long after the first turn began.
+fn until_next_step(
+    elapsed: std::time::Duration,
+    spin_seconds: f32,
+    steps: f32,
+) -> std::time::Duration {
+    let step = f64::from(spin_seconds) / f64::from(steps);
+    let into = elapsed.as_secs_f64() % step;
+    // (A little after it, so that the look finds the step made.)
+    std::time::Duration::from_secs_f64(step - into + 0.001)
+}
+
+#[cfg(test)]
+mod gradient_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_next_step_of_the_gradient_is_waited_for() {
+        // A turn of six seconds has 120 steps of 50 ms.
+        assert_eq!(gradient_steps(6.0), 120.0);
+        let wait = |ms| until_next_step(Duration::from_millis(ms), 6.0, 120.0).as_millis();
+        assert!((50..=51).contains(&wait(0)), "{}", wait(0));
+        assert!((20..=21).contains(&wait(30)), "{}", wait(30));
+        assert!((40..=41).contains(&wait(6010)), "{}", wait(6010));
+    }
+}
+
 impl State {
     /// What lies over the desktop while it changes to or from the lock
     /// screen, front to back: the dark at the edges, a dark veil, and the
@@ -1917,8 +1951,27 @@ impl State {
             return base;
         }
         let turn = self.start_time.elapsed().as_secs_f32() / gradient.spin_seconds;
-        let steps = (gradient.spin_seconds * 20.0).clamp(8.0, 120.0).floor();
+        let steps = gradient_steps(gradient.spin_seconds);
         base + (turn.fract() * steps).floor() * (360.0 / steps)
+    }
+
+    /// How long until the turning gradient moves on a step, while it turns
+    /// and there is a window to have a border. (It was looked at 125 times
+    /// a second to move 20 times.)
+    pub(crate) fn gradient_turns_in(&self) -> Option<std::time::Duration> {
+        let gradient = &self.config.desktop.appearance.effects.gradient;
+        let turns = gradient.enabled
+            && gradient.spin_seconds > 0.0
+            && self.config.desktop.animations.enabled
+            && !self.desktop.windows.is_empty()
+            && !self.locked;
+        turns.then(|| {
+            until_next_step(
+                self.start_time.elapsed(),
+                gradient.spin_seconds,
+                gradient_steps(gradient.spin_seconds),
+            )
+        })
     }
 
     /// The elements of an output for the renderer: `render_elements` are

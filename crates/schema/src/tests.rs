@@ -42,9 +42,9 @@ fn nothing_the_model_knows_is_read_as_anything_goes() {
     // `Any` is for the keys of a newer gevrek and for free JSON a node
     // carries; a setting of the desktop must never end up there.
     let vague: Vec<String> = catalogue()
-        .into_iter()
+        .iter()
         .filter(|setting| setting.pointer.starts_with("/desktop") && setting.kind == "any")
-        .map(|setting| setting.pointer)
+        .map(|setting| setting.pointer.clone())
         .collect();
     assert!(vague.is_empty(), "read as any JSON: {vague:?}");
 }
@@ -54,7 +54,7 @@ fn every_setting_has_a_place_in_the_default_configuration() {
     let default = serde_json::to_value(Config::default()).expect("JSON");
     let settings = catalogue();
     assert!(settings.len() > 100, "{} settings", settings.len());
-    for setting in &settings {
+    for setting in settings {
         assert!(
             default.pointer(&setting.pointer).is_some(),
             "{} is in the schema and not in the default configuration",
@@ -71,11 +71,11 @@ fn every_setting_has_a_place_in_the_default_configuration() {
 #[test]
 fn every_number_says_how_to_offer_it() {
     let silent: Vec<String> = catalogue()
-        .into_iter()
+        .iter()
         // (The graph's counters are bookkeeping, not settings.)
         .filter(|setting| !setting.pointer.starts_with("/node_graph"))
         .filter(|setting| setting.kind == "number" && hint(&setting.pointer).is_none())
-        .map(|setting| setting.pointer)
+        .map(|setting| setting.pointer.clone())
         .collect();
     assert!(
         silent.is_empty(),
@@ -86,7 +86,7 @@ fn every_number_says_how_to_offer_it() {
 #[test]
 fn the_documentation_of_a_field_is_its_description() {
     let described = catalogue()
-        .into_iter()
+        .iter()
         .filter(|setting| !setting.description.is_empty())
         .count();
     let all = catalogue().len();
@@ -167,10 +167,7 @@ fn a_blank_value_is_one_the_model_reads() {
     // A new item of every list of the desktop, as the form would add it.
     let default = serde_json::to_value(Config::default()).expect("JSON");
     let mut lists = 0;
-    for setting in catalogue()
-        .into_iter()
-        .filter(|setting| setting.kind == "list")
-    {
+    for setting in catalogue().iter().filter(|setting| setting.kind == "list") {
         let Some(Kind::List(item)) = schema().at(&setting.pointer).map(|node| match node.kind() {
             Kind::Optional(inner) => inner.kind(),
             kind => kind,

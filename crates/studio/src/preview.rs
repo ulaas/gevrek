@@ -480,7 +480,7 @@ pub fn motion(ui: &mut Ui, animations: &gevrek_model::settings::AnimationProfile
                     let length = f64::from(channel.duration_ms) / 1000.0;
                     let phase = (now % (length + 0.8)) / length;
                     painter.circle_filled(at(phase.min(1.0) as f32), 4.5, palette.text);
-                    ui.ctx().request_repaint();
+                    moves_on(ui, plot, now, length, 0.8);
                 }
                 let words = if on {
                     format!(
@@ -546,6 +546,29 @@ pub fn there_and_back(now: f64, length: f64, rest: f64) -> (f32, bool) {
     ((within / length).min(1.0) as f32, back)
 }
 
+/// How long until something that runs for `length` seconds and rests for
+/// `rest`, again and again, has moved: nothing while it runs, the rest of
+/// its rest else.
+fn until_it_moves(now: f64, length: f64, rest: f64) -> std::time::Duration {
+    let length = length.max(0.001);
+    let within = now.rem_euclid(length + rest);
+    if within < length {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_secs_f64(length + rest - within)
+    }
+}
+
+/// Draw again when what is shown at `place` moves on: not while it rests,
+/// and not where it is scrolled out of sight. (The page drew itself with
+/// every picture of the display, for as long as it was open.)
+fn moves_on(ui: &Ui, place: egui::Rect, now: f64, length: f64, rest: f64) {
+    if ui.is_rect_visible(place) {
+        ui.ctx()
+            .request_repaint_after(until_it_moves(now, length, rest));
+    }
+}
+
 /// A window coming and going, and one workspace giving way to another,
 /// as the settings have them: small displays on which it happens again
 /// and again, in the settings' own time and along their own curves.
@@ -573,7 +596,7 @@ pub fn scenes(ui: &mut Ui, animations: &gevrek_model::settings::AnimationProfile
             let channel = &animations.window;
             let length = f64::from(channel.duration_ms) / 1000.0;
             let (t, going) = if on(channel) {
-                ui.ctx().request_repaint();
+                moves_on(ui, display, now, length, 0.9);
                 there_and_back(now, length, 0.9)
             } else {
                 // (Without movement: there for a while, gone for a while.)
@@ -640,7 +663,7 @@ pub fn scenes(ui: &mut Ui, animations: &gevrek_model::settings::AnimationProfile
             let moves = on(channel) && !animations.reduce_motion;
             let length = f64::from(channel.duration_ms) / 1000.0;
             let (t, back) = if moves {
-                ui.ctx().request_repaint();
+                moves_on(ui, display, now, length, 0.9);
                 there_and_back(now, length, 0.9)
             } else {
                 ui.ctx()
@@ -913,6 +936,9 @@ mod tests {
     #[test]
     fn a_scene_goes_there_rests_and_comes_back() {
         // Half a second there, one of rest, half back, one of rest.
+        let waits = |now| until_it_moves(now, 0.5, 1.0).as_millis();
+        assert_eq!((waits(0.0), waits(0.4), waits(1.0)), (0, 0, 500));
+        assert_eq!((waits(1.6), waits(2.5)), (0, 500));
         assert_eq!(there_and_back(0.0, 0.5, 1.0), (0.0, false));
         assert_eq!(there_and_back(0.25, 0.5, 1.0), (0.5, false));
         assert_eq!(there_and_back(1.0, 0.5, 1.0), (1.0, false));

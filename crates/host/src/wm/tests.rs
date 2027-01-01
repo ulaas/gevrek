@@ -505,10 +505,10 @@ fn reloading_the_running_configuration_changes_nothing_and_says_so() {
 #[test]
 fn quit_stops_the_loop_through_the_server() {
     let mut host = TestHost::new(Config::new());
-    let stop = Arc::new(Mutex::new(false));
+    let stop = crate::stopping::Stop::new();
     host.host.stop_flag = Some(stop.clone());
     host.run_command(DispatchCommand::Quit).unwrap();
-    assert!(*stop.lock().unwrap());
+    assert!(stop.is_asked());
     assert!(host.host.stop_requested());
 }
 

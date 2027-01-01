@@ -12,8 +12,8 @@
 
 use crate::dwm::hidden_journal;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Console::{
@@ -26,17 +26,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW,
 };
 
-static STOP_FLAG: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+static STOP_FLAG: OnceLock<gevrek_host::stopping::Stop> = OnceLock::new();
 
 /// Set once the runtime has shut down cleanly.
-static SHUTDOWN_COMPLETE: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_COMPLETE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 /// How long a console close / logoff / shutdown waits for the clean shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
 
 /// The runtime thread has finished its clean shutdown.
 pub fn shutdown_complete() {
-    SHUTDOWN_COMPLETE.store(true, Ordering::Release);
+    let (complete, told) = &SHUTDOWN_COMPLETE;
+    *complete.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    told.notify_all();
+}
+
+/// Until the runtime has shut down cleanly, and no longer than this.
+fn wait_for_the_shutdown(longest: Duration) {
+    let (complete, told) = &SHUTDOWN_COMPLETE;
+    let complete = complete.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = told.wait_timeout_while(complete, longest, |complete| !*complete);
 }
 
 pub use gevrek_host::heartbeat::{beat, time_since_last_beat};
@@ -52,11 +61,9 @@ pub fn session_end_called_off() -> bool {
 }
 
 fn request_stop() {
-    if let Some(flag) = STOP_FLAG.get() {
-        *flag.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    if let Some(stop) = STOP_FLAG.get() {
+        stop.ask();
     }
-    // (The loop reads the flag at its next pass: now.)
-    gevrek_host::wake::now();
 }
 
 fn restore_now(reason: &str) {
@@ -69,7 +76,7 @@ fn restore_now(reason: &str) {
 /// Install the console control handler and session-end watcher.
 /// `stop_flag` is set so the normal shutdown path also runs when possible.
 /// Call once, early in `main`.
-pub fn install(stop_flag: Arc<Mutex<bool>>) {
+pub fn install(stop_flag: gevrek_host::stopping::Stop) {
     let _ = STOP_FLAG.set(stop_flag);
     install_console_handler();
     spawn_session_watcher();
@@ -91,10 +98,7 @@ unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
                 // as soon as this handler returns (and after about 5 s in
                 // any case). Give the clean shutdown that time: it saves
                 // the window state and stops the processes the WM started.
-                let deadline = Instant::now() + SHUTDOWN_GRACE;
-                while !SHUTDOWN_COMPLETE.load(Ordering::Acquire) && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                wait_for_the_shutdown(SHUTDOWN_GRACE);
             }
             BOOL::from(true)
         }
@@ -140,10 +144,7 @@ unsafe extern "system" fn session_window_proc(
                 // shutdown (the saved windows, the programs gevrek
                 // started, the taskbar) gets the time it gets when a
                 // console closes.
-                let deadline = Instant::now() + SHUTDOWN_GRACE;
-                while !SHUTDOWN_COMPLETE.load(Ordering::Acquire) && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                wait_for_the_shutdown(SHUTDOWN_GRACE);
             } else {
                 // The end was called off (a program had unsaved work):
                 // gevrek goes on, and its workspaces are as they were.

@@ -184,6 +184,7 @@ impl Shared {
                 drop(seen);
                 // (Not tried again and again: until another one is wanted.)
                 while !ends() {
+                    // (Ended by whoever watches, who only leaves.)
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
@@ -194,6 +195,7 @@ impl Shared {
     fn read_codes(&self) {
         let mut last = 0;
         while !self.stops() {
+            // (A code is looked for a few times a second, not in each picture.)
             std::thread::sleep(Duration::from_millis(200));
             let (count, frame) = {
                 let seen = held(&self.seen);
@@ -399,6 +401,7 @@ mod system {
                 stays = Err("The camera gives no picture".to_string());
                 break;
             }
+            // (The pictures come on a thread of the system's; this one only looks whether they still do.)
             std::thread::sleep(Duration::from_millis(30));
         }
         let _ = reader.StopAsync().and_then(|stop| stop.join());
@@ -725,6 +728,7 @@ mod system {
             match ask(file, 3, 17, &mut filled) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    // (The driver has no picture yet: the next one, in a frame at most.)
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 }

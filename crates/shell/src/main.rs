@@ -695,6 +695,7 @@ mod linux {
         gevrek_logging::Logging::new("gevrek-shell", log::LevelFilter::Warn)
             .quiet("zbus", log::LevelFilter::Warn)
             .init();
+        gevrek_logging::numbers::keep();
         let args = Args::parse();
         let address = args
             .address
@@ -2009,17 +2010,15 @@ mod linux {
                 }
             }
         }
-        // (Which programs play, for the taskbars' buttons, from the first
-        // panel with a taskbar on.)
-        if wanted
-            .iter()
-            .any(|(_, _, bar)| bar.shows(gevrek_model::settings::PanelModule::Taskbar))
-        {
-            if let Some(sender) = shared.verdicts.clone() {
-                crate::lively::watch_sounds(move |sounds| {
-                    sender.send(Message::Sounding(sounds));
-                });
-            }
+        // (Which programs play, for the taskbars' buttons, while a panel has
+        // a taskbar.)
+        if let Some(sender) = shared.verdicts.clone() {
+            let taskbar = wanted
+                .iter()
+                .any(|(_, _, bar)| bar.shows(gevrek_model::settings::PanelModule::Taskbar));
+            crate::lively::watch_sounds(taskbar, move |sounds| {
+                sender.send(Message::Sounding(sounds));
+            });
         }
         // The strips beside the notches. (The compositor places what keeps
         // room in the order it came: where a strip comes or goes, the

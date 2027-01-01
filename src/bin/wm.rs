@@ -37,6 +37,7 @@ mod macos_main {
     }
 
     pub fn main() -> anyhow::Result<()> {
+        gevrek_engine::counts::began();
         let args = Args::parse();
         gevrek_logging::Logging::new("gevrek-wm", log::LevelFilter::Info)
             .config(Some(
@@ -44,6 +45,7 @@ mod macos_main {
             ))
             .init();
         log::info!("=== Gevrek Window Manager Runtime Starting (macOS) ===");
+        gevrek_logging::numbers::keep();
         gevrek_model::paths::claim_process("wm");
 
         let address = gevrek_protocol::Endpoint::parse(&args.address);
@@ -60,7 +62,7 @@ mod macos_main {
         // What the server and the WM loop share.
         let (config_sender, config_receiver) = std::sync::mpsc::channel();
         let (command_sender, command_receiver) = std::sync::mpsc::channel();
-        let stop_flag = Arc::new(Mutex::new(false));
+        let stop_flag = gevrek_host::stopping::Stop::new();
         let pause_flag = Arc::new(Mutex::new(false));
         let overlay_data = Arc::new(Mutex::new(None));
         let (event_sender, _) = tokio::sync::broadcast::channel(1000);
@@ -88,7 +90,7 @@ mod macos_main {
                 runtime_config_sender: config_sender,
                 manual_command_sender: command_sender,
                 execution_paused: Arc::clone(&pause_flag),
-                stop_flag: Arc::clone(&stop_flag),
+                stop_flag: stop_flag.clone(),
                 overlay_data: Arc::clone(&overlay_data),
                 event_broadcaster,
                 runtime_healthy: Arc::clone(&healthy),
@@ -97,8 +99,8 @@ mod macos_main {
         )
         .with_backend(gevrek_macos::backend_info());
         drop(in_runtime);
-        let server_stop = Arc::clone(&stop_flag);
-        let failed_stop = Arc::clone(&stop_flag);
+        let server_stop = stop_flag.clone();
+        let failed_stop = stop_flag.clone();
         let server_thread = std::thread::Builder::new()
             .name("gevrek-ipc".to_string())
             .spawn(move || {
@@ -109,18 +111,14 @@ mod macos_main {
                     // A window manager nobody can speak to cannot be
                     // stopped or configured: it ends, by its ordinary
                     // path. (It went on arranging windows.)
-                    *failed_stop
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+                    failed_stop.ask();
                 }
             })?;
         // Ctrl+C and SIGTERM stop the WM through its ordinary path: the
         // loop ends, parked windows come back, the server goes down.
-        let signal_stop = Arc::clone(&stop_flag);
+        let signal_stop = stop_flag.clone();
         if let Err(error) = ctrlc::set_handler(move || {
-            *signal_stop
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+            signal_stop.ask();
         }) {
             log::warn!("No signal handler: {error}");
         }
@@ -132,7 +130,7 @@ mod macos_main {
             config_path: Some(config_path),
             overlay_data,
             pause_flag,
-            stop_flag: Arc::clone(&stop_flag),
+            stop_flag: stop_flag.clone(),
         };
         let ready_healthy = Arc::clone(&healthy);
         let outcome = gevrek_macos::runtime::run(
@@ -149,9 +147,7 @@ mod macos_main {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.to_string());
         }
-        *stop_flag
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        stop_flag.ask();
         let _ = server_thread.join();
         log::info!("WM Server shutting down");
         outcome
@@ -209,6 +205,7 @@ mod windows_main {
 
     #[tokio::main]
     pub async fn main() -> Result<()> {
+        gevrek_engine::counts::began();
         enable_per_monitor_dpi_awareness();
         let args = Args::parse();
 
@@ -219,6 +216,7 @@ mod windows_main {
             .init();
 
         log::info!("=== Gevrek Window Manager Runtime Starting ===");
+        gevrek_logging::numbers::keep();
         // (Keys and drags are answered while a build takes every core.)
         gevrek_system::priority::for_the_desktop("gevrek-wm");
         // `gevrek stop` of another instance must not take this one for its own.
@@ -236,8 +234,8 @@ mod windows_main {
         // Create runtime communication channels and flags
         let (config_sender, config_receiver) = std::sync::mpsc::channel();
         let (manual_command_sender, manual_command_receiver) = std::sync::mpsc::channel();
-        let stop_flag = Arc::new(Mutex::new(false));
-        gevrek_win32::runtime::process_guard::install(Arc::clone(&stop_flag));
+        let stop_flag = gevrek_host::stopping::Stop::new();
+        gevrek_win32::runtime::process_guard::install(stop_flag.clone());
         // Another gevrek-wm of this instance that is running has its
         // windows hidden on purpose: this one must not show them (the
         // journal is the same file) before it finds out, further down,
@@ -287,7 +285,7 @@ mod windows_main {
 
         // Start the runtime in a separate OS thread (not tokio task, because it needs blocking ops)
         let runtime_config = config.clone();
-        let runtime_stop_flag = Arc::clone(&stop_flag);
+        let runtime_stop_flag = stop_flag.clone();
         let runtime_pause_flag = Arc::clone(&execution_paused);
         let runtime_log_entries = Arc::clone(&log_entries);
         let runtime_healthy = Arc::new(AtomicBool::new(false));
@@ -303,7 +301,7 @@ mod windows_main {
             match Runtime::new_with_manual_commands(
                 runtime_config,
                 gevrek_win32::runtime::RuntimeLines {
-                    stop_flag: Arc::clone(&runtime_stop_flag),
+                    stop_flag: runtime_stop_flag.clone(),
                     pause_flag: runtime_pause_flag,
                     log_entries: runtime_log_entries,
                     config_receiver,
@@ -348,9 +346,7 @@ mod windows_main {
                         // save configurations it can never apply. Stop the
                         // process (as a failed start does); it exits with the
                         // error, and whatever started it can start it again.
-                        *runtime_stop_flag
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+                        runtime_stop_flag.ask();
                     }
                 }
                 Err(e) => {
@@ -359,9 +355,7 @@ mod windows_main {
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                         Some(format!("Failed to initialize runtime: {}", e));
-                    *runtime_stop_flag
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+                    runtime_stop_flag.ask();
                 }
             }
         });
@@ -369,7 +363,7 @@ mod windows_main {
         // Start gRPC server
         let addr = gevrek_protocol::Endpoint::parse(&args.address);
         gevrek_host::shortcuts::set_server_address(addr.address());
-        let grpc_stop_flag = Arc::clone(&stop_flag);
+        let grpc_stop_flag = stop_flag.clone();
         let wm_server = WMServer::new(
             gevrek_server::ConfigSource {
                 config: config_watch,
@@ -393,10 +387,10 @@ mod windows_main {
         // (Its error is kept until the runtime has stopped: a server that
         // could not listen ended the process at once, with the runtime in
         // the middle of a pass and nothing of the desktop given back.)
-        let served = gevrek_server::serve_on(addr, wm_server, Arc::clone(&stop_flag)).await;
+        let served = gevrek_server::serve_on(addr, wm_server, stop_flag.clone()).await;
 
         // Signal runtime to stop
-        *stop_flag.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        stop_flag.ask();
         let runtime_joined = runtime_thread.join();
         // A console close waits for this before letting Windows end the process.
         gevrek_win32::runtime::process_guard::shutdown_complete();

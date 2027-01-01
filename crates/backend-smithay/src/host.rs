@@ -17,6 +17,23 @@ use gevrek_model::settings::{BindingDevice, BindingTrigger};
 
 pub use gevrek_host::wm::HostLinks;
 
+/// Whether a check asks for things by files and short times of its own
+/// (`GEVREK_WL_SCREENSHOT`, `GEVREK_IDLE_..._SECONDS`): looked for more
+/// often than a person's idle session needs.
+fn looked_at_by_a_check() -> bool {
+    static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHECKED.get_or_init(|| {
+        [
+            "GEVREK_WL_SCREENSHOT",
+            "GEVREK_IDLE_LOCK_SECONDS",
+            "GEVREK_IDLE_SLEEP_SECONDS",
+            "GEVREK_IDLE_DISPLAYS_OFF_SECONDS",
+        ]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    })
+}
+
 impl State {
     /// Connect the WM loop to the IPC server (the publisher already holds
     /// the configuration the WM started with).
@@ -47,12 +64,41 @@ impl State {
         {
             return true;
         }
-        let gradient = &self.config.desktop.appearance.effects.gradient;
-        gradient.enabled
-            && gradient.spin_seconds > 0.0
-            && self.config.desktop.animations.enabled
-            && !self.desktop.windows.is_empty()
-            && !self.locked
+        false
+    }
+
+    /// How long the host may wait for its next pass, where nothing wakes it
+    /// before. Every wait that ends by time alone is named here.
+    pub(crate) fn host_rests(&self, now: std::time::Instant) -> std::time::Duration {
+        use crate::session::{HOST_TICK, IDLE_INTERVAL, LOOK_SOON, SETTLE};
+        let worked = |since: std::time::Instant| now.saturating_duration_since(since) < SETTLE;
+        if self.host_busy() || self.host_pace.last_work.is_some_and(worked) {
+            return HOST_TICK;
+        }
+        // (Something was told since the last pass: the state says so at
+        // once.)
+        if self.host.attached() && self.host.state_stale.get() {
+            return HOST_TICK;
+        }
+        let soon = self.host.state_soon.get()
+            || self.host.startup.waits()
+            || self.core.executor.waits_for_rest()
+            || self.output_trial.is_some()
+            || self.pointer_used.is_some()
+            || self.lock_warning > 0
+            || self.sharing_is_watched()
+            || self.window_overview_is_up()
+            || self
+                .desktop
+                .windows
+                .values()
+                .any(|window| window.awaited.is_some() || window.closing.is_some())
+            || looked_at_by_a_check();
+        let rests = if soon { LOOK_SOON } else { IDLE_INTERVAL };
+        match self.gradient_turns_in() {
+            Some(step) => rests.min(step).max(HOST_TICK),
+            None => rests,
+        }
     }
 
     /// One pass of the host: called by the event loop when there is work,
@@ -141,9 +187,7 @@ impl State {
                 let started = crate::launch::spawn_then(&program, move || {
                     if let Some(stop) = ended {
                         log::info!("The program gevrek was started for has ended");
-                        if let Ok(mut stop) = stop.lock() {
-                            *stop = true;
-                        }
+                        stop.ask();
                     }
                 });
                 match started {
@@ -152,9 +196,7 @@ impl State {
                         log::error!("{error}");
                         // (Nothing to be there for.)
                         if let Some(stop) = stop {
-                            if let Ok(mut stop) = stop.lock() {
-                                *stop = true;
-                            }
+                            stop.ask();
                         }
                     }
                 }
@@ -169,18 +211,21 @@ impl State {
         self.desktop
             .let_go_of_late_pictures(std::time::Instant::now());
 
-        let due = self.host.last_published.elapsed() >= std::time::Duration::from_millis(250);
+        let due = self.looked_around.elapsed() >= std::time::Duration::from_millis(250);
         // A floating window its program moved to another display is that
         // display's once it has come to rest (the state that is published
         // next says so).
         if due {
-            self.core
+            let joined = self
+                .core
                 .settle_moved_windows(&mut self.desktop, std::time::Instant::now());
+            if !joined.is_empty() {
+                self.host.state_stale.set(true);
+            }
         }
-        if had_commands || due || self.host.state_stale.get() {
-            self.publish_state(None);
-        }
+        self.publish_when_due(had_commands, None);
         if due {
+            self.looked_around = std::time::Instant::now();
             self.desktop.tick_closing();
             self.refresh_keyboard_layout();
             self.poll_screenshot_request();

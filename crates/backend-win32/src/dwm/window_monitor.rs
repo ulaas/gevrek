@@ -601,12 +601,12 @@ unsafe extern "system" fn win_event_proc(
             }
             0x0016 => {
                 // EVENT_SYSTEM_MINIMIZESTART - Window is being minimized
-                log::info!("🔽 Window minimized: {:?}", hwnd);
+                log::trace!("{hwnd:?} is minimized");
                 vec![WindowEvent::Minimized(handle)]
             }
             0x0017 => {
                 // EVENT_SYSTEM_MINIMIZEEND - Window is being restored from minimized state
-                log::info!("🔼 Window restored: {:?}", hwnd);
+                log::trace!("{hwnd:?} is restored");
                 // (Not seen before it is where it belongs now.)
                 if !super::hidden_journal::is_hidden(handle) {
                     super::veil::window_returns(hwnd);

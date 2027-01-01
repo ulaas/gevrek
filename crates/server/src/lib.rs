@@ -527,7 +527,7 @@ pub struct WMServer {
     runtime_config_sender: std::sync::mpsc::Sender<ConfigRequest>,
     manual_command_sender: std::sync::mpsc::Sender<ManualCommand>,
     execution_paused: Arc<Mutex<bool>>,
-    stop_flag: Arc<Mutex<bool>>,
+    stop_flag: gevrek_host::stopping::Stop,
     event_broadcaster: Arc<broadcast::Sender<ExecutionEvent>>,
     runtime_healthy: Arc<AtomicBool>,
     runtime_error: Arc<Mutex<Option<String>>>,
@@ -649,7 +649,7 @@ pub struct RuntimeLinks {
     pub runtime_config_sender: std::sync::mpsc::Sender<ConfigRequest>,
     pub manual_command_sender: std::sync::mpsc::Sender<ManualCommand>,
     pub execution_paused: Arc<Mutex<bool>>,
-    pub stop_flag: Arc<Mutex<bool>>,
+    pub stop_flag: gevrek_host::stopping::Stop,
     pub overlay_data: gevrek_host::wm::StateSlot,
     pub event_broadcaster: Arc<broadcast::Sender<ExecutionEvent>>,
     pub runtime_healthy: Arc<AtomicBool>,
@@ -2492,17 +2492,17 @@ impl WMService for WMServer {
             log::info!("Skipping config save - running with defaults (no config file)");
         }
 
-        let stop_flag = Arc::clone(&self.stop_flag);
+        let stop_flag = self.stop_flag.clone();
         if req.delay_ms > 0 {
             let delay = std::time::Duration::from_millis(req.delay_ms as u64);
             tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
-                *stop_flag.lock().unwrap_or_else(|p| p.into_inner()) = true;
+                stop_flag.ask();
                 gevrek_host::wake::now();
                 log::info!("Shutdown delay elapsed; stop flag set");
             });
         } else {
-            *stop_flag.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            stop_flag.ask();
             gevrek_host::wake::now();
             log::info!("Stop flag set");
         }
@@ -2742,7 +2742,7 @@ pub fn load_config(config_path: &Path) -> (Config, bool, Option<String>) {
 pub async fn serve(
     addr: SocketAddr,
     wm_server: WMServer,
-    stop_flag: Arc<Mutex<bool>>,
+    stop_flag: gevrek_host::stopping::Stop,
 ) -> Result<()> {
     serve_on(
         gevrek_protocol::Endpoint::Tcp(format!("http://{addr}")),
@@ -2757,22 +2757,18 @@ pub async fn serve(
 pub async fn serve_on(
     endpoint: gevrek_protocol::Endpoint,
     wm_server: WMServer,
-    stop_flag: Arc<Mutex<bool>>,
+    stop_flag: gevrek_host::stopping::Stop,
 ) -> Result<()> {
     let (told, mut asked) = tokio::sync::watch::channel(false);
-    let stopped = async move {
-        loop {
-            if *stop_flag
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-            {
-                break;
-            }
-            // (The flag is set from several places that know nothing
-            // of this runtime, so it is looked at: five times a second.)
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
+    let mut ends = asked.clone();
+    // (Told from whichever thread asks; the line is kept open by `told`
+    // until then.)
+    stop_flag.when_asked(move || {
         let _ = told.send(true);
+    });
+    let stopped = async move {
+        // (An error: nobody is left who could ask.)
+        let _ = ends.wait_for(|asked| *asked).await;
     };
     // Asked to stop, the server lets every call end that is under way,
     // and a client that listens to what happens (the shell, the settings
@@ -3058,7 +3054,7 @@ mod overlay_conversion_tests {
                 runtime_config_sender: config_sender,
                 manual_command_sender: manual_sender,
                 execution_paused: Arc::new(Mutex::new(false)),
-                stop_flag: Arc::new(Mutex::new(false)),
+                stop_flag: gevrek_host::stopping::Stop::new(),
                 overlay_data: Arc::new(Mutex::new(None)),
                 event_broadcaster: Arc::new(events),
                 runtime_healthy: Arc::new(AtomicBool::new(true)),
@@ -3130,7 +3126,7 @@ mod overlay_conversion_tests {
                 runtime_config_sender: config_sender,
                 manual_command_sender: manual_sender,
                 execution_paused: Arc::new(Mutex::new(false)),
-                stop_flag: Arc::new(Mutex::new(false)),
+                stop_flag: gevrek_host::stopping::Stop::new(),
                 overlay_data: Arc::new(Mutex::new(None)),
                 event_broadcaster: Arc::new(events),
                 runtime_healthy: Arc::new(AtomicBool::new(true)),
@@ -3181,7 +3177,7 @@ mod overlay_conversion_tests {
                 runtime_config_sender: config_sender,
                 manual_command_sender: manual_sender,
                 execution_paused: Arc::new(Mutex::new(false)),
-                stop_flag: Arc::new(Mutex::new(false)),
+                stop_flag: gevrek_host::stopping::Stop::new(),
                 overlay_data: Arc::clone(&overlay_data),
                 event_broadcaster: Arc::new(events),
                 runtime_healthy: Arc::new(AtomicBool::new(true)),

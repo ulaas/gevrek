@@ -2187,6 +2187,7 @@ pub fn read_next_picture(setting: tools::Setting, tell: impl FnOnce(News) + Send
     std::thread::spawn(move || {
         let begun = Instant::now();
         while begun.elapsed() < Duration::from_secs(60) {
+            // (The history of the clipboard is a list with no line to who looks.)
             std::thread::sleep(Duration::from_millis(100));
             if newest() != known {
                 if let Some(picture) = all().into_iter().next() {
@@ -3409,6 +3410,16 @@ fn commands() -> Vec<Entry> {
         .collect()
 }
 
+/// What was copied is one list for the program: a test that fills it, or
+/// counts what is in it, is alone with it while this is held.
+#[cfg(test)]
+pub(crate) fn copied_alone() -> std::sync::MutexGuard<'static, ()> {
+    static COPIED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    COPIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4100,6 +4111,7 @@ mod tests {
     #[test]
     fn copied_pictures_are_listed_where_they_came_among_the_texts() {
         use gevrek_system::{clipboard, copied_pictures};
+        let _alone = copied_alone();
         let png = |shade: u8| {
             let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, 0, 0, 255]));
             let mut png = std::io::Cursor::new(Vec::new());
@@ -4136,6 +4148,7 @@ mod tests {
 
     #[test]
     fn what_was_copied_is_listed_by_its_kind_and_can_be_forgotten() {
+        let _alone = copied_alone();
         let copied = ["https://example.org", "two\nlines", "#40e0d0"];
         let mut launcher = Launcher::new(Vec::new(), "")
             .with_copied(copied.iter().map(|text| text.to_string()).collect());
@@ -4287,6 +4300,7 @@ mod tests {
 
     #[test]
     fn what_was_copied_is_listed_after_a_colon() {
+        let _alone = copied_alone();
         let mut launcher = Launcher::new(Vec::new(), "foot").with_copied(vec![
             "the newest text".to_string(),
             "an address:\n12 Quince Lane".to_string(),

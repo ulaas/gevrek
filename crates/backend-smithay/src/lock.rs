@@ -251,6 +251,32 @@ pub static LEAVE_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 extern "C" fn leave_asked(_: libc::c_int) {
     LEAVE_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake_from_a_signal();
+}
+
+/// What a signal's handler wakes the loop with: an `eventfd`, or -1.
+/// (`gevrek_host::wake` takes a lock, which a handler may not.)
+static SIGNALLED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn wake_from_a_signal() {
+    let signalled = SIGNALLED.load(std::sync::atomic::Ordering::SeqCst);
+    if signalled >= 0 {
+        let one = 1u64;
+        // SAFETY: `write` may be called in a handler; the eight bytes are
+        // there, and the file is never closed once it is in `SIGNALLED`.
+        unsafe { libc::write(signalled, (&raw const one).cast(), 8) };
+    }
+}
+
+/// A file of the loop's own that can be read once a signal has come; none
+/// where no signals are listened for.
+pub(crate) fn signalled() -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::BorrowedFd;
+    let signalled = SIGNALLED.load(std::sync::atomic::Ordering::SeqCst);
+    (signalled >= 0).then_some(())?;
+    // SAFETY: the file is never closed once it is in `SIGNALLED`.
+    let signalled = unsafe { BorrowedFd::borrow_raw(signalled) };
+    signalled.try_clone_to_owned().ok()
 }
 
 /// Set by the signal that asks for the next keyboard layout (the login
@@ -261,11 +287,18 @@ pub static NEXT_LAYOUT_ASKED: std::sync::atomic::AtomicBool =
 
 extern "C" fn next_layout_asked(_: libc::c_int) {
     NEXT_LAYOUT_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake_from_a_signal();
 }
 
 /// Listen for those signals (SIGUSR1: leave; SIGUSR2: the next layout).
 pub fn listen_for_leave() {
-    // SAFETY: the handlers only set a flag.
+    // SAFETY: no pointers; what it gives is checked.
+    let signalled = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    if signalled < 0 {
+        log::warn!("signals are seen late: {}", std::io::Error::last_os_error());
+    }
+    SIGNALLED.store(signalled, std::sync::atomic::Ordering::SeqCst);
+    // SAFETY: the handlers only set a flag and write to a file.
     unsafe {
         libc::signal(
             libc::SIGUSR1,

@@ -442,6 +442,7 @@ impl SystemBackend {
                 if !read.held {
                     break;
                 }
+                // (Another reads the list; this waits two seconds at most.)
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 read = reader.read(&from, &opened, &mut types, recent::MOST);
                 opened_anew.append(&mut read.opened_anew);

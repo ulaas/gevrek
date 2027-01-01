@@ -121,6 +121,7 @@ pub(crate) async fn connect_local(instance: &str) -> anyhow::Result<tonic::trans
                             Ok(pipe) => break pipe,
                             Err(error) if error.raw_os_error() == Some(PIPE_BUSY) && tries < 40 => {
                                 tries += 1;
+                                // (Every line of the pipe is taken for a moment: the next one is made.)
                                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                             }
                             Err(error) => return Err(error),

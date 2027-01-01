@@ -2263,8 +2263,10 @@ dependencies = [
  "env_logger",
  "gevrek-build",
  "gevrek-model",
+ "libc",
  "log",
  "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]

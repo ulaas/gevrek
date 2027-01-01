@@ -131,13 +131,17 @@ impl Run {
         let left = Arc::new(Mutex::new(Left::default()));
         if let Some(output) = helper.child.stdout.take() {
             let left = Arc::clone(&left);
+            // (Whoever starts it looks at what it says: woken for it.)
+            let looks = std::thread::current();
             std::thread::Builder::new()
                 .name("gevrek-live".to_string())
                 .spawn(move || {
                     lines(std::io::BufReader::new(output), |line| {
                         held(&left).said = Some(read(line));
+                        looks.unpark();
                     });
                     held(&left).ended = true;
+                    looks.unpark();
                 })?;
         }
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);

@@ -6,18 +6,21 @@
 //! The host used to pass every 8 ms whatever happened. Now it waits for
 //! work, as the Windows loop does: whoever queues something says so
 //! (`gevrek_host::wake`, or [`State::host_soon`] from inside the loop) and
-//! the pass is made at once. Much of a pass still looks things up instead
+//! the pass is made at once. Some of a pass still looks things up instead
 //! of being told (the configuration file, the idle times, started
 //! programs), so an idle host passes every [`IDLE_INTERVAL`]; while
+//! something waits for a time that is near, every [`LOOK_SOON`]; while
 //! something it has to advance is going on, and for [`SETTLE`] after the
-//! last work, it passes every [`HOST_TICK`] as before.
+//! last work, every [`HOST_TICK`]. What it waits for is named in
+//! `State::host_rests`, and looked at anew after everything the loop
+//! handles (`State::pace_host`).
 
 use crate::state::{ClientState, State};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::ping::{make_ping, Ping};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{
-    EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
+    Dispatcher, EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
 };
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
@@ -25,30 +28,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often the host passes while there is something to advance.
-const HOST_TICK: Duration = Duration::from_millis(8);
+pub(crate) const HOST_TICK: Duration = Duration::from_millis(8);
 
-/// The longest an idle host waits before it looks around on its own.
-pub(crate) const IDLE_INTERVAL: Duration = Duration::from_millis(100);
+/// The longest an idle host waits before it looks around on its own: for
+/// the configuration file, the programs it started, the time nobody has
+/// used the session. Everything else wakes it.
+pub(crate) const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How often it looks while something waits for a time that is near
+/// (`State::host_rests` names what).
+pub(crate) const LOOK_SOON: Duration = Duration::from_millis(100);
 
 /// How long after the last work the host keeps passing every
 /// [`HOST_TICK`]: what follows work is often seen by looking.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
-/// How long to wait before the next pass.
-pub(crate) fn interval(busy: bool, since_work: Option<Duration>) -> Duration {
-    if busy || since_work.is_some_and(|since| since < SETTLE) {
-        HOST_TICK
-    } else {
-        IDLE_INTERVAL
-    }
-}
-
 /// The pace of the host's passes, kept in [`State`].
 pub struct HostPace {
     /// Wakes the loop for a pass at once; none before the session is open.
     ping: Option<Ping>,
-    /// The timer of the passes, to be put in anew when a pass is wanted now.
-    timer: Option<RegistrationToken>,
+    /// The timer of the passes, and when it is to ring.
+    timer: Option<(Dispatcher<'static, Timer, State>, RegistrationToken)>,
+    rings_at: Option<Instant>,
     /// When the host last had work (a command, a configuration, a key held).
     pub(crate) last_work: Option<Instant>,
     /// Counting the passes of the running second.
@@ -63,6 +64,7 @@ impl Default for HostPace {
         Self {
             ping: None,
             timer: None,
+            rings_at: None,
             last_work: None,
             counting_since: Instant::now(),
             counted: 0,
@@ -92,6 +94,26 @@ impl State {
             ping.ping();
         }
     }
+
+    /// After whatever the loop has just handled: the host's next pass comes
+    /// as soon as that wants it (a program said something the state is to
+    /// tell, a window is waited for). Called by every backend's loop.
+    pub(crate) fn pace_host(&mut self) {
+        let now = Instant::now();
+        let wanted = now + self.host_rests(now);
+        let pace = &mut self.host_pace;
+        let (Some((timer, token)), Some(handle)) = (&pace.timer, &self.loop_handle) else {
+            return;
+        };
+        if pace.rings_at.is_some_and(|at| at <= wanted) {
+            return;
+        }
+        timer.as_source_mut().set_deadline(wanted);
+        match handle.update(token) {
+            Ok(()) => pace.rings_at = Some(wanted),
+            Err(error) => log::warn!("the timer of the host's passes: {error}"),
+        }
+    }
 }
 
 /// The loop that is woken by `gevrek_host::wake`: the one opened last (one
@@ -103,18 +125,22 @@ static WOKEN: Mutex<Option<Ping>> = Mutex::new(None);
 fn pass_timer(
     handle: &LoopHandle<'static, State>,
     signal: LoopSignal,
-) -> anyhow::Result<RegistrationToken> {
-    handle
-        .insert_source(Timer::immediate(), move |_, _, state| {
-            let now = Instant::now();
-            state.host_pace.count(now);
-            if !state.host_tick() {
-                signal.stop();
-            }
-            let since_work = state.host_pace.last_work.map(|last| last.elapsed());
-            TimeoutAction::ToDuration(interval(state.host_busy(), since_work))
-        })
-        .map_err(|error| anyhow::anyhow!("timer source: {error}"))
+) -> anyhow::Result<(Dispatcher<'static, Timer, State>, RegistrationToken)> {
+    let timer = Dispatcher::new(Timer::immediate(), move |_, _, state: &mut State| {
+        let now = Instant::now();
+        state.host_pace.count(now);
+        if !state.host_tick() {
+            signal.stop();
+        }
+        let now = Instant::now();
+        let next = now + state.host_rests(now);
+        state.host_pace.rings_at = Some(next);
+        TimeoutAction::ToInstant(next)
+    });
+    let token = handle
+        .register_dispatcher(timer.clone())
+        .map_err(|error| anyhow::anyhow!("timer source: {error}"))?;
+    Ok((timer, token))
 }
 
 /// Open the session on `event_loop`. `ready` is called once clients can
@@ -197,6 +223,17 @@ pub(crate) fn open(
             }
         })
         .map_err(|error| anyhow::anyhow!("wake source: {error}"))?;
+    // (The signals of the login, whose handlers may not take the lock.)
+    if let Some(signalled) = crate::lock::signalled() {
+        let signalled = Generic::new(std::fs::File::from(signalled), Interest::READ, Mode::Level);
+        handle
+            .insert_source(signalled, |_, file, state| {
+                let _ = std::io::Read::read(&mut &**file, &mut [0; 8]);
+                state.host_soon();
+                Ok(PostAction::Continue)
+            })
+            .map_err(|error| anyhow::anyhow!("signal source: {error}"))?;
+    }
     *WOKEN
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ping.clone());
@@ -215,14 +252,6 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_idle_host_waits_and_a_busy_one_does_not() {
-        assert_eq!(interval(false, None), IDLE_INTERVAL);
-        assert_eq!(interval(true, None), HOST_TICK);
-        assert_eq!(interval(false, Some(Duration::from_millis(20))), HOST_TICK);
-        assert_eq!(interval(false, Some(SETTLE)), IDLE_INTERVAL);
-    }
 
     #[test]
     fn the_passes_of_a_second_are_counted() {

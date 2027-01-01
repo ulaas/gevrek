@@ -1084,6 +1084,7 @@ impl Job {
                     if begun.elapsed() > Duration::from_secs(20) {
                         return Err(format!("{name} did not end: it may be asking something"));
                     }
+                    // (The program is nobody's child here: its end is seen by looking.)
                     std::thread::sleep(Duration::from_millis(250));
                 }
                 let mut command = std::process::Command::new(&program);
@@ -1321,6 +1322,7 @@ pub fn ask(setting: Setting, wm: Value, typed: &str, patience: Duration) -> Vec<
         if !tools.waits() || begun.elapsed() > patience {
             return found;
         }
+        // (What the tools wait for comes from several places: looked at.)
         std::thread::sleep(Duration::from_millis(30));
     }
 }

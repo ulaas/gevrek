@@ -57,6 +57,7 @@ pub fn start(screen: Arc<Screen>, manners: Arc<Mutex<Manners>>) -> Result<()> {
         .spawn(move || {
             let mut seen = None;
             loop {
+                // (The system tells of the clipboard only to a window, and this has none: one number is looked at, and only while somebody is there.)
                 std::thread::sleep(Duration::from_millis(300));
                 let Some(screen) = screen.upgrade() else {
                     return;

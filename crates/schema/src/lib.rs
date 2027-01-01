@@ -588,16 +588,19 @@ pub struct Setting {
 /// Every setting that has a fixed place in the file: the fields of the
 /// configuration and of the objects in it. What lies in a list, a map or a
 /// variant has no place of its own; the list itself is the entry.
-pub fn catalogue() -> Vec<Setting> {
-    let mut found = Vec::new();
-    walk(
-        schema().root(),
-        String::new(),
-        &mut Vec::new(),
-        &mut found,
-        0,
-    );
-    found
+pub fn catalogue() -> &'static [Setting] {
+    static CATALOGUE: OnceLock<Vec<Setting>> = OnceLock::new();
+    CATALOGUE.get_or_init(|| {
+        let mut found = Vec::new();
+        walk(
+            schema().root(),
+            String::new(),
+            &mut Vec::new(),
+            &mut found,
+            0,
+        );
+        found
+    })
 }
 
 fn walk(

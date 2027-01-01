@@ -464,6 +464,7 @@ impl Hands {
             if self.is_in_front() {
                 return true;
             }
+            // (Windows brings it to the front in its own time and does not say when.)
             std::thread::sleep(Duration::from_millis(5));
         }
         log::debug!("Windows did not bring the window to the front");

@@ -574,23 +574,49 @@ Linux's first:
 
 Either system:
 
-- [ ] **any** The numbers of a still gevrek written into the log on the
+- [x] **any** The numbers of a still gevrek written into the log on the
       person's machine: processor and memory of the window manager and the
       shell over five minutes, the time from start to the first layout,
-      the size of the programs.
-- [ ] **any** A still desktop does nothing: every timer that fires by
+      the size of the programs. *(Done 2027-01-01: `gevrek_logging::
+      numbers`. Before this, in 7.7 hours on the person's machine, the
+      shell took 191 s of the processor and the window manager 163 s.)*
+- [x] **any** A still desktop does nothing: every timer that fires by
       itself is named and stays only where nothing else can wake what it
-      wakes.
-- [ ] **any** The state put together only when something changed, and
-      only what is asked for; told once a pass, not once an event.
-- [ ] **any** The shell reads the system as often as it can change and no
-      oftener, and not for a module that is not shown.
-- [ ] **any** The studio does not lay out a page that did not change; the
-      schema and the form's lists are made once.
-- [ ] **any** From start to the first layout, and a reload: what is read
-      or made twice is read or made once.
-- [ ] **any** The 71 places that sleep: each waits for what it waits for
-      (an event, an answer, a time limit), or says why it cannot.
+      wakes. *(Done 2027-01-01. On Linux a still session made 123 passes a
+      second with a turning border, and now one for each step of it, 15;
+      without one, one a second. The server slept five times a second to
+      see whether it was to end: told now. The shell asked Windows for its
+      22 sound devices every second and a half, to know what plays: only
+      for what plays, and only while a taskbar shows it. What stays looks
+      for what nobody tells of, and says so where it is: `State::
+      host_rests`, `wait.rs`, the input hooks' watch, the headless
+      session's own beat, and two wakes a second of a library's (the
+      `blocking` crate's, under the message bus).)*
+- [x] **any** The state put together only when something changed, and
+      only what is asked for; told once a pass, not once an event. *(Done
+      2027-01-01: one rule for every system, `Published::
+      publish_when_due`; Linux put it together four times a second,
+      macOS once.)*
+- [x] **any** The shell reads the system as often as it can change and no
+      oftener, and not for a module that is not shown. *(Done 2027-01-01:
+      the sounds, above; the panel's helper thread and the automation
+      graph's rest until something comes in, where they looked four times
+      a second.)*
+- [x] **any** The studio does not lay out a page that did not change; the
+      schema and the form's lists are made once. *(Done 2027-01-01. A page
+      takes 0.1 to 1.4 ms, the raw text of a whole configuration 6
+      (`what_a_page_costs`), and is drawn when something happens; the page
+      of animations drew itself with every picture of the display, and
+      rests now while its samples do.)*
+- [x] **any** From start to the first layout, and a reload: what is read
+      or made twice is read or made once. *(Measured 2027-01-01, and left:
+      a configuration of 120 KB is read and brought up to date in 1.4 ms,
+      checked in 0.25. It is read two or three times at a start; how long
+      the first layout took is in the log.)*
+- [x] **any** The 71 places that sleep: each waits for what it waits for
+      (an event, an answer, a time limit), or says why it cannot. *(Done
+      2027-01-01: 110 by then, most of them a pause that is meant. Those
+      that could be told are told; 30 say now why they look.)*
 - [ ] **any** An index (`list[i]`) and a poisoned lock on the paths that
       run while the desktop does, gone through as `unwrap` was.
 - [ ] **any** The large files have their behaviour held by tests, then are

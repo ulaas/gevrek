@@ -115,6 +115,7 @@ pub fn colour_at_pointer() -> Result<String, String> {
         if free && down(0x11) {
             break;
         }
+        // (The keys are asked for: whose window they go to is not ours.)
         std::thread::sleep(Duration::from_millis(15));
     }
     let mut at = POINT::default();

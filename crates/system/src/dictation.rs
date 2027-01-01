@@ -256,6 +256,7 @@ fn written(hearing: &Hearing, samples: &[i16]) -> Result<String, String> {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if begun.elapsed() < PATIENCE => {
+                // (A child is waited for with a limit only by looking.)
                 std::thread::sleep(Duration::from_millis(30));
             }
             _ => {
@@ -378,6 +379,7 @@ mod recorder {
         let stream = pollster::block_on(client.create_record_stream(wanted, keep)).map_err(why)?;
         begun();
         while !over() {
+            // (Until the key is let go, which the caller looks for.)
             std::thread::sleep(Duration::from_millis(20));
         }
         // (The last word is still on its way.)

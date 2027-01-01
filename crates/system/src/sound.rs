@@ -325,6 +325,19 @@ pub fn mixer() -> Mixer {
     mixer
 }
 
+/// Only the programs that play now: what the taskbar asks for again and
+/// again. (It asked for every device with them, each time.)
+pub fn playing() -> Vec<Stream> {
+    #[cfg(target_os = "linux")]
+    if let Some(streams) = crate::sound_server::playing() {
+        return streams;
+    }
+    #[cfg(windows)]
+    return streams();
+    #[cfg(not(windows))]
+    mixer_by().streams
+}
+
 #[cfg(not(windows))]
 fn mixer_by() -> Mixer {
     #[cfg(target_os = "linux")]

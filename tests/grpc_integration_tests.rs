@@ -116,7 +116,7 @@ async fn start_test_server_on(listener: tokio::net::TcpListener) -> TestServer {
         }
     });
 
-    let stop_flag = Arc::new(Mutex::new(false));
+    let stop_flag = gevrek_host::stopping::Stop::new();
     let (event_sender, _) = broadcast::channel(100);
     let events = Arc::new(event_sender);
     let server = gevrek_server::WMServer::new(
@@ -130,7 +130,7 @@ async fn start_test_server_on(listener: tokio::net::TcpListener) -> TestServer {
             runtime_config_sender: config_sender,
             manual_command_sender: manual_sender,
             execution_paused: Arc::new(Mutex::new(false)),
-            stop_flag: Arc::clone(&stop_flag),
+            stop_flag: stop_flag.clone(),
             overlay_data: Arc::new(Mutex::new(None)),
             event_broadcaster: Arc::clone(&events),
             runtime_healthy: Arc::new(AtomicBool::new(true)),
@@ -144,19 +144,16 @@ async fn start_test_server_on(listener: tokio::net::TcpListener) -> TestServer {
     ));
 
     let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+    let (ask, asked) = oneshot::channel::<()>();
+    stop_flag.when_asked(move || {
+        let _ = ask.send(());
+    });
     let incoming = TcpListenerStream::new(listener);
     tokio::spawn(async move {
         let shutdown = async move {
             tokio::select! {
                 _ = shutdown_receiver => {}
-                _ = async {
-                    loop {
-                        if *stop_flag.lock().unwrap_or_else(|p| p.into_inner()) {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                } => {}
+                _ = asked => {}
             }
         };
 

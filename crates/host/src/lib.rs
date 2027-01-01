@@ -18,5 +18,6 @@ pub mod lock;
 pub mod process_manager;
 pub mod remote;
 pub mod shortcuts;
+pub mod stopping;
 pub mod wake;
 pub mod wm;

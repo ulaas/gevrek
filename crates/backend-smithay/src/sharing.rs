@@ -186,6 +186,12 @@ impl State {
         );
     }
 
+    /// Whether a display or a window is shared or recorded, or was a moment
+    /// ago: its end is seen by looking.
+    pub(crate) fn sharing_is_watched(&self) -> bool {
+        self.sharing.watches() || self.sharing_windows.watches()
+    }
+
     /// Look whether a display is shared no longer. Called from the
     /// host's passes; `now` is a parameter so that tests can move time.
     pub fn tick_sharing(&mut self, now: Instant) {

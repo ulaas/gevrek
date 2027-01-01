@@ -200,6 +200,7 @@ fn watched(mut command: Command, title: &str, longest: Duration) -> Result<Strin
         match command.spawn() {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
                 tries += 1;
+                // (Nothing tells when a file is no longer written.)
                 std::thread::sleep(Duration::from_millis(25));
             }
             started => break started,
@@ -224,6 +225,7 @@ fn watched(mut command: Command, title: &str, longest: Duration) -> Result<Strin
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            // (A child is waited for with a limit only by looking.)
             Ok(None) if begun.elapsed() < longest => std::thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
                 let _ = child.kill();

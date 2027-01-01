@@ -79,7 +79,7 @@ pub struct HostState {
     /// Where the state is published for the server to hand out.
     pub overlay: Option<StateSlot>,
     pub pause_flag: Option<Arc<Mutex<bool>>>,
-    pub stop_flag: Option<Arc<Mutex<bool>>>,
+    pub stop_flag: Option<crate::stopping::Stop>,
     /// The stream of events subscribers hear.
     pub events: Option<NodeEventBroadcast>,
     /// The configuration changed here (a toggle) since it was last
@@ -108,8 +108,15 @@ pub struct HostState {
     /// it is published again at the end of the pass (who hears of a change
     /// asks for the state at once, and is to get the state after it).
     pub state_stale: Cell<bool>,
+    /// What is told many times a second has changed (a window that is
+    /// dragged): the state is published again, a few times a second.
+    pub state_soon: Cell<bool>,
     /// When the state was last published.
     pub last_published: std::time::Instant,
+    /// When what no event tells of was last looked at, and what it was
+    /// (`Published::publish_when_due`).
+    pub looked: std::time::Instant,
+    pub looked_before: Option<u64>,
 }
 
 impl Default for HostState {
@@ -133,7 +140,10 @@ impl Default for HostState {
             notices_told: Vec::new(),
             statuses: Default::default(),
             state_stale: Cell::new(false),
+            state_soon: Cell::new(false),
             last_published: std::time::Instant::now(),
+            looked: std::time::Instant::now(),
+            looked_before: None,
         }
     }
 }
@@ -150,7 +160,9 @@ impl HostState {
     }
 
     pub fn stop_requested(&self) -> bool {
-        self.stop_flag.as_ref().is_some_and(flag)
+        self.stop_flag
+            .as_ref()
+            .is_some_and(crate::stopping::Stop::is_asked)
     }
 
     /// Have the remote desktop be as the configuration says: at every pass,
@@ -168,7 +180,7 @@ impl HostState {
         let Some(stop) = &self.stop_flag else {
             return false;
         };
-        *stop.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        stop.ask();
         true
     }
 
@@ -208,7 +220,7 @@ impl HostState {
     /// Tell the subscribers of the event stream what happened. Anything
     /// but what is told many times a second (a window moved or resized
     /// while it is dragged, a gesture going on as the fingers move) makes
-    /// the published state stale.
+    /// the published state stale; those have it published soon.
     pub fn emit(
         &self,
         kind: RuntimeEventKind,
@@ -222,6 +234,8 @@ impl HostState {
                 | RuntimeEventKind::GestureUpdated
         ) {
             self.state_stale.set(true);
+        } else {
+            self.state_soon.set(true);
         }
         let Some(broadcast) = &self.events else {
             return;
@@ -256,7 +270,7 @@ pub struct HostLinks {
     pub config_path: Option<std::path::PathBuf>,
     pub overlay_data: StateSlot,
     pub pause_flag: Arc<Mutex<bool>>,
-    pub stop_flag: Arc<Mutex<bool>>,
+    pub stop_flag: crate::stopping::Stop,
 }
 
 impl HostState {

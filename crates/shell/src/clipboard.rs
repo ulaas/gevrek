@@ -687,6 +687,7 @@ mod tests {
 
     #[test]
     fn a_text_is_read_before_a_picture_and_a_secret_not_at_all() {
+        let _alone = crate::launcher::copied_alone();
         let kinds =
             |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
         assert_eq!(
@@ -705,6 +706,7 @@ mod tests {
 
     #[test]
     fn what_is_copied_is_remembered_once_the_newest_first() {
+        let _alone = crate::launcher::copied_alone();
         let mut history = History::default();
         history.remember("one");
         history.remember("two");
@@ -727,6 +729,7 @@ mod tests {
 
     #[test]
     fn the_texts_are_kept_for_the_next_run_in_a_file_of_the_owners() {
+        let _alone = crate::launcher::copied_alone();
         let folder = std::env::temp_dir().join(format!("gevrek-clipboard-{}", std::process::id()));
         let path = folder.join("deep").join("clipboard.json");
         let mut history = History::default();
@@ -752,6 +755,7 @@ mod tests {
     /// what is no list of texts is none.
     #[test]
     fn texts_from_outside_are_lived_with() {
+        let _alone = crate::launcher::copied_alone();
         let folder =
             std::env::temp_dir().join(format!("gevrek-clipboard-outside-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

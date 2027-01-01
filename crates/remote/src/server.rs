@@ -260,6 +260,7 @@ pub fn run(mut tell: impl Write) -> Result<()> {
     desk.end_all();
     let began = Instant::now();
     while !locked(&desk.connections).is_empty() && began.elapsed() < Duration::from_secs(2) {
+        // (Each thread takes itself off the list; only this end waits for it.)
         std::thread::sleep(Duration::from_millis(10));
     }
     Ok(())

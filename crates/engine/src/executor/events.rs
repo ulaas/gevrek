@@ -1689,6 +1689,14 @@ impl Executor {
         }
     }
 
+    /// Whether a window was moved to another display and has still to come
+    /// to rest there (`settle_moved_windows` is to be called).
+    pub fn waits_for_rest(&self) -> bool {
+        self.window_state
+            .iter()
+            .any(|(_, state)| state.moved_across.is_some())
+    }
+
     /// How long a window has to have stayed where it was moved to before
     /// it is taken as having come to rest there.
     const AT_REST: Duration = Duration::from_millis(250);

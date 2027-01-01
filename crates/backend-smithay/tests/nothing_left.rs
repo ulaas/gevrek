@@ -114,7 +114,13 @@ fn clients_that_come_and_go_leave_nothing_behind() {
     }
     let after = held();
     println!("{before:?}\n{after:?}");
-    assert_eq!(before.files, after.files, "files left open");
+    // (One kind of client that left its file would have left a hundred. A
+    // thread beside this one may have one open just now.)
+    assert!(
+        after.files <= before.files + 2,
+        "{} files left open",
+        after.files - before.files
+    );
     // (Less than a piece for every tenth client: nothing of each.)
     let pieces = after.pieces - before.pieces;
     assert!(

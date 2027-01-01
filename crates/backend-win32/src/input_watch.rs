@@ -217,7 +217,14 @@ fn watch(who: &'static str) {
         } else {
             format!("{} s ago", now.saturating_sub(renewed) / 1_000_000)
         };
-        log::debug!(
+        // (Nobody touched anything: nothing to say, all night long.)
+        let level = if keys + moves > 0 {
+            log::Level::Debug
+        } else {
+            log::Level::Trace
+        };
+        log::log!(
+            level,
             "the last half minute: {who} keyboard hook was called {keys} times (the slowest answer {:.1} ms), its mouse hook {moves} times ({:.1} ms); the hooks were put in {renewed}",
             slowest_keys as f64 / 1000.0,
             slowest_moves as f64 / 1000.0,

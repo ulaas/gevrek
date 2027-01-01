@@ -43,8 +43,8 @@ pub fn meant(said: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut found: Vec<String> = gevrek_schema::catalogue()
-        .into_iter()
-        .map(|setting| setting.pointer)
+        .iter()
+        .map(|setting| setting.pointer.clone())
         .filter(|pointer| {
             pointer
                 .rsplit('/')
@@ -61,8 +61,8 @@ pub fn meant(said: &str) -> Vec<String> {
         if let [.., within, _] = steps[..] {
             let within = format!("/{}/", within.trim());
             found = gevrek_schema::catalogue()
-                .into_iter()
-                .map(|setting| setting.pointer)
+                .iter()
+                .map(|setting| setting.pointer.clone())
                 .filter(|pointer| {
                     pointer
                         .rfind('/')

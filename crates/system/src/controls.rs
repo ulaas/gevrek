@@ -388,6 +388,7 @@ mod windows_own {
         expand(&menu).or_else(|_| press_element(&menu))?;
         let begun = Instant::now();
         while begun.elapsed() < OPENS {
+            // (The menu that opens is another window, which nothing tells of here.)
             std::thread::sleep(Duration::from_millis(40));
             let mut items = items_of(&uia, &menu).unwrap_or_default();
             if items.is_empty() {

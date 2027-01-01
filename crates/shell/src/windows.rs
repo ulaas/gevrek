@@ -439,6 +439,7 @@ struct State {
 
 pub fn run() -> anyhow::Result<()> {
     gevrek_logging::Logging::new("gevrek-shell", log::LevelFilter::Warn).init();
+    gevrek_logging::numbers::keep();
     let args = Args::parse();
     // `gevrek stop` of another instance must not take this one for its own.
     gevrek_model::paths::claim_process("shell");
@@ -826,13 +827,16 @@ pub fn run() -> anyhow::Result<()> {
             let mut state = state.borrow_mut();
             // (Only while they are wanted: the host may have just ended.)
             if state.tray.is_some() {
+                // (What they say is the person's own, accounts and all: not
+                // for the log a fault is told with.)
                 log::debug!(
-                    "the tray shows {}",
-                    serde_json::json!({
-                        "icons": icons.len(),
-                        "pictures": icons.iter().filter(|icon| icon.picture.is_some()).count(),
-                        "tips": icons.iter().map(|icon| icon.tip.clone()).collect::<Vec<_>>(),
-                    })
+                    "the tray shows {} icons, {} with a picture",
+                    icons.len(),
+                    icons.iter().filter(|icon| icon.picture.is_some()).count()
+                );
+                log::trace!(
+                    "the tray's icons say {:?}",
+                    icons.iter().map(|icon| &icon.tip).collect::<Vec<_>>()
                 );
                 state.tray_all = icons
                     .into_iter()
@@ -4133,7 +4137,9 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
             Event::Runtime { kind, window, .. }
                 if panel::concerns(&kind, window, &state.borrow().windows) =>
             {
-                log::debug!("asking for the state after {kind}");
+                // (Told many times a second where a program makes little
+                // windows; the asking comes together.)
+                log::trace!("asking for the state after {kind}");
                 let state = state.borrow();
                 state.link.send(Request::State);
                 // What the window manager reports follows an event by a
@@ -4280,13 +4286,14 @@ fn sync_panels(state: &Rc<RefCell<State>>, control: &mut Control) {
         bar_of(&shared.views, key)
             .is_some_and(|bar| bar.shows(PanelModule::Tray) || bar.shows(PanelModule::Taskbar))
     });
-    if with_tray {
-        // (Which programs play: for the taskbar's buttons.)
-        let sounding = shared.sender.clone();
-        crate::lively::watch_sounds(move |sounds| {
-            sounding.send(Message::Sounding(sounds));
-        });
-    }
+    // (Which programs play: for the taskbar's buttons.)
+    let with_taskbar = wanted.iter().any(|(key, _)| {
+        bar_of(&shared.views, key).is_some_and(|bar| bar.shows(PanelModule::Taskbar))
+    });
+    let sounding = shared.sender.clone();
+    crate::lively::watch_sounds(with_taskbar, move |sounds| {
+        sounding.send(Message::Sounding(sounds));
+    });
     if with_tray && shared.tray.is_none() {
         let sender = shared.sender.clone();
         let badges = shared.sender.clone();

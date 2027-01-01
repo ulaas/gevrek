@@ -244,6 +244,8 @@ pub struct State {
     /// The Wayland outputs, by the id the engine knows them under.
     pub outputs: Vec<(MonitorHandle, Output)>,
     pub start_time: std::time::Instant,
+    /// When the host last looked at what it looks at a few times a second.
+    pub(crate) looked_around: std::time::Instant,
     /// The window rules, shared with the desktop and the executor.
     pub rules: Arc<Mutex<gevrek_engine::rules::RuleEngine>>,
     /// What the host owns, the same on every system (`gevrek_host::wm`):
@@ -865,6 +867,7 @@ impl State {
             core,
             outputs: Vec::new(),
             start_time: std::time::Instant::now(),
+            looked_around: std::time::Instant::now(),
             rules,
             host: gevrek_host::wm::HostState {
                 events: node_events,
@@ -1610,6 +1613,9 @@ impl State {
     /// did in answer (a focus effect is answered with `Focused`), dress the
     /// windows, and hand the keyboard focus to the seat.
     pub fn settle(&mut self) {
+        // (What was settled may be another place for a window, which only
+        // the state tells.)
+        self.host.state_soon.set(true);
         // A focus effect and its `Focused` answer cannot go on forever: the
         // desktop only reports a focus that changed.
         for _ in 0..16 {

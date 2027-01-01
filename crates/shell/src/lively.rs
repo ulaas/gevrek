@@ -11,29 +11,44 @@ use crate::panel::Sound;
 /// How often the programs that play are asked for.
 const SOUNDS_EVERY: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// Begin to ask, once for the shell, which programs play: `changed` is
-/// called (on a thread of its own) each time they are others.
-pub fn watch_sounds(changed: impl Fn(Vec<Sound>) + Send + 'static) {
-    use std::sync::Once;
-    static STARTED: Once = Once::new();
-    STARTED.call_once(move || {
-        let started = std::thread::Builder::new()
+/// Ask which programs play, for as long as one is `wanted` (a panel has a
+/// taskbar to show it on): `changed` is called (on a thread of its own)
+/// each time they are others. Called again with every change of the panels;
+/// the first `changed` stays.
+pub fn watch_sounds(wanted: bool, changed: impl Fn(Vec<Sound>) + Send + 'static) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    static WANTED: AtomicBool = AtomicBool::new(false);
+    static WATCHES: OnceLock<Option<std::thread::Thread>> = OnceLock::new();
+    let before = WANTED.swap(wanted, Ordering::AcqRel);
+    if !wanted {
+        return;
+    }
+    let watches = WATCHES.get_or_init(move || {
+        std::thread::Builder::new()
             .name("gevrek-sounding".to_string())
             .spawn(move || {
                 let mut told: Option<Vec<Sound>> = None;
                 loop {
-                    let now = Sound::of(&gevrek_system::sound::mixer().streams);
+                    // (Nobody to show it: until somebody is.)
+                    while !WANTED.load(Ordering::Acquire) {
+                        std::thread::park();
+                    }
+                    let now = Sound::of(&gevrek_system::sound::playing());
                     if told.as_ref() != Some(&now) {
                         changed(now.clone());
                         told = Some(now);
                     }
                     std::thread::sleep(SOUNDS_EVERY);
                 }
-            });
-        if let Err(error) = started {
-            log::warn!("which programs play is not heard: {error}");
-        }
+            })
+            .map_err(|error| log::warn!("which programs play is not heard: {error}"))
+            .ok()
+            .map(|thread| thread.thread().clone())
     });
+    if let Some(thread) = watches.as_ref().filter(|_| !before) {
+        thread.unpark();
+    }
 }
 
 /// What a program said of its button on the bus: its desktop entry, who

@@ -1222,6 +1222,7 @@ fn run(command: &mut std::process::Command) -> Result<(), String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return Ok(()),
+            // (A child is waited for with a limit only by looking.)
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
                 return Err(format!("{name}: still running after ten seconds; let be."));

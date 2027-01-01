@@ -129,6 +129,7 @@ fn lock_for_emergency() -> Option<MutexGuard<'static, Journal>> {
         match JOURNAL.try_lock() {
             Ok(guard) => return Some(guard),
             Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            // (A lock cannot be waited for with a limit: tried for half a second.)
             Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
         }
     }

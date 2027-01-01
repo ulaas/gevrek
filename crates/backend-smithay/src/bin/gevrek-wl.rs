@@ -39,6 +39,7 @@ fn main() -> anyhow::Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
+    gevrek_engine::counts::began();
     let mut arguments = std::env::args().skip(1);
     let mut config_path: Option<std::path::PathBuf> = None;
     let mut address = gevrek_protocol::DEFAULT_WM_SOCKET.to_string();
@@ -125,6 +126,7 @@ fn main() -> anyhow::Result<()> {
             ))
             .init();
     }
+    gevrek_logging::numbers::keep();
     if test_input {
         log::warn!("--test-input: this window manager takes made-up keys and mouse input from its control endpoint");
     }
@@ -160,7 +162,7 @@ fn main() -> anyhow::Result<()> {
     // What the server and the WM loop share.
     let (config_sender, config_receiver) = std::sync::mpsc::channel();
     let (command_sender, command_receiver) = std::sync::mpsc::channel();
-    let stop_flag = Arc::new(Mutex::new(false));
+    let stop_flag = gevrek_host::stopping::Stop::new();
     let pause_flag = Arc::new(Mutex::new(false));
     let overlay_data = Arc::new(Mutex::new(None));
     let (event_sender, _) = tokio::sync::broadcast::channel(1000);
@@ -189,7 +191,7 @@ fn main() -> anyhow::Result<()> {
             runtime_config_sender: config_sender,
             manual_command_sender: command_sender,
             execution_paused: Arc::clone(&pause_flag),
-            stop_flag: Arc::clone(&stop_flag),
+            stop_flag: stop_flag.clone(),
             overlay_data: Arc::clone(&overlay_data),
             event_broadcaster,
             runtime_healthy: Arc::clone(&healthy),
@@ -199,10 +201,13 @@ fn main() -> anyhow::Result<()> {
     .with_backend(gevrek_smithay::backend_info())
     .with_input_injection(test_input);
     drop(in_runtime);
-    let server_stop = Arc::clone(&stop_flag);
+    let server_stop = stop_flag.clone();
+    // (Dropped when the server has ended, which `server_ended` hears.)
+    let (server_runs, server_ended) = std::sync::mpsc::channel::<()>();
     let server_thread = std::thread::Builder::new()
         .name("gevrek-ipc".to_string())
         .spawn(move || {
+            let _runs = server_runs;
             if let Err(error) =
                 runtime.block_on(gevrek_server::serve_on(address, server, server_stop))
             {
@@ -217,15 +222,13 @@ fn main() -> anyhow::Result<()> {
         config_path: Some(config_path),
         overlay_data,
         pause_flag,
-        stop_flag: Arc::clone(&stop_flag),
+        stop_flag: stop_flag.clone(),
     };
     // Ctrl+C, SIGTERM and SIGHUP stop the WM through its ordinary path:
     // the loop ends, started programs are stopped, the server goes down.
-    let signal_stop = Arc::clone(&stop_flag);
+    let signal_stop = stop_flag.clone();
     if let Err(error) = ctrlc::set_handler(move || {
-        *signal_stop
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        signal_stop.ask();
     }) {
         log::warn!("No signal handler: {error}");
     }
@@ -305,18 +308,13 @@ fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.to_string());
     }
     // The server stops with the WM.
-    *stop_flag
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    stop_flag.ask();
     // It is given a moment to say goodbye, and no more: it waits for the
     // programs that listen to it (the shell, the studio) to hang up, and
     // those wait for the window manager to go. The process ending is
     // what ends them all.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-    while !server_thread.is_finished() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    if server_thread.is_finished() {
+    let moment = std::time::Duration::from_millis(1500);
+    if server_ended.recv_timeout(moment) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
         let _ = server_thread.join();
     } else {
         log::info!("Programs are still listening; ending without waiting for them");

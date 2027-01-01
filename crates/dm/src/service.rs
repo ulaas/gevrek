@@ -522,6 +522,7 @@ fn login<M: Machine>(
         machine.cancel_fingerprint();
         let since = Instant::now();
         while FINGERING.load(Ordering::SeqCst) && since.elapsed() < FOR_THE_FINGER {
+            // (PAM gives up in its own time and tells only its own thread.)
             std::thread::sleep(Duration::from_millis(10));
         }
     }

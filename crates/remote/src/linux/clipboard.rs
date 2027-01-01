@@ -58,6 +58,7 @@ pub fn start(screen: Arc<Screen>, manners: Arc<Mutex<Manners>>) -> Result<()> {
                 }
             }
             drop(screen);
+            // (Whether somebody came, or the clipboard is shared now.)
             std::thread::sleep(Duration::from_millis(500));
         })?;
     Ok(())

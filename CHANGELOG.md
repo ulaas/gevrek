@@ -99,6 +99,10 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   display no longer has the other displays' pictures put together again.
 - **Safer against broken programs on Linux.** A made-up keyboard whose layout is
   not as long as it says is refused; it could end the whole session.
+- **Quieter at rest.** A desktop nobody touches is left alone by gevrek too:
+  the shell asks Windows for what plays and no longer for every sound device,
+  and on Linux the window manager sleeps until something is due. What both
+  cost is written into their logs every five minutes.
 
 ## 0.8.7 (2026-12-30)
 

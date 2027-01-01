@@ -1200,6 +1200,7 @@ pub mod client {
             {
                 Ok(file) => Some(file),
                 Err(_) => {
+                    // (Nothing tells when somebody listens at a pipe that is not there.)
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     None
                 }

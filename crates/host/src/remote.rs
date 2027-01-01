@@ -207,6 +207,7 @@ impl RemoteDesktop {
         let off = RemoteConfig::default();
         while !self.ending.is_empty() {
             self.tick(&off);
+            // (A child is waited for with a limit only by looking.)
             std::thread::sleep(Duration::from_millis(10));
         }
     }

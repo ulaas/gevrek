@@ -58,6 +58,7 @@ fn plymouth(words: &[&str], within: Duration) -> bool {
                 return status.success();
             }
             Ok(None) if since.elapsed() < within => {
+                // (A child is waited for with a limit only by looking.)
                 std::thread::sleep(Duration::from_millis(20));
             }
             other => {

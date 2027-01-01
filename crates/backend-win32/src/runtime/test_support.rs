@@ -139,7 +139,7 @@ pub(crate) fn test_runtime(config: Config) -> ManuallyDrop<Runtime> {
         host: gevrek_host::wm::HostState {
             config_receiver: Some(config_receiver),
             command_receiver: Some(manual_command_receiver),
-            stop_flag: Some(Arc::new(Mutex::new(false))),
+            stop_flag: Some(gevrek_host::stopping::Stop::new()),
             pause_flag: Some(Arc::new(Mutex::new(false))),
             ..Default::default()
         },

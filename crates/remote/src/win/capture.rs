@@ -69,6 +69,7 @@ pub fn run(of: &Of) {
             log::warn!("{} cannot be captured now: {error:#}", of.device);
             said = true;
         }
+        // (Not again and again at once.)
         std::thread::sleep(Duration::from_millis(250));
     }
 }

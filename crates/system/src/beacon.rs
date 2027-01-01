@@ -98,6 +98,9 @@ impl Watch {
             .ok()?;
         let output = child.stdout.take()?;
         let (tell, told) = std::sync::mpsc::channel();
+        // (Whoever starts it looks at what it tells: woken for it, where it
+        // rests by `park_timeout`.)
+        let looks = std::thread::current();
         let read = std::thread::Builder::new()
             .name("gevrek-beacon".to_string())
             .spawn(move || {
@@ -108,6 +111,7 @@ impl Watch {
                             if tell.send(state).is_err() {
                                 break;
                             }
+                            looks.unpark();
                         }
                         Err(error) => log::debug!("beacon says {line:?}: {error}"),
                     }
@@ -180,6 +184,7 @@ pub fn go_to(pane: u64, session: &str, shown: bool) {
                 if went {
                     break;
                 }
+                // (The window that was just opened does not say when it can be asked.)
                 std::thread::sleep(Duration::from_millis(300));
             }
             // (Waited for, so that nothing of it stays behind on Linux.)

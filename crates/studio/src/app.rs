@@ -27,7 +27,7 @@ struct SearchEntry {
 
 static SEARCH: std::sync::LazyLock<Vec<SearchEntry>> = std::sync::LazyLock::new(|| {
     gevrek_schema::catalogue()
-        .into_iter()
+        .iter()
         .filter_map(|setting| {
             let page = Page::of(&setting.pointer)?;
             let keywords = format!(
@@ -53,7 +53,7 @@ static SEARCH: std::sync::LazyLock<Vec<SearchEntry>> = std::sync::LazyLock::new(
                 .map(|line| format!("        {line}"))
                 .unwrap_or_default();
             Some(SearchEntry {
-                pointer: setting.pointer,
+                pointer: setting.pointer.clone(),
                 label,
                 detail,
                 keywords,
@@ -3255,6 +3255,7 @@ impl eframe::App for Studio {
                     )
                 });
                 if !answered {
+                    // (The program ends: for a moment only, until the line has answered.)
                     std::thread::sleep(Duration::from_millis(20));
                 }
             }
@@ -3907,6 +3908,73 @@ mod tests {
         )
         .expect("the person's list");
         gevrek_system::default_apps::Table::at(places, Vec::new())
+    }
+
+    /// What a frame of each page costs, and which ask for the next one by
+    /// themselves (of the configuration `GEVREK_COSTS_OF` names, a copy).
+    /// Numbers, no check: `cargo test --release -p gevrek-studio
+    /// --lib what_a_page_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints numbers"]
+    fn what_a_page_costs() {
+        let nowhere = std::path::Path::new("/nonexistent/gevrek-studio-costs");
+        let context = egui::Context::default();
+        let mut studio = Studio::new(
+            &context,
+            Options {
+                source: Source::File(
+                    std::env::var_os("GEVREK_COSTS_OF")
+                        .map_or_else(|| nowhere.join("config.json"), Into::into),
+                ),
+                page: Page::Overview,
+                appearance: nowhere.join("appearance.json"),
+                script: Vec::new(),
+            },
+        );
+        studio.simple = false;
+        studio.appearance.system_font = false;
+        let mut time = 10.0;
+        let mut costs = Vec::new();
+        for page in Page::ALL {
+            studio.page = page;
+            let mut took = Vec::new();
+            let mut again = Duration::MAX;
+            for _ in 0..40 {
+                time += 0.5;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 860.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let begun = Instant::now();
+                let mut output = context.run_ui(input, |ui| studio.frame(ui));
+                took.push(begun.elapsed());
+                output.textures_delta.clear();
+                again = output
+                    .viewport_output
+                    .values()
+                    .map(|viewport| viewport.repaint_delay)
+                    .min()
+                    .unwrap_or(Duration::MAX);
+            }
+            took.sort();
+            costs.push((took[took.len() / 2], page, again));
+        }
+        costs.sort_by_key(|cost| std::cmp::Reverse(cost.0));
+        for (took, page, again) in costs {
+            println!(
+                "{:>7.2} ms  {page:?}  {}",
+                took.as_secs_f64() * 1000.0,
+                if again < Duration::from_secs(60) {
+                    format!("again after {again:?}")
+                } else {
+                    String::new()
+                }
+            );
+        }
     }
 
     /// Every page as a picture, compared with the one that is kept of

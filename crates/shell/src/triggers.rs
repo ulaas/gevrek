@@ -54,7 +54,7 @@ impl Wanted {
 #[derive(Default)]
 pub struct Triggers {
     wanted: Wanted,
-    stop: Option<Arc<AtomicBool>>,
+    stop: Option<(Arc<AtomicBool>, std::thread::Thread)>,
 }
 
 impl Drop for Triggers {
@@ -71,8 +71,9 @@ fn command(happening: Happening) -> Option<String> {
 
 impl Triggers {
     fn stop_thread(&mut self) {
-        if let Some(stop) = self.stop.take() {
+        if let Some((stop, thread)) = self.stop.take() {
             stop.store(true, Ordering::Release);
+            thread.unpark();
         }
     }
 
@@ -100,7 +101,7 @@ impl Triggers {
                 })
             });
         match started {
-            Ok(_) => self.stop = Some(stop),
+            Ok(thread) => self.stop = Some((stop, thread.thread().clone())),
             Err(error) => log::warn!("nothing looks at what the graph waits for: {error}"),
         }
     }
@@ -123,12 +124,16 @@ fn look(wanted: &Wanted, ended: &AtomicBool, tell: &mut impl FnMut(Happening)) {
     let mut battery = None;
     let mut panes = wanted.panes.then(Panes::default);
     let mut due = Instant::now();
+    // (Files and the battery are looked at; beacon tells, and is only
+    // started again by the clock.)
+    let by_looking = !files.is_empty() || wanted.battery;
+    let every = Duration::from_secs(if by_looking { 1 } else { 10 });
     while !ended.load(Ordering::Acquire) {
         if let Some(panes) = &mut panes {
             panes.look().into_iter().for_each(&mut *tell);
         }
         if Instant::now() >= due {
-            due = Instant::now() + Duration::from_secs(1);
+            due = Instant::now() + every;
             for file in &mut files {
                 if file.changed(stamp(&file.path)) {
                     tell(Happening::FileChanged {
@@ -142,7 +147,9 @@ fn look(wanted: &Wanted, ended: &AtomicBool, tell: &mut impl FnMut(Happening)) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(250));
+        // (Woken before by what beacon tells, and when the configuration
+        // is another. It looked around four times a second.)
+        std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
     }
 }
 

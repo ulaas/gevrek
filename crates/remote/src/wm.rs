@@ -52,6 +52,7 @@ fn answer<T>(link: &Link, mut is: impl FnMut(Event) -> Option<T>) -> Option<T> {
         if let Some(answer) = link.poll().into_iter().find_map(&mut is) {
             return Some(answer);
         }
+        // (The line is read by looking; the answer is a moment away.)
         std::thread::sleep(Duration::from_millis(5));
     }
     None

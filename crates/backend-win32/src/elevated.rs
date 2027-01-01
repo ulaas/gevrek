@@ -56,10 +56,11 @@ pub fn window_is_elevated(window: isize) -> bool {
         known.clear();
     }
     let answer = beyond_reach(false, system::elevated(process));
-    if answer {
+    let before = known.insert(process, (answer, std::time::Instant::now()));
+    // (Said once of each: it is asked again every few seconds.)
+    if answer && before.is_none_or(|(before, _)| !before) {
         log::debug!("process {process} runs as an administrator");
     }
-    known.insert(process, (answer, std::time::Instant::now()));
     answer
 }
 
@@ -212,6 +213,7 @@ pub fn install_helper_task(
                 Err(error) if tries >= 20 => return Err(error.into()),
                 Err(_) => {
                     tries += 1;
+                    // (The old one may run still for a moment, and nothing tells when its file is let go of.)
                     std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             }

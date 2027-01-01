@@ -8,6 +8,27 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// When the program began, for what is said of how long things took after.
+static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static LAID_OUT: std::sync::Once = std::sync::Once::new();
+
+/// The program begins: called first of all.
+pub fn began() {
+    BEGAN.get_or_init(std::time::Instant::now);
+}
+
+/// Workspaces were laid out: the first time is written into the log.
+pub(crate) fn laid_out() {
+    LAID_OUT.call_once(|| {
+        if let Some(began) = BEGAN.get() {
+            log::info!(
+                "the first layout is there {} ms after the start",
+                began.elapsed().as_millis()
+            );
+        }
+    });
+}
+
 /// What is counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Counted {

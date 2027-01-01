@@ -146,7 +146,7 @@ const TOLD_WITHOUT_A_BLANK: std::time::Duration = std::time::Duration::from_mill
 /// How often it looks when nothing moves and nothing asked for a frame:
 /// a frame that is asked for is drawn after the event that asked (see the
 /// loop in [`run`]), so this only has to bring the safety redraw.
-const IDLE_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+const IDLE_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What a frame may use of the display device: a window that covers the
 /// display goes to it as it is, and the pointer has its own plane. Overlay
@@ -159,7 +159,7 @@ const FRAME_FLAGS: FrameFlags =
 
 /// Everything is drawn again at least this often even when nothing asked
 /// for it, so that a change that forgot to ask shows up.
-const SAFETY_REDRAW: std::time::Duration = std::time::Duration::from_millis(500);
+const SAFETY_REDRAW: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Run the compositor on the hardware of this seat until it is asked to
 /// stop. `build` makes the state for the display; `ready` is called once
@@ -541,6 +541,7 @@ pub fn run(
             log::warn!("flush: {error}");
         }
         state.tidy_popups();
+        state.pace_host();
     })?;
     state.shutdown();
     Ok(())

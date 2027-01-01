@@ -156,6 +156,13 @@ impl StartupProcessManager {
         }
     }
 
+    /// Whether a program is to be started at a time of its own.
+    pub fn waits(&self) -> bool {
+        self.records
+            .values()
+            .any(|record| record.next_launch.is_some())
+    }
+
     pub fn tick(&mut self) {
         let now = Instant::now();
         for id in self.order.clone() {

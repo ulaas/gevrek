@@ -7,9 +7,11 @@
 //! this thread's own windows, or for the time after which the next pass is
 //! due anyway.
 //!
-//! Much of a pass still looks things up instead of being told (the
-//! foreground window, the configuration file, the stop and pause flags,
-//! started programs), so an idle loop passes every [`IDLE_INTERVAL`]. While
+//! Some of a pass still looks things up instead of being told, so an idle
+//! loop passes every [`IDLE_INTERVAL`]: whether the configuration file or
+//! the system's wallpaper is another, whether a started program has ended
+//! or is due, whether another bar came, whether a window that was dragged
+//! or moved has come to rest, and windows that went without a word. While
 //! something moves, and for [`SETTLE`] after the last work, it passes once
 //! a frame as before.
 //!
@@ -36,16 +38,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// The longest an idle loop waits before it looks around on its own.
-pub const IDLE_INTERVAL: Duration = Duration::from_millis(250);
+pub const IDLE_INTERVAL: Duration = Duration::from_millis(500);
 
 /// How long after the last work the loop keeps passing once a frame: what
 /// follows work (a window settling into its place, a layout still to be
 /// made) is often seen by looking, not announced.
 pub const SETTLE: Duration = Duration::from_millis(500);
-
-/// The state the clients read is put together at least this often,
-/// whatever happened: for what changes without anything saying so.
-pub const STATE_AT_THE_LATEST: Duration = Duration::from_secs(10);
 
 /// What a pass found, as far as the next wait depends on it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -323,7 +321,7 @@ mod tests {
 
     #[test]
     fn a_frame_longer_than_the_idle_interval_is_kept() {
-        let slow = Duration::from_millis(250);
+        let slow = IDLE_INTERVAL + Duration::from_millis(1);
         assert_eq!(interval(slow, Activity::default()), slow);
         assert_eq!(
             interval(

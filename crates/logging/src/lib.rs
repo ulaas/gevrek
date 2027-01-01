@@ -24,6 +24,8 @@ use gevrek_model::settings::DebugLog;
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
 
+pub mod numbers;
+
 /// What the build said with `GEVREK_DEBUG_LOG`: `Some(true)` on,
 /// `Some(false)` off, `None` not said.
 pub fn build_says() -> Option<bool> {

@@ -270,10 +270,7 @@ impl MacRuntime {
                 passes = 0;
                 counted = Instant::now();
             }
-            let due = self.host.last_published.elapsed() >= Duration::from_secs(1);
-            if due || self.host.state_stale.get() {
-                self.publish_state(None);
-            }
+            self.publish_when_due(false, None);
         }
         self.shutdown();
         Ok(())

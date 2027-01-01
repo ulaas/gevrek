@@ -68,6 +68,7 @@ impl Executor {
         let monitors: Vec<crate::outputs::MonitorHandle> =
             self.pending_layout_monitors.drain().collect();
 
+        crate::counts::laid_out();
         for monitor_handle in monitors {
             let work_area = if let Some(area) =
                 monitor_manager.get_adjusted_work_area(monitor_handle, window_manager)

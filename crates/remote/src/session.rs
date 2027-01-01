@@ -624,6 +624,7 @@ impl<'a> Painter<'a> {
                 continue;
             }
             if let Some(early) = next.checked_duration_since(Instant::now()) {
+                // (Until the next picture is due; short, as a key answered goes first.)
                 std::thread::sleep(early.min(Duration::from_millis(5)));
                 continue;
             }

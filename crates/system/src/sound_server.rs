@@ -219,11 +219,34 @@ impl Server {
         self.level(device)
     }
 
+    fn playing(&mut self) -> Option<Vec<Stream>> {
+        let playing: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
+        let streams = playing
+            .iter()
+            .map(|stream| Stream {
+                id: stream.index,
+                // (The program's file, as the program says it.)
+                program: stream
+                    .props
+                    .get(Prop::ApplicationProcessBinary)
+                    .map(text)
+                    .unwrap_or_default(),
+                name: stream
+                    .props
+                    .get(Prop::ApplicationName)
+                    .map(text)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| text(stream.name.as_bytes())),
+                level: level_of(&stream.cvolume, stream.muted),
+            })
+            .collect();
+        Some(streams)
+    }
+
     fn mixer(&mut self) -> Option<Mixer> {
         let info: protocol::ServerInfo = self.ask(&Command::GetServerInfo)?;
         let sinks: protocol::SinkInfoList = self.ask(&Command::GetSinkInfoList)?;
         let sources: protocol::SourceInfoList = self.ask(&Command::GetSourceInfoList)?;
-        let playing: protocol::SinkInputInfoList = self.ask(&Command::GetSinkInputInfoList)?;
         let called = |description: &Option<CString>, name: &CString| {
             description
                 .as_ref()
@@ -250,25 +273,7 @@ impl Server {
                     chosen: Some(&source.name) == info.default_source_name.as_ref(),
                 })
                 .collect(),
-            streams: playing
-                .iter()
-                .map(|stream| Stream {
-                    id: stream.index,
-                    // (The program's file, as the program says it.)
-                    program: stream
-                        .props
-                        .get(Prop::ApplicationProcessBinary)
-                        .map(text)
-                        .unwrap_or_default(),
-                    name: stream
-                        .props
-                        .get(Prop::ApplicationName)
-                        .map(text)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| text(stream.name.as_bytes())),
-                    level: level_of(&stream.cvolume, stream.muted),
-                })
-                .collect(),
+            streams: self.playing()?,
         })
     }
 
@@ -385,6 +390,11 @@ pub fn change(device: Device, by_percent: i32) -> Option<Level> {
 
 pub fn toggle_mute(device: Device) -> Option<Level> {
     with(|server| server.change(device, |_| None, |muted| Some(!muted)))
+}
+
+/// The programs that play now.
+pub fn playing() -> Option<Vec<Stream>> {
+    with(Server::playing)
 }
 
 pub fn mixer() -> Option<Mixer> {

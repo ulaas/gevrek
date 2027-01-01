@@ -128,6 +128,7 @@ pub fn run(
             log::warn!("flush: {error}");
         }
         state.tidy_popups();
+        state.pace_host();
     })?;
     state.shutdown();
     Ok(())

@@ -188,7 +188,7 @@ fn commands_and_configurations_from_the_ipc_server_reach_the_wm() {
     let (command_sender, command_receiver) = std::sync::mpsc::channel();
     let (config_publisher, config_watch) = config_channel(harness.state.config.clone());
     let overlay_data = Arc::new(Mutex::new(None));
-    let stop_flag = Arc::new(Mutex::new(false));
+    let stop_flag = gevrek_host::stopping::Stop::new();
     harness.state.attach_host(HostLinks {
         config_receiver,
         command_receiver,
@@ -196,7 +196,7 @@ fn commands_and_configurations_from_the_ipc_server_reach_the_wm() {
         config_path: None,
         overlay_data: Arc::clone(&overlay_data),
         pause_flag: Arc::new(Mutex::new(false)),
-        stop_flag: Arc::clone(&stop_flag),
+        stop_flag: stop_flag.clone(),
     });
 
     // The state snapshot is published for the server to read.
@@ -271,7 +271,7 @@ fn commands_and_configurations_from_the_ipc_server_reach_the_wm() {
     assert_eq!(config_watch.borrow().revision, applied);
 
     // The stop flag ends the loop.
-    *stop_flag.lock().unwrap() = true;
+    stop_flag.ask();
     assert!(!harness.state.host_tick());
 }
 

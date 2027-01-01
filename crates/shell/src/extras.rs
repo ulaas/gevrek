@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 /// How often the machine's load, its graphics card and what is playing
 /// are looked at.
 const EVERY: Duration = Duration::from_secs(2);
+/// How often, while something is waited for that only time brings.
+const BY_THE_CLOCK: Duration = Duration::from_secs(1);
 
 /// What a line of a program's is cut off at, in letters: a panel is no
 /// place for more.
@@ -153,6 +155,7 @@ pub fn start(command: &[String]) -> bool {
 /// The thread, for as long as this lives.
 pub struct Watch {
     stop: Arc<AtomicBool>,
+    thread: std::thread::Thread,
     wanted: Wanted,
 }
 
@@ -166,6 +169,7 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.thread.unpark();
     }
 }
 
@@ -240,8 +244,9 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                     // (Asked once where it is not to be asked again.)
                     *due = custom.every().map(|every| Instant::now() + every);
                 }
-                // (In short steps: ended when the panels are others, the
-                // thread is gone within a moment, not after its wait.)
+                // (Woken before, by the end of this thread and by every line
+                // that comes in of beacon or of a program that runs on. It
+                // looked four times a second whether there was one.)
                 let until = Instant::now() + EVERY;
                 while Instant::now() < until && !ended.load(Ordering::Acquire) {
                     // (In each of these steps: what waits for the person is
@@ -254,12 +259,23 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                             tell(News::Custom((*id).clone(), said));
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(250));
+                    // (What beacon runs is told of once it has run for a
+                    // while, and a program that ended is started again in
+                    // its time: by the clock, no line says so.)
+                    let by_the_clock = panes.is_some() || !live.is_empty();
+                    let step = if by_the_clock { BY_THE_CLOCK } else { EVERY };
+                    std::thread::park_timeout(
+                        step.min(until.saturating_duration_since(Instant::now())),
+                    );
                 }
             }
         });
     match started {
-        Ok(_) => Some(Watch { stop, wanted }),
+        Ok(thread) => Some(Watch {
+            stop,
+            thread: thread.thread().clone(),
+            wanted,
+        }),
         Err(error) => {
             log::warn!("nothing looks at what the panel's modules show: {error}");
             None

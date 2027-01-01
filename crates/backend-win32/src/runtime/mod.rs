@@ -148,8 +148,9 @@ fn display_trial_length() -> std::time::Duration {
 /// are asked for; the picture is opened only when it is another).
 const WALLPAPER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How often other programs are looked for (`conflicts::notices`).
-const NOTICE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often other programs are looked for (`conflicts::notices`): the list
+/// of every process takes 8 ms to read, and what is said of them can wait.
+const NOTICE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long after the focus left a window its closing still counts as the
 /// closing of the focused window (see `output_that_lost_its_focus`).
@@ -280,7 +281,7 @@ fn drag_key_held(modifier: crate::dwm::DragKey) -> bool {
 /// with the server, where requests and commands come from, the state it
 /// tells, and who hears what the graph logs and runs.
 pub struct RuntimeLines {
-    pub stop_flag: Arc<Mutex<bool>>,
+    pub stop_flag: gevrek_host::stopping::Stop,
     pub pause_flag: Arc<Mutex<bool>>,
     pub log_entries: Arc<Mutex<Vec<LogEntry>>>,
     pub config_receiver: Receiver<config_store::ConfigRequest>,
@@ -293,7 +294,7 @@ pub struct RuntimeLines {
 impl Runtime {
     pub fn new(
         config: Config,
-        stop_flag: Arc<Mutex<bool>>,
+        stop_flag: gevrek_host::stopping::Stop,
         pause_flag: Arc<Mutex<bool>>,
         log_entries: Arc<Mutex<Vec<LogEntry>>>,
         config_receiver: Receiver<config_store::ConfigRequest>,
@@ -584,9 +585,6 @@ impl Runtime {
         // Main event loop
         log::info!("Entering main event loop");
         let mut iteration = 0u64;
-        let mut last_overlay_update = std::time::Instant::now();
-        // What the state has that only looking finds, as of the last look.
-        let mut looked_before: Option<u64> = None;
         let mut last_fps_update = std::time::Instant::now();
         let mut iterations_since_fps_update = 0u64;
         let mut last_ffm_window: Option<crate::dwm::WindowHandle> = None;
@@ -735,23 +733,6 @@ impl Runtime {
                 last_fps_update = std::time::Instant::now();
             }
 
-            // The state is told when something was told or done (see
-            // `state_stale` below). What is only seen by looking (a
-            // notice, a started program that ended, the touchpad) is
-            // looked at once a second, which costs next to nothing, and
-            // the state is put together when that is other than it was;
-            // and now and then whatever happened, for what nothing says.
-            // (It used to be put together every second, with every
-            // window asked about anew, on a desktop where nothing moved.)
-            if last_overlay_update.elapsed() >= std::time::Duration::from_secs(1) {
-                last_overlay_update = std::time::Instant::now();
-                let looked = self.looked_at();
-                let other = looked_before != Some(looked);
-                looked_before = Some(looked);
-                if other || self.host.last_published.elapsed() >= wait::STATE_AT_THE_LATEST {
-                    self.publish_state(None);
-                }
-            }
             pass_times.looked(Look::State, std::time::Instant::now());
 
             self.apply_configuration_changes();
@@ -1439,9 +1420,9 @@ impl Runtime {
             // Readers see every configuration change made during this pass.
             self.publish_config_if_changed();
             // And the state, where something was told or done in it.
-            if self.host.state_stale.get() {
-                self.publish_state(state_told_for.take());
-            }
+            // (What is only seen by looking is looked at once a second.)
+            let why = state_told_for.take();
+            self.publish_when_due(false, why);
 
             self.window_manager.tick_effects();
 
@@ -2739,20 +2720,6 @@ impl WmHost for Runtime {
         _steps: &[gevrek_host::input_injection::InjectedInput],
     ) -> Result<()> {
         anyhow::bail!("Made-up input is not taken on Windows; send real input through the system")
-    }
-}
-
-impl Runtime {
-    /// What the published state has that no event tells of, as one
-    /// number: another number, another state. (Not the passes a second:
-    /// they are never the same twice, and no reason to tell anybody.)
-    fn looked_at(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut system = gevrek_host::wm::WmHost::system_state(self);
-        system.event_loop_fps = 0.0;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        format!("{system:?}{:?}", self.host.startup.states()).hash(&mut hasher);
-        hasher.finish()
     }
 }
 

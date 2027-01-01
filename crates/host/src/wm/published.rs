@@ -3,8 +3,9 @@
 //! to tell the person at the machine.
 //!
 //! It is published into the slot the server hands out (`GetOverlayData`,
-//! `QueryState`), now and then and whenever something was told or done
-//! (`HostState::state_stale`). Subscribers hear what changed of the outputs
+//! `QueryState`) whenever something was told or done
+//! (`HostState::state_stale`), and where what no event tells of is other
+//! than it was ([`Published::publish_when_due`]). Subscribers hear what changed of the outputs
 //! (`overlay_data::changes`) and of the notices as it is published.
 
 use super::WmHost;
@@ -14,6 +15,19 @@ use gevrek_engine::overlay_data::{
     DisplayFrames, GestureProgressData, KeyboardLayoutNow, Notice, OverlayData, RuleStateData,
     StartupStateData,
 };
+use std::time::{Duration, Instant};
+
+/// The state is published at least this often, whatever happened: for what
+/// changes without anything saying so.
+const AT_THE_LATEST: Duration = Duration::from_secs(10);
+
+/// How often what no event tells of is looked at (a notice, a started
+/// program that ended, the touchpad): it costs next to nothing.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// How often the state is published at most for what goes on many times a
+/// second (`HostState::state_soon`).
+pub const SOON: Duration = Duration::from_millis(250);
 
 /// What only the system knows of the published state.
 #[derive(Debug, Clone, Default)]
@@ -58,9 +72,50 @@ pub(super) fn windows_seen(
 
 /// The host's publishing, for every backend.
 pub trait Published: WmHost {
+    /// At the end of a pass: publish the state where there is a reason to
+    /// (`told`: the pass has one). Returns whether it was.
+    ///
+    /// (It used to be put together every second, on Linux four times a
+    /// second, with every window asked about anew, on a desktop where
+    /// nothing moved.)
+    fn publish_when_due(&mut self, told: bool, why: Option<String>) -> bool {
+        let host = self.host();
+        let since = host.last_published.elapsed();
+        let mut due = told || host.state_stale.get() || host.state_soon.get() && since >= SOON;
+        if host.looked.elapsed() >= LOOK_EVERY {
+            let looked = Some(self.looked_at());
+            let host = self.parts().host;
+            host.looked = Instant::now();
+            due |= host.looked_before != looked || since >= AT_THE_LATEST;
+            host.looked_before = looked;
+        }
+        if due {
+            self.publish_state(why);
+        }
+        due
+    }
+
+    /// What the published state has that no event tells of, as one number:
+    /// another number, another state. (Not the passes a second, nor the
+    /// frames a display was given: they are never the same twice, and no
+    /// reason to tell anybody.)
+    fn looked_at(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut system = self.system_state();
+        system.event_loop_fps = 0.0;
+        for display in &mut system.frames {
+            display.direct = 0;
+            display.composed = 0;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{system:?}{:?}", self.host().startup.states()).hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Publish the state the clients read, now; `last_event` says why.
     fn publish_state(&mut self, last_event: Option<String>) {
         self.host().state_stale.set(false);
+        self.host().state_soon.set(false);
         if self.host().overlay.is_none() {
             return;
         }
@@ -127,7 +182,7 @@ pub trait Published: WmHost {
             })
             .unwrap_or_default();
         let parts = self.parts();
-        parts.host.last_published = std::time::Instant::now();
+        parts.host.last_published = Instant::now();
         let gestures = &parts.config.desktop.gestures;
         let mut data = OverlayData {
             timestamp: std::time::SystemTime::now(),

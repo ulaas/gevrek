@@ -41,6 +41,7 @@ pub fn start(screen: Arc<Screen>, manners: Arc<Mutex<Manners>>) -> Result<()> {
             // others: then it is begun again.)
             if let Err(error) = capture::run(&screen, &manners) {
                 log::warn!("the displays cannot be captured now: {error:#}");
+                // (Not again and again at once.)
                 std::thread::sleep(Duration::from_millis(500));
             }
         })?;
