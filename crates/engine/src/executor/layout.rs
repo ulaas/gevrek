@@ -768,7 +768,7 @@ impl Executor {
         handle: WindowHandle,
         monitor_handle: MonitorHandle,
     ) -> Result<()> {
-        log::debug!("🔄 Re-tiling window on monitor {:?}", monitor_handle);
+        log::debug!("Re-tiling window on monitor {:?}", monitor_handle);
 
         // A window that already has its tile on this output's workspace
         // on screen (it was dragged and let go where it was, or resized)
@@ -877,14 +877,14 @@ impl Executor {
             if was_floating {
                 // Window was floating - keep it floating (don't add to containers)
                 workspace.add_floating_window(handle);
-                log::debug!("   ✅ Window re-added as FLOATING (doesn't affect tiling)");
+                log::debug!("   Window re-added as FLOATING (doesn't affect tiling)");
             } else {
                 // Window was tiled - add to containers and retile
                 // CRITICAL: Preserve order by inserting at old position if available
                 if let Some(idx) = old_container_idx {
                     workspace.add_window_at(handle, idx);
                     log::debug!(
-                        "   ✅ Window re-added at SAME POSITION {} (order preserved)",
+                        "   Window re-added at SAME POSITION {} (order preserved)",
                         idx
                     );
                 } else {
@@ -895,7 +895,7 @@ impl Executor {
                 self.apply_workspace_layout_and_position(workspace, work_area, window_manager)?;
                 log::debug!("   Applied {:?} layout to workspace", workspace.layout);
 
-                log::debug!("✅ Window successfully tiled in workspace!");
+                log::debug!("Window successfully tiled in workspace!");
             }
         }
 

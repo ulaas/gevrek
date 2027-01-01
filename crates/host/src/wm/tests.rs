@@ -220,6 +220,16 @@ fn a_submap_the_configuration_has_not_is_refused_and_told() {
 }
 
 #[test]
+fn nothing_beyond_the_last_window_is_told_apart_from_a_fault() {
+    use gevrek_engine::commands::NothingThere;
+    let nothing = anyhow::Error::from(NothingThere("No window exists in the requested direction"));
+    assert!(nothing.is::<NothingThere>());
+    // (Who asked is told the same words.)
+    assert!(nothing.to_string().contains("requested direction"));
+    assert!(nothing.context("the key at the edge").is::<NothingThere>());
+}
+
+#[test]
 fn a_key_runs_its_binding() {
     let mut host = TestHost::new(with_submap());
     host.refresh_bindings().unwrap();

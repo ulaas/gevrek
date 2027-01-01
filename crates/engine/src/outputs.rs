@@ -841,7 +841,6 @@ impl Outputs {
     /// Workspaces should be created by OnStartup nodes or ensure_default_workspaces()
     pub fn replace_monitors(&mut self, current: Vec<MonitorInfo>) {
         self.window_places.get_mut().take();
-        // log::info!("=== Refreshing Monitor Configuration ===");
 
         self.monitors.clear();
         self.primary_monitor = None;
@@ -883,14 +882,6 @@ impl Outputs {
         }
 
         log::info!("Detected {} monitor(s)", self.monitors.len());
-        // for (handle, info) in &self.monitors {
-        //     let ws_count = self.workspaces.get(handle).map(|r| r.len()).unwrap_or(0);
-        //     log::info!("  Monitor '{}': {}x{} at ({}, {}), Work area: {}x{} at ({}, {}), {} workspaces",
-        //         info.name,
-        //         info.width, info.height, info.x, info.y,
-        //         info.work_width, info.work_height, info.work_x, info.work_y,
-        //         ws_count);
-        // }
     }
 
     pub fn get_monitor_count(&self) -> usize {
@@ -1368,7 +1359,7 @@ impl Outputs {
 
                     if reason.is_some() && workspace.remove_window(window) {
                         if is_border {
-                            log::warn!("⚠️  Removed BORDER window {:?} from workspace '{}' on monitor {:?} (should never happen!)",
+                            log::warn!("Removed BORDER window {:?} from workspace '{}' on monitor {:?} (should never happen!)",
                                     window, workspace.name, monitor);
                         } else if !window_exists {
                             log::debug!("Removed non-existent/destroyed window {:?} from workspace '{}' on monitor {:?}",

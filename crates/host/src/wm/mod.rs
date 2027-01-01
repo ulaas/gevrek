@@ -31,6 +31,20 @@
 //! a system that has no picker of windows answers `pick_window` with an
 //! error that says so.
 
+/// Say in the log that what was asked was not done: who asked, what, why. A
+/// key at the edge of the desktop, with nothing beyond it, is no fault.
+pub fn say_not_done(who: &str, asked: &dyn std::fmt::Debug, why: &anyhow::Error) {
+    let level = if why.is::<gevrek_engine::commands::NothingThere>() {
+        log::Level::Debug
+    } else {
+        log::Level::Warn
+    };
+    log::log!(
+        level,
+        "{who} asked for {asked:?}, which was not done: {why:#}"
+    );
+}
+
 pub mod bindings;
 pub mod commands;
 pub mod configuration;

@@ -59,7 +59,7 @@ impl Executor {
         // A restore whose EVENT_SYSTEM_MINIMIZEEND never arrived.
         if self.window_state.get(handle).minimized && !queries(window_manager).is_minimized(handle)
         {
-            log::debug!("🔼 Window restored (detected via LOCATIONCHANGE)");
+            log::debug!("Window restored (detected via LOCATIONCHANGE)");
             self.on_window_restored(window_manager, monitor_manager, handle)?;
             // Don't process the normal move event for a restored window
             return Ok(true);
@@ -326,7 +326,7 @@ impl Executor {
                 let is_unmanaged = monitor_manager.find_window(handle).is_none();
                 if is_floating || is_unmanaged {
                     log::debug!(
-                        "📍 Floating/unmanaged window - keeping at current position (drag timeout)"
+                        "Floating/unmanaged window - keeping at current position (drag timeout)"
                     );
                     // (As when the drag's end is told: on another output
                     // it is that output's workspace's. Left out here, it
@@ -1315,7 +1315,7 @@ impl Executor {
                             };
 
                         if is_first_resize {
-                            log::debug!("🔧 User is RESIZING window (size changed during drag)");
+                            log::debug!("User is RESIZING window (size changed during drag)");
                         }
 
                         // Handle live resize - adjust adjacent windows
@@ -1817,7 +1817,7 @@ impl Executor {
         tile_swapper: &mut TileSwapper,
         handle: WindowHandle,
     ) -> Result<()> {
-        log::debug!("🎯 DRAG ENDED - User released window");
+        log::debug!("DRAG ENDED - User released window");
 
         // In the overview the windows lie where the overview put them:
         // a drag there ends without the workspace being laid out as tiles.
@@ -1835,7 +1835,7 @@ impl Executor {
             let is_unmanaged = monitor_manager.find_window(handle).is_none();
             if is_floating || is_unmanaged {
                 log::debug!(
-                    "📍 Window is {} - keeping at drop position",
+                    "Window is {} - keeping at drop position",
                     if is_floating { "floating" } else { "unmanaged" }
                 );
                 // Dropped on another output, a floating window belongs to
@@ -1893,7 +1893,7 @@ impl Executor {
                         .unwrap_or(false);
 
                     if was_resized && !monitor_changed {
-                        log::debug!("📐 Tiled window RESIZED - updating split ratios");
+                        log::debug!("Tiled window RESIZED - updating split ratios");
                         if let Some(workspace) =
                             monitor_manager.get_focused_workspace_mut(current_monitor_handle)
                         {
@@ -2021,7 +2021,7 @@ impl Executor {
             Minimize::LeftLayout(_) => {
                 try_effect(window_manager, Effect::HideStackbar(handle));
                 log::debug!(
-                    "🔽 Tiled window {:?} minimized; removed from the layout",
+                    "Tiled window {:?} minimized; removed from the layout",
                     handle
                 );
             }
@@ -2038,7 +2038,7 @@ impl Executor {
         monitor_manager: &mut MonitorManager,
         handle: WindowHandle,
     ) -> Result<()> {
-        log::debug!("🔼 Window restored (via event)");
+        log::debug!("Window restored (via event)");
         // A window of a workspace brought back from the taskbar after it
         // was minimized is one the person works with: the desktop is not
         // shown any more (and the window is not put away as it comes).

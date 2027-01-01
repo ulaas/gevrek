@@ -112,7 +112,7 @@ impl Executor {
                                 let float_rule = FloatRule::new(window_rule);
                                 engine.add_float_rule(float_rule);
                             }
-                            log::debug!("✓ Created {} float rule(s)", rule_count);
+                            log::debug!("Created {} float rule(s)", rule_count);
                         }
                         Some(NodeType::CreateIgnoreRule { .. }) => {
                             use crate::rules::IgnoreRule;
@@ -120,7 +120,7 @@ impl Executor {
                                 let ignore_rule = IgnoreRule::new(window_rule);
                                 engine.add_ignore_rule(ignore_rule);
                             }
-                            log::debug!("✓ Created {} ignore rule(s)", rule_count);
+                            log::debug!("Created {} ignore rule(s)", rule_count);
                         }
                         Some(NodeType::CreateManageRule { .. }) => {
                             use crate::rules::ManageRule;
@@ -128,7 +128,7 @@ impl Executor {
                                 let manage_rule = ManageRule::new(window_rule);
                                 engine.add_manage_rule(manage_rule);
                             }
-                            log::debug!("✓ Created {} manage rule(s)", rule_count);
+                            log::debug!("Created {} manage rule(s)", rule_count);
                         }
                         _ => {}
                     }
@@ -284,7 +284,7 @@ impl Executor {
                     engine.add_system_ignore_rules();
                     let after_count = engine.ignore_rules.len();
                     let added = after_count - before_count;
-                    log::debug!("✓ Applied {} system ignore rules", added);
+                    log::debug!("Applied {} system ignore rules", added);
                     added as f64
                 } else {
                     log::error!("Failed to lock rule engine");

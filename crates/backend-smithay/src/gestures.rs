@@ -355,8 +355,8 @@ impl State {
         self.swipe = None;
         self.swipe_pull = None;
         if let Some(command) = command {
-            if let Err(error) = self.run_command(command) {
-                log::error!("Gesture command failed: {error}");
+            if let Err(error) = self.run_command(command.clone()) {
+                gevrek_host::wm::say_not_done("a gesture", &command, &error);
             }
         }
         // What was pulled and is not on its way by the command now (the

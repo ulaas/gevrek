@@ -1891,7 +1891,7 @@ impl WindowManager {
             if IsWindow(Some(hwnd)).as_bool() {
                 let mut rect = RECT::default();
                 if let Err(e) = GetWindowRect(hwnd, &mut rect) {
-                    log::warn!("Failed to get window rect for move: {}", e);
+                    log::warn!("where window {handle:?} is was not told, it is not moved: {e}");
                     return Ok(()); // Skip this window
                 }
                 let width = rect.right - rect.left;
@@ -1908,8 +1908,7 @@ impl WindowManager {
                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                 ) {
                     log::warn!(
-                        "Failed to move window (might be protected/system window): {}",
-                        e
+                        "window {handle:?} was not moved to {x},{y} (a protected window, or the system's): {e}"
                     );
                     return Ok(()); // Continue without crashing
                 }
@@ -2090,7 +2089,7 @@ impl WindowManager {
                 let adjusted_width = width + left_offset + right_offset;
                 let adjusted_height = height + top_offset + bottom_offset;
 
-                log::trace!("🪟 SetWindowPos: hwnd={:?}, requested=({},{} {}x{}), offsets=({},{},{},{}), adjusted=({},{} {}x{})",
+                log::trace!("SetWindowPos: hwnd={:?}, requested=({},{} {}x{}), offsets=({},{},{},{}), adjusted=({},{} {}x{})",
                     hwnd, x, y, width, height,
                     left_offset, top_offset, right_offset, bottom_offset,
                     adjusted_x, adjusted_y, adjusted_width, adjusted_height);
@@ -2108,8 +2107,7 @@ impl WindowManager {
                     flags,
                 ) {
                     log::warn!(
-                        "Failed to move/resize window (might be protected/system window): {}",
-                        e
+                        "window {handle:?} was not put at {x},{y} {width}x{height} (a protected window, or the system's): {e}"
                     );
                     return Ok(()); // Continue without crashing
                 }
@@ -2123,9 +2121,9 @@ impl WindowManager {
                     handle,
                     crate::dwm::container::Rect::new(x, y, width, height),
                 );
-                log::trace!("✓ SetWindowPos succeeded for hwnd={:?}", hwnd);
+                log::trace!("SetWindowPos succeeded for hwnd={:?}", hwnd);
             } else {
-                log::warn!("⚠️ IsWindow returned false for handle {:?}", handle);
+                log::debug!("window {handle:?} is gone: it is not placed");
             }
         }
         Ok(())
@@ -6489,7 +6487,7 @@ impl WindowManager {
         // CRITICAL: Never create borders for our own border windows!
         // This prevents infinite recursion of borders-for-borders
         if self.is_border_window(handle) {
-            log::warn!("⚠️  Attempted to create border for a border window! Rejected.");
+            log::warn!("Attempted to create border for a border window! Rejected.");
             return Ok(());
         }
 
@@ -6502,7 +6500,7 @@ impl WindowManager {
             if class_len > 0 {
                 let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
                 if class_str.starts_with("Gevrek_") {
-                    log::warn!("⚠️  Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
+                    log::warn!("Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
                     return Ok(());
                 }
             }
@@ -6753,7 +6751,7 @@ impl WindowManager {
         // CRITICAL: Never create borders for our own border windows!
         // This prevents infinite recursion of borders-for-borders
         if self.is_border_window(handle) {
-            log::warn!("⚠️  Attempted to create border for a border window! Rejected.");
+            log::warn!("Attempted to create border for a border window! Rejected.");
             return Ok(());
         }
 
@@ -6766,7 +6764,7 @@ impl WindowManager {
             if class_len > 0 {
                 let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
                 if class_str.starts_with("Gevrek_") {
-                    log::warn!("⚠️  Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
+                    log::warn!("Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
                     return Ok(());
                 }
             }
@@ -6850,9 +6848,17 @@ impl WindowManager {
             let (border_y, border_height_total) =
                 border_rect_with_strip(border_y, border_height_total, self.strip_above(handle));
 
-            log::trace!("🎨 Creating border at EXPLICIT position: window ({},{}) {}x{}, border ({},{}) {}x{}",
-                x, y, target_width, target_height,
-                border_x, border_y, border_width_total, border_height_total);
+            log::trace!(
+                "Creating border at EXPLICIT position: window ({},{}) {}x{}, border ({},{}) {}x{}",
+                x,
+                y,
+                target_width,
+                target_height,
+                border_x,
+                border_y,
+                border_width_total,
+                border_height_total
+            );
 
             // Create the border overlay window
             let border_hwnd = CreateWindowExW(
@@ -7121,7 +7127,7 @@ impl WindowManager {
                 );
 
                 log::trace!(
-                    "🎨 Border position explicit: window at ({},{}) {}x{}, border at ({},{}) {}x{}",
+                    "Border position explicit: window at ({},{}) {}x{}, border at ({},{}) {}x{}",
                     x,
                     y,
                     width,
@@ -9434,7 +9440,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     if let Some(info) = eligible_window_info(hwnd) {
         if info.is_minimized {
             log::debug!(
-                "📦 Found minimized window: '{}' ({:?})",
+                "Found minimized window: '{}' ({:?})",
                 info.title,
                 info.handle
             );

@@ -114,9 +114,16 @@ fn main() -> anyhow::Result<()> {
     // (After the arguments: the setting is read from the file they name.)
     // (smithay sends the keymap again with every key a program is given,
     // in a span its log tells of at the level of information: a line a
-    // key.)
+    // key. The same for each program that asks for a display, at the level of
+    // a warning.)
     let logging = gevrek_logging::Logging::new("gevrek-wl", log::LevelFilter::Info)
-        .quiet("smithay::input::keyboard", log::LevelFilter::Warn);
+        .quiet("smithay::input::keyboard", log::LevelFilter::Warn)
+        .quiet("smithay::wayland::seat::keyboard", log::LevelFilter::Warn)
+        .quiet(
+            "smithay::wayland::output::handlers",
+            log::LevelFilter::Error,
+        )
+        .quiet("tracing::span", log::LevelFilter::Warn);
     if safe {
         logging.without_setting().init();
     } else {

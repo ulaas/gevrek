@@ -625,9 +625,14 @@ Either system:
       shell's `main.rs`, `server/src/lib.rs`, `panel.rs`).
 - [ ] **any** One way to do a thing where there are two (listed here as
       they are found).
-- [ ] **any** The log read through at each level: a fault says what was
+- [x] **any** The log read through at each level: a fault says what was
       being done and to which window; nothing is said a hundred times a
-      second (the server's line for every state request is one).
+      second (the server's line for every state request is one). *(Done
+      2027-01-01, from a day's log on Windows and a session's on Linux. The
+      warning that the hooks were gone came 45 times for nothing: the empty
+      input a program sends before it takes the foreground was most likely
+      taken for a person's; it asks for more now. To be seen: that it stays
+      away.)*
 - [ ] **any** Only if a number says so: a rule match that does not regard
       case lowers both texts first; the state made into JSON at the asking
       end; a reload's plan; checking a configuration.

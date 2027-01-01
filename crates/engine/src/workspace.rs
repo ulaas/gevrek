@@ -1756,7 +1756,7 @@ impl Workspace {
             return;
         }
 
-        log::trace!("📐 Applying {:?} layout to workspace '{}' with {} active containers (of {} total). Workspace padding: {:?}, Container padding: {:?}",
+        log::trace!("Applying {:?} layout to workspace '{}' with {} active containers (of {} total). Workspace padding: {:?}, Container padding: {:?}",
             self.layout, self.name, active_indices.len(), self.containers.len(), self.padding, self.container_padding);
 
         // Extract active containers for layout calculation

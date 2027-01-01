@@ -295,10 +295,7 @@ impl Executor {
 
                     // CRITICAL: Never manage border windows or other Gevrek internal windows
                     if queries(window_manager).is_decoration(handle) {
-                        log::warn!(
-                            "⚠️  REJECTED border window from tiling system: {:?}",
-                            handle
-                        );
+                        log::warn!("REJECTED border window from tiling system: {:?}", handle);
                         self.set_output_value(node_id, 1, Value::WindowHandle(handle));
                         self.trigger_output_execution(
                             window_manager,
@@ -349,7 +346,7 @@ impl Executor {
                         .unwrap_or_else(|| format!("{:?}", handle));
 
                     log::trace!(
-                        "📋 Setting window arrangement: '{}' ({:?}) mode={:?}",
+                        "Setting window arrangement: '{}' ({:?}) mode={:?}",
                         window_title,
                         handle,
                         mode
@@ -560,7 +557,7 @@ impl Executor {
                             } else {
                                 // Window not found, default to Floating
                                 log::warn!(
-                                    "Window not found for auto-detection, defaulting to FLOATING"
+                                    "window {handle:?} is not among the windows (gone again?): it floats"
                                 );
                                 gevrek_model::graph::WindowMode::Floating
                             }
@@ -597,7 +594,7 @@ impl Executor {
                                         },
                                     )),
                                 ) {
-                                    log::warn!("Failed to remove min/max buttons: {}", e);
+                                    log::warn!("window {handle:?}: its minimize and maximize buttons were not removed: {e}");
                                 }
 
                                 self.apply_workspace_layout_and_position(
@@ -629,7 +626,7 @@ impl Executor {
                                         },
                                     )),
                                 ) {
-                                    log::warn!("Failed to restore min/max buttons: {}", e);
+                                    log::warn!("window {handle:?}: its minimize and maximize buttons were not put back: {e}");
                                 }
 
                                 // Create border for floating windows too (if borders enabled)

@@ -293,7 +293,7 @@ mod windows_main {
         let thread_runtime_healthy = Arc::clone(&runtime_healthy);
         let thread_runtime_error = Arc::clone(&runtime_error);
 
-        log::info!("Starting Window Manager Runtime...");
+        log::debug!("Starting Window Manager Runtime...");
         let runtime_config_path = config_path.clone();
         // The runtime owns the running configuration; the server reads it.
         let (config_publisher, config_watch) = config_channel(config.clone());
@@ -314,7 +314,7 @@ mod windows_main {
                 Ok(mut runtime) => {
                     runtime.set_config_watch(runtime_config_path);
                     runtime.set_config_publisher(config_publisher);
-                    log::info!("Runtime initialized successfully");
+                    log::debug!("Runtime initialized successfully");
                     // From here on a loop that does not pass is reported by
                     // `health`, including one stuck in startup.
                     gevrek_win32::runtime::process_guard::beat();

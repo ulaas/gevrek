@@ -13,6 +13,19 @@ use gevrek_model::command::DispatchCommand;
 use gevrek_model::geometry::Padding;
 use gevrek_model::settings::ReservedArea;
 
+/// A command had nothing to act on: no window to the left of the last one,
+/// say. No fault: whoever asked is told, and the log need not warn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NothingThere(pub &'static str);
+
+impl std::fmt::Display for NothingThere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NothingThere {}
+
 /// Which workspace a layout command acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutScope {

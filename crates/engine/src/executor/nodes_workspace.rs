@@ -369,7 +369,9 @@ impl Executor {
                             index,
                             floating,
                         ) {
-                            log::warn!("Graph node could not move the window: {}", error);
+                            log::warn!(
+                                "node {node_id} could not move window {handle:?}: {error:#}"
+                            );
                         }
                     }
 
@@ -410,7 +412,7 @@ impl Executor {
                         WorkspaceSelector::Next,
                         false,
                     ) {
-                        log::warn!("Graph node could not move the window: {}", error);
+                        log::warn!("node {node_id} could not move window {window:?}: {error:#}");
                     }
                 }
 
@@ -433,7 +435,7 @@ impl Executor {
                         WorkspaceSelector::Previous,
                         false,
                     ) {
-                        log::warn!("Graph node could not move the window: {}", error);
+                        log::warn!("node {node_id} could not move window {window:?}: {error:#}");
                     }
                 }
 

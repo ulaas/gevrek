@@ -307,7 +307,9 @@ impl Executor {
                         .iter()
                         .find_map(|column| column.focused_window())
                 }
-                .ok_or_else(|| anyhow::anyhow!("No window exists in the requested direction"))?;
+                .ok_or(crate::commands::NothingThere(
+                    "No window exists in the requested direction",
+                ))?;
                 // (Brings its column into view before it has the keyboard.)
                 return self.focus_managed_window(window_manager, monitor_manager, target);
             }
@@ -318,7 +320,9 @@ impl Executor {
                 .containers
                 .get(index)
                 .and_then(|container| container.focused_window())
-                .ok_or_else(|| anyhow::anyhow!("No window exists in the requested direction"))?;
+                .ok_or(crate::commands::NothingThere(
+                    "No window exists in the requested direction",
+                ))?;
             return self.focus_managed_window(window_manager, monitor_manager, target);
         }
         let current_rect = queries(window_manager)
@@ -341,7 +345,9 @@ impl Executor {
             })
             .min_by_key(|(score, _)| *score)
             .map(|(_, candidate)| candidate)
-            .ok_or_else(|| anyhow::anyhow!("No window exists in the requested direction"))?;
+            .ok_or(crate::commands::NothingThere(
+                "No window exists in the requested direction",
+            ))?;
 
         if let Some(container_index) = workspace.find_container(target) {
             if let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor.handle) {
@@ -404,7 +410,9 @@ impl Executor {
                     .min_by_key(|(score, _)| *score)
                     .map(|(_, index)| index)
             }
-            .ok_or_else(|| anyhow::anyhow!("No tiled window exists in the requested direction"))?;
+            .ok_or(crate::commands::NothingThere(
+                "No tiled window exists in the requested direction",
+            ))?;
             (active_index, target_index)
         };
 

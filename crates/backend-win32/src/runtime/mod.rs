@@ -488,7 +488,7 @@ impl Runtime {
     }
 
     pub fn run(&mut self) -> Result<()> {
-        log::info!("=== Starting Gevrek Window Manager Runtime ===");
+        log::debug!("=== Starting Gevrek Window Manager Runtime ===");
         self.emit_runtime_event(
             RuntimeEventKind::RuntimeStarted,
             None,
@@ -508,15 +508,15 @@ impl Runtime {
         unsafe {
             windows::Win32::UI::WindowsAndMessaging::DisableProcessWindowsGhosting();
         }
-        log::info!("Disabled process window ghosting");
+        log::debug!("Disabled process window ghosting");
         // The windows that ask for attention are heard from now on.
         crate::attention::start();
 
         // Refresh initial window list
-        log::info!("Enumerating existing windows...");
+        log::debug!("Enumerating existing windows...");
         self.window_manager.refresh_window_list()?;
         let window_count = self.window_manager.get_all_windows().len();
-        log::info!("Found {} existing windows", window_count);
+        log::debug!("Found {} existing windows", window_count);
         // (gevrek moves the windows from now on, and Windows does not as
         // well: `opening`.)
         self.window_manager.still_all_windows();
@@ -525,13 +525,13 @@ impl Runtime {
         // (no forced SW_RESTORE at startup).
 
         // Execute startup events
-        log::info!("Executing startup event nodes...");
+        log::debug!("Executing startup event nodes...");
         self.core.executor.clear_state();
         self.core
             .executor
             .execute_startup(&mut self.window_manager, &mut self.core.monitor_manager)?;
         self.apply_workspace_profiles();
-        log::info!("Startup execution completed");
+        log::debug!("Startup execution completed");
 
         // Register hotkeys from OnKeyPress nodes
         self.refresh_bindings()?;
@@ -1155,7 +1155,7 @@ impl Runtime {
                     .core
                     .handle_window_event(&mut self.window_manager, event)
                 {
-                    log::error!("Error executing window event: {}", e);
+                    log::error!("what a window did was not taken in: {e:#}");
                 }
                 // Windows raises the window that gets the keyboard above
                 // everything: a tiled one then lies over the floating
@@ -1626,7 +1626,7 @@ impl Runtime {
         }
 
         // Save state on shutdown
-        log::info!("Saving window manager state before exit...");
+        log::debug!("Saving window manager state before exit...");
         if let Err(e) = self.save_state() {
             log::error!("Failed to save state on shutdown: {}", e);
         }

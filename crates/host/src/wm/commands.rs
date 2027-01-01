@@ -87,11 +87,11 @@ pub trait Commands: WmHost {
                 RuntimeCommand::InjectInput(steps) => self
                     .inject_input(steps)
                     .map(|_| RuntimeCommandResult::Complete),
-            }
-            .map_err(|error| error.to_string());
+            };
             if let Err(error) = &result {
-                log::warn!("Command {:?} failed: {error}", command.command);
+                super::say_not_done("a program", &command.command, error);
             }
+            let result = result.map_err(|error| error.to_string());
             if command.response.send(result).is_err() {
                 log::debug!("the answer to a command was not given: who asked is gone");
             }

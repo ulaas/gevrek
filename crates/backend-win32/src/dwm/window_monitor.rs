@@ -588,15 +588,12 @@ unsafe extern "system" fn win_event_proc(
             EVENT_OBJECT_REORDER => Vec::new(),
             0x000A => {
                 // EVENT_SYSTEM_MOVESIZESTART - User started moving or resizing a window
-                log::info!(
-                    "✅ EVENT_SYSTEM_MOVESIZESTART detected for window {:?}",
-                    hwnd
-                );
+                log::debug!("window {hwnd:?} is moved or resized by hand");
                 vec![WindowEvent::DragStarted(handle)]
             }
             0x000B => {
                 // EVENT_SYSTEM_MOVESIZEEND - User finished moving or resizing a window
-                log::info!("✅ EVENT_SYSTEM_MOVESIZEEND detected for window {:?}", hwnd);
+                log::debug!("window {hwnd:?} is let go of");
                 vec![WindowEvent::DragEnded(handle)]
             }
             0x0016 => {

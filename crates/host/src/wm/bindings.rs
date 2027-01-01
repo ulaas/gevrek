@@ -203,8 +203,8 @@ pub trait Bindings: WmHost {
                 .collect()
         };
         for command in commands {
-            if let Err(error) = self.run_command(command) {
-                log::error!("Binding failed: {error}");
+            if let Err(error) = self.run_command(command.clone()) {
+                super::say_not_done("a key", &command, &error);
             }
         }
         let graph = ids.iter().any(|id| *id < 0);
@@ -297,8 +297,8 @@ pub trait Bindings: WmHost {
                 })
                 .collect();
             for command in commands {
-                if let Err(error) = self.run_command(command) {
-                    log::error!("Error executing gesture action: {error}");
+                if let Err(error) = self.run_command(command.clone()) {
+                    super::say_not_done("a gesture", &command, &error);
                 }
             }
         }

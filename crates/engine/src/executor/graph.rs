@@ -52,7 +52,7 @@ impl Executor {
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
-        log::info!("Executing startup events (workspaces only, skipping OnStartupCompleted for hot-reload)");
+        log::debug!("Executing startup events (workspaces only, skipping OnStartupCompleted for hot-reload)");
 
         // Set startup phase flag
         self.is_startup_phase = true;
@@ -74,7 +74,7 @@ impl Executor {
             self.execute_node(window_manager, monitor_manager, node_id, &mut visited)?;
         }
 
-        log::info!("✅ OnStartup nodes completed (OnStartupCompleted skipped for hot-reload)");
+        log::debug!("OnStartup nodes completed (OnStartupCompleted skipped for hot-reload)");
 
         // Clear startup phase flag
         self.is_startup_phase = false;
@@ -91,7 +91,7 @@ impl Executor {
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
-        log::info!("Executing startup events");
+        log::debug!("Executing startup events");
 
         // Set startup phase flag - affects monitor detection logic
         self.is_startup_phase = true;
@@ -113,7 +113,7 @@ impl Executor {
             self.execute_node(window_manager, monitor_manager, node_id, &mut visited)?;
         }
 
-        log::info!("✅ OnStartup nodes completed, triggering OnStartupCompleted nodes");
+        log::debug!("OnStartup nodes completed, triggering OnStartupCompleted nodes");
 
         // Find and execute all OnStartupCompleted event nodes
         let mut startup_completed_nodes: Vec<NodeId> = self
@@ -156,63 +156,32 @@ impl Executor {
         // Clear startup phase flag
         self.is_startup_phase = false;
 
-        // Log final window distribution summary
-        log::info!("═══════════════════════════════════════════════════════════");
-        log::info!("📊 STARTUP SUMMARY - Window Distribution:");
-        for (monitor_handle, monitor_info) in monitor_manager.get_monitors_with_handles() {
-            log::info!("   Monitor '{}' ({:?}):", monitor_info.name, monitor_handle);
-            log::info!(
-                "      Work area: ({},{}) {}x{}",
-                monitor_info.work_x,
-                monitor_info.work_y,
-                monitor_info.work_width,
-                monitor_info.work_height
-            );
-
-            if let Some(workspaces) = monitor_manager.get_workspaces(monitor_handle) {
-                for (ws_idx, workspace) in workspaces.iter().enumerate() {
-                    let tiled_count = workspace.containers.len();
-                    let floating_count = workspace.floating_windows.len();
-                    log::info!(
-                        "      Workspace '{}' [{}]: {} tiled, {} floating",
+        let mut placed = 0;
+        for (display, info) in monitor_manager.get_monitors_with_handles() {
+            for workspace in monitor_manager
+                .get_workspaces(display)
+                .into_iter()
+                .flat_map(|all| all.iter())
+            {
+                let (tiled, floating) =
+                    (workspace.containers.len(), workspace.floating_windows.len());
+                placed += tiled + floating;
+                if tiled + floating > 0 {
+                    log::debug!(
+                        "workspace '{}' of {} begins with {tiled} tiled and {floating} floating",
                         workspace.name,
-                        ws_idx,
-                        tiled_count,
-                        floating_count
+                        info.name
                     );
-
-                    // Show each window
-                    for (c_idx, container) in workspace.containers.iter().enumerate() {
-                        if let Some(wh) = container.focused_window() {
-                            let title = queries(window_manager)
-                                .windows()
-                                .iter()
-                                .find(|w| w.handle == wh)
-                                .map(|w| w.title.clone())
-                                .unwrap_or_else(|| format!("{:?}", wh));
-                            log::info!(
-                                "         [{}] rect=({},{} {}x{}) '{}'",
-                                c_idx,
-                                container.rect.x,
-                                container.rect.y,
-                                container.rect.width,
-                                container.rect.height,
-                                title
-                            );
-                        }
-                    }
                 }
             }
         }
-        log::info!("═══════════════════════════════════════════════════════════");
+        log::info!("the start has placed {placed} window(s)");
 
         // What the start moved is told back by the system as moved: each
         // of those is taken for the start's own by its suppression, which
         // goes with it or after a second (`move_suppression`). (The start
         // used to stand still for half a second here, on the loop's own
         // thread and before any key was bound, and let go of all of them.)
-        log::info!("Startup complete");
-
         Ok(())
     }
 
@@ -338,7 +307,7 @@ impl Executor {
             }
         };
 
-        log::trace!("🔹 Executing: {}", node.node_type.display_name());
+        log::trace!("Executing: {}", node.node_type.display_name());
 
         let done = match &node.node_type {
             NodeType::Unknown(_) => {
@@ -1081,7 +1050,7 @@ impl Executor {
                             shown: true,
                         })),
                     ) {
-                        log::warn!("Failed to restore min/max buttons: {}", e);
+                        log::warn!("window {window_handle:?}: its minimize and maximize buttons were not put back: {e}");
                     }
 
                     log::debug!(

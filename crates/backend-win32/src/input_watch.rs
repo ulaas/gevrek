@@ -16,7 +16,8 @@
 //!   slower than `LowLevelHooksTimeout`);
 //! - every [`SUMMARY_EVERY`], how often each hook was called and its
 //!   slowest answer (a debug line), and a warning where the system had
-//!   input meanwhile (`GetLastInputInfo`) but neither hook was called:
+//!   input meanwhile (`GetLastInputInfo`, new in [`SOMEBODY_THERE`] looks
+//!   and more) but neither hook was called:
 //!   Windows took them away, or another program's hook keeps the input from
 //!   them. Said once when it begins and once when it ends.
 //!
@@ -36,6 +37,11 @@ pub const STUCK_AGAIN: Duration = Duration::from_secs(5);
 pub const HOOK_SLOW: Duration = Duration::from_millis(500);
 /// How often the hooks' counts are said.
 pub const SUMMARY_EVERY: Duration = Duration::from_secs(30);
+/// In how many looks (two a second) of a summary the system had new input
+/// where somebody is there. Fewer say nothing of the hooks: a program that
+/// takes the foreground sends an empty input first (gevrek does), which
+/// counts as input and need not call a hook.
+const SOMEBODY_THERE: u32 = 5;
 
 /// A part of the input thread's pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,10 +178,16 @@ fn watch(who: &'static str) {
     let mut slow_told: [u64; 2] = [0, 0];
     let mut summary_at = Instant::now();
     let mut last_input = last_input_tick();
+    let mut with_input = 0;
     let mut deaf = false;
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let now = now_us();
+        let input = last_input_tick();
+        if input.is_some() && input != last_input {
+            with_input += 1;
+        }
+        last_input = input;
 
         let part = Part::from_u8(PART.load(Ordering::Relaxed));
         let since = PART_SINCE.load(Ordering::Relaxed);
@@ -230,10 +242,7 @@ fn watch(who: &'static str) {
             slowest_moves as f64 / 1000.0,
         );
 
-        let input = last_input_tick();
-        let had_input = input.is_some() && input != last_input;
-        last_input = input;
-        let deaf_now = had_input && keys == 0 && moves == 0;
+        let deaf_now = hears_nothing(std::mem::take(&mut with_input), keys + moves);
         if deaf_now != deaf {
             deaf = deaf_now;
             if deaf {
@@ -245,6 +254,11 @@ fn watch(who: &'static str) {
             }
         }
     }
+}
+
+/// Whether somebody was there and the hooks were not called.
+fn hears_nothing(looks_with_input: u32, calls: u64) -> bool {
+    calls == 0 && looks_with_input >= SOMEBODY_THERE
 }
 
 /// When the system last had input (`GetLastInputInfo`, its tick count).
@@ -302,6 +316,14 @@ mod tests {
         assert!(stuck
             .due(Part::Messages, since, since + 6 * SECOND)
             .is_some());
+    }
+
+    #[test]
+    fn an_empty_input_is_no_sign_that_the_hooks_are_gone() {
+        assert!(!hears_nothing(0, 0));
+        assert!(!hears_nothing(2, 0));
+        assert!(hears_nothing(20, 0));
+        assert!(!hears_nothing(20, 3));
     }
 
     #[test]

@@ -240,7 +240,7 @@ impl Executor {
                 // Get list input value (index 1)
                 let input_value = self.get_input_value(node_id, 1);
                 log::trace!(
-                    "🔄 ForEach (node {}): Input value is {:?}",
+                    "ForEach (node {}): Input value is {:?}",
                     node_id,
                     input_value
                 );
@@ -248,7 +248,7 @@ impl Executor {
                 // Handle WindowList
                 if let Some(Value::WindowList(windows)) = input_value {
                     log::trace!(
-                        "🔄 ForEach (node {}): Starting iteration over {} windows",
+                        "ForEach (node {}): Starting iteration over {} windows",
                         node_id,
                         windows.len()
                     );
@@ -259,7 +259,7 @@ impl Executor {
                             break;
                         }
                         log::trace!(
-                            "🔄 ForEach (node {}): Iteration {}/{} - window {:?}",
+                            "ForEach (node {}): Iteration {}/{} - window {:?}",
                             node_id,
                             index + 1,
                             windows.len(),
@@ -279,7 +279,7 @@ impl Executor {
                         // Trigger loop body execution (output index 0)
                         // CRITICAL: Continue on error - don't let one bad window stop the entire loop
                         log::trace!(
-                            "🔄 ForEach (node {}): Triggering loop body for window {:?}",
+                            "ForEach (node {}): Triggering loop body for window {:?}",
                             node_id,
                             window_handle
                         );
@@ -290,17 +290,17 @@ impl Executor {
                             0,
                             &mut loop_visited,
                         ) {
-                            log::warn!("🔄 ForEach iteration {} failed for window {:?}: {:?} - continuing with next window", index, window_handle, e);
+                            log::warn!("ForEach iteration {} failed for window {:?}: {:?} - continuing with next window", index, window_handle, e);
                         }
                         log::trace!(
-                            "🔄 ForEach (node {}): Completed iteration {} for window {:?}",
+                            "ForEach (node {}): Completed iteration {} for window {:?}",
                             node_id,
                             index,
                             window_handle
                         );
                     }
                     log::trace!(
-                        "🔄 ForEach (node {}): Completed all {} iterations",
+                        "ForEach (node {}): Completed all {} iterations",
                         node_id,
                         windows.len()
                     );
