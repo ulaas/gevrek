@@ -630,13 +630,24 @@ mod linux {
             }
         }
 
-        let appearance = gevrek_model::paths::config_file()
-            .parent()
-            .map(|folder| folder.join("studio-appearance"))
-            .unwrap_or_default();
-        let config = gevrek_model::Config::load(&gevrek_model::paths::config_file())
-            .map_err(|error| log::debug!("the lock goes without the configuration: {error:#}"))
-            .ok();
+        // (The login has no configuration of anybody's, but the look of the
+        // person who logged in last.)
+        let look = std::env::var_os(gevrek_model::login_look::VARIABLE)
+            .filter(|_| greeter)
+            .map(std::path::PathBuf::from);
+        let appearance = match &look {
+            Some(folder) => folder.join(gevrek_model::login_look::APPEARANCE),
+            None => gevrek_model::paths::config_file()
+                .parent()
+                .map(|folder| folder.join("studio-appearance"))
+                .unwrap_or_default(),
+        };
+        let config = match &look {
+            Some(folder) => gevrek_model::login_look::kept_in(folder),
+            None => gevrek_model::Config::load(&gevrek_model::paths::config_file())
+                .map_err(|error| log::debug!("the lock goes without the configuration: {error:#}"))
+                .ok(),
+        };
         // The wallpaper is read beside the lock, which does not wait for it.
         if let Some(file) = wallpaper_file(config.as_ref()) {
             let read = shell.sender();
@@ -688,6 +699,10 @@ mod linux {
                     .is_some_and(|config| config.desktop.appearance.high_contrast)
                 {
                     settings.preset = gevrek_ui::theme::Preset::HighContrastDark;
+                }
+                if let Some(config) = &config {
+                    settings.reduce_motion = config.desktop.animations.reduce_motion;
+                    settings.animation_speed = config.desktop.animations.speed;
                 }
                 settings
             },

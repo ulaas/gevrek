@@ -491,7 +491,11 @@ and becomes a test item in section 1 until it is seen.
 
 ### 2c. Smaller things (from Noctalia)
 
-- [ ] **L** The login screen given the person's look.
+- [x] **L** The login screen given the person's look *(2027-01-01:
+      `login_look.rs`, `remember.rs`; seen without `gevrek-dm`, in a
+      session without a display)*.
+- [ ] **person** A real login after one: theme, pointer, scale and places of
+      the displays as on the desktop, and a display that is off there is on.
 - [ ] **person** The launcher, seen on a desktop (built 2026-12-30, held by
       tests): ranked by use and by what was chosen for the same letters, a
       calculator with units and times, `/` for what can be typed, links and
@@ -515,9 +519,12 @@ and becomes a test item in section 1 until it is seen.
 - What is left of it has a section of its own, 2g.
 - [x] **any** The clipboard's history kept encrypted (Windows; elsewhere in
       files only the person can read).
-- [ ] **any** A surface waits a moment for its icons before it is shown.
-- [ ] **any** The first state read is no change.
-- [ ] **any** A page saying what gevrek is not.
+- [x] **any** A surface waits a moment for its icons before it is shown
+      *(2027-01-01: `patience.rs`, 60 ms at the most)*.
+- [x] **any** The first state read is no change *(2027-01-01: the volume on
+      Windows, beacon's programs that waited already; the rest was so)*.
+- [x] **any** A page saying what gevrek is not *(2027-01-01:
+      `WHAT_IT_IS_NOT.md`)*.
 
 ### 2d. The tutorial
 

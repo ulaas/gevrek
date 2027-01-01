@@ -142,11 +142,16 @@ fn main() -> anyhow::Result<()> {
         // The user's configuration is left alone and not read: gevrek runs
         // with the one it starts with, and nothing is written.
         log::warn!("--safe: the configuration file is ignored; changes are not saved");
-        (
-            gevrek_model::examples::starting_configuration(),
-            false,
-            None,
-        )
+        let mut config = gevrek_model::examples::starting_configuration();
+        // (As the login: the look of the person who logged in last, which
+        // the display manager kept.)
+        if let Some(look) = std::env::var_os(gevrek_model::login_look::VARIABLE)
+            .and_then(|folder| gevrek_model::login_look::kept_in(std::path::Path::new(&folder)))
+        {
+            log::info!("the login has the look of the person who logged in last");
+            gevrek_model::login_look::put_on(&mut config, &look);
+        }
+        (config, false, None)
     } else {
         gevrek_server::load_config(&config_path)
     };

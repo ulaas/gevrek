@@ -147,7 +147,7 @@ fn task_picture(context: &egui::Context, name: &str, grey: bool) -> Option<egui:
     if name.is_empty() {
         return None;
     }
-    let state = {
+    let now = || {
         let mut known = task_pictures()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -182,6 +182,11 @@ fn task_picture(context: &egui::Context, name: &str, grey: bool) -> Option<egui:
             }
         }
     };
+    let state = crate::patience::waited(context, || {
+        let state = now();
+        (!matches!(state, TaskPicture::Looking)).then_some(state)
+    })
+    .unwrap_or(TaskPicture::Looking);
     match state {
         TaskPicture::None => None,
         TaskPicture::Looking => {

@@ -115,6 +115,7 @@ offers what.
 
 gevrek is at version 0.7 and young: expect rough edges, and keep the way
 out in mind (`gevrek stop all` puts every window back).
+[What gevrek is not](docs/WHAT_IT_IS_NOT.md) says what not to expect of it.
 
 ## Install
 

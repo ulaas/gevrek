@@ -2230,8 +2230,12 @@ fn panel_sound(state: &Rc<RefCell<State>>, ask: panel::SoundAsk, control: &mut C
 fn heard(state: &Rc<RefCell<State>>, level: SoundLevel, control: &mut Control) {
     let show = {
         let mut state = state.borrow_mut();
-        // The system may tell the same twice.
-        let changed = state.heard != Some(level);
+        // The system may tell the same twice; and the first that is known
+        // of it at all is no change.
+        let known = state.heard.map(|known| (known.percent, known.muted));
+        let changed = known
+            .or(state.system.volume)
+            .is_some_and(|known| known != (level.percent, level.muted));
         state.heard = Some(level);
         // The panel's sound says it too.
         let volume = Some((level.percent, level.muted));
@@ -3674,6 +3678,7 @@ fn open_launcher(state: &Rc<RefCell<State>>, typed: String, on: On, control: &mu
             }
             // Not there yet: the line shows a letter, and is drawn again
             // when the icon was found.
+            crate::patience::waited(context, || icons.answer(&entry.icon, ICON).map(|_| ()));
             let found = icons.get(&entry.icon, ICON)?;
             let pixels = if grey {
                 crate::panel::greyed(&found.pixels)

@@ -83,6 +83,11 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   system.
 - **No flicker on Windows.** A window that comes in is seen once, and only
   gevrek moves the windows it manages.
+- **A login that looks like your desktop on Linux.** Beside the wallpaper and
+  keyboard of whoever logged in last, gevrek's own login takes their theme,
+  fonts, pointer and the scale of their displays.
+- **Icons are there at once.** The launcher, the window switcher and the panel
+  open with their programs' icons instead of showing letters first.
 
 ## 0.8.7 (2026-12-30)
 

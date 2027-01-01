@@ -202,6 +202,9 @@ fn drained(before: &mut Option<u8>, now: gevrek_system::status::Battery) -> Opti
 #[derive(Default)]
 struct Panes {
     follow: programs::Follow,
+    /// Beacon's state was read before: what differs from it is news. What
+    /// the first one says was so already when this began to look.
+    read: bool,
     known: HashMap<u64, Known>,
 }
 
@@ -215,9 +218,23 @@ struct Known {
 impl Panes {
     fn look(&mut self) -> Vec<Happening> {
         match self.follow.look() {
-            Some(state) => news(&mut self.known, state, Instant::now()),
+            Some(state) => told(&mut self.read, &mut self.known, state, Instant::now()),
             None => Vec::new(),
         }
+    }
+}
+
+/// What is news in this state; in the first one that is read, nothing.
+fn told(
+    read: &mut bool,
+    known: &mut HashMap<u64, Known>,
+    state: &beacon::State,
+    now: Instant,
+) -> Vec<Happening> {
+    let found = news(known, state, now);
+    match std::mem::replace(read, true) {
+        true => found,
+        false => Vec::new(),
     }
 }
 
@@ -383,6 +400,16 @@ mod tests {
             }],
             ..Default::default()
         };
+        // A program that waited already when this began to look is no news;
+        // one that waits again is.
+        let (mut read, mut before) = (false, HashMap::new());
+        let mut first = |status: &str, now| {
+            told(&mut read, &mut before, &state(status, "vim", None), now).len()
+        };
+        assert_eq!(first("waiting", at(0)), 0);
+        assert_eq!(first("busy", at(1)), 0);
+        assert_eq!(first("waiting", at(2)), 1);
+
         let mut known = HashMap::new();
         let mut then = |state: beacon::State, now| news(&mut known, &state, now);
         assert!(then(state("idle", "pwsh", Some(1)), at(0)).is_empty());

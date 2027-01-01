@@ -1,6 +1,7 @@
 //! What the login remembers of the person who logged in last, so that it
-//! looks and types as their desktop does: the wallpaper, the accent, and
-//! the keyboard's layouts.
+//! looks and types as their desktop does: the wallpaper, the accent, the
+//! theme and the fonts, the pointer, the displays, and the keyboard's
+//! layouts.
 //!
 //! The greeter has nobody's configuration and may not read anybody's
 //! home. So the worker, when a person has logged in, reads that person's
@@ -10,6 +11,7 @@
 //! greeter's own. The service hands them to the greeter the next time it
 //! starts one.
 
+use gevrek_model::login_look;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ pub const FOLDER: &str = "remembered";
 const CONFIG_MOST: u64 = 8 * 1024 * 1024;
 /// A wallpaper larger than this is not copied.
 const PICTURE_MOST: u64 = 64 * 1024 * 1024;
+/// A file with a theme and fonts larger than this is not copied.
+const APPEARANCE_MOST: u64 = 64 * 1024;
 /// The kinds of picture the login can show.
 const PICTURES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
@@ -58,12 +62,16 @@ pub fn taken(config: &gevrek_model::Config, home: &Path) -> Taken {
         }
     }
     // The picture of every display that has none of its own. (`~` is the
-    // person's home, not that of whoever reads this.)
+    // person's home, not that of whoever reads this.) None where their lock
+    // screen has none: the login is its like.
     let image = desktop.wallpaper.image.trim();
-    let wallpaper = (!image.is_empty()).then(|| match image.strip_prefix("~/") {
-        Some(rest) => home.join(rest),
-        None => PathBuf::from(image),
-    });
+    let wallpaper =
+        (!image.is_empty() && desktop.session.lock_shows_wallpaper).then(|| {
+            match image.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => PathBuf::from(image),
+            }
+        });
     let accent = if gevrek_model::theme::follows_wallpaper(&desktop.appearance.theme) {
         "wallpaper".to_string()
     } else {
@@ -252,6 +260,21 @@ pub fn keep(reader: &Reader, home: &Path, greeter_home: &Path, owner: (u32, u32)
         .collect();
     put("keyboard", keyboard.as_bytes());
     put("accent", taken.accent.as_bytes());
+    match serde_json::to_vec(&login_look::of(&config)) {
+        Ok(look) => put(login_look::LOOK, &look),
+        Err(error) => log::debug!("the look is not kept: {error}"),
+    }
+    // The theme and the fonts, which the studio keeps beside the
+    // configuration. (None there: gevrek's own, and not those of whoever
+    // logged in before.)
+    let theme = home
+        .join(".config")
+        .join("gevrek")
+        .join("studio-appearance");
+    let theme = read_as(reader, &theme, APPEARANCE_MOST)
+        .filter(|theme| std::str::from_utf8(theme).is_ok())
+        .unwrap_or_default();
+    put(login_look::APPEARANCE, &theme);
     // The wallpaper: the one picture kept is this person's, or none.
     let picture = taken.wallpaper.as_deref().and_then(|file| {
         let ending = picture_ending(file)?;
@@ -306,6 +329,12 @@ pub fn environment(greeter_home: &Path) -> Vec<(String, String)> {
         || (accent.len() == 6 && accent.chars().all(|letter| letter.is_ascii_hexdigit()))
     {
         environment.push(("GEVREK_LOCK_ACCENT".to_string(), accent.to_string()));
+    }
+    if folder.join(login_look::LOOK).is_file() {
+        environment.push((
+            login_look::VARIABLE.to_string(),
+            folder.display().to_string(),
+        ));
     }
     environment
 }
@@ -365,6 +394,10 @@ mod tests {
             Some(Path::new("/home/ada/Pictures/hills.jpg"))
         );
         assert_eq!(taken.accent, "00aaff");
+        // No picture on their lock screen: none on the login.
+        let mut bare = config.clone();
+        bare.desktop.session.lock_shows_wallpaper = false;
+        assert_eq!(super::taken(&bare, Path::new("/home/ada")).wallpaper, None);
         // Nothing named: nothing taken, and the system's layout stays.
         let plain = super::taken(&gevrek_model::Config::default(), Path::new("/home/ada"));
         assert!(plain.keyboard.is_empty());
@@ -437,5 +470,22 @@ mod tests {
             assert_eq!(read_as(&reader, &folder.join("none"), 100), None);
         }
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_greeter_is_told_of_a_look_only_where_one_was_kept() {
+        let home = std::env::temp_dir().join(format!("gevrek-dm-look-{}", std::process::id()));
+        let folder = home.join(FOLDER);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let told = |home: &Path| {
+            environment(home)
+                .into_iter()
+                .find(|(name, _)| name == login_look::VARIABLE)
+                .map(|(_, value)| value)
+        };
+        assert_eq!(told(&home), None);
+        std::fs::write(folder.join(login_look::LOOK), "{}").expect("a file");
+        assert_eq!(told(&home), Some(folder.display().to_string()));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -69,6 +69,7 @@ mod notifications;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[allow(dead_code)]
 mod osd;
+mod patience;
 #[cfg(target_os = "linux")]
 mod polkit;
 #[cfg(target_os = "linux")]
@@ -6762,6 +6763,7 @@ mod linux {
                     if let Some(picture) = icons_seen.get(class) {
                         return Some(picture.clone());
                     }
+                    crate::patience::waited(context, || icons.answer(class, 64).map(|_| ()));
                     let found = icons.get(class, 64)?;
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [found.width as usize, found.height as usize],
@@ -7468,6 +7470,7 @@ mod linux {
                     }
                     // Not there yet: the line shows a letter, and is
                     // drawn again when the icon was found.
+                    crate::patience::waited(context, || icons.answer(&entry.icon, 64).map(|_| ()));
                     let found = icons.get(&entry.icon, 64)?;
                     let pixels = if grey {
                         crate::panel::greyed(&found.pixels)

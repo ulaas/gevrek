@@ -43,6 +43,7 @@ pub mod input;
 pub mod keys;
 pub mod layer_rules;
 pub mod layout;
+pub mod login_look;
 pub mod migrate;
 pub mod news;
 pub mod night_light;

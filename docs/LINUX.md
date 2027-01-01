@@ -288,7 +288,12 @@ This has not been done on a physical machine yet (see below).
 For a machine that runs gevrek and nothing else there is a display
 manager of gevrek's own: the first thing on the display after the system
 has started is gevrek's login (the lock screen's look, with a field for
-the name, which it remembers), and what it opens is gevrek. It has no
+the name, which it remembers), and what it opens is gevrek. It looks as the
+desktop of the person who logged in last does: their wallpaper (unless their
+lock screen has none), accent, theme, fonts, contrast, pointer, keyboard, and
+the modes, places and scales of their displays. Copies of these, and nothing
+else of their configuration, are kept in `/var/lib/gevrek-greeter/remembered`
+when they log in. A font that is in their home only cannot be read there. It has no
 list of sessions. `resources/dm/README.md` says what it is made of and
 where its files go; the packages install them. It is used in place of
 the display manager the machine has, and switched back the same way:
