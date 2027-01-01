@@ -568,21 +568,23 @@ so each works without the other. Beacon's half is in beacon's own
       waiting, done and error. Told with its window (`--window` where
       several windows are of one process, as Windows Terminal's are),
       and gone with it. *(Built 2027-01-01; a waiting one has its window
-      ask for attention, which the panel shows already. Left: seen on a
-      running desktop, on Windows and on Linux. A beacon shell kept by
+      ask for attention, which the panel shows already. Seen to work on
+      Linux, without a display; left: on Windows. A beacon shell kept by
       its daemon has no window above it: beacon is asked for it.)*
 - [ ] **any** (S-M) 1.5 A panel module with what runs and what waits,
       from `gevrek status` and from beacon (`beacon ctl watch`). *(Built
-      2027-01-01: `programs`. Left: seen on a running desktop, on Windows
-      and on Linux, with beacon 1.0.9.)*
+      2027-01-01: `programs`. Seen to work on Linux, without a display;
+      left: on Windows, and with beacon 1.0.9's own windows.)*
 - [ ] **any** (S) 1.6 A command and a key that go to what needs the
       person (a window that asks for attention, a status or a beacon pane
       that waits), and back to where they were. *(Built 2027-01-01: the
-      shell's `next_waiting`, Super+Shift+N in new configurations. Left:
-      seen on a running desktop, on Windows and on Linux.)*
+      shell's `next_waiting`, Super+Shift+N in new configurations. Seen to
+      work on Linux, without a display; left: on Windows.)*
 - [ ] **any** (S-M) 1.7 `gevrek ask "Deploy?" && deploy.sh`: a question
       answered on a card, its answer the exit code. The question goes
-      when the program that asked does.
+      when the program that asked does. *(Built 2027-01-01. Seen to
+      work on Linux, without a display; left: on Windows, and an answer by
+      the keyboard.)*
 - [ ] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
       make one.
 
@@ -774,3 +776,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2027-01-01 | Windows 11 | Section 2f (status, the Space layout and terminals, with beacon) from a look through ratspace; its 1.4: `gevrek status`, `status.changed`, `statuses` in the state | Tests and clippy pass on Windows; clippy passes in WSL for the crates touched and what stands on them, and the process lookup is tested there. macOS type-checked. Not seen on a running desktop. On the branch `phase-1-status` |
 | 2027-01-01 | Windows 11 | 2f, 1.5: the panel's module `programs` and its list; `gevrek status` in a shell of beacon's | On the branch `phase-1-status`. Drawn to pictures, not seen on a running desktop |
 | 2027-01-01 | Windows 11 | 2f, 1.6: `gevrek shell next_waiting`, Super+Shift+N | On the branch `phase-1-status`. Its steps are tested; not seen on a running desktop |
+| 2027-01-01 | Windows 11 | 2f, 1.7: `gevrek ask` | On the branch `phase-1-status`. 1.4 to 1.7 were tried on Linux (WSL, `--backend headless`) with the real shell and terminals; that found a status of a workspace out of sight not asking for attention, mended. Not seen on Windows |

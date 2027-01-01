@@ -2332,6 +2332,8 @@ impl WMService for WMServer {
             // The command `program_status`, `statuses` in the state and
             // the event `status.changed`.
             "program_status_v1",
+            // The commands `ask` and `answer`, the event `ask.answered`.
+            "ask_v1",
         ]
         .iter()
         .map(|feature| feature.to_string())

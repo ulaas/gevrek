@@ -877,6 +877,16 @@ windows in one process, as Windows Terminal does, and another of them has the
 keyboard, say which it is with `--window` and the id `gevrek state --json`
 lists. (`gevrek status` alone still says which parts of gevrek run.)
 
+**A question.** `gevrek ask "Deploy?" && ./deploy.sh` asks on a card where
+the notifications are, and waits for the answer. The exit code says it: 0 is
+yes, 1 is no, 2 that it could not be asked (gevrek or its shell does not
+run), 3 that nobody answered within `--timeout` seconds; so `&&` goes on
+after a yes alone. `--yes "Ship it"` and `--no "Not now"` name the buttons,
+and a second text is written below the question. The card stays until one of
+its buttons is pressed, also while you are not to be disturbed, and goes when
+the command that asked does (Ctrl+C). Asked while the screen is locked, it is
+there once it is not.
+
 The panel's module `programs` (add it in the studio's "Panels") shows the
 one of them that wants you most and how many more there are, and nothing
 while there are none; a press lists them, and a press on a line goes there.

@@ -43,6 +43,9 @@ pub struct Notification {
     pub since: Instant,
     /// The picture it came with, or its sender's icon.
     pub picture: Option<std::sync::Arc<Pixels>>,
+    /// Somebody waits for an answer ([`Stack::ask`]): only its buttons put
+    /// it away.
+    pub question: bool,
 }
 
 impl Notification {
@@ -276,6 +279,35 @@ impl Stack {
         )
     }
 
+    /// Take in a question, with the words on its two buttons (their keys
+    /// are `yes` and `no`). It is shown whatever is quiet, stays until it is
+    /// answered or taken back, and is not among what arrived: there is
+    /// nothing to answer it with there. Returns the number.
+    pub fn ask(
+        &mut self,
+        question: &str,
+        text: &str,
+        (yes, no): (&str, &str),
+        now: Instant,
+    ) -> u32 {
+        // (One too long for the title's line, with no text of its own, has
+        // the lines below it.)
+        let long = text.trim().is_empty() && question.chars().count() > TITLE_LETTERS;
+        let (title, body) = if long {
+            ("A question", question)
+        } else {
+            (question, text)
+        };
+        let actions = ["yes", yes, "no", no].map(str::to_string);
+        let urgency = Urgency::Critical;
+        let id = self.take("gevrek", 0, title, body, &actions, urgency, 0, now, false);
+        self.forget_one(id);
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.question = true;
+        }
+        id
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn take(
         &mut self,
@@ -330,6 +362,7 @@ impl Stack {
             stay,
             since: now,
             picture: None,
+            question: false,
         };
         self.history.retain(|past| past.id != id);
         self.history.insert(0, notification.clone());
@@ -495,6 +528,7 @@ impl Stack {
                 // (As long ago as the machine's own clock reaches back.)
                 since: now.checked_sub(age).unwrap_or(now),
                 picture: None,
+                question: false,
             });
         }
     }
@@ -509,9 +543,9 @@ impl Stack {
     }
 
     /// Put away everything that is shown or waits to be; what arrived is
-    /// still remembered.
+    /// still remembered. (Not a question: somebody waits for its answer.)
     pub fn put_away(&mut self) {
-        self.items.clear();
+        self.items.retain(|item| item.question);
     }
 
     /// The ones to show, the oldest first.
@@ -757,8 +791,18 @@ pub const NOTE_HEIGHT: u32 = 92;
 
 /// The height of the notifications' surface for what is on the stack.
 pub fn height(stack: &Stack) -> u32 {
-    let shown = stack.shown().len() as u32;
-    shown * (NOTE_HEIGHT + 8) + if stack.waiting() > 0 { 22 } else { 0 }
+    let shown: u32 = stack.shown().iter().map(|note| height_of(note) + 8).sum();
+    shown + if stack.waiting() > 0 { 22 } else { 0 }
+}
+
+/// The height of one card. A question with words under it is higher: its
+/// buttons are never to be out of the card, or off the surface.
+fn height_of(note: &Notification) -> u32 {
+    if note.question && !note.body.is_empty() {
+        NOTE_HEIGHT + 22
+    } else {
+        NOTE_HEIGHT
+    }
 }
 
 /// A notification's picture as something to draw, made once for each
@@ -791,6 +835,9 @@ fn texture_of(ui: &egui::Ui, note: &Notification) -> Option<egui::TextureHandle>
         .data_mut(|data| data.insert_temp(key, (std::sync::Arc::clone(pixels), texture.clone())));
     Some(texture)
 }
+
+/// About how many letters a card's title has room for.
+const TITLE_LETTERS: usize = 34;
 
 /// How large a notification's picture is drawn (its longer side).
 const PICTURE_DRAWN: f32 = 40.0;
@@ -868,7 +915,9 @@ pub fn draw_cards(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for note in stack.shown() {
-                let edge = if note.urgency == Urgency::Critical {
+                let edge = if note.question {
+                    palette.accent
+                } else if note.urgency == Urgency::Critical {
                     palette.error
                 } else {
                     palette.border_strong()
@@ -882,11 +931,17 @@ pub fn draw_cards(
                 let click = ui.interact(
                     egui::Rect::from_min_size(
                         ui.cursor().min,
-                        egui::vec2(NOTE_WIDTH as f32, NOTE_HEIGHT as f32),
+                        egui::vec2(NOTE_WIDTH as f32, height_of(note) as f32),
                     ),
                     ui.scope_id().with(("note", note.id)),
                     egui::Sense::click(),
                 );
+                // (All of a question can be read: a card cuts what is long.)
+                let click = if note.question {
+                    click.on_hover_text(note.words())
+                } else {
+                    click
+                };
                 egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(egui::Stroke::new(1.0, edge))
@@ -897,7 +952,7 @@ pub fn draw_cards(
                         // A card is as high as its place in the sum above:
                         // the frame adds its margin (10 above and below)
                         // and its edge.
-                        let inside = NOTE_HEIGHT as f32 - 22.0;
+                        let inside = height_of(note) as f32 - 22.0;
                         ui.set_min_height(inside);
                         ui.set_max_height(inside);
                         let picture = texture_of(ui, note);
@@ -914,6 +969,9 @@ pub fn draw_cards(
                                 ui.add_space(4.0);
                             }
                             ui.vertical(|ui| {
+                                if note.question {
+                                    ui.spacing_mut().item_spacing.y = 5.0;
+                                }
                                 ui.horizontal(|ui| {
                                     // The sender's name first, at the right
                                     // end; what is left of the line is the
@@ -955,7 +1013,14 @@ pub fn draw_cards(
                                     );
                                 });
                                 if !note.body.is_empty() {
-                                    let body: String = note.body.chars().take(96).collect();
+                                    // (A question's ends in dots where it is
+                                    // cut, and leaves its buttons their room.)
+                                    let cut = note.question && note.body.chars().count() > 80;
+                                    let most = if cut { 78 } else { 96 };
+                                    let mut body: String = note.body.chars().take(most).collect();
+                                    if cut {
+                                        body.push('…');
+                                    }
                                     ui.add(
                                         egui::Label::new(
                                             egui::RichText::new(body)
@@ -981,7 +1046,9 @@ pub fn draw_cards(
                             });
                         });
                     });
-                if click.clicked() && gone.is_none() && copy.is_none() {
+                // (A question is answered by its buttons alone: a press
+                // beside them is not a no.)
+                if click.clicked() && gone.is_none() && copy.is_none() && !note.question {
                     let default = note
                         .actions
                         .iter()
@@ -1904,6 +1971,36 @@ mod tests {
             !said.is_empty() && said.iter().all(|one| *one == Pressed::Gone(id, None)),
             "{said:?}"
         );
+    }
+
+    #[test]
+    fn a_question_stays_until_one_of_its_buttons_is_pressed() {
+        let now = Instant::now();
+        let mut stack = Stack {
+            quiet: true,
+            ..Stack::default()
+        };
+        let id = stack.ask("Deploy?", "To production", ("Yes", "No"), now);
+        assert_eq!(stack.shown().len(), 1, "shown though all is quiet");
+        assert!(stack.history().is_empty());
+        stack.put_away();
+        assert!(stack.expire(now + Duration::from_secs(9999)).is_empty());
+        assert_eq!(stack.shown().len(), 1);
+        let context = egui::Context::default();
+        assert_eq!(
+            pressed_at(&context, &stack, egui::pos2(300.0, 80.0), true),
+            None,
+            "beside its buttons"
+        );
+        let part = egui::Rect::from_min_max(egui::pos2(16.0, 50.0), egui::pos2(160.0, 86.0));
+        // Also one as long as a card shows: its buttons have their room.
+        let long = stack.ask(&"Really deploy it ".repeat(20), "", ("Yes", "No"), now);
+        stack.remove(id);
+        let said = pressed_within(&context, &stack, part, true);
+        for key in ["yes", "no"] {
+            let wanted = Pressed::Gone(long, Some(key.to_string()));
+            assert!(said.contains(&wanted), "{key}: {said:?}");
+        }
     }
 
     #[test]

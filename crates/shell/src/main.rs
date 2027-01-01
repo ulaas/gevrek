@@ -79,6 +79,7 @@ mod power;
 mod panel_menus;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod programs;
+mod questions;
 mod remote_windows;
 // The programs pinned to the panels, the same on every system; each
 // system's half starts them.
@@ -451,6 +452,8 @@ mod linux {
         beacon: Vec<crate::programs::Program>,
         /// The way through what waits for the person.
         waiting_round: crate::programs::Round,
+        /// What programs ask, on cards among the notifications.
+        questions: crate::questions::Questions,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -693,6 +696,7 @@ mod linux {
             remote_windows: 0,
             beacon: Vec::new(),
             waiting_round: Default::default(),
+            questions: Default::default(),
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -1342,6 +1346,7 @@ mod linux {
                                 .unwrap_or_default();
                             tutorial_do(state, todo);
                         }
+                        Some("ask") => ask(state, &fields, control),
                         Some("next_waiting") => ask_next_waiting(state, control),
                         Some("window_switcher") => toggle_switcher(state, on.clone(), control),
                         Some("power_menu") | Some("logout") => {
@@ -6081,6 +6086,22 @@ mod linux {
         show_notes(state, control);
     }
 
+    /// A program asks something (`gevrek ask`): its card, and word that it is
+    /// there.
+    fn ask(state: &Rc<RefCell<State>>, fields: &[(String, String)], control: &mut Control) {
+        {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let told = state
+                .questions
+                .asked(&mut state.notes, fields, Instant::now());
+            if let Some(told) = told {
+                state.link.send(Request::Dispatch(told));
+            }
+        }
+        show_notes(state, control);
+    }
+
     /// Bring the notifications' surface in line with the stack: open it,
     /// give it the size for what is shown, draw it again.
     fn show_notes(state: &Rc<RefCell<State>>, control: &mut Control) {
@@ -6163,6 +6184,11 @@ mod linux {
         theme::apply(&context, &palette, &state.settings);
         let now = Instant::now();
         let before = state.notes.shown().len();
+        {
+            let state = &mut *state;
+            let is_there = gevrek_system::processes::is_running;
+            state.questions.tidy(&mut state.notes, is_there);
+        }
         // Those whose time is over go, and their senders are told.
         for id in state.notes.expire(now) {
             if let Some(to_bus) = &state.to_bus {
@@ -6178,6 +6204,10 @@ mod linux {
         let dismissed = matches!(pressed, Some(Pressed::Gone(..)));
         if let Some(Pressed::Gone(id, action)) = pressed {
             state.notes.remove(id);
+            // A question's answer is told to who asked.
+            if let Some(told) = state.questions.pressed(id, action.as_deref()) {
+                state.link.send(Request::Dispatch(told));
+            }
             // One that came through the portal: its application is told
             // there, in its own words.
             if let Some((app, name, default)) = state.portal_ids.remove(&id) {
@@ -6205,6 +6235,10 @@ mod linux {
                 control.resize(id, NOTE_WIDTH, notes_height(&state.notes));
             }
             context.request_repaint();
+        }
+        // (Who asked a question may go without a word.)
+        if !state.questions.is_empty() {
+            context.request_repaint_after(crate::questions::LOOK);
         }
         // Drawn again when the next one's time is over.
         if let Some(next) = state.notes.next_expiry() {

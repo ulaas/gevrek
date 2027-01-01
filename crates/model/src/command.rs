@@ -776,6 +776,28 @@ pub enum DispatchCommand {
         #[serde(default)]
         text: String,
     },
+    /// A question the shell shows on a card until it is answered (`gevrek
+    /// ask`). Asked again with the same `id` it is the same question. What
+    /// comes of it is told to subscribers (`ask.answered`).
+    Ask {
+        id: String,
+        question: String,
+        #[serde(default)]
+        text: String,
+        /// The words on the two buttons; without them "Yes" and "No".
+        #[serde(default)]
+        yes: String,
+        #[serde(default)]
+        no: String,
+        /// The process that waits for the answer: the question goes when
+        /// it does.
+        process: u32,
+    },
+    /// What came of a question (`Ask`), by its `id`: the shell says so.
+    Answer {
+        id: String,
+        answer: AskAnswer,
+    },
     /// What a program says it is doing (`gevrek status`): shown with its
     /// window until it says something else, or the window goes. One that
     /// waits has its window ask for attention. Subscribers are told
@@ -1055,6 +1077,8 @@ impl DispatchCommand {
             } => "Take the new display settings back",
             Self::Shell { action } => action.display_name(),
             Self::Notify { .. } => "Show a notification",
+            Self::Ask { .. } => "Ask a question",
+            Self::Answer { .. } => "Answer a question",
             Self::ProgramStatus { .. } => "Say what a program is doing",
             Self::Osd { .. } => "Show a value on the screen",
             Self::NightLightPreview { .. } => "Show a colour temperature for a moment",
@@ -1688,6 +1712,27 @@ pub fn pins_base(list: &str) -> Option<&str> {
 /// (`DispatchCommand::Pins`); the action itself is the field `json`.
 pub const SHELL_PINS: &str = "pins";
 
+/// What came of a question (`DispatchCommand::Answer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AskAnswer {
+    /// It is on the screen, and not answered yet.
+    Shown,
+    Yes,
+    No,
+}
+
+impl AskAnswer {
+    /// The word for it, as commands and events write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Shown => "shown",
+            Self::Yes => "yes",
+            Self::No => "no",
+        }
+    }
+}
+
 /// How a program that says so stands (`DispatchCommand::ProgramStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1830,6 +1875,22 @@ impl DispatchCommand {
                 pair("action", "notify"),
                 pair("title", title),
                 pair("text", text),
+            ]),
+            Self::Ask {
+                id,
+                question,
+                text,
+                yes,
+                no,
+                process,
+            } => Some(vec![
+                pair("action", "ask"),
+                pair("id", id),
+                pair("question", question),
+                pair("text", text),
+                pair("yes", yes),
+                pair("no", no),
+                pair("process", &process.to_string()),
             ]),
             Self::Osd { text, level } => {
                 let mut fields = vec![pair("action", "osd"), pair("text", text)];

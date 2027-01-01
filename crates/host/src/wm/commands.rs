@@ -223,8 +223,20 @@ pub trait Commands: WmHost {
                 }
                 Ok(())
             }
+            DispatchCommand::Answer { id, answer } => {
+                self.host().emit(
+                    RuntimeEventKind::AskAnswered,
+                    None,
+                    [
+                        ("id".to_string(), id),
+                        ("answer".to_string(), answer.word().to_string()),
+                    ],
+                );
+                Ok(())
+            }
             // What the shell shows for someone else: told as its keys are.
             command @ (DispatchCommand::Notify { .. }
+            | DispatchCommand::Ask { .. }
             | DispatchCommand::Osd { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }

@@ -377,6 +377,29 @@ enum Commands {
         text: String,
     },
 
+    /// Ask a question and wait for the answer: `gevrek ask "Deploy?" &&
+    /// ./deploy.sh`
+    ///
+    /// It is on a card among the notifications until it is answered, and
+    /// goes when this command ends. The exit code is the answer: 0 is yes,
+    /// 1 is no, 2 that it could not be asked, 3 that nobody answered in
+    /// time.
+    Ask {
+        question: String,
+        /// More of it, in smaller letters
+        #[arg(default_value = "")]
+        text: String,
+        /// The word on the button that says yes
+        #[arg(long, default_value = "")]
+        yes: String,
+        /// The word on the button that says no
+        #[arg(long, default_value = "")]
+        no: String,
+        /// Give up after so many seconds
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: Option<u64>,
+    },
+
     /// Switch the keyboard layout: `next`, `previous`, or a number from 0
     KeyboardLayout { target: String },
 
@@ -4351,6 +4374,66 @@ async fn zones_run(
     Ok(Ok(()))
 }
 
+/// How long the shell has to show a question, and how often it is asked
+/// again (the same one, by its id: a shell that was started anew, or a
+/// desktop that was locked, has it back then).
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Ask a question (`command`, with this `id`) until it is answered.
+/// Whether the answer is yes.
+async fn ask_and_wait(
+    address: &str,
+    id: &str,
+    command: &gevrek_model::command::DispatchCommand,
+) -> Result<bool> {
+    use gevrek_protocol::proto::execution_event::Event;
+    let command = serde_json::to_string(command)?;
+    let mut client = WMClient::connect(address.to_string()).await?;
+    // (Listened first: the answer to a question may come at once.)
+    let mut stream = client.subscribe_to_events().await?;
+    let mut shown = false;
+    loop {
+        let locked = match client.dispatch_command(command.clone()).await {
+            Ok(response) => match response.error {
+                Some(error) if !response.success => return Err(anyhow!("{error}")),
+                _ => false,
+            },
+            // Nobody can answer now: asked again until somebody can.
+            Err(error) if format!("{error:#}").contains("session is locked") => true,
+            Err(error) => return Err(error),
+        };
+        let until = tokio::time::Instant::now() + ASK_AGAIN;
+        // (The time is over: asked again.)
+        while let Ok(event) = tokio::time::timeout_at(until, stream.message()).await {
+            let Some(event) = event? else {
+                return Err(anyhow!("gevrek ended before there was an answer"));
+            };
+            let Some(Event::RuntimeEvent(event)) = event.event else {
+                continue;
+            };
+            match answer_in(&event, id) {
+                Some("yes") => return Ok(true),
+                Some("no") => return Ok(false),
+                Some(_) => shown = true,
+                None => {}
+            }
+        }
+        if !shown && !locked {
+            return Err(anyhow!(
+                "nothing shows the question: gevrek-shell does not run, or is of an earlier version"
+            ));
+        }
+    }
+}
+
+/// What an event says came of the question `id`, if it is about it.
+fn answer_in<'a>(event: &'a gevrek_protocol::proto::RuntimeEvent, id: &str) -> Option<&'a str> {
+    let field = |name: &str| event.fields.get(name).map(String::as_str);
+    (event.kind == "ask.answered" && field("id") == Some(id))
+        .then(|| field("answer"))
+        .flatten()
+}
+
 /// Send a program's status. Nothing is printed: it is said from within
 /// scripts, among their own output.
 async fn say_status(address: &str, command: &gevrek_model::command::DispatchCommand) -> Result<()> {
@@ -5034,6 +5117,44 @@ async fn run() -> Result<()> {
                 &gevrek_model::command::DispatchCommand::Notify { title, text },
             )
             .await?;
+        }
+        Commands::Ask {
+            question,
+            text,
+            yes,
+            no,
+            timeout,
+        } => {
+            let process = std::process::id();
+            let began = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let id = format!("{process}-{}", began.as_nanos());
+            let command = gevrek_model::command::DispatchCommand::Ask {
+                id: id.clone(),
+                question,
+                text,
+                yes,
+                no,
+                process,
+            };
+            let asked = ask_and_wait(&cli.address, &id, &command);
+            let answer = match timeout.map(std::time::Duration::from_secs) {
+                Some(most) => match tokio::time::timeout(most, asked).await {
+                    Ok(answer) => answer,
+                    Err(_) => std::process::exit(3),
+                },
+                None => asked.await,
+            };
+            // (An error is not a no: it has a code of its own.)
+            std::process::exit(match answer {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    2
+                }
+            });
         }
         Commands::Tutorial { what } => {
             use gevrek_model::command::ShellAction;

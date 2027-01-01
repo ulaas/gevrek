@@ -332,6 +332,8 @@ struct State {
     beacon: Vec<crate::programs::Program>,
     /// The way through what waits for the person.
     waiting_round: crate::programs::Round,
+    /// What programs ask, on cards among the notifications.
+    questions: crate::questions::Questions,
     custom: HashMap<String, String>,
     extras_watch: Option<crate::extras::Watch>,
     /// What the log last said the notifications show.
@@ -519,6 +521,7 @@ pub fn run() -> anyhow::Result<()> {
         remote_windows: 0,
         beacon: Vec::new(),
         waiting_round: Default::default(),
+        questions: Default::default(),
         custom: HashMap::new(),
         extras_watch: None,
         said_notes: String::new(),
@@ -1105,6 +1108,22 @@ fn say_notes(state: &mut State) {
     }
 }
 
+/// A program asks something (`gevrek ask`): its card, and word that it is
+/// there.
+fn ask(state: &Rc<RefCell<State>>, fields: &[(String, String)], control: &mut Control) {
+    {
+        let mut state = state.borrow_mut();
+        let state = &mut *state;
+        let told = state
+            .questions
+            .asked(&mut state.notes, fields, Instant::now());
+        if let Some(told) = told {
+            state.link.send(Request::Dispatch(told));
+        }
+    }
+    show_notes(state, control);
+}
+
 /// Bring the notifications' surface in line with the stack: open it,
 /// give it the size for what is shown, draw it again.
 fn show_notes(state: &Rc<RefCell<State>>, control: &mut Control) {
@@ -1180,6 +1199,10 @@ fn draw_notes(
     let palette = themed(state, ui, fonts, gevrek_ui::fonts::Area::Notifications);
     let now = Instant::now();
     let before = state.notes.shown().len();
+    {
+        let is_there = gevrek_system::processes::is_running;
+        state.questions.tidy(&mut state.notes, is_there);
+    }
     // Those whose time is over go by themselves.
     state.notes.expire(now);
     let pressed = notifications::draw_cards(ui, &palette, &state.notes, state.clipboard.is_some());
@@ -1189,8 +1212,12 @@ fn draw_notes(
             copy_note(state, id);
             false
         }
-        Some(notifications::Pressed::Gone(id, _)) => {
+        Some(notifications::Pressed::Gone(id, key)) => {
             state.notes.remove(id);
+            // A question's answer is told to who asked.
+            if let Some(told) = state.questions.pressed(id, key.as_deref()) {
+                state.link.send(Request::Dispatch(told));
+            }
             true
         }
         None => false,
@@ -1212,6 +1239,10 @@ fn draw_notes(
             }
         }
         context.request_repaint();
+    }
+    // (Who asked a question may go without a word.)
+    if !state.questions.is_empty() {
+        context.request_repaint_after(crate::questions::LOOK);
     }
     // Drawn again when the next one's time is over.
     if let Some(next) = state.notes.next_expiry() {
@@ -2238,6 +2269,7 @@ fn shell_action(
             on,
             control,
         ),
+        "ask" => ask(state, fields, control),
         "next_waiting" => ask_next_waiting(state, control),
         "do_not_disturb" => {
             let quiet = {

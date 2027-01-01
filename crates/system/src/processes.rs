@@ -25,6 +25,41 @@ fn chain(from: u32, parent_of: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
     found
 }
 
+/// Whether a process is still there. One that may not be asked about (it
+/// runs as another user, or elevated) counts as there.
+#[cfg(windows)]
+pub fn is_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    // SAFETY: the handle is closed here, once, and used before that only.
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(process) => {
+                // (Some program may hold on to one that has ended.)
+                let ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+                let _ = CloseHandle(process);
+                !ended
+            }
+            Err(error) => error.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_running(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn is_running(pid: u32) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-o", "pid=", "-p", &pid.to_string()])
+        .output()
+        .map_or(true, |output| output.status.success())
+}
+
 #[cfg(windows)]
 fn parents() -> impl Fn(u32) -> Option<u32> {
     use windows::Win32::Foundation::CloseHandle;
@@ -136,6 +171,19 @@ mod tests {
     fn a_programs_name_may_have_brackets_in_it() {
         assert_eq!(parent_in("42 (a) b) (c) S 17 42 42 0 -1"), Some(17));
         assert_eq!(parent_in("nothing"), None);
+    }
+
+    #[test]
+    fn a_process_is_there_until_it_has_ended() {
+        assert!(is_running(std::process::id()));
+        let program = if cfg!(windows) { "cmd" } else { "true" };
+        let mut child = std::process::Command::new(program)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        assert!(!is_running(child.id()));
     }
 
     #[test]
