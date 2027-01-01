@@ -38,6 +38,20 @@ pub enum CanvasChange {
     },
     /// The window, which floats, is here on its display.
     Floated { window: WindowHandle, rect: Rect },
+    /// A space that stays far away was left for this window: it is seen at
+    /// full size from now on.
+    Near { window: WindowHandle },
+}
+
+/// How a space that stays far away is left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaves {
+    /// It is not to be seen any more: the keyboard stays where it is.
+    Away,
+    /// For the window that is pointed at.
+    ForThePointed,
+    /// For this window.
+    For(WindowHandle),
 }
 
 /// A window as it stands there.
@@ -517,6 +531,43 @@ impl FarView {
             .collect()
     }
 
+    /// As `changes`, told once: what was dragged stands where it is now.
+    pub fn take_changes(&mut self) -> Vec<CanvasChange> {
+        let changes = self.changes();
+        for change in &changes {
+            let CanvasChange::Placed { window, place } = *change else {
+                continue;
+            };
+            let before = self.before.iter_mut().find(|(known, _)| *known == window);
+            let one = self.windows.iter_mut().find(|one| one.window == window);
+            if let (Some((_, before)), Some(one)) = (before, one) {
+                one.home.x += place.x - before.x;
+                one.home.y += place.y - before.y;
+                *before = place;
+            }
+        }
+        changes
+    }
+
+    /// Seen from where `other` was, and the windows that float and were
+    /// dragged there where they were let go of.
+    pub fn seen_as(&mut self, other: &FarView) {
+        if other.area == self.area {
+            (self.measure, self.corner) = (other.measure, other.corner);
+            self.keep_some_in_sight();
+        }
+        for one in self.windows.iter_mut().filter(|one| !one.on_canvas) {
+            let dragged = other
+                .windows
+                .iter()
+                .find(|known| known.window == one.window && !known.on_canvas)
+                .filter(|known| other.carried(known) != (0, 0));
+            if let Some(dragged) = dragged {
+                one.place = dragged.place;
+            }
+        }
+    }
+
     /// The windows that float and were dragged, and where each is on the
     /// display once the view is at `camera`: where it was let go of, or as
     /// near to that as the display goes.
@@ -623,6 +674,26 @@ mod tests {
 
     fn middle(rect: Rect) -> (i32, i32) {
         (rect.x + rect.width / 2, rect.y + rect.height / 2)
+    }
+
+    #[test]
+    fn what_was_dragged_is_told_once_and_the_window_is_at_home_there() {
+        let mut far = far();
+        let second = middle(picture(&far, 2));
+        far.press(second);
+        far.drag((second.0, second.1 + 100));
+        far.let_go();
+        let (there, home) = (picture(&far, 2), far.home(window(2), (300, 0)));
+        assert_eq!(far.take_changes().len(), 1);
+        assert!(far.take_changes().is_empty());
+        assert_eq!(picture(&far, 2), there);
+        assert_eq!(far.home(window(2), (300, 0)), home);
+
+        // Seen anew, it is seen from where it was.
+        far.zoom(middle(there), 2.0);
+        let mut anew = self::far();
+        anew.seen_as(&far);
+        assert_eq!(picture(&anew, 1), picture(&far, 1));
     }
 
     #[test]

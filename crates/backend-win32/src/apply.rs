@@ -397,6 +397,22 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         WindowManager::space_from_far(self)
     }
 
+    fn spaces_can_stay_far(&self) -> bool {
+        true
+    }
+
+    fn rest_space_far(&mut self, far: gevrek_engine::far_view::FarView, keyboard: bool) -> bool {
+        WindowManager::rest_space_far(self, far, keyboard)
+    }
+
+    fn space_rests_far(&self) -> bool {
+        WindowManager::space_rests_far(self)
+    }
+
+    fn leave_space_far(&mut self, leaves: gevrek_engine::far_view::Leaves) {
+        WindowManager::leave_space_far(self, leaves)
+    }
+
     fn take_canvas_changes(&mut self) -> Vec<gevrek_engine::far_view::CanvasChange> {
         std::mem::take(&mut self.canvas_changes)
     }

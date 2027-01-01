@@ -5224,6 +5224,124 @@ fn a_space() -> (WmCore, FakeDesktop, [WindowHandle; 3]) {
     (core, desktop, windows)
 }
 
+/// A space of three windows that stays far away, seen so, and a workspace
+/// beside it.
+fn a_space_that_stays_far() -> (WmCore, FakeDesktop, [WindowHandle; 3]) {
+    let (mut core, mut desktop, windows) = a_space();
+    core.monitor_manager
+        .create_workspace(OUTPUT, "two".to_string(), LayoutType::BSP)
+        .expect("workspace created");
+    desktop.spaces_can_stay_far = true;
+    let mut layouts = core.executor.layout_defaults().clone();
+    layouts.space.stays_far = true;
+    core.executor
+        .set_workspace_profiles(Vec::new(), Default::default(), layouts);
+    // (A window of it is in use as it is switched on: it stays near.)
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert_eq!(desktop.far, None);
+    command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+    core.executor.a_moment_passes();
+    assert!(desktop.far.is_some());
+    (core, desktop, windows)
+}
+
+#[test]
+fn a_space_that_stays_far_away_is_gone_near_to_and_left_again() {
+    use crate::far_view::Leaves;
+    let (mut core, mut desktop, windows) = a_space_that_stays_far();
+    // All of them, those out of view too, and the keys are its own.
+    assert_eq!(desktop.far, Some((windows.to_vec(), true)));
+    // It stays so, and nothing is laid out meanwhile.
+    let placed = desktop.placements;
+    core.executor.mark_layout_dirty(OUTPUT);
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_some() && desktop.left_far.is_empty());
+    assert_eq!(desktop.placements, placed);
+
+    // A window that is given the keyboard, by whatever it was, is gone to.
+    focus(&mut core, &mut desktop, windows[0]);
+    assert_eq!(desktop.left_far, [Leaves::For(windows[0])]);
+    assert!(desktop.far.is_none() && !out_of_view(&core, windows[0]));
+    // The overview's key goes far again, and near to what is pointed at.
+    command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+    assert!(desktop.far.is_some());
+    command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+    assert_eq!(desktop.left_far.last(), Some(&Leaves::ForThePointed));
+    assert!(desktop.far.is_none());
+    // So does a press on the desktop, and a press on a picture.
+    core.executor
+        .desktop_was_pressed(&desktop, &mut core.monitor_manager, OUTPUT);
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_some());
+    let near = crate::far_view::CanvasChange::Near { window: windows[1] };
+    desktop.canvas_changes.push(near);
+    desktop.far = None;
+    desktop.focused = Some(windows[1]);
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_none());
+}
+
+#[test]
+fn a_space_that_stays_far_away_is_as_it_was_left_when_it_is_shown_again() {
+    use crate::far_view::Leaves;
+    let (mut core, mut desktop, windows) = a_space_that_stays_far();
+    switch_to(&mut core, &mut desktop, "two");
+    assert_eq!(desktop.left_far, [Leaves::Away]);
+    assert!(desktop.far.is_none());
+    // The window the workspace gives the keyboard to was not gone to.
+    switch_to(&mut core, &mut desktop, "one");
+    assert_eq!(desktop.far, Some((windows.to_vec(), true)));
+    core.executor.a_moment_passes();
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_some());
+
+    // One that is asked for from elsewhere is.
+    switch_to(&mut core, &mut desktop, "two");
+    core.executor
+        .focus_managed_window(&mut desktop, &mut core.monitor_manager, windows[2])
+        .expect("focused");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_none());
+    assert_eq!(desktop.focused, Some(windows[2]));
+    // And left near, it is near.
+    switch_to(&mut core, &mut desktop, "two");
+    switch_to(&mut core, &mut desktop, "one");
+    assert!(desktop.far.is_none());
+}
+
+#[test]
+fn a_space_that_stays_far_away_follows_the_windows_that_come_and_go() {
+    let (mut core, mut desktop, [first, second, third]) = a_space_that_stays_far();
+    let pictured = |desktop: &FakeDesktop| desktop.far.clone().map(|(windows, _)| windows);
+    // One that opens without the keyboard has its picture too.
+    let fourth = desktop.open("fourth", "app.exe");
+    desktop.focused = None;
+    core.handle_window_event(&mut desktop, WindowEvent::Created(fourth))
+        .expect("created");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert_eq!(pictured(&desktop), Some(vec![first, second, third, fourth]));
+    desktop.close(second);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(second))
+        .expect("destroyed");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert_eq!(pictured(&desktop), Some(vec![first, third, fourth]));
+    // One that opens with it is gone to.
+    let fifth = desktop.open("fifth", "app.exe");
+    desktop.focused = Some(fifth);
+    core.handle_window_event(&mut desktop, WindowEvent::Created(fifth))
+        .expect("created");
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_none());
+
+    // Switched off, it is at full size at once.
+    command(&mut core, &mut desktop, DispatchCommand::ToggleExpose);
+    assert!(desktop.far.is_some());
+    core.executor
+        .set_workspace_profiles(Vec::new(), Default::default(), Default::default());
+    core.flush_pending_layouts(&mut desktop).expect("layout");
+    assert!(desktop.far.is_none());
+}
+
 fn on_the_canvas(core: &WmCore, window: WindowHandle) -> Rect {
     core.monitor_manager
         .get_focused_workspace(OUTPUT)

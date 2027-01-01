@@ -1266,6 +1266,7 @@ impl Executor {
         else {
             return Ok(());
         };
+        self.far_gives_way(window_manager, monitor);
         // (The windows hidden now go out as the others come in.)
         window_manager.workspace_gives_way();
         self.apply_changes(window_manager, changes);

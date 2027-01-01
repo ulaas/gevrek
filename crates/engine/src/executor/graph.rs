@@ -1065,12 +1065,12 @@ impl Executor {
 
     /// A workspace whose windows stand on a canvas now. (Not where nothing
     /// is laid out: its windows are wherever they were put.)
-    fn is_a_space(workspace: &crate::workspace::Workspace) -> bool {
+    pub(super) fn is_a_space(workspace: &crate::workspace::Workspace) -> bool {
         workspace.layout == crate::layouts::LayoutType::Space && workspace.tiling_enabled
     }
 
     /// The windows of a space as they are seen from far away in `area`.
-    fn far_view(
+    pub(super) fn far_view(
         workspace: &crate::workspace::Workspace,
         window_manager: &dyn Desktop,
         area: crate::container::Rect,
@@ -1098,6 +1098,9 @@ impl Executor {
             .and_then(|window| monitor_of(window_manager, monitor_manager, window))
             .or_else(|| monitor_at_cursor(window_manager, monitor_manager));
         if let Some(monitor) = shown {
+            if self.turn_far(window_manager, monitor_manager, monitor.handle) {
+                return Ok(());
+            }
             let arranged = monitor_manager
                 .get_focused_workspace(monitor.handle)
                 .is_some_and(|workspace| self.expose_workspaces.contains(&workspace.id));

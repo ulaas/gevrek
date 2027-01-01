@@ -2306,6 +2306,111 @@ fn a_picture_dragged_from_far_away_takes_its_window_along() {
     destroyed(&[seen, away]);
 }
 
+/// A space that stays far away goes on wherever the keyboard goes, with the
+/// windows there are, until a window of it is chosen.
+#[test]
+fn a_space_that_stays_far_away_goes_on_until_a_window_is_chosen() {
+    use super::super::hidden_journal::is_unseen;
+    use super::super::overview::{tell, Said};
+    use gevrek_engine::far_view::{CanvasChange, FarView};
+    let _alone = super::super::overview::alone();
+    let mut window_manager = WindowManager::new();
+    let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+    let all = far.windows().to_vec();
+    let of = |windows: Vec<_>| FarView::new(far.area, far.area, (0, 0), false, true, windows);
+    let only = of(vec![all[0]]).unwrap();
+    assert!(window_manager.rest_space_far(only, false));
+    assert!(window_manager.space_rests_far());
+    assert!(is_unseen(seen) && !is_unseen(away));
+    // The keyboard goes elsewhere, Escape, a press on the ground: it stays.
+    let corner = (far.area.x + 2, far.area.y + 2);
+    for said in [
+        Said::Left,
+        Said::Key(0x1B),
+        Said::Down(corner.0, corner.1),
+        Said::Pressed(corner.0, corner.1),
+    ] {
+        tell(said);
+    }
+    window_manager.tick_runtime_animations().unwrap();
+    assert!(window_manager.space_rests_far());
+    // Windows of another display are laid out: it stays. A window comes: it
+    // has its picture as well, and the one there was keeps its own.
+    let elsewhere = shown_window_out_of_sight();
+    let place = Rect::new(-26000, -30000, 300, 300);
+    window_manager
+        .apply_animated_rectangles(&[(elsewhere, place)], crate::dwm::TransitionScope::Layout)
+        .unwrap();
+    assert!(window_manager.space_rests_far());
+    assert!(window_manager.rest_space_far(of(all).unwrap(), false));
+    assert!(window_manager.stand_ins.has(seen) && window_manager.stand_ins.has(away));
+    assert!(is_unseen(seen) && is_unseen(away));
+
+    // Dragged: the engine is told at once, and once.
+    let items = window_manager.overview.0.as_ref().unwrap().items.clone();
+    let was = items.iter().find(|(one, _)| *one == away).unwrap().1;
+    let (x, y) = (was.x + 20, was.y + 20);
+    let drag = [
+        Said::Down(x, y),
+        Said::Pointed(x, y + 40),
+        Said::Pressed(x, y + 40),
+    ];
+    drag.into_iter().for_each(tell);
+    window_manager.tick_runtime_animations().unwrap();
+    assert!(matches!(
+        std::mem::take(&mut window_manager.canvas_changes)[..],
+        [CanvasChange::Placed { window, .. }] if window == away
+    ));
+    assert!(window_manager.space_rests_far());
+
+    // A press on a picture goes to its window.
+    tell(Said::Down(x, y + 40));
+    tell(Said::Pressed(x, y + 40));
+    window_manager.tick_runtime_animations().unwrap();
+    assert!(!window_manager.space_rests_far());
+    assert_eq!(
+        std::mem::take(&mut window_manager.canvas_changes),
+        [CanvasChange::Near { window: away }]
+    );
+    runs_until(&mut window_manager, |manager| {
+        manager.stand_ins.count() == 0 && manager.solid_later.is_empty()
+    });
+    assert_eq!(layered_alpha(seen), None);
+    assert!(!is_unseen(seen) && !is_unseen(away));
+    destroyed(&[seen, away, elsewhere]);
+}
+
+/// A window of a space that stays far away goes: the others stay so.
+#[test]
+fn a_space_that_stays_far_away_goes_on_without_a_window_that_went() {
+    let _alone = super::super::overview::alone();
+    let mut window_manager = WindowManager::new();
+    let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+    assert!(window_manager.rest_space_far(far.clone(), false));
+    destroyed(&[seen]);
+    runs_until(&mut window_manager, |manager| {
+        manager.stand_ins.count() == 1
+    });
+    window_manager.tick_runtime_animations().unwrap();
+    assert!(window_manager.space_rests_far());
+    assert!(!window_manager.overview_holds(seen) && window_manager.overview_holds(away));
+    // The overview's key, for another workspace: its own comes up instead,
+    // and this one is not taken up again until that is put away.
+    let other = shown_window_out_of_sight();
+    let area = Rect::new(-28000, -30000, 1600, 900);
+    assert!(window_manager.toggle_window_overview(&[other], area));
+    assert!(!window_manager.space_rests_far());
+    assert!(!window_manager.rest_space_far(far.clone(), false));
+    assert!(!window_manager.toggle_window_overview(&[other], area));
+    assert!(window_manager.rest_space_far(far, false));
+    window_manager.leave_space_far(gevrek_engine::far_view::Leaves::Away);
+    runs_until(&mut window_manager, |manager| {
+        manager.stand_ins.count() == 0
+    });
+    assert!(!window_manager.window_overview_is_shown());
+    destroyed(&[away, other]);
+}
+
 #[test]
 fn the_pictures_of_a_space_land_where_the_view_goes() {
     let _alone = super::super::overview::alone();

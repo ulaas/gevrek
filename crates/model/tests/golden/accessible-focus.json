@@ -243,7 +243,8 @@
         "by_place": []
       },
       "space": {
-        "snap": 16
+        "snap": 16,
+        "stays_far": false
       }
     },
     "workspaces": [

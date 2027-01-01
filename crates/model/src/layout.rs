@@ -658,6 +658,11 @@ pub struct SpaceDefaults {
     /// edges, in pixels, meet them (0 to 200; 0: it stays exactly where
     /// it was let go of).
     pub snap: i32,
+    /// The space is seen from far away, as in the overview, for as long as
+    /// no window of it is used: a press on a window goes to it at full
+    /// size, and the overview's key or a press on the desktop goes back.
+    /// (On Windows; one display at a time.)
+    pub stays_far: bool,
 }
 
 impl SpaceDefaults {
@@ -667,7 +672,10 @@ impl SpaceDefaults {
 
 impl Default for SpaceDefaults {
     fn default() -> Self {
-        Self { snap: 16 }
+        Self {
+            snap: 16,
+            stays_far: false,
+        }
     }
 }
 

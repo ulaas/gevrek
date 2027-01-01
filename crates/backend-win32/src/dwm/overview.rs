@@ -285,7 +285,13 @@ impl Backdrop {
     /// Over `area`, with these pictures to write under and to mark.
     /// It takes the keyboard where Windows lets it. `None` where no
     /// window could be made.
-    pub fn open(area: Rect, shown: Vec<Shown>, accent: (u8, u8, u8)) -> Option<Self> {
+    /// Without `keyboard` it leaves the keyboard where it is.
+    pub fn open(
+        area: Rect,
+        shown: Vec<Shown>,
+        accent: (u8, u8, u8),
+        keyboard: bool,
+    ) -> Option<Self> {
         static REGISTERED: std::sync::Once = std::sync::Once::new();
         REGISTERED.call_once(|| {
             // SAFETY: a plain class with this module's procedure.
@@ -338,11 +344,17 @@ impl Backdrop {
             // The keyboard, for Escape, the arrows and Enter. Where
             // Windows does not give it, the mouse still chooses.
             // (Not in a test: it would take the keyboard of whoever runs it.)
-            #[cfg(not(test))]
-            let _ = SetForegroundWindow(hwnd);
+            if keyboard && !cfg!(test) {
+                let _ = SetForegroundWindow(hwnd);
+            }
             shared().placed = true;
             Some(Self { hwnd, dark: 0 })
         }
+    }
+
+    /// The window itself, to be given the keyboard.
+    pub fn window(&self) -> HWND {
+        self.hwnd
     }
 
     /// How dark it is, of 255.

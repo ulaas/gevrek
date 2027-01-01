@@ -480,7 +480,11 @@ impl WindowManager {
     /// another: they stay shown until `begin_workspace_transition` says
     /// how they go (or, if that never comes, until the next pass).
     pub fn workspace_gives_way(&mut self) {
-        self.close_window_overview(OverviewEnd::Away);
+        // (One that stays is left by the engine, where it is that
+        // workspace's.)
+        if !self.space_rests_far() {
+            self.close_window_overview(OverviewEnd::Away);
+        }
         self.going_out.expected = true;
     }
 

@@ -52,6 +52,7 @@ mod commands_workspace;
 mod desktop;
 mod dispatch;
 mod events;
+mod far;
 mod graph;
 mod layout;
 mod nodes_events;
@@ -483,6 +484,11 @@ pub struct Executor {
     pub wallpaper_accent: Option<(u8, u8, u8)>,
     /// Workspace IDs with active expose mode
     expose_workspaces: HashSet<usize>,
+    /// The space that stays far away and is seen so now.
+    far_shown: Option<far::FarShown>,
+    /// The display whose space was asked to be seen from far away a moment
+    /// ago, and when.
+    going_far: Option<(MonitorHandle, Instant)>,
     /// Session-local locks for tabbed window groups.
     /// Keyed by monitor, workspace ID, and the stable container ID.
     pub locked_groups: groups::GroupLocks,
@@ -736,6 +742,8 @@ impl Executor {
             layout_defaults: Default::default(),
             wallpaper_accent: None,
             expose_workspaces: HashSet::new(),
+            far_shown: None,
+            going_far: None,
             locked_groups: HashSet::new(),
             last_expose_transition: Instant::now(),
             opening: None,

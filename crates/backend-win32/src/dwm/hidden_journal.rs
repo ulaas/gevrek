@@ -11,6 +11,11 @@
 //! left behind, so a window can never stay invisible across a restart.
 //! Entries carry the owning PID and window class, so a reused HWND that now
 //! belongs to some other (legitimately hidden) window is left alone.
+//!
+//! The windows an overview has made see-through behind their pictures are
+//! kept in the same way, in `unseen.json` beside it (`record_unseen`): a
+//! space that stays far away has them so for as long as it is shown, and
+//! a gevrek that was killed meanwhile would have left them there, unseen.
 
 use super::HwndExt;
 use super::WindowHandle;
@@ -46,6 +51,8 @@ struct JournalFile {
 #[derive(Debug, Default)]
 struct Journal {
     entries: BTreeMap<isize, JournalEntry>,
+    /// Made see-through for an overview.
+    unseen: BTreeMap<isize, JournalEntry>,
     path: Option<PathBuf>,
 }
 
@@ -67,7 +74,24 @@ impl Journal {
             log::warn!("Failed to persist hidden-window journal: {e}");
         }
     }
+
+    fn persist_unseen(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        if let Err(e) = write_file(&beside(path), &self.unseen) {
+            log::warn!("Failed to persist the journal of unseen windows: {e}");
+        }
+    }
 }
+
+/// Where the windows made see-through are written.
+fn beside(path: &Path) -> PathBuf {
+    path.with_file_name("unseen.json")
+}
+
+/// What is in memory of the unseen windows is not yet in their file.
+static UNSEEN_UNWRITTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What is in memory is not yet in the file.
 static UNWRITTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -108,10 +132,14 @@ pub fn flush() {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
         lock().persist();
     }
+    if UNSEEN_UNWRITTEN.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        lock().persist_unseen();
+    }
 }
 
 static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
     entries: BTreeMap::new(),
+    unseen: BTreeMap::new(),
     path: None,
 });
 
@@ -256,6 +284,65 @@ pub fn record_shown(handle: WindowHandle) -> Option<JournalEntry> {
     removed
 }
 
+/// Record that a window is see-through for an overview's picture of it.
+/// (Written with `flush`: an overview has many.)
+pub fn record_unseen(handle: WindowHandle) {
+    let (pid, class) = identity(handle.to_hwnd());
+    let entry = JournalEntry {
+        pid,
+        class,
+        cloaked: false,
+    };
+    if lock().unseen.insert(handle.0, entry.clone()).as_ref() != Some(&entry) {
+        UNSEEN_UNWRITTEN.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// The window is solid again, or gone.
+pub fn record_seen(handle: WindowHandle) {
+    if lock().unseen.remove(&handle.0).is_some() {
+        UNSEEN_UNWRITTEN.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Whether this window is recorded as see-through for an overview (tests).
+#[cfg(test)]
+pub fn is_unseen(handle: WindowHandle) -> bool {
+    lock().unseen.contains_key(&handle.0)
+}
+
+/// A window that was left see-through is solid again, and as its program
+/// made it: without the style gevrek gave it, if it answers.
+fn make_solid(hwnd: HWND) {
+    use windows::Win32::Foundation::{COLORREF, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SendMessageTimeoutW, SetLayeredWindowAttributes, SetWindowLongW,
+        GWL_EXSTYLE, LWA_ALPHA, SMTO_ABORTIFHUNG, WM_NULL, WS_EX_LAYERED,
+    };
+    // SAFETY: plain calls on a window that may be gone; they fail harmlessly
+    // then. Making it solid waits for no program. Taking the style does, and
+    // is done only where the program has just answered.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if style & WS_EX_LAYERED.0 as i32 == 0 {
+            return;
+        }
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        let answers = SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            200,
+            None,
+        );
+        if answers.0 != 0 {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED.0 as i32));
+        }
+    }
+}
+
 /// Whether Gevrek currently has this window hidden or cloaked.
 pub fn is_hidden(handle: WindowHandle) -> bool {
     lock().entries.contains_key(&handle.0)
@@ -310,6 +397,10 @@ pub fn emergency_restore() -> usize {
         log::error!("Hidden-window journal is busy; could not restore hidden windows");
         return 0;
     };
+    for handle in std::mem::take(&mut journal.unseen).into_keys() {
+        make_solid(WindowHandle(handle).to_hwnd());
+    }
+    journal.persist_unseen();
     let entries = std::mem::take(&mut journal.entries);
     let mut restored = 0;
     for (handle, entry) in &entries {
@@ -351,6 +442,23 @@ pub fn recover_orphans(path: PathBuf) -> usize {
             .as_bool()
             .then(|| identity(hwnd))
     });
+    // (Solid first: one that was hidden too is seen once it is shown.)
+    let unseen = live_orphans(&read_file(&beside(&path)), |handle| {
+        let hwnd = WindowHandle(handle).to_hwnd();
+        // SAFETY: IsWindow accepts any handle value.
+        unsafe { IsWindow(Some(hwnd)) }
+            .as_bool()
+            .then(|| identity(hwnd))
+    });
+    for (handle, _) in &unseen {
+        make_solid(WindowHandle(*handle).to_hwnd());
+    }
+    if !unseen.is_empty() {
+        log::warn!(
+            "{} window(s) left see-through by an overview are solid again",
+            unseen.len()
+        );
+    }
     for (handle, cloaked) in &orphans {
         unhide(WindowHandle(*handle).to_hwnd(), *cloaked);
     }
@@ -365,6 +473,7 @@ pub fn recover_orphans(path: PathBuf) -> usize {
     journal.path = Some(path);
     // Anything recorded before persistence was enabled is still pending.
     journal.persist();
+    journal.persist_unseen();
     orphans.len()
 }
 
@@ -493,6 +602,60 @@ mod tests {
             class: class.to_string(),
             cloaked,
         }
+    }
+
+    /// Killed while an overview was shown: the next start makes solid what
+    /// was left see-through, and nothing else.
+    #[test]
+    fn a_window_left_see_through_is_solid_again() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetWindowLongW, SetLayeredWindowAttributes,
+            GWL_EXSTYLE, LWA_ALPHA, WINDOW_STYLE, WS_EX_LAYERED,
+        };
+        let dir = std::env::temp_dir().join(format!("gevrek-unseen-{}", std::process::id()));
+        let path = dir.join("hidden.json");
+        // SAFETY: plain windows of the test's own, destroyed below.
+        let made = || unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED,
+                windows::core::w!("STATIC"),
+                windows::core::w!("gevrek see-through"),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SetLayeredWindowAttributes(hwnd, Default::default(), 0, LWA_ALPHA).unwrap();
+            hwnd
+        };
+        let (left, others) = (made(), made());
+        let (pid, class) = identity(left);
+        let known = BTreeMap::from([
+            (left.0 as isize, entry(pid, &class, false)),
+            // (The number is another program's window now.)
+            (others.0 as isize, entry(pid + 1, &class, false)),
+        ]);
+        write_file(&beside(&path), &known).unwrap();
+        for (handle, _) in live_orphans(&read_file(&beside(&path)), |handle| {
+            Some(identity(WindowHandle(handle).to_hwnd()))
+        }) {
+            make_solid(WindowHandle(handle).to_hwnd());
+        }
+        // SAFETY: as above.
+        unsafe {
+            let layered = |hwnd| GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED.0 as i32 != 0;
+            assert!(!layered(left));
+            assert!(layered(others));
+            let _ = DestroyWindow(left);
+            let _ = DestroyWindow(others);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -490,6 +490,23 @@ pub trait Desktop: WindowQueries {
     fn space_from_far(&self) -> Option<Rect> {
         None
     }
+    /// Whether a space can stay far away here
+    /// (`SpaceDefaults::stays_far`).
+    fn spaces_can_stay_far(&self) -> bool {
+        false
+    }
+    /// The space is seen so from now on, and goes on so until it is left
+    /// (`leave_space_far`, `CanvasChange::Near`); one that is seen so
+    /// already has these windows now. `keyboard`: what is done by keys is
+    /// done to it. Returns whether it is seen.
+    fn rest_space_far(&mut self, _far: crate::far_view::FarView, _keyboard: bool) -> bool {
+        false
+    }
+    /// Whether a space that stays far away is seen.
+    fn space_rests_far(&self) -> bool {
+        false
+    }
+    fn leave_space_far(&mut self, _leaves: crate::far_view::Leaves) {}
     /// What was done to canvases from far away since this was last asked.
     fn take_canvas_changes(&mut self) -> Vec<crate::far_view::CanvasChange> {
         Vec::new()

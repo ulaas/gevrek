@@ -411,6 +411,16 @@ The wheel goes nearer and further around the pointer, as do the keys `=` and
 display is there, at full size. A window that floats is dragged as well: it is
 on the display where it was let go of, and keeps its size.
 
+With `desktop.layouts.space.stays_far` a space stays as Super+O shows it, with
+no key pressed, and each workspace is as you left it when you come back. A press
+on a picture, Enter, the wheel turned near enough, or anything else that gives a
+window the keyboard goes to it at full size; Super+O or a press on the empty
+desktop goes far away again. The pictures are live, but what is typed and
+clicked goes to a window only at full size: Windows lets no program be used
+smaller than it is. The view stays while you work on another display. One
+display at a time shows a space so: of two, the one with the keyboard. This is
+for Windows; elsewhere the setting does nothing yet.
+
 The edges of a window that is let go of near to another's meet them, at full
 size and from far away (`desktop.layouts.space.snap`: from how many pixels
 away, 16 by itself, 0 for not at all). `gevrek tidy-space`, or `T` from far

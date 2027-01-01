@@ -3,6 +3,15 @@
 For each thing a person can see or do: what it is, and a sentence or two. The studio shows this list
 ("What is new", under Advanced) and the launcher finds in it (`news`).
 
+## Not released yet
+
+- **A Space that stays zoomed out.** With `desktop.layouts.space.stays_far` a
+  Space looks as it does in Super+O until you use a window: a press on one goes
+  to it at full size, and Super+O or a press on the empty desktop goes back. On
+  Windows, for one display at a time; it is off unless you switch it on.
+- **No window stays unseen.** A window whose picture was shown in the overview
+  while gevrek was killed on Windows is seen again when gevrek is started.
+
 ## 0.9.1 (2027-01-01)
 
 - **A panel stays above the windows.** Going to the overview of a Space and

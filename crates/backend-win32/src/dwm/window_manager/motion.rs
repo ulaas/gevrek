@@ -28,8 +28,11 @@ impl WindowManager {
         if operations.is_empty() {
             return Ok(());
         }
-        // (Windows are laid out anew: an overview of them is over.)
-        self.close_window_overview(OverviewEnd::Away);
+        // (Windows are laid out anew: an overview of them is over. One that
+        // stays is not over for those of another display.)
+        if !self.space_rests_far() || operations.iter().any(|(one, _)| self.overview_holds(*one)) {
+            self.close_window_overview(OverviewEnd::Away);
+        }
         // (A window that is hidden belongs where it is laid out.)
         for (handle, target) in operations {
             self.note_placed(*handle, *target);

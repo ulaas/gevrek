@@ -501,7 +501,12 @@ struct Overview {
     /// The window that had the keyboard before.
     before: Option<WindowHandle>,
     opened: Instant,
+    /// It goes on until the space is gone near to or is not shown any more
+    /// (`SpaceDefaults::stays_far`), wherever the keyboard goes meanwhile.
+    stays: bool,
     titles: HashMap<WindowHandle, String>,
+    /// When the titles were last read.
+    titled: Instant,
     /// Of a space: the canvas from far away, whose pictures `items` are.
     far: Option<gevrek_engine::far_view::FarView>,
 }
@@ -1344,6 +1349,7 @@ impl WindowManager {
     /// Remove a window from tracking (without closing it)
     pub fn untrack_window(&mut self, handle: WindowHandle) {
         self.end_stand_in(handle);
+        super::hidden_journal::record_seen(handle);
         let _ = self.restore_native_window_alpha(handle);
         self.caption_buttons_removed.borrow_mut().remove(&handle);
         self.show_owned_windows(handle);

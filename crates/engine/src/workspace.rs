@@ -380,6 +380,11 @@ pub struct Workspace {
     #[serde(skip)]
     pub visibility_stale: bool,
 
+    /// A space that stays far away (`SpaceDefaults::stays_far`) was gone
+    /// near to: it is seen at full size until it is left again.
+    #[serde(skip)]
+    pub near: bool,
+
     /// Expose mode state (not serialized)
     #[serde(skip)]
     pub expose_state: Option<ExposeState>,
@@ -532,6 +537,7 @@ impl Workspace {
             camera_held: None,
             canvas_last: None,
             visibility_stale: false,
+            near: false,
             expose_state: None,
         }
     }
@@ -2122,6 +2128,14 @@ impl Workspace {
             .iter()
             .find_map(|window| self.canvas.get(window))
             .copied()
+    }
+
+    /// Whether a window of the space has no place on it yet: it came since
+    /// it was last laid out.
+    pub fn has_unplaced(&self) -> bool {
+        self.active_container_indices()
+            .into_iter()
+            .any(|index| self.canvas_place(index).is_none())
     }
 
     fn set_canvas_place(&mut self, container_idx: usize, place: Rect) {

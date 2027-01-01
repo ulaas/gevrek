@@ -919,6 +919,17 @@ impl Runtime {
             // A press on the desktop itself gives the display that was
             // pressed on the keyboard (`Desktop::output_of`).
             if let Some(desktop) = crate::windows_key::desktop_pressed() {
+                // (The ground of a space that stays far away: it is seen
+                // from far away again.)
+                if let Some(monitor) =
+                    gevrek_engine::contract::Desktop::output_at_cursor(&self.window_manager)
+                {
+                    self.core.executor.desktop_was_pressed(
+                        &self.window_manager,
+                        &mut self.core.monitor_manager,
+                        monitor,
+                    );
+                }
                 use crate::dwm::HwndExt;
                 use windows::Win32::Foundation::HWND;
                 events.push(crate::dwm::WindowEvent::Focused(
@@ -1519,6 +1530,7 @@ impl Runtime {
                     || self.night_light.turning()
                     || self.window_manager.effects_animate()
                     || self.window_manager.cut_lately()
+                    || self.window_manager.overview_gets_dark()
                     || self.display_change_pending.is_some()
                     || self.gesture_progress.is_some(),
                 since_work: last_work.map(|at| at.elapsed()),

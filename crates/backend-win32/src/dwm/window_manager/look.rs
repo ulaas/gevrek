@@ -127,6 +127,7 @@ impl WindowManager {
         if !self.gevrek_layered_windows.remove(&handle) {
             return Ok(false);
         }
+        super::super::hidden_journal::record_seen(handle);
 
         // SAFETY: the window may be gone, or another program's: Windows
         // refuses each of these for a handle that names none, and nothing is
@@ -368,6 +369,9 @@ impl WindowManager {
             }
         }
         self.window_alphas.insert(handle, alpha);
+        if alpha > 0 {
+            super::super::hidden_journal::record_seen(handle);
+        }
         Ok(())
     }
 

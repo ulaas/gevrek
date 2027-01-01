@@ -1367,6 +1367,7 @@ impl Executor {
                     WorkspaceSelector::Index(found.workspace),
                 )?;
             }
+            self.go_near(window_manager, monitor_manager, found.output, target);
             // Front its tab: the container's other tabs hide, it shows.
             let mut changes = Changes::default();
             focus::bring_forward(

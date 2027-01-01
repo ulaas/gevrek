@@ -61,6 +61,7 @@ impl Executor {
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
         self.take_canvas_changes(window_manager, monitor_manager);
+        self.settle_far_space(window_manager, monitor_manager);
         if self.pending_layout_monitors.is_empty() {
             return self.settle_visibility(window_manager, monitor_manager);
         }
@@ -89,6 +90,12 @@ impl Executor {
                     self.pending_layout_monitors.insert(monitor_handle);
                     continue;
                 }
+                // (Nor is a space laid out that is seen from far away: its
+                // windows are where they were, unseen, until it is left.)
+                if self.rests_far(monitor_handle) {
+                    self.pending_layout_monitors.insert(monitor_handle);
+                    continue;
+                }
                 // Show before layout: a removal (close, minimize, app hide)
                 // can leave a container whose new focused tab is still
                 // hidden; it must be visible before it is positioned.
@@ -112,7 +119,8 @@ impl Executor {
         for change in window_manager.take_canvas_changes() {
             let (CanvasChange::Placed { window, .. }
             | CanvasChange::Viewed { window, .. }
-            | CanvasChange::Floated { window, .. }) = change;
+            | CanvasChange::Floated { window, .. }
+            | CanvasChange::Near { window }) = change;
             let Some((monitor, index)) = monitor_manager.find_window(window) else {
                 continue;
             };
@@ -130,6 +138,11 @@ impl Executor {
                     workspace.place_on_canvas(window, place, area)
                 }
                 CanvasChange::Viewed { camera, .. } => workspace.view_at(camera, area),
+                CanvasChange::Near { .. } => {
+                    workspace.near = true;
+                    self.going_far = None;
+                    true
+                }
                 CanvasChange::Floated { rect, .. } => {
                     // (It may have come down to the canvas meanwhile.)
                     if workspace.floating_windows.iter().any(|one| *one == window) {
@@ -163,6 +176,9 @@ impl Executor {
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
         for (monitor, _) in monitor_manager.get_monitors_with_handles() {
+            if self.rests_far(monitor) {
+                continue;
+            }
             let Some(workspace) = monitor_manager.get_focused_workspace_mut(monitor) else {
                 continue;
             };

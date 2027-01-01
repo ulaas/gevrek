@@ -791,6 +791,13 @@ are live pictures, as in the overview.
       - *On Windows what is around a window that is cut at its display's
         edge (border, glow, tint, tabs) is cut with it, and the window is
         whole in the overview.)*
+- [x] **W** (M) 3.7 A space that stays far away
+      (`desktop.layouts.space.stays_far`, off by itself). *(2027-01-01,
+      `executor/far.rs`: held by tests of the engine and of windows of the
+      tests' own. One display at a time. Linux and macOS have it not yet.)*
+- [ ] **person** 3.7 on a running Windows desktop: going near and far again,
+      another workspace and back, work on the display beside meanwhile, and
+      what the live pictures cost over a day.
 - [ ] **person** 3.6 on a running Windows desktop: the map, a border at the
       edge between two displays, a cut window in Super+O.
 

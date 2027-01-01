@@ -81,6 +81,15 @@ pub struct FakeDesktop {
     /// the keyboard, as on Windows
     /// (`started_programs_open_without_the_keyboard`).
     pub started_programs_open_without_the_keyboard: bool,
+    /// Spaces can stay far away here, as on Windows.
+    pub spaces_can_stay_far: bool,
+    /// The windows of the space that is seen so, and whether it was given
+    /// the keyboard.
+    pub far: Option<(Vec<WindowHandle>, bool)>,
+    /// How such a space was left, each time.
+    pub left_far: Vec<crate::far_view::Leaves>,
+    /// What a hand did to a space from far away, told at the next pass.
+    pub canvas_changes: Vec<crate::far_view::CanvasChange>,
     next_window: isize,
 }
 
@@ -104,6 +113,10 @@ impl FakeDesktop {
             pointer: None,
             new_windows_go_where_the_keyboard_is: false,
             started_programs_open_without_the_keyboard: false,
+            spaces_can_stay_far: false,
+            far: None,
+            left_far: Vec::new(),
+            canvas_changes: Vec::new(),
             next_window: 100,
         }
     }
@@ -390,6 +403,32 @@ impl WindowQueries for FakeDesktop {
 }
 
 impl Desktop for FakeDesktop {
+    fn spaces_can_stay_far(&self) -> bool {
+        self.spaces_can_stay_far
+    }
+
+    fn rest_space_far(&mut self, far: crate::far_view::FarView, keyboard: bool) -> bool {
+        let windows = far.windows().iter().map(|one| one.window).collect();
+        self.far = Some((windows, keyboard));
+        if keyboard {
+            self.focused = None;
+        }
+        true
+    }
+
+    fn space_rests_far(&self) -> bool {
+        self.far.is_some()
+    }
+
+    fn leave_space_far(&mut self, leaves: crate::far_view::Leaves) {
+        self.left_far.push(leaves);
+        self.far = None;
+    }
+
+    fn take_canvas_changes(&mut self) -> Vec<crate::far_view::CanvasChange> {
+        std::mem::take(&mut self.canvas_changes)
+    }
+
     fn started_programs_open_without_the_keyboard(&self) -> bool {
         self.started_programs_open_without_the_keyboard
     }
