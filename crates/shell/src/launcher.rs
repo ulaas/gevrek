@@ -1592,13 +1592,18 @@ fn fallback_icon(
         )
     };
     let colour = tint.unwrap_or(colour);
+    let family = if entry.glyph.is_empty() {
+        egui::FontFamily::Proportional
+    } else {
+        gevrek_ui::fonts::emoji_family(ui.ctx())
+    };
     let bg = theme::mix(palette.control, colour, 0.15);
     ui.painter().rect_filled(rect, 7.0, bg);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         symbol,
-        egui::FontId::proportional(rect.height() * 0.52),
+        egui::FontId::new(rect.height() * 0.52, family),
         theme::readable(colour, bg, 4.5),
     );
 }

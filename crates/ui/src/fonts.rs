@@ -256,12 +256,33 @@ pub fn install(ctx: &egui::Context, settings: &Settings, area: Option<Area>) {
             fonts.font_data.insert(name.clone(), data.into());
             let all = fonts.families.entry(FontFamily::Proportional).or_default();
             let symbols = all.iter().position(|one| one == "symbols");
-            all.insert(symbols.unwrap_or(all.len()), name);
+            all.insert(symbols.unwrap_or(all.len()), name.clone());
+            // (And first of all where a sign is drawn: a text font may have
+            // the older ones in one colour, as DejaVu Sans does.)
+            let mut first = vec![name];
+            first.extend(all.iter().filter(|one| *one != "emoji").cloned());
+            fonts.families.insert(emoji_first(), first);
         }
     }
     // (Families of their own are added over these again, by `with_families`.)
     ctx.data_mut(|data| data.insert_temp(base_id(), Base(fonts.clone())));
     ctx.set_fonts(fonts);
+}
+
+fn emoji_first() -> FontFamily {
+    FontFamily::Name("emoji first".into())
+}
+
+/// What an emoji that stands by itself is written in: the system's font of
+/// emoji before all others, where [`install`] put it into `ctx`.
+pub fn emoji_family(ctx: &egui::Context) -> FontFamily {
+    let first = emoji_first();
+    let is_there = ctx.fonts(|fonts| fonts.definitions().families.contains_key(&first));
+    if is_there {
+        first
+    } else {
+        FontFamily::Proportional
+    }
 }
 
 /// The system's font of emoji.
@@ -914,7 +935,11 @@ mod tests {
         install(&ctx, &Settings::default(), Some(Area::Launcher));
         let coloured = |text: &str| {
             let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
-                ui.label(text);
+                let family = emoji_family(ui.ctx());
+                let font = egui::FontId::new(14.0, family);
+                let is_emoji = !text.is_ascii();
+                let text = egui::RichText::new(text);
+                ui.label(if is_emoji { text.font(font) } else { text });
             });
             drawn.textures_delta.clear();
             let image = ctx.fonts(|fonts| fonts.image());
