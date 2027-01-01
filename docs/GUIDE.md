@@ -413,6 +413,7 @@ many more as you add. Each panel has:
   `load` (processor and memory), `gpu` (the graphics card: how busy, how
   full its memory and, on Linux, how warm), `remote_windows` (windows of
   other machines, to be shown here and hidden: [REMOTE.md](REMOTE.md)),
+  `programs` (what programs are doing, below),
   `custom` (words of your own,
   or the first line a program of yours writes: the panel's `custom`),
   `spacer` and `separator`; a module more than once as a copy (below);
@@ -690,6 +691,7 @@ with Super (the Windows key) held:
 | Super+A | keep a floating window always on top, or not (one on each workspace) |
 | Super+- =, Super+Shift+- = | narrower / wider; lower / taller |
 | Super+D or Space, Super+S, Super+N | launcher, control centre, notifications |
+| Super+Shift+N | to what waits for you, and back (new configurations have this key) |
 | Super+Shift+D | show the desktop, and again the windows |
 | Super+Alt+L, Super+Shift+P | lock the screen, displays off (on Windows: the system's own lock screen, and the system's command for the displays) |
 | Print, Ctrl+Print, Alt+Print | screenshot of a region, the screen, the window |
@@ -1010,6 +1012,46 @@ hold Shift and press Left or Right for a finer adjustment.
 **Notification history.** Search across senders, titles and messages.
 The cross on a row removes that entry from history. An active search
 replaces **Clear all** with **Clear search**, keeping hidden entries safe.
+
+**What a program is doing.** `gevrek status working "Compiling" --progress
+37` says so, from any terminal or script; the states are `working`,
+`waiting`, `done` and `error`, and `gevrek status clear` takes it away. It
+belongs to the window it was said in, and goes with it. `waiting` has the
+window ask for attention, as a program does that wants you to look: its
+button on the panel and its workspace show it. `done` and `error` are there
+until you come back to the window. `gevrek state` lists what is said, and
+`gevrek log --json` tells of each change (`status.changed`). Several at once
+in one window need a name each (`--id tests`). Where a program has all of its
+windows in one process, as Windows Terminal does, and another of them has the
+keyboard, say which it is with `--window` and the id `gevrek state --json`
+lists. (`gevrek status` alone still says which parts of gevrek run.)
+
+**A question.** `gevrek confirm "Deploy?" && ./deploy.sh` asks on a card where
+the notifications are, and waits for the answer. The exit code says it: 0 is
+yes, 1 is no, 2 that it could not be asked (gevrek or its shell does not
+run), 3 that nobody answered within `--timeout` seconds; so `&&` goes on
+after a yes alone. `--yes "Ship it"` and `--no "Not now"` name the buttons,
+and a second text is written below the question. The card stays until one of
+its buttons is pressed, also while you are not to be disturbed, and goes when
+the command that asked does (Ctrl+C). Asked while the screen is locked, it is
+there once it is not. (Not `gevrek ask`: that is what the launcher's tools
+answer, and it ends well whatever they find.)
+
+The panel's module `programs` (add it in the studio's "Panels") shows the
+one of them that wants you most and how many more there are, and nothing
+while there are none; a press lists them, and a press on a line goes there.
+The panes of the terminal beacon are among them by themselves, from version
+1.0.9 on and where its sessions are kept (`[session] persist`): a command
+that has run for three seconds, and whatever asks for attention. A session
+no window shows is opened. In a shell of beacon's, `gevrek status` is of its
+pane.
+
+`gevrek shell next_waiting` (Super+Shift+N; a configuration of an earlier
+version has no key for it: add the shell's action "To what waits for you,
+and back" in the studio) goes to what waits, on whatever workspace: first
+the programs that say so and beacon's panes, then the windows that ask for
+attention. The same again goes to the next, each once, and after the last
+back to the window you came from. Going elsewhere yourself ends the round.
 
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;

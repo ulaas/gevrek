@@ -22,6 +22,7 @@ pub mod apps;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod awake;
 pub mod badges;
+pub mod beacon;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
@@ -45,6 +46,7 @@ pub mod playing;
 pub mod power_profile;
 pub mod priority;
 pub mod privacy;
+pub mod processes;
 pub mod read_picture;
 pub mod recent;
 pub mod remote_clients;

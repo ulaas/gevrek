@@ -39,6 +39,24 @@ pub struct OverlayData {
     pub frames: Vec<DisplayFrames>,
     /// The remote desktop: whether it listens, and who looks.
     pub remote: gevrek_model::remote::RemoteStatus,
+    /// What programs say they are doing, in the order they began to.
+    pub statuses: Vec<ProgramStatusData>,
+}
+
+/// What a program says it is doing (`DispatchCommand::ProgramStatus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramStatusData {
+    /// Which status it is: the name it was given, else one made of its
+    /// window or its process.
+    pub id: String,
+    pub state: gevrek_model::command::ProgramState,
+    /// One line, or empty.
+    pub text: String,
+    /// How far it is, from 0 to 100, where it says.
+    pub progress: Option<u8>,
+    pub window: Option<WindowHandle>,
+    /// Since when it is in this state.
+    pub since: std::time::SystemTime,
 }
 
 /// How the frames of a display got there since the window manager

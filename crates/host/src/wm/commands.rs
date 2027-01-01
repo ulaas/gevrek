@@ -190,8 +190,53 @@ pub trait Commands: WmHost {
                 temperature,
                 seconds,
             } => self.preview_night_light(temperature, seconds),
+            DispatchCommand::ProgramStatus {
+                state,
+                text,
+                progress,
+                id,
+                window,
+                processes,
+            } => {
+                let said = super::statuses::Said {
+                    state,
+                    text,
+                    progress,
+                    id,
+                    window,
+                    processes,
+                };
+                let windows = {
+                    let parts = self.parts();
+                    let (monitors, _) = parts
+                        .core
+                        .monitor_data(parts.desktop, &parts.config.desktop);
+                    super::published::windows_seen(parts.desktop, &monitors)
+                };
+                let now = std::time::SystemTime::now();
+                if let Some(status) = self.parts().host.statuses.say(said, &windows, now)? {
+                    self.host().emit(
+                        RuntimeEventKind::StatusChanged,
+                        status.window,
+                        super::statuses::fields(&status),
+                    );
+                }
+                Ok(())
+            }
+            DispatchCommand::Answer { id, answer } => {
+                self.host().emit(
+                    RuntimeEventKind::AskAnswered,
+                    None,
+                    [
+                        ("id".to_string(), id),
+                        ("answer".to_string(), answer.word().to_string()),
+                    ],
+                );
+                Ok(())
+            }
             // What the shell shows for someone else: told as its keys are.
             command @ (DispatchCommand::Notify { .. }
+            | DispatchCommand::Ask { .. }
             | DispatchCommand::Osd { .. }
             | DispatchCommand::Launcher { .. }
             | DispatchCommand::AppShortcut { .. }

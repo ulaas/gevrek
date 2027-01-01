@@ -276,8 +276,31 @@ enum Commands {
         component: String,
     },
 
-    /// Show status of Gevrek components
-    Status,
+    /// Say what a program is doing: `gevrek status working "Compiling"
+    /// --progress 37`. Without a state: which parts of gevrek run
+    ///
+    /// The status is shown with the window it was said in, until something
+    /// else is said there or the window closes. `waiting` has the window
+    /// ask for attention; `done` and `error` go once the window is come
+    /// back to.
+    Status {
+        /// `working`, `waiting`, `done`, `error`, or `clear` to take it away
+        state: Option<gevrek_model::command::ProgramState>,
+        /// A few words
+        #[arg(default_value = "")]
+        text: String,
+        /// How far it is, from 0 to 100
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100), requires = "state")]
+        progress: Option<u8>,
+        /// A name for this status, where a window is to have several
+        #[arg(long, default_value = "", requires = "state")]
+        id: String,
+        /// The window it is of, by the id `gevrek state --json` lists; needed
+        /// where a program has all of its windows in one process and
+        /// another of them has the keyboard (Windows Terminal)
+        #[arg(long, requires = "state")]
+        window: Option<u64>,
+    },
 
     /// Query window manager state
     State {
@@ -385,6 +408,29 @@ enum Commands {
     /// Let the system hand addresses that begin with `gevrek://` to gevrek
     /// (`on`), or no longer (`off`)
     Links { state: String },
+
+    /// Ask the person a question and wait for the answer: `gevrek confirm
+    /// "Deploy?" && ./deploy.sh`
+    ///
+    /// It is on a card among the notifications until it is answered, and
+    /// goes when this command ends. The exit code is the answer: 0 is yes,
+    /// 1 is no, 2 that it could not be asked, 3 that nobody answered in
+    /// time.
+    Confirm {
+        question: String,
+        /// More of it, in smaller letters
+        #[arg(default_value = "")]
+        text: String,
+        /// The word on the button that says yes
+        #[arg(long, default_value = "")]
+        yes: String,
+        /// The word on the button that says no
+        #[arg(long, default_value = "")]
+        no: String,
+        /// Give up after so many seconds
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: Option<u64>,
+    },
 
     /// Switch the keyboard layout: `next`, `previous`, or a number from 0
     KeyboardLayout { target: String },
@@ -2784,6 +2830,25 @@ async fn show_state(address: &str) -> Result<()> {
     if state.desktop_shown {
         println!("Desktop: shown (the windows are out of sight until `gevrek show-desktop off`)");
     }
+    for status in &state.statuses {
+        println!(
+            "Status: {}{}{}{}",
+            status.state,
+            status
+                .progress
+                .map(|progress| format!(" {progress}%"))
+                .unwrap_or_default(),
+            if status.text.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", status.text)
+            },
+            match status.window_id {
+                Some(window) => format!(" (window {window})"),
+                None => format!(" ({})", status.id),
+            }
+        );
+    }
     println!(
         "Animations: {} · {} active",
         if state.animations_enabled {
@@ -4582,6 +4647,79 @@ async fn zones_run(
     Ok(Ok(()))
 }
 
+/// How long the shell has to show a question, and how often it is asked
+/// again (the same one, by its id: a shell that was started anew, or a
+/// desktop that was locked, has it back then).
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Ask a question (`command`, with this `id`) until it is answered.
+/// Whether the answer is yes.
+async fn ask_and_wait(
+    address: &str,
+    id: &str,
+    command: &gevrek_model::command::DispatchCommand,
+) -> Result<bool> {
+    use gevrek_protocol::proto::execution_event::Event;
+    let command = serde_json::to_string(command)?;
+    let mut client = WMClient::connect(address.to_string()).await?;
+    // (Listened first: the answer to a question may come at once.)
+    let mut stream = client.subscribe_to_events().await?;
+    let mut shown = false;
+    loop {
+        let locked = match client.dispatch_command(command.clone()).await {
+            Ok(response) => match response.error {
+                Some(error) if !response.success => return Err(anyhow!("{error}")),
+                _ => false,
+            },
+            // Nobody can answer now: asked again until somebody can.
+            Err(error) if format!("{error:#}").contains("session is locked") => true,
+            Err(error) => return Err(error),
+        };
+        let until = tokio::time::Instant::now() + ASK_AGAIN;
+        // (The time is over: asked again.)
+        while let Ok(event) = tokio::time::timeout_at(until, stream.message()).await {
+            let Some(event) = event? else {
+                return Err(anyhow!("gevrek ended before there was an answer"));
+            };
+            let Some(Event::RuntimeEvent(event)) = event.event else {
+                continue;
+            };
+            match answer_in(&event, id) {
+                Some("yes") => return Ok(true),
+                Some("no") => return Ok(false),
+                Some(_) => shown = true,
+                None => {}
+            }
+        }
+        if !shown && !locked {
+            return Err(anyhow!(
+                "nothing shows the question: gevrek-shell does not run, or is of an earlier version"
+            ));
+        }
+    }
+}
+
+/// What an event says came of the question `id`, if it is about it.
+fn answer_in<'a>(event: &'a gevrek_protocol::proto::RuntimeEvent, id: &str) -> Option<&'a str> {
+    let field = |name: &str| event.fields.get(name).map(String::as_str);
+    (event.kind == "ask.answered" && field("id") == Some(id))
+        .then(|| field("answer"))
+        .flatten()
+}
+
+/// Send a program's status. Nothing is printed: it is said from within
+/// scripts, among their own output.
+async fn say_status(address: &str, command: &gevrek_model::command::DispatchCommand) -> Result<()> {
+    let mut client = WMClient::connect(address.to_string()).await?;
+    let response = client
+        .dispatch_command(serde_json::to_string(command)?)
+        .await?;
+    match response.error {
+        Some(error) if !response.success => Err(anyhow!("{error}")),
+        _ => Ok(()),
+    }
+}
+
 async fn run_json_command(
     address: &str,
     command: &gevrek_model::command::DispatchCommand,
@@ -5095,8 +5233,38 @@ async fn run() -> Result<()> {
             }
         }
 
-        Commands::Status => {
+        Commands::Status { state: None, .. } => {
             show_status();
+        }
+        Commands::Status {
+            state: Some(state),
+            text,
+            progress,
+            id,
+            window,
+        } => {
+            // A shell beacon's daemon keeps has no window above it: the
+            // windows are asked of beacon, and the pane is the status' name.
+            let mut processes = gevrek_system::processes::ancestors();
+            let mut id = id;
+            if let Some(pane) = gevrek_system::beacon::pane_here().filter(|_| window.is_none()) {
+                processes.extend(gevrek_system::beacon::windows_showing(pane));
+                if id.is_empty() {
+                    id = format!("beacon:{pane}");
+                }
+            }
+            say_status(
+                &cli.address,
+                &gevrek_model::command::DispatchCommand::ProgramStatus {
+                    state,
+                    text,
+                    progress,
+                    id,
+                    window,
+                    processes,
+                },
+            )
+            .await?;
         }
 
         Commands::State { json: true } => {
@@ -5254,6 +5422,44 @@ async fn run() -> Result<()> {
             "off" => links_off()?,
             other => return Err(anyhow!("links {other}: on or off")),
         },
+        Commands::Confirm {
+            question,
+            text,
+            yes,
+            no,
+            timeout,
+        } => {
+            let process = std::process::id();
+            let began = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let id = format!("{process}-{}", began.as_nanos());
+            let command = gevrek_model::command::DispatchCommand::Ask {
+                id: id.clone(),
+                question,
+                text,
+                yes,
+                no,
+                process,
+            };
+            let asked = ask_and_wait(&cli.address, &id, &command);
+            let answer = match timeout.map(std::time::Duration::from_secs) {
+                Some(most) => match tokio::time::timeout(most, asked).await {
+                    Ok(answer) => answer,
+                    Err(_) => std::process::exit(3),
+                },
+                None => asked.await,
+            };
+            // (An error is not a no: it has a code of its own.)
+            std::process::exit(match answer {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    2
+                }
+            });
+        }
         Commands::Tutorial { what } => {
             use gevrek_model::command::ShellAction;
             let action = match what.as_deref() {
@@ -7554,6 +7760,25 @@ mod tests {
         // (The bar of before the shell is gone, and its name with it.)
         assert!(parse_components("overlay", true).is_empty());
         assert!(parse_components("nothing", true).is_empty());
+    }
+
+    #[test]
+    fn asking_the_tools_and_asking_the_person_are_two_commands() {
+        // (`gevrek ask` ends well whatever it finds: what waits for a yes
+        // must not be taken for it, nor the other way round.)
+        let parsed = |words: &[&str]| read(words).unwrap().command;
+        assert!(matches!(
+            parsed(&["gevrek", "ask", "20% off 150"]),
+            Commands::Ask { json: false, .. }
+        ));
+        assert!(matches!(
+            parsed(&["gevrek", "confirm", "Deploy?", "--timeout", "5"]),
+            Commands::Confirm {
+                timeout: Some(5),
+                ..
+            }
+        ));
+        assert!(read(["gevrek", "ask", "Deploy?", "--timeout", "5"]).is_err());
     }
 
     #[test]

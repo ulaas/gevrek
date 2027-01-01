@@ -77,6 +77,8 @@ mod power;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod panel_menus;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+mod programs;
+mod questions;
 mod remote_windows;
 // The programs pinned to the panels, the same on every system; each
 // system's half starts them.
@@ -178,6 +180,8 @@ mod linux {
 
     /// What reaches the shell from outside its surfaces.
     enum Message {
+        /// What beacon\'s panes do, asked for a key (`next_waiting`).
+        Waiting(Vec<crate::programs::Program>),
         /// The line to the window manager has news.
         Line,
         /// The zones of the desktop have something to do: their backend
@@ -360,6 +364,8 @@ mod linux {
         Privacy,
         /// The windows of other machines.
         RemoteWindows,
+        /// What programs do.
+        Programs,
     }
 
     /// What the surfaces share.
@@ -443,6 +449,12 @@ mod linux {
         gpu: Option<gevrek_system::gpu::Gpu>,
         /// How many windows of other machines are shown here.
         remote_windows: usize,
+        /// What the panes of the terminal beacon do.
+        beacon: Vec<crate::programs::Program>,
+        /// The way through what waits for the person.
+        waiting_round: crate::programs::Round,
+        /// What programs ask, on cards among the notifications.
+        questions: crate::questions::Questions,
         panel_playing: Option<(String, bool)>,
         custom: std::collections::HashMap<String, String>,
         extras_watch: Option<crate::extras::Watch>,
@@ -685,6 +697,9 @@ mod linux {
             load: None,
             gpu: None,
             remote_windows: 0,
+            beacon: Vec::new(),
+            waiting_round: Default::default(),
+            questions: Default::default(),
             panel_playing: None,
             custom: Default::default(),
             extras_watch: None,
@@ -1049,12 +1064,14 @@ mod linux {
                         put_notes_away(&listening);
                         show_notes(&listening, control);
                     }
+                    Message::Waiting(panes) => next_waiting(&listening, &panes, control),
                     Message::Extra(news) => {
                         let mut state = listening.borrow_mut();
                         match news {
                             crate::extras::News::Load(load) => state.load = load,
                             crate::extras::News::Gpu(gpu) => state.gpu = gpu,
                             crate::extras::News::Remote(count) => state.remote_windows = count,
+                            crate::extras::News::Programs(panes) => state.beacon = panes,
                             crate::extras::News::Custom(panel, Some(line)) => {
                                 state.custom.insert(panel, line);
                             }
@@ -1358,6 +1375,8 @@ mod linux {
                                 .unwrap_or_default();
                             tutorial_do(state, todo);
                         }
+                        Some("ask") => ask(state, &fields, control),
+                        Some("next_waiting") => ask_next_waiting(state, control),
                         Some("window_switcher") => toggle_switcher(state, on.clone(), control),
                         Some("power_menu") | Some("logout") => {
                             toggle_power(state, on.clone(), control)
@@ -1768,6 +1787,9 @@ mod linux {
         }
         if !wanted.remote {
             state.remote_windows = 0;
+        }
+        if !wanted.programs {
+            state.beacon = Vec::new();
         }
         if !wanted.gpu {
             state.gpu = None;
@@ -2216,6 +2238,7 @@ mod linux {
                 keyboard: keyboard.as_ref(),
                 extras: &crate::panel::Extras {
                     remote: state.remote_windows,
+                    programs: crate::programs::all(state.wm.as_ref(), &state.beacon),
                     ..crate::panel::extras_of(
                         state.load,
                         state.gpu,
@@ -2509,7 +2532,8 @@ mod linux {
             .or(asked.privacy_menu.map(|anchor| (Menu::Privacy, anchor)))
             .or(asked
                 .remote_menu
-                .map(|anchor| (Menu::RemoteWindows, anchor)));
+                .map(|anchor| (Menu::RemoteWindows, anchor)))
+            .or(asked.programs_menu.map(|anchor| (Menu::Programs, anchor)));
         // (The windows a button of the taskbar lists, as they are now.)
         let listed = asked
             .task_menu
@@ -2734,6 +2758,13 @@ mod linux {
             Menu::Panel => crate::panel_menus::Menu::Panel(Box::new(bar.clone())),
             Menu::Calendar => crate::panel_menus::Menu::Calendar,
             Menu::RemoteWindows => crate::panel_menus::Menu::RemoteWindows,
+            Menu::Programs => {
+                let state = shared.borrow();
+                crate::panel_menus::Menu::Programs(crate::programs::all(
+                    state.wm.as_ref(),
+                    &state.beacon,
+                ))
+            }
             Menu::Privacy => {
                 let state = shared.borrow();
                 crate::panel_menus::Menu::Privacy(crate::panel::in_use_shown(
@@ -5815,6 +5846,58 @@ mod linux {
     }
 
     /// Say something at the bottom of the display for a moment.
+    /// To what waits for the person, or back (`ShellAction::NextWaiting`), with
+    /// what beacon's panes do now.
+    fn next_waiting(
+        state: &Rc<RefCell<State>>,
+        panes: &[crate::programs::Program],
+        control: &mut Control,
+    ) {
+        use crate::programs::{self, Step};
+        let step = {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let Some(wm) = state.wm.as_ref() else {
+                return;
+            };
+            let programs = programs::all(Some(wm), panes);
+            state.waiting_round.next(wm, &programs, Instant::now())
+        };
+        log::debug!("to what waits: {step:?}");
+        let dispatch = |command| state.borrow().link.send(Request::Dispatch(command));
+        match step {
+            Step::To(place) => programs::go(&place, dispatch),
+            Step::Back(window) => dispatch(crate::panel::go_to_window(window)),
+            Step::Nothing => show_osd(
+                state,
+                Osd::words(icons::BELL, "Nothing waits for you"),
+                control,
+            ),
+        }
+    }
+
+    /// The key for it was pressed: beacon's panes are known while a panel shows
+    /// them, else beacon is asked first.
+    fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
+        let known = {
+            let state = state.borrow();
+            let followed = state
+                .extras_watch
+                .as_ref()
+                .is_some_and(|watch| watch.wanted().programs);
+            followed.then(|| state.beacon.clone())
+        };
+        if let Some(panes) = known {
+            return next_waiting(state, &panes, control);
+        }
+        let sender = state.borrow().extras_sender.clone();
+        if let Some(sender) = sender {
+            crate::programs::ask(move |panes| {
+                sender.send(Message::Waiting(panes));
+            });
+        }
+    }
+
     fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
         let until = Instant::now() + OSD_STAY;
         let open = state
@@ -6075,10 +6158,11 @@ mod linux {
     }
 
     /// Every notification on the screen goes, as if each had been pressed
-    /// away: whoever sent it is told.
+    /// away: whoever sent it is told. (Not a question: somebody waits for
+    /// its answer.)
     fn put_notes_away(state: &Rc<RefCell<State>>) {
         let mut state = state.borrow_mut();
-        while let Some(id) = state.notes.shown().first().map(|one| one.id) {
+        while let Some(id) = state.notes.first_to_put_away() {
             state.notes.remove(id);
             if state.portal_ids.remove(&id).is_some() {
                 state.portal_notes.retain(|_, known| *known != id);
@@ -6086,6 +6170,22 @@ mod linux {
                 let _ = to_bus.send(ToBus::Closed(id, Gone::Dismissed));
             }
         }
+    }
+
+    /// A program asks something (`gevrek confirm`): its card, and word that it is
+    /// there.
+    fn ask(state: &Rc<RefCell<State>>, fields: &[(String, String)], control: &mut Control) {
+        {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let told = state
+                .questions
+                .asked(&mut state.notes, fields, Instant::now());
+            if let Some(told) = told {
+                state.link.send(Request::Dispatch(told));
+            }
+        }
+        show_notes(state, control);
     }
 
     /// Bring the notifications' surface in line with the stack: open it,
@@ -6170,6 +6270,11 @@ mod linux {
         theme::apply(&context, &palette, &state.settings);
         let now = Instant::now();
         let before = state.notes.shown().len();
+        {
+            let state = &mut *state;
+            let is_there = gevrek_system::processes::is_running;
+            state.questions.tidy(&mut state.notes, is_there);
+        }
         // Those whose time is over go, and their senders are told.
         for id in state.notes.expire(now) {
             if let Some(to_bus) = &state.to_bus {
@@ -6185,6 +6290,10 @@ mod linux {
         let dismissed = matches!(pressed, Some(Pressed::Gone(..)));
         if let Some(Pressed::Gone(id, action)) = pressed {
             state.notes.remove(id);
+            // A question's answer is told to who asked.
+            if let Some(told) = state.questions.pressed(id, action.as_deref()) {
+                state.link.send(Request::Dispatch(told));
+            }
             // One that came through the portal: its application is told
             // there, in its own words.
             if let Some((app, name, default)) = state.portal_ids.remove(&id) {
@@ -6212,6 +6321,10 @@ mod linux {
                 control.resize(id, NOTE_WIDTH, notes_height(&state.notes));
             }
             context.request_repaint();
+        }
+        // (Who asked a question may go without a word.)
+        if !state.questions.is_empty() {
+            context.request_repaint_after(crate::questions::LOOK);
         }
         // Drawn again when the next one's time is over.
         if let Some(next) = state.notes.next_expiry() {

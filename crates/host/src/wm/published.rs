@@ -8,6 +8,7 @@
 //! (`overlay_data::changes`) and of the notices as it is published.
 
 use super::WmHost;
+use gevrek_engine::contract::WindowQueries;
 use gevrek_engine::executor::RuntimeEventKind;
 use gevrek_engine::overlay_data::{
     DisplayFrames, GestureProgressData, KeyboardLayoutNow, Notice, OverlayData, RuleStateData,
@@ -34,6 +35,27 @@ pub struct SystemState {
     pub frames: Vec<DisplayFrames>,
 }
 
+/// The windows of these displays, as a program's status is concerned with
+/// them.
+pub(super) fn windows_seen(
+    desktop: &impl gevrek_engine::Desktop,
+    monitors: &[gevrek_engine::overlay_data::MonitorData],
+) -> Vec<super::statuses::Seen> {
+    // (The one with the keyboard; `is_focused` is the one each workspace
+    // remembers.)
+    let active = desktop.active_window();
+    monitors
+        .iter()
+        .flat_map(|monitor| &monitor.workspaces)
+        .flat_map(|workspace| &workspace.detailed_windows)
+        .map(|window| super::statuses::Seen {
+            id: window.handle,
+            pid: desktop.pid(window.handle),
+            focused: active == Some(window.handle),
+        })
+        .collect()
+}
+
 /// The host's publishing, for every backend.
 pub trait Published: WmHost {
     /// Publish the state the clients read, now; `last_event` says why.
@@ -50,6 +72,27 @@ pub trait Published: WmHost {
                 .monitor_data(parts.desktop, &parts.config.desktop)
         };
         self.adjust_published_monitors(&mut monitors);
+        if !self.host().statuses.is_empty() {
+            let parts = self.parts();
+            let windows = windows_seen(parts.desktop, &monitors);
+            let desktop = &*parts.desktop;
+            let gone = parts.host.statuses.tidy(
+                &windows,
+                |id| desktop.is_tracked(id),
+                std::time::SystemTime::now(),
+            );
+            parts
+                .host
+                .statuses
+                .mark(&mut monitors, desktop.active_window());
+            for status in gone {
+                parts.host.emit(
+                    RuntimeEventKind::StatusChanged,
+                    status.window,
+                    super::statuses::fields(&status),
+                );
+            }
+        }
         // (Against what was published last: it is in the slot.)
         let before = self.host().overlay.as_ref().and_then(|slot| {
             slot.lock()
@@ -133,6 +176,7 @@ pub trait Published: WmHost {
             keyboard_layout: system.keyboard_layout,
             frames: system.frames,
             remote: parts.host.remote.status().clone(),
+            statuses: parts.host.statuses.list(),
         };
         data.notices.extend(parts.host.remote.notice());
         // (The whole of each: a notice whose text changes is news too.)

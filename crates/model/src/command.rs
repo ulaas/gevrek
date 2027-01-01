@@ -776,6 +776,53 @@ pub enum DispatchCommand {
         #[serde(default)]
         text: String,
     },
+    /// A question the shell shows on a card until it is answered (`gevrek
+    /// confirm`). Asked again with the same `id` it is the same question. What
+    /// comes of it is told to subscribers (`ask.answered`).
+    Ask {
+        id: String,
+        question: String,
+        #[serde(default)]
+        text: String,
+        /// The words on the two buttons; without them "Yes" and "No".
+        #[serde(default)]
+        yes: String,
+        #[serde(default)]
+        no: String,
+        /// The process that waits for the answer: the question goes when
+        /// it does.
+        process: u32,
+    },
+    /// What came of a question (`Ask`), by its `id`: the shell says so.
+    Answer {
+        id: String,
+        answer: AskAnswer,
+    },
+    /// What a program says it is doing (`gevrek status`): shown with its
+    /// window until it says something else, or the window goes. One that
+    /// waits has its window ask for attention. Subscribers are told
+    /// (`status.changed`).
+    ProgramStatus {
+        state: ProgramState,
+        #[serde(default)]
+        text: String,
+        /// How far it is, from 0 to 100, where it can say.
+        #[serde(default)]
+        progress: Option<u8>,
+        /// Which status it is, where a window has several: the next one
+        /// with the same name takes its place. Without one, a window (or a
+        /// program that has none) has one status.
+        #[serde(default)]
+        id: String,
+        /// The window it is of, by the id `gevrek state` lists. Without
+        /// one it is found by `processes`.
+        #[serde(default)]
+        window: Option<u64>,
+        /// The processes the program runs in, the nearest first: the first
+        /// of them that has a window is whose status it is.
+        #[serde(default)]
+        processes: Vec<u32>,
+    },
     /// A value for the shell's on-screen display (`gevrek shell osd`): a
     /// few words, and a level from 0 to 100 where there is one. Told and
     /// carried out as [`DispatchCommand::Notify`] is, with the action `osd`.
@@ -1041,6 +1088,9 @@ impl DispatchCommand {
             } => "Take the new display settings back",
             Self::Shell { action } => action.display_name(),
             Self::Notify { .. } => "Show a notification",
+            Self::Ask { .. } => "Ask a question",
+            Self::Answer { .. } => "Answer a question",
+            Self::ProgramStatus { .. } => "Say what a program is doing",
             Self::Osd { .. } => "Show a value on the screen",
             Self::Launcher { run: false, .. } => "The launcher, with a text in it",
             Self::Launcher { run: true, .. } => "A line of the launcher, at once",
@@ -1675,6 +1725,70 @@ pub fn pins_base(list: &str) -> Option<&str> {
 /// (`DispatchCommand::Pins`); the action itself is the field `json`.
 pub const SHELL_PINS: &str = "pins";
 
+/// What came of a question (`DispatchCommand::Answer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AskAnswer {
+    /// It is on the screen, and not answered yet.
+    Shown,
+    Yes,
+    No,
+}
+
+impl AskAnswer {
+    /// The word for it, as commands and events write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Shown => "shown",
+            Self::Yes => "yes",
+            Self::No => "no",
+        }
+    }
+}
+
+/// How a program that says so stands (`DispatchCommand::ProgramStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramState {
+    Working,
+    /// It needs the person.
+    Waiting,
+    Done,
+    Error,
+    /// It has nothing more to say: its status is taken away.
+    Clear,
+}
+
+impl ProgramState {
+    /// The word for it, as commands and events write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Error => "error",
+            Self::Clear => "clear",
+        }
+    }
+}
+
+impl std::str::FromStr for ProgramState {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        [
+            Self::Working,
+            Self::Waiting,
+            Self::Done,
+            Self::Error,
+            Self::Clear,
+        ]
+        .into_iter()
+        .find(|state| state.word() == word)
+        .ok_or_else(|| format!("{word}: working, waiting, done, error or clear"))
+    }
+}
+
 /// What to do with display settings that are on trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1734,6 +1848,10 @@ pub enum ShellAction {
     /// The windows that are open, to go to one of them: held open by the
     /// key it was called with, gone through with Tab, left by letting go.
     WindowSwitcher,
+    /// To what waits for the person (a window that asks for attention, a
+    /// program that says it waits, a pane of the terminal beacon): the same
+    /// again goes to the next, and after the last back to where they were.
+    NextWaiting,
     /// The tutorial: begun, or taken up where it was left.
     Tutorial,
     /// The tutorial's card, by keys (it never has the keyboard itself):
@@ -1771,6 +1889,22 @@ impl DispatchCommand {
                 pair("title", title),
                 pair("text", text),
             ]),
+            Self::Ask {
+                id,
+                question,
+                text,
+                yes,
+                no,
+                process,
+            } => Some(vec![
+                pair("action", "ask"),
+                pair("id", id),
+                pair("question", question),
+                pair("text", text),
+                pair("yes", yes),
+                pair("no", no),
+                pair("process", &process.to_string()),
+            ]),
             Self::Osd { text, level } => {
                 let mut fields = vec![pair("action", "osd"), pair("text", text)];
                 if let Some(level) = level {
@@ -1803,7 +1937,7 @@ impl DispatchCommand {
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Launcher,
         Self::ControlCenter,
         Self::NotificationCenter,
@@ -1830,6 +1964,7 @@ impl ShellAction {
         Self::DoNotDisturb,
         Self::NightLight,
         Self::WindowSwitcher,
+        Self::NextWaiting,
         Self::Tutorial,
         Self::TutorialNext,
         Self::TutorialBack,
@@ -1873,6 +2008,7 @@ impl ShellAction {
             Self::DoNotDisturb => "Do not disturb",
             Self::NightLight => "Night light",
             Self::WindowSwitcher => "Window switcher",
+            Self::NextWaiting => "To what waits for you, and back",
             Self::Tutorial => "The tutorial",
             Self::TutorialNext => "Tutorial: on",
             Self::TutorialBack => "Tutorial: back",

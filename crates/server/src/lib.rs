@@ -257,6 +257,26 @@ fn overlay_state_to_proto(data: &gevrek_engine::overlay_data::OverlayData) -> St
 /// The state as it is answered to those who ask for it (`GetOverlayData`):
 /// what the runtime published, in the protocol's message. `appearance`
 /// and `shadow`: of the configuration that runs.
+fn statuses_to_proto(
+    data: &gevrek_engine::overlay_data::OverlayData,
+) -> Vec<gevrek_protocol::proto::ProgramStatus> {
+    data.statuses
+        .iter()
+        .map(|status| gevrek_protocol::proto::ProgramStatus {
+            id: status.id.clone(),
+            state: status.state.word().to_string(),
+            text: status.text.clone(),
+            progress: status.progress.map(u32::from),
+            window_id: status.window.map(|window| window.0 as u64),
+            since_ms: status
+                .since
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
+        })
+        .collect()
+}
+
 pub fn overlay_response(
     data: &gevrek_engine::overlay_data::OverlayData,
     appearance: &gevrek_model::settings::AppearanceProfile,
@@ -357,6 +377,7 @@ pub fn overlay_response(
         .collect();
 
     OverlayDataResponse {
+        statuses: statuses_to_proto(data),
         timestamp_ms,
         monitors,
         graph_node_count: data.graph_node_count as u32,
@@ -2152,6 +2173,10 @@ impl WMService for WMServer {
                 .map(|data| data.tiling_suspended)
                 .unwrap_or(false),
             desktop_shown: overlay_data.as_ref().is_some_and(|data| data.desktop_shown),
+            statuses: overlay_data
+                .as_ref()
+                .map(|data| statuses_to_proto(data))
+                .unwrap_or_default(),
             dim_inactive: appearance.dim_inactive,
             inactive_window_opacity: appearance.inactive_window_opacity as u32,
             dim_fullscreen: appearance.dim_fullscreen,
@@ -2304,6 +2329,11 @@ impl WMService for WMServer {
             // AttachZones, GetZonesState, SendZonesCommand, the command
             // `zones` and the events `zones.*`.
             "zones_ipc_v1",
+            // The command `program_status`, `statuses` in the state and
+            // the event `status.changed`.
+            "program_status_v1",
+            // The commands `ask` and `answer`, the event `ask.answered`.
+            "ask_v1",
         ]
         .iter()
         .map(|feature| feature.to_string())
@@ -2362,6 +2392,7 @@ impl WMService for WMServer {
         } else {
             // No data available yet
             Ok(Response::new(OverlayDataResponse {
+                statuses: Vec::new(),
                 timestamp_ms: 0,
                 monitors: vec![],
                 graph_node_count: 0,
@@ -2888,6 +2919,7 @@ mod overlay_conversion_tests {
             keyboard_layout: None,
             frames: Vec::new(),
             remote: Default::default(),
+            statuses: Vec::new(),
         };
 
         let (workspaces, windows, monitors, active_workspace_id) = overlay_state_to_proto(&overlay);

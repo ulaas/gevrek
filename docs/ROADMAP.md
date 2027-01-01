@@ -572,6 +572,84 @@ Either system:
       case lowers both texts first; the state made into JSON at the asking
       end; a reload's plan; checking a configuration.
 
+### 2f. Status, the Space layout and terminals (with beacon)
+
+Decided on 2027-01-01, after a look through ratspace. gevrek keeps no
+terminal of its own: beacon owns the shells, their sessions and what is
+in them, gevrek the windows and what wants the person. gevrek talks to
+beacon through `beacon ctl` and its JSON only, never its inner protocol,
+so each works without the other. Beacon's half is in beacon's own
+`ROADMAP.md`, under the same phases. Sizes: S, M, L.
+
+**Phase 1: what runs, and what needs you**
+
+- [ ] **any** (M) 1.4 Program status: `gevrek status working "Compiling"
+      --progress 37`, for any terminal or script; states working,
+      waiting, done and error. Told with its window (`--window` where
+      several windows are of one process, as Windows Terminal's are),
+      and gone with it. *(Built 2027-01-01; a waiting one has its window
+      ask for attention, which the panel shows already. Seen to work on
+      Linux, without a display; left: on Windows. A beacon shell kept by
+      its daemon has no window above it: beacon is asked for it.)*
+- [ ] **any** (S-M) 1.5 A panel module with what runs and what waits,
+      from `gevrek status` and from beacon (`beacon ctl watch`). *(Built
+      2027-01-01: `programs`. Seen to work on Linux, without a display;
+      left: on Windows, and with beacon 1.0.9's own windows.)*
+- [ ] **any** (S) 1.6 A command and a key that go to what needs the
+      person (a window that asks for attention, a status or a beacon pane
+      that waits), and back to where they were. *(Built 2027-01-01: the
+      shell's `next_waiting`, Super+Shift+N in new configurations. Seen to
+      work on Linux, without a display; left: on Windows.)*
+- [ ] **any** (S-M) 1.7 `gevrek confirm "Deploy?" && deploy.sh`: a question
+      answered on a card, its answer the exit code. The question goes
+      when the program that asked does. *(Built 2027-01-01. Seen to
+      work on Linux, without a display; left: on Windows, and an answer by
+      the keyboard.)*
+- [ ] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
+      make one.
+
+**Phase 2: small ones, in any order**
+
+- [ ] **any** (S) 2.1 Live custom modules: a program that keeps running
+      and writes a line for each change, with colour and presses, beside
+      the one that is run again and again.
+- [x] **any** (S) 2.2 An emoji and symbol picker. *(The launcher's `emoji`,
+      2c.)*
+- [ ] **any** (S) 2.3 Beacon among the programs that follow the theme's
+      colours.
+
+**Phase 3: the Space layout**
+
+A workspace whose windows stand on a canvas larger than the display, with
+one camera on one display. Windows are real at full size; zoomed out they
+are live pictures, as in the overview.
+
+- [ ] **W** (S) 3.1 Tried first, in a program of its own: are the live
+      pictures of windows off the screen kept up to date, and does moving
+      many windows at once stay smooth? 3.2 to 3.4 on Windows follow from
+      the answer.
+- [ ] **any** (L) 3.2 The layout: canvas, camera, placing, focus by
+      direction, positions kept.
+- [ ] **any** (M) 3.3 Super+O zooms out to where the windows really are.
+- [ ] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
+- [ ] **any** (M) 3.5 Snapping, tidying up, a small map.
+
+**Phase 4: nothing is lost**
+
+- [ ] **any** (L) 4.4 Saved workflows: programs, folders, layout, beacon
+      sessions and places on a canvas, opened again under a name. After
+      3.2 and beacon's 4.1.
+
+**Phase 5: automation and remote**
+
+- [ ] **any** (M-L) 5.1 More triggers for automations: a file changed, a
+      command finished, the battery, a notification, a session waiting.
+- [ ] **any** (M each) 5.2 Remote windows: files carried, notifications,
+      the delay shown, a pairing code.
+- [ ] **any** (L) 5.4 One beacon pane in a window of its own, tiled by
+      gevrek (with beacon).
+- [ ] **any** (M-L) 5.5 Dictation.
+
 ---
 
 ## 3. Waiting for Windows
@@ -718,3 +796,7 @@ Nothing here is decided; move one up when it is wanted.
 | 2026-12-30 | Windows 11 | The launcher, with ideas from Switchblade: answers (sums, units, times), links with a web search as the last line, short names, `/` for what can be typed, commands without the `>`, order by how lately and by what was chosen for the same letters, a dot under what is open; `desktop.shell.launcher` with its card in the studio | The tests of the shell, model, studio and the crates beside them pass on Windows, and clippy; the shell's tests and clippy pass in WSL; macOS type-checked. Not seen on a running desktop |
 | 2027-01-01 | Windows 11 | The launcher's tools, after Switchblade's, in a crate of their own (`crates/launch`): files, emoji, snippets and their import, notes, scripts, timers, calendars and contacts, window places and layouts, programs and ports, folder sizes, machines, projects, bookmarks, system settings, colours, dates and the like, and what other machines are asked (money, weather, words, shares, speed); copied texts by kind, kept and forgotten; slips of the finger; pasting at once; the shell's actions among the commands | Tests and clippy pass on Windows and in WSL; macOS type-checked. Not seen on a running desktop |
 | 2027-01-01 | Windows 11 | The rest of the launcher's tools, but for what 2c still lists: the command `launcher` (a key for any line), `gevrek launcher`, `ask`, `mcp`, `open` and `links`; snippets while one types; copied pictures, looks (Windows) and a history that lasts; words and QR codes off the screen, a colour picker; sound and bluetooth devices; menu items, tabs and taking programs off (Windows); pictures of the screen, GIFs, how busy the machine is; extensions; names without accents and as they sound (`crates/letters`); a compact and a private launcher, previews, the rest of a name; a key pressed twice, Caps Lock as four keys; confetti | Tests and clippy pass on Windows and in WSL; macOS type-checked. Not seen on a running desktop |
+| 2027-01-01 | Windows 11 | Section 2f (status, the Space layout and terminals, with beacon) from a look through ratspace; its 1.4: `gevrek status`, `status.changed`, `statuses` in the state | Tests and clippy pass on Windows; clippy passes in WSL for the crates touched and what stands on them, and the process lookup is tested there. macOS type-checked. Not seen on a running desktop. |
+| 2027-01-01 | Windows 11 | 2f, 1.5: the panel's module `programs` and its list; `gevrek status` in a shell of beacon's | Drawn to pictures, not seen on a running desktop |
+| 2027-01-01 | Windows 11 | 2f, 1.6: `gevrek shell next_waiting`, Super+Shift+N | Its steps are tested; not seen on a running desktop |
+| 2027-01-01 | Windows 11 | 2f, 1.7: `gevrek confirm` | 1.4 to 1.7 were tried on Linux (WSL, `--backend headless`) with the real shell and terminals; that found a status of a workspace out of sight not asking for attention, mended. Not seen on Windows |

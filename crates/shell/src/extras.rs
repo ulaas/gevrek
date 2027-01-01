@@ -29,6 +29,8 @@ pub enum News {
     Gpu(Option<gevrek_system::gpu::Gpu>),
     /// How many windows of other machines are shown here.
     Remote(usize),
+    /// What the panes of the terminal beacon do.
+    Programs(Vec<crate::programs::Program>),
     /// It is time to ask what is playing.
     MediaDue,
     /// What the program of a panel's `custom` (or of a copy of it)
@@ -43,6 +45,7 @@ pub struct Wanted {
     pub load: bool,
     pub gpu: bool,
     pub remote: bool,
+    pub programs: bool,
     pub media: bool,
     /// The modules `custom` (and their copies) that have a program to
     /// ask: what each is kept by (`panel::custom_key`), and what it says.
@@ -57,6 +60,7 @@ impl Wanted {
             wanted.load |= panel.shows(PanelModule::Load);
             wanted.gpu |= panel.shows(PanelModule::Gpu);
             wanted.remote |= panel.shows(PanelModule::RemoteWindows);
+            wanted.programs |= panel.shows(PanelModule::Programs);
             wanted.media |= panel.shows(PanelModule::Media);
             for name in panel.named(&PanelModule::Custom) {
                 let custom = panel.custom_of(&name);
@@ -71,7 +75,12 @@ impl Wanted {
     }
 
     pub fn is_nothing(&self) -> bool {
-        !self.load && !self.gpu && !self.remote && !self.media && self.custom.is_empty()
+        !self.load
+            && !self.gpu
+            && !self.remote
+            && !self.programs
+            && !self.media
+            && self.custom.is_empty()
     }
 }
 
@@ -171,6 +180,7 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
             let mut card = asked.gpu.then(gevrek_system::gpu::GpuWatch::new).flatten();
             let mut gpu_said: Option<Option<gevrek_system::gpu::Gpu>> = None;
             let mut remote_said = None;
+            let mut panes = asked.programs.then(crate::programs::Panes::new);
             // When each program is asked next, and what it said.
             let mut programs: Vec<(Option<Instant>, Option<Option<String>>)> =
                 vec![(Some(Instant::now()), None); asked.custom.len()];
@@ -217,6 +227,11 @@ pub fn watch(wanted: Wanted, mut tell: impl FnMut(News) + Send + 'static) -> Opt
                 // thread is gone within a moment, not after its wait.)
                 let until = Instant::now() + EVERY;
                 while Instant::now() < until && !ended.load(Ordering::Acquire) {
+                    // (In each of these steps: what waits for the person is
+                    // not to wait for the next look at the machine.)
+                    if let Some(found) = panes.as_mut().and_then(crate::programs::Panes::look) {
+                        tell(News::Programs(found));
+                    }
                     std::thread::sleep(Duration::from_millis(250));
                 }
             }
@@ -268,6 +283,9 @@ mod tests {
         panel.custom.text = "hello".to_string();
         let wanted = Wanted::of(std::slice::from_ref(&panel));
         assert!(wanted.load && !wanted.gpu && !wanted.media && wanted.custom.is_empty());
+        assert!(!wanted.programs);
+        panel.right.push(PanelModule::Programs);
+        assert!(Wanted::of(std::slice::from_ref(&panel)).programs);
         panel.right.push(PanelModule::Gpu);
         assert!(Wanted::of(std::slice::from_ref(&panel)).gpu);
         panel.custom.command = vec!["date".to_string()];
