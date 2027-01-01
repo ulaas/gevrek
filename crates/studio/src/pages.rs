@@ -538,6 +538,7 @@ impl Page {
                 "/desktop/shell/screenshots",
                 Show::AllBut(&[]),
             ),
+            card("Dictation", "/desktop/shell/dictation", Show::AllBut(&[])),
             card("Layer rules", "/desktop/layer_rules", Show::Place),
         ];
         const WALLPAPER: &[Card] = &[card("Wallpaper", "/desktop/wallpaper", Show::AllBut(&[]))];

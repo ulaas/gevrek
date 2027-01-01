@@ -186,6 +186,8 @@ mod linux {
     enum Message {
         /// What beacon\'s panes do, asked for a key (`next_waiting`).
         Waiting(Vec<crate::programs::Program>),
+        /// How far a dictation is.
+        Dictation(gevrek_system::dictation::Step),
         /// The line to the window manager has news.
         Line,
         /// The zones of the desktop have something to do: their backend
@@ -630,6 +632,9 @@ mod linux {
         notes_sound: bool,
         /// Where pictures of the screen go.
         screenshots: gevrek_model::settings::ScreenshotsProfile,
+        /// What writes down what is said, and the dictation that goes on.
+        hearing: gevrek_system::dictation::Hearing,
+        dictation: Option<gevrek_system::dictation::Dictation>,
         /// A change of the volume is shown (`desktop.shell.osd.volume`).
         show_volume: bool,
         /// The configuration asks for the lock before sleep.
@@ -781,6 +786,8 @@ mod linux {
             notes_corner: Default::default(),
             notes_sound: false,
             screenshots: Default::default(),
+            hearing: Default::default(),
+            dictation: None,
             show_volume: true,
             lock_before_sleep: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             to_bus: None,
@@ -1074,6 +1081,7 @@ mod linux {
                         show_notes(&listening, control);
                     }
                     Message::Waiting(panes) => next_waiting(&listening, &panes, control),
+                    Message::Dictation(step) => dictation_step(&listening, step, control),
                     Message::Extra(news) => {
                         let mut state = listening.borrow_mut();
                         match news {
@@ -1386,6 +1394,7 @@ mod linux {
                         }
                         Some("ask") => ask(state, &fields, control),
                         Some("next_waiting") => ask_next_waiting(state, control),
+                        Some("dictate") => dictate(state),
                         Some("window_switcher") => toggle_switcher(state, on.clone(), control),
                         Some("power_menu") | Some("logout") => {
                             toggle_power(state, on.clone(), control)
@@ -1589,6 +1598,7 @@ mod linux {
                             }
                         }
                         state.screenshots = config.desktop.shell.screenshots.clone();
+                        state.hearing = crate::osd::hearing(&config.desktop.shell.dictation);
                         state.show_volume = config.desktop.shell.osd.volume;
                         state.lock_before_sleep.store(
                             config.desktop.session.lock_before_sleep,
@@ -5935,8 +5945,64 @@ mod linux {
         }
     }
 
+    /// The key for it was pressed: listen, or write down what was heard.
+    fn dictate(state: &Rc<RefCell<State>>) {
+        let mut state = state.borrow_mut();
+        if let Some(dictation) = &state.dictation {
+            dictation.end();
+            return;
+        }
+        let Some(sender) = state.verdicts.clone() else {
+            return;
+        };
+        let hearing = state.hearing.clone();
+        let tell = move |step| {
+            sender.send(Message::Dictation(step));
+        };
+        state.dictation = Some(gevrek_system::dictation::Dictation::start(hearing, tell));
+    }
+
+    fn dictation_step(
+        state: &Rc<RefCell<State>>,
+        step: gevrek_system::dictation::Step,
+        control: &mut Control,
+    ) {
+        {
+            let mut state = state.borrow_mut();
+            if step.is_last() {
+                state.dictation = None;
+            }
+            if let (gevrek_system::dictation::Step::Copy(text), Some(clipboard)) =
+                (&step, &state.clipboard)
+            {
+                clipboard.put(text);
+            }
+        }
+        match Osd::dictation(&step) {
+            Some((osd, stay)) => show_osd_for(state, osd, stay, control),
+            None => hide_osd(state, control),
+        }
+    }
+
+    /// What is said at the bottom of the display goes.
+    fn hide_osd(state: &Rc<RefCell<State>>, control: &mut Control) {
+        if let Some((id, _, until)) = state.borrow_mut().osd.as_mut() {
+            *until = Instant::now();
+            control.redraw(*id);
+        }
+    }
+
     fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, control: &mut Control) {
-        let until = Instant::now() + OSD_STAY;
+        show_osd_for(state, osd, OSD_STAY, control);
+    }
+
+    fn show_osd_for(
+        state: &Rc<RefCell<State>>,
+        osd: Osd,
+        stay: std::time::Duration,
+        control: &mut Control,
+    ) {
+        let until = Instant::now() + stay;
         let open = state
             .borrow()
             .osd

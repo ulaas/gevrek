@@ -1104,6 +1104,26 @@ the programs that say so and beacon's panes, then the windows that ask for
 attention. The same again goes to the next, each once, and after the last
 back to the window you came from. Going elsewhere yourself ends the round.
 
+**Dictation.** A key bound to the shell's action "Dictate" (`dictate`, or
+`gevrek shell dictate` by command) listens to the microphone; the same key
+again ends that, and what was said is typed into the window in use, as one
+line. No key has it until you give it one. What hears is a program on your
+machine, and nothing is sent anywhere unless that program sends it: the
+recording is a file only you can read, deleted once the program has read it.
+
+1. Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp), so that
+   `whisper-cli` is on the `PATH`, and one of its models (`ggml-base.bin` is
+   a good first one; those with `.en` know English only).
+2. In the studio, "Shell", "Dictation": the model's file, and the language
+   you speak, or `auto`.
+
+Any other program does as well: `command` in the same place is its command
+line, with `{file}` for the recording, and it has to write the words and
+nothing else. On Linux `wtype` types them; where it is not installed they are
+put on the clipboard. A recording ends by itself after five minutes. macOS
+has dictation of its own, and Windows a second one under Win+H where no
+binding of gevrek's has that key.
+
 **Notifications on Windows** are gevrek's own: what gevrek itself has to
 tell. gevrek does not take the place of the system's notification centre;
 what other programs send stays there. Two things arrive:

@@ -29,6 +29,7 @@ pub mod clipboard;
 pub mod controls;
 pub mod copied_pictures;
 pub mod default_apps;
+pub mod dictation;
 #[cfg(windows)]
 pub mod display_ids;
 pub mod every_key;

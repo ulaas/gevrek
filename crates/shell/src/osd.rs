@@ -81,6 +81,33 @@ impl Osd {
         }
     }
 
+    /// How far a dictation is, and how long that stays; nothing where it
+    /// was typed, which is seen.
+    pub fn dictation(step: &gevrek_system::dictation::Step) -> Option<(Self, std::time::Duration)> {
+        use gevrek_system::dictation::{self, Step};
+        let long = STAY * 3;
+        Some(match step {
+            Step::Listening => (
+                Self::words(icons::MICROPHONE, "Listening. Same key types it"),
+                dictation::MOST,
+            ),
+            Step::Writing => (
+                Self::words(icons::MICROPHONE, "Writing it down"),
+                dictation::MOST,
+            ),
+            Step::Silence => (
+                Self::words(icons::MICROPHONE_SLASH, "Nothing was heard"),
+                STAY,
+            ),
+            Step::Copy(_) => (
+                Self::words(icons::MICROPHONE, "It is on the clipboard"),
+                STAY,
+            ),
+            Step::Failed(why) => (Self::words(icons::MICROPHONE_SLASH, why), long),
+            Step::Typed => return None,
+        })
+    }
+
     /// What a command asked to be shown (`gevrek shell osd`): words, and
     /// a level from 0 to 100 where one was said. A level that is no
     /// number is left out.
@@ -98,6 +125,17 @@ impl Osd {
             text: text.to_string(),
             level,
         }
+    }
+}
+
+/// What writes down what is said, out of the settings.
+pub fn hearing(
+    set: &gevrek_model::settings::DictationProfile,
+) -> gevrek_system::dictation::Hearing {
+    gevrek_system::dictation::Hearing {
+        command: set.command.clone(),
+        model: set.model.clone(),
+        language: set.language.clone(),
     }
 }
 

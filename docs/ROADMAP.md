@@ -722,7 +722,9 @@ are live pictures, as in the overview.
       gevrek (with beacon). *(2027-01-01: `beacon --pane`, beacon's own
       command for it, and the launcher's `beacon`. Left: a workflow opens
       such a window again with its bars.)*
-- [ ] **any** (M-L) 5.5 Dictation.
+- [x] **any** (M-L) 5.5 Dictation. *(2027-01-01: the action `dictate`, with
+      whisper.cpp or another program of the person's own. Left: what is
+      heard shown while one speaks; seen with a real microphone.)*
 
 ### 2g. The launcher: what is left after Switchblade's
 

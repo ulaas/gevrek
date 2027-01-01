@@ -3478,6 +3478,21 @@
         "private": false,
         "double_tap": "none",
         "hyper": false
+      },
+      "dictation": {
+        "command": [
+          "whisper-cli",
+          "-m",
+          "{model}",
+          "-l",
+          "{language}",
+          "-np",
+          "-nt",
+          "-f",
+          "{file}"
+        ],
+        "model": "",
+        "language": "auto"
       }
     },
     "input": {

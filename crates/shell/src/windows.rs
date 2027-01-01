@@ -105,6 +105,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 enum Message {
     /// What beacon\'s panes do, asked for a key (`next_waiting`).
     Waiting(Vec<crate::programs::Program>),
+    /// How far a dictation is.
+    Dictation(gevrek_system::dictation::Step),
     /// The line to the window manager has news.
     Line,
     /// Time for the look that no event asks for.
@@ -334,6 +336,8 @@ struct State {
     remote_windows: usize,
     /// What the panes of the terminal beacon do.
     beacon: Vec<crate::programs::Program>,
+    /// The dictation that goes on.
+    dictation: Option<gevrek_system::dictation::Dictation>,
     /// The way through what waits for the person.
     waiting_round: crate::programs::Round,
     /// What programs ask, on cards among the notifications.
@@ -526,6 +530,7 @@ pub fn run() -> anyhow::Result<()> {
         gpu: None,
         remote_windows: 0,
         beacon: Vec::new(),
+        dictation: None,
         waiting_round: Default::default(),
         questions: Default::default(),
         custom: HashMap::new(),
@@ -748,6 +753,7 @@ pub fn run() -> anyhow::Result<()> {
             show_notes(&state, control);
         }
         Message::Waiting(panes) => next_waiting(&state, &panes, control),
+        Message::Dictation(step) => dictation_step(&state, step, control),
         Message::Extra(news) => {
             let mut state = state.borrow_mut();
             match news {
@@ -1773,8 +1779,62 @@ fn ask_next_waiting(state: &Rc<RefCell<State>>, control: &mut Control) {
     });
 }
 
+/// The key for it was pressed: listen, or write down what was heard.
+fn dictate(state: &Rc<RefCell<State>>) {
+    let mut state = state.borrow_mut();
+    if let Some(dictation) = &state.dictation {
+        dictation.end();
+        return;
+    }
+    let hearing = state
+        .config
+        .as_ref()
+        .map(|config| osd::hearing(&config.desktop.shell.dictation))
+        .unwrap_or_default();
+    let sender = state.sender.clone();
+    let tell = move |step| {
+        sender.send(Message::Dictation(step));
+    };
+    state.dictation = Some(gevrek_system::dictation::Dictation::start(hearing, tell));
+}
+
+fn dictation_step(
+    state: &Rc<RefCell<State>>,
+    step: gevrek_system::dictation::Step,
+    control: &mut Control,
+) {
+    if step.is_last() {
+        state.borrow_mut().dictation = None;
+    }
+    if let gevrek_system::dictation::Step::Copy(text) = &step {
+        if let Some(clipboard) = &state.borrow().clipboard {
+            clipboard.put(text);
+        }
+    }
+    match Osd::dictation(&step) {
+        Some((osd, stay)) => show_osd_for(state, osd, stay, On::Keyboard, control),
+        // (It was typed: what was said of it goes.)
+        None => {
+            if let Some((id, _, until)) = state.borrow_mut().osd.as_mut() {
+                *until = Instant::now();
+                control.redraw(*id);
+            }
+        }
+    }
+}
+
 fn show_osd(state: &Rc<RefCell<State>>, osd: Osd, on: On, control: &mut Control) {
-    let until = Instant::now() + osd::STAY;
+    show_osd_for(state, osd, osd::STAY, on, control);
+}
+
+fn show_osd_for(
+    state: &Rc<RefCell<State>>,
+    osd: Osd,
+    stay: std::time::Duration,
+    on: On,
+    control: &mut Control,
+) {
+    let until = Instant::now() + stay;
     // Said when asked to: the desktop check reads it.
     log::debug!(
         "the on-screen display shows {}",
@@ -2345,6 +2405,7 @@ fn shell_action(
         ),
         "ask" => ask(state, fields, control),
         "next_waiting" => ask_next_waiting(state, control),
+        "dictate" => dictate(state),
         "do_not_disturb" => {
             let quiet = {
                 let mut state = state.borrow_mut();

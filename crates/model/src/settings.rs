@@ -223,6 +223,8 @@ pub struct ShellConfig {
     pub privacy: PrivacyMark,
     /// What the launcher finds besides programs, windows and commands.
     pub launcher: LauncherProfile,
+    /// What writes down what is said (the action `dictate`).
+    pub dictation: DictationProfile,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -242,6 +244,51 @@ impl Default for ShellConfig {
             icon_tint: Default::default(),
             privacy: Default::default(),
             launcher: Default::default(),
+            dictation: Default::default(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// Dictation: what is said while the action `dictate` listens is given to a
+/// program on this machine, and what that writes down is typed into the
+/// window in use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct DictationProfile {
+    /// The program and its words, which has to write what it hears and
+    /// nothing else. `{file}` stands for the recording (WAV, 16 kHz, one
+    /// channel), `{model}` and `{language}` for the two below.
+    pub command: Vec<String>,
+    /// The file of the model the program hears with (`~` is the home
+    /// folder): for whisper.cpp one of its `ggml-*.bin`.
+    pub model: String,
+    /// The language spoken, as the program names it (`en`, `de`, `tr`), or
+    /// `auto`.
+    pub language: String,
+    /// Keys this version does not know: kept, and written back as they
+    /// were, so a file from a newer gevrek survives being edited here.
+    #[serde(flatten)]
+    pub extra: crate::Extra,
+}
+
+impl Default for DictationProfile {
+    fn default() -> Self {
+        let command = [
+            "whisper-cli",
+            "-m",
+            "{model}",
+            "-l",
+            "{language}",
+            "-np",
+            "-nt",
+            "-f",
+            "{file}",
+        ];
+        Self {
+            command: command.map(str::to_string).to_vec(),
+            model: String::new(),
+            language: "auto".to_string(),
             extra: Default::default(),
         }
     }
