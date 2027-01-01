@@ -627,17 +627,16 @@ impl WindowManager {
 
             // DWMWA_WINDOW_CORNER_PREFERENCE = 33
             let corner_value: i32 = corner as i32;
-            // (One cut at its display's edge is square until it is whole
-            // again, and has these then.)
-            if let Some(asked) = self.squared.borrow_mut().get_mut(&handle) {
+            // (One cut at its display's edge is given them with its shape, at
+            // the next pass, and keeps them once it is whole.)
+            if let Some(asked) = self.corners_kept.borrow_mut().get_mut(&handle) {
                 *asked = corner_value;
             } else {
                 super::out_of_sight::give_corners(hwnd, corner_value);
-                // (Cut already: looked at again with the next pass.)
-                self.cut.borrow_mut().entry(handle).and_modify(|cut| {
-                    cut.0 = Place::default();
-                });
             }
+            self.cut.borrow_mut().entry(handle).and_modify(|cut| {
+                cut.0 = Place::default();
+            });
 
             log::trace!("Set corner preference {:?} for window {}", corner, handle.0);
         }

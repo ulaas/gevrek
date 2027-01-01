@@ -694,6 +694,9 @@ pub struct WindowManager {
     /// scrolling layout that reaches past it), each with the window's
     /// place and the display it was last cut for.
     cut: RefCell<HashMap<WindowHandle, (Place, Place)>>,
+    /// When each of them was last cut anew, and how often its shape was
+    /// another since and was given again.
+    cut_since: RefCell<HashMap<WindowHandle, (Instant, u8)>>,
     /// The windows that are to be cut, as the last pass had them, and their
     /// displays: one that is shown as a whole picture of itself meanwhile
     /// (in an overview) is cut before it is seen again.
@@ -706,13 +709,14 @@ pub struct WindowManager {
     /// are cut (what it draws of another program's window takes no shape),
     /// and told to again when they are whole.
     plain_frame: RefCell<HashSet<WindowHandle>>,
-    /// Those of them that asked the system for round corners, and how they
-    /// asked: square while they are cut. (Around a window that asked, the
-    /// system draws its thin outline as large as the window is, whatever
-    /// its shape: it was seen on the display beside.)
-    squared: RefCell<HashMap<WindowHandle, i32>>,
-    /// Those of them that have their edges from the system and keep them:
-    /// its thin outline has no colour while they are cut.
+    /// Those of them without the system's frame, and the corners they asked
+    /// for. (Without it a window that asked for none in particular would be
+    /// square: it is given round ones while it is cut.)
+    corners_kept: RefCell<HashMap<WindowHandle, i32>>,
+    /// Those of them around which the system's thin outline has no colour
+    /// while they are cut. (Around another program's window it is drawn as
+    /// large as the window is, whatever its shape: it was seen on the
+    /// display beside.)
     no_outline: RefCell<HashSet<WindowHandle>>,
     border_windows: HashMap<WindowHandle, BorderInfo>, // Maps target window -> border info
     border_hwnd_set: HashSet<WindowHandle>,            // O(1) lookup for "is this a border window?"
@@ -971,8 +975,9 @@ impl WindowManager {
             trimmed: RefCell::new(HashMap::new()),
             to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
-            squared: RefCell::new(HashMap::new()),
+            corners_kept: RefCell::new(HashMap::new()),
             no_outline: RefCell::new(HashSet::new()),
+            cut_since: RefCell::new(HashMap::new()),
             border_windows: HashMap::new(),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
@@ -1031,8 +1036,9 @@ impl WindowManager {
             trimmed: RefCell::new(HashMap::new()),
             to_cut: RefCell::new(HashMap::new()),
             plain_frame: RefCell::new(HashSet::new()),
-            squared: RefCell::new(HashMap::new()),
+            corners_kept: RefCell::new(HashMap::new()),
             no_outline: RefCell::new(HashSet::new()),
+            cut_since: RefCell::new(HashMap::new()),
             border_hwnd_set: HashSet::new(),
             auras: RefCell::new(Default::default()),
             swap_marks: Default::default(),

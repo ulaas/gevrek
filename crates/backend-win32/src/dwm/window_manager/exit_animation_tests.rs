@@ -1015,6 +1015,8 @@ fn a_window_of_another_program() {
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(if kind == "all" { all_own } else { own_title }),
             lpszClassName: class,
+            // (The colour that is looked for.)
+            hbrBackground: CreateSolidBrush(COLORREF(0x00ff_00ff)),
             ..Default::default()
         });
         let hwnd = CreateWindowExW(
@@ -1078,21 +1080,9 @@ fn a_window_of_another_program() {
 fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
     use super::out_of_sight::corners_asked;
     use super::*;
-    use std::io::BufRead;
     for kind in ["all", "edges"] {
-        let mut program = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["a_window_of_another_program", "--ignored", "--nocapture"])
-            .env("GEVREK_TEST_WINDOW", kind)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let said = std::io::BufReader::new(program.stdout.take().unwrap());
-        let window = said
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|line| line.strip_prefix("window ")?.parse().ok())
-            .map(WindowHandle)
-            .expect("the other program's window");
+        let _sheet = Sheet::laid();
+        let (mut program, window) = another_program(kind);
         let hwnd = window.to_hwnd();
         let past = || {
             std::thread::sleep(Duration::from_millis(150));
@@ -1131,49 +1121,173 @@ fn the_display_shows_nothing_of_the_systems_outline_past_the_edge() {
         window_manager.cut_at_displays(&[(window, display)]);
         seen.push(("moved", past()));
         window_manager.cut_at_displays(&[]);
-        let whole = past();
         let corners = corners_asked(hwnd);
         program.kill().unwrap();
         program.wait().unwrap();
-        println!("{kind}: {seen:?}, whole again {whole}");
+        println!("{kind}: {seen:?}");
         assert!(seen[0].1 > 0, "{kind}: whole, the outline is seen");
         for (when, count) in &seen[1..] {
             assert_eq!(*count, 0, "{kind}: {when}");
         }
         assert_eq!(corners, small as i32);
-        // (The colour a program chose is not told, and is the system's now.)
-        assert!(kind == "edges" || whole > 0, "whole again");
     }
 }
 
-/// A cut window that asked for round corners is square until it is whole.
+/// Another program's window that is cut, hidden, shown and cut again, and
+/// made whole for its picture in between, stays cut: the system gives one
+/// whose frame comes and goes a shape of its own, a moment later.
 #[test]
-fn a_cut_window_has_its_corners_back() {
+#[ignore = "looks at the display"]
+fn a_window_that_comes_back_stays_cut() {
+    use super::out_of_sight::shape_box;
+    use super::*;
+    for kind in ["all", "edges"] {
+        let _sheet = Sheet::laid();
+        let (mut program, window) = another_program(kind);
+        let hwnd = window.to_hwnd();
+        let display = [(window, (0, 0, 500, 2000))];
+        let passes = |window_manager: &mut WindowManager| {
+            for _ in 0..12 {
+                window_manager.cut_at_displays(&display);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        };
+        let mut window_manager = WindowManager::new();
+        passes(&mut window_manager);
+        let cut = shape_box(hwnd);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            // Out of view, and back.
+            window_manager.hide_window(window).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            window_manager.cut_at_displays(&[]);
+            window_manager.show_window(window).unwrap();
+            passes(&mut window_manager);
+            seen.push((shape_box(hwnd) == cut, magenta_seen(500, 1200)));
+            // Whole for its picture, and back.
+            window_manager.whole_for_now(window);
+            assert_eq!(shape_box(hwnd), None);
+            window_manager.cut_before_it_is_seen(window);
+            passes(&mut window_manager);
+            seen.push((shape_box(hwnd) == cut, magenta_seen(500, 1200)));
+            // Its shape is taken from it.
+            // SAFETY: the other program's window, which is there.
+            unsafe { SetWindowRgn(hwnd, Some(HRGN::default()), true) };
+            passes(&mut window_manager);
+            seen.push((shape_box(hwnd) == cut, magenta_seen(500, 1200)));
+        }
+        window_manager.give_back_cut_windows();
+        let left = window_manager.no_outline.borrow().len();
+        program.kill().unwrap();
+        program.wait().unwrap();
+        super::super::hidden_journal::record_shown(window);
+        println!("{kind}: {cut:?} {seen:?}");
+        assert_eq!(cut, Some((0, 0, 380, 400)));
+        assert!(seen.iter().all(|one| *one == (true, 0)), "{kind}");
+        assert_eq!(left, 0);
+    }
+}
+
+/// A plain sheet over the desktop, where the tests look at the display: what
+/// is there otherwise is whoever runs them's, and has colours of its own.
+struct Sheet(HWND);
+
+impl Sheet {
+    fn laid() -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        };
+        // SAFETY: a plain window of the test's own, destroyed with this.
+        let sheet = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                windows::core::w!("STATIC"),
+                windows::core::w!(""),
+                WS_POPUP | WS_VISIBLE,
+                40,
+                40,
+                1200,
+                560,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        messages_are_heard();
+        Self(sheet.unwrap())
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        // SAFETY: the window this made, destroyed once.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0) };
+    }
+}
+
+/// The window of `a_window_of_another_program`, in a process of its own.
+fn another_program(kind: &str) -> (std::process::Child, WindowHandle) {
+    use std::io::BufRead;
+    let mut program = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["a_window_of_another_program", "--ignored", "--nocapture"])
+        .env("GEVREK_TEST_WINDOW", kind)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = std::io::BufReader::new(program.stdout.take().unwrap());
+    let window = said
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix("window ")?.parse().ok())
+        .map(WindowHandle)
+        .expect("the other program's window");
+    (program, window)
+}
+
+/// A cut window has the corners it has when it is whole, and what it asked
+/// for is not forgotten.
+#[test]
+fn a_cut_window_keeps_its_corners() {
     use super::out_of_sight::{corners_asked, give_corners};
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
     let mut window_manager = WindowManager::new();
     let window = titled_window_not_seen(Rect::new(120, 90, 600, 400));
     let hwnd = window.to_hwnd();
-    let (round, square) = (WindowCorner::Round as i32, WindowCorner::DoNotRound as i32);
+    let (none, square, round, small) = (
+        WindowCorner::Default as i32,
+        WindowCorner::DoNotRound as i32,
+        WindowCorner::Round as i32,
+        WindowCorner::RoundSmall as i32,
+    );
     give_corners(hwnd, round);
     // (Before Windows 11 there are no corners to ask for.)
     if corners_asked(hwnd) == round {
         let half = [(window, (0, 0, 400, 2000))];
-        window_manager.cut_at_displays(&half);
-        assert_eq!(corners_asked(hwnd), square);
-        window_manager.cut_at_displays(&[]);
-        assert_eq!(corners_asked(hwnd), round);
-        // Asked for by a rule while it is cut, and it had none before.
-        give_corners(hwnd, WindowCorner::Default as i32);
+        // (Without the system's frame, one that asked for none in
+        // particular is square unless it is told.)
+        for (asked, cut) in [
+            (round, round),
+            (small, small),
+            (square, square),
+            (none, round),
+        ] {
+            give_corners(hwnd, asked);
+            window_manager.cut_at_displays(&half);
+            assert_eq!(corners_asked(hwnd), cut);
+            window_manager.cut_at_displays(&[]);
+            assert_eq!(corners_asked(hwnd), asked);
+        }
+        // Asked for by a rule while it is cut.
         window_manager.cut_at_displays(&half);
         window_manager
-            .set_window_corner_preference(window, WindowCorner::Round)
+            .set_window_corner_preference(window, WindowCorner::DoNotRound)
             .unwrap();
         window_manager.cut_at_displays(&half);
         assert_eq!(corners_asked(hwnd), square);
         window_manager.cut_at_displays(&[]);
-        assert_eq!(corners_asked(hwnd), round);
+        assert_eq!(corners_asked(hwnd), square);
     }
     // SAFETY: the window this test made, destroyed once.
     unsafe {

@@ -39,6 +39,21 @@ pub(super) fn corners_asked(hwnd: HWND) -> i32 {
     asked
 }
 
+/// The corners a window without the system's frame is given, to have those
+/// it has with it: one that asked for none in particular has round ones
+/// only where there is a frame.
+fn corners_without_frame(hwnd: HWND, asked: i32) -> i32 {
+    // SAFETY: plain questions about a window that may be gone.
+    let framed = unsafe {
+        GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 && !IsZoomed(hwnd).as_bool()
+    };
+    if asked == WindowCorner::Default as i32 && framed {
+        WindowCorner::Round as i32
+    } else {
+        asked
+    }
+}
+
 pub(super) fn give_corners(hwnd: HWND, corners: i32) {
     // SAFETY: a number of the size told. A window that is gone takes none.
     let _ = unsafe {
@@ -151,7 +166,7 @@ impl WindowManager {
         // be slow to answer. The borders waited for that meanwhile, and
         // were seen on the display beside.)
         self.trim_around(&all);
-        self.cut_windows(&seen);
+        self.cut_windows(&seen, &all);
     }
 
     fn is_overview_picture(&self, window: WindowHandle) -> bool {
@@ -168,19 +183,45 @@ impl WindowManager {
         }
     }
 
-    /// Whole again, if it was cut.
-    pub(super) fn uncut(&self, window: WindowHandle) {
-        if self.cut.borrow_mut().remove(&window).is_none() {
-            return;
+    /// Whole again, if it was cut, while it is not seen: for its picture, or
+    /// hidden. It goes on without the system's frame. (Given back and taken
+    /// again at once, the system gave the window a shape of its own a moment
+    /// later, as large as the window, and it was seen on the display
+    /// beside.)
+    pub(super) fn whole_for_now(&self, window: WindowHandle) {
+        self.cut_since.borrow_mut().remove(&window);
+        if self.cut.borrow_mut().remove(&window).is_some() {
+            shape(window.to_hwnd(), None);
         }
-        shape(window.to_hwnd(), None);
+    }
+
+    /// Whether a window was cut a moment ago, and is to be looked at again
+    /// soon: its program may have been given another shape since.
+    pub fn cut_lately(&self) -> bool {
+        let lately = |(since, _): &(Instant, u8)| since.elapsed() < Duration::from_millis(300);
+        self.cut_since.borrow().values().any(lately)
+    }
+
+    /// Every window that is cut, or was and has not all of its own back, is
+    /// as it was: gevrek ends.
+    pub fn give_back_cut_windows(&self) {
+        self.cut_at_displays(&[]);
+        let left: Vec<WindowHandle> = self.no_outline.borrow().iter().copied().collect();
+        for window in left {
+            self.uncut(window);
+        }
+    }
+
+    /// Whole again, if it was cut, and with all that was its own.
+    pub(super) fn uncut(&self, window: WindowHandle) {
+        self.whole_for_now(window);
         if self.plain_frame.borrow_mut().remove(&window) {
             self.system_frame(window, true);
         }
         if self.no_outline.borrow_mut().remove(&window) {
             give_outline(window.to_hwnd(), true);
         }
-        if let Some(asked) = self.squared.borrow_mut().remove(&window) {
+        if let Some(asked) = self.corners_kept.borrow_mut().remove(&window) {
             give_corners(window.to_hwnd(), asked);
         }
     }
@@ -337,7 +378,9 @@ impl WindowManager {
         self.auras.borrow().round_tint(window.to_hwnd());
     }
 
-    fn cut_windows(&self, windows: &[(WindowHandle, Place)]) {
+    /// `all`: those that are to be cut and those that are whole for their
+    /// picture meanwhile.
+    fn cut_windows(&self, windows: &[(WindowHandle, Place)], all: &[(WindowHandle, Place)]) {
         // Those that are no longer to be cut are whole again.
         let gone: Vec<WindowHandle> = self
             .cut
@@ -347,6 +390,20 @@ impl WindowManager {
             .copied()
             .collect();
         for window in gone {
+            self.whole_for_now(window);
+        }
+        // (One that is hidden has its frame back once it is seen whole.)
+        let whole: Vec<WindowHandle> = self
+            .no_outline
+            .borrow()
+            .iter()
+            .filter(|known| !all.iter().any(|(window, _)| window == *known))
+            .filter(|known| {
+                !self.window_exists(**known) || !super::super::hidden_journal::is_hidden(**known)
+            })
+            .copied()
+            .collect();
+        for window in whole {
             self.uncut(window);
         }
         for (window, display) in windows {
@@ -370,39 +427,53 @@ impl WindowManager {
         let Some(place) = rect_of(hwnd) else {
             return;
         };
-        if self.cut.borrow().get(&window) == Some(&(place, display)) {
-            return;
-        }
         let Some(part) = part_on_display(place, display) else {
             // (One that lies wholly on its display, and was never cut,
             // is not touched at all.)
-            self.uncut(window);
+            if self.no_outline.borrow().contains(&window) {
+                self.uncut(window);
+            }
             return;
         };
+        if self.cut.borrow().get(&window) == Some(&(place, display)) {
+            // Cut there already, and so it is still, or it is again. (Not
+            // without end: a program may insist on a shape of its own.)
+            if shape_box(hwnd) != Some(part) {
+                if let Some((_, again)) = self.cut_since.borrow_mut().get_mut(&window) {
+                    if *again < 8 {
+                        *again += 1;
+                        shape(hwnd, Some(part));
+                    }
+                }
+            }
+            return;
+        }
         // (Before the shape: the frame's change takes a shape away.)
         // (The system goes on drawing its outline, as large as the window
         // is, around a window of another program that is given a shape. One
         // with edges of the system's keeps its frame: without, they are
         // drawn as they were long ago, and the window's bounds are others.)
-        let plain = self.plain_frame.borrow().contains(&window);
-        if !plain && !self.no_outline.borrow().contains(&window) {
+        if !self.no_outline.borrow().contains(&window) {
+            self.no_outline.borrow_mut().insert(window);
+            give_outline(hwnd, false);
             if has_title_bar(hwnd) || draws_all_of_itself(hwnd) {
                 self.plain_frame.borrow_mut().insert(window);
                 self.system_frame(window, false);
-            } else {
-                self.no_outline.borrow_mut().insert(window);
-                give_outline(hwnd, false);
+                let asked = corners_asked(hwnd);
+                self.corners_kept.borrow_mut().insert(window, asked);
             }
         }
-        if !self.squared.borrow().contains_key(&window) {
-            let asked = corners_asked(hwnd);
-            if asked != WindowCorner::Default as i32 && asked != WindowCorner::DoNotRound as i32 {
-                self.squared.borrow_mut().insert(window, asked);
-                give_corners(hwnd, WindowCorner::DoNotRound as i32);
+        // (Round corners are the system's work still, as soft as ever.)
+        if let Some(asked) = self.corners_kept.borrow().get(&window) {
+            let corners = corners_without_frame(hwnd, *asked);
+            if corners_asked(hwnd) != corners {
+                give_corners(hwnd, corners);
             }
         }
         shape(hwnd, Some(part));
         self.cut.borrow_mut().insert(window, (place, display));
+        let now = (Instant::now(), 0);
+        self.cut_since.borrow_mut().insert(window, now);
     }
 
     /// The windows hidden next are a workspace's that gives way to

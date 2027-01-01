@@ -185,7 +185,7 @@ impl Drop for Runtime {
                 wm.give_back_topmost();
             });
             given_back("the windows cut at a display's edge", || {
-                wm.cut_at_displays(&[])
+                wm.give_back_cut_windows()
             });
             given_back(
                 "the system's own window movements",
@@ -1518,6 +1518,7 @@ impl Runtime {
                 animating: self.window_manager.active_animation_count() > 0
                     || self.night_light.turning()
                     || self.window_manager.effects_animate()
+                    || self.window_manager.cut_lately()
                     || self.display_change_pending.is_some()
                     || self.gesture_progress.is_some(),
                 since_work: last_work.map(|at| at.elapsed()),
@@ -1576,7 +1577,7 @@ impl Runtime {
             log::info!("{let_down} window(s) gevrek kept on top are among the others again");
         }
         // Windows that were cut at a display's edge are whole again.
-        self.window_manager.cut_at_displays(&[]);
+        self.window_manager.give_back_cut_windows();
         self.gave_back = true;
         // The displays have their own colours again.
         self.night_light.restore();

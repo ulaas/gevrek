@@ -224,7 +224,7 @@ impl WindowManager {
         self.window_alphas.insert(handle, alpha);
         // (One that is cut at its display's edge is whole for its picture,
         // now that it is not seen itself.)
-        self.uncut(handle);
+        self.whole_for_now(handle);
         let part = self.seen_part(hwnd).unwrap_or(part);
         // (See-through by now: nothing of it is seen where it waits.)
         if super::super::hidden_journal::is_hidden(handle) {

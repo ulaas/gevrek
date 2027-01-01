@@ -3,6 +3,17 @@
 For each thing a person can see or do: what it is, and a sentence or two. The studio shows this list
 ("What is new", under Advanced) and the launcher finds in it (`news`).
 
+## Not released yet
+
+- **A panel stays above the windows.** Going to the overview of a Space and
+  back could leave the panel below them: Windows took the pictures the windows
+  move as for a program that fills the display.
+- **A window of a Space stays cut after the overview.** One that had been out of
+  view could be seen on the display beside once it came back.
+- **Round corners at the edge of a display.** A window that is cut at its
+  display's edge on Windows keeps its round corners where it is seen. They were
+  square, and stood out past its border.
+
 ## 0.9.0 (2027-01-01)
 
 - **Space.** A layout that is a canvas larger than the display: windows lie
