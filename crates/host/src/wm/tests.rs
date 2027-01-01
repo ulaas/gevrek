@@ -549,6 +549,52 @@ fn a_program_that_waits_has_its_window_ask_for_attention() {
 }
 
 #[test]
+fn a_status_of_a_workspace_out_of_sight_is_seen_once_it_is_come_back_to() {
+    let mut host = TestHost::new(Config::new());
+    let mut windows = Vec::new();
+    for (index, name) in ["1", "2"].into_iter().enumerate() {
+        let monitors = &mut host.core.monitor_manager;
+        monitors
+            .create_workspace(OUTPUT, name.to_string(), LayoutType::BSP)
+            .unwrap();
+        monitors.focus_workspace_at(OUTPUT, index);
+        let id = host.desktop.open(name, "terminal.exe");
+        let created = gevrek_engine::events::WindowEvent::Created(id);
+        host.core
+            .handle_window_event(&mut host.desktop, created)
+            .unwrap();
+        host.core.flush_pending_layouts(&mut host.desktop).unwrap();
+        windows.push(id);
+    }
+    host.desktop.focused = Some(windows[1]);
+    let say = |host: &mut TestHost, state: &str| {
+        let command = serde_json::json!({
+            "command": "program_status", "state": state, "processes": [windows[0].0],
+        });
+        host.run_command(serde_json::from_value(command).unwrap())
+            .unwrap();
+        host.publish_state(None);
+    };
+    let urgent = |host: &TestHost| -> Vec<_> {
+        let data = host.published();
+        let all = data.monitors[0].workspaces.iter();
+        all.flat_map(|workspace| workspace.detailed_windows.clone())
+            .filter(|window| window.is_urgent)
+            .map(|window| window.handle)
+            .collect()
+    };
+    // (It is the window its workspace remembers.)
+    say(&mut host, "waiting");
+    assert_eq!(urgent(&host), [windows[0]]);
+    say(&mut host, "done");
+    assert!(urgent(&host).is_empty());
+    assert_eq!(host.published().statuses.len(), 1);
+    host.desktop.focused = Some(windows[0]);
+    host.publish_state(None);
+    assert!(host.published().statuses.is_empty(), "it was seen");
+}
+
+#[test]
 fn a_notice_whose_text_changes_is_told_again() {
     let mut host = TestHost::new(Config::new());
     let notice = |text: &str| gevrek_engine::overlay_data::Notice {

@@ -41,6 +41,9 @@ pub(super) fn windows_seen(
     desktop: &impl gevrek_engine::Desktop,
     monitors: &[gevrek_engine::overlay_data::MonitorData],
 ) -> Vec<super::statuses::Seen> {
+    // (The one with the keyboard; `is_focused` is the one each workspace
+    // remembers.)
+    let active = desktop.active_window();
     monitors
         .iter()
         .flat_map(|monitor| &monitor.workspaces)
@@ -48,7 +51,7 @@ pub(super) fn windows_seen(
         .map(|window| super::statuses::Seen {
             id: window.handle,
             pid: desktop.pid(window.handle),
-            focused: window.is_focused,
+            focused: active == Some(window.handle),
         })
         .collect()
 }
@@ -78,7 +81,10 @@ pub trait Published: WmHost {
                 |id| desktop.is_tracked(id),
                 std::time::SystemTime::now(),
             );
-            parts.host.statuses.mark(&mut monitors);
+            parts
+                .host
+                .statuses
+                .mark(&mut monitors, desktop.active_window());
             for status in gone {
                 parts.host.emit(
                     RuntimeEventKind::StatusChanged,

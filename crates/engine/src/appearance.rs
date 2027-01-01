@@ -476,7 +476,11 @@ impl WmCore {
                 is_tiled,
                 is_floating: !is_tiled,
                 is_always_on_top: desktop.is_always_on_top(handle),
-                is_urgent: focused_window != Some(handle) && desktop.demands_attention(handle),
+                // (Not by `is_focused`: every workspace has one of those,
+                // the window it remembers. The last used one of a
+                // workspace out of sight never asked for attention.)
+                is_urgent: desktop.active_window() != Some(handle)
+                    && desktop.demands_attention(handle),
                 has_border: desktop.has_border(handle),
                 is_border_window: desktop.is_decoration(handle),
                 workspace_id: workspace.id,

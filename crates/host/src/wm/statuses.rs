@@ -177,7 +177,7 @@ impl Statuses {
 
     /// Have the windows of programs that wait ask for attention, but for
     /// the one with the keyboard: it has it.
-    pub fn mark(&self, monitors: &mut [MonitorData]) {
+    pub fn mark(&self, monitors: &mut [MonitorData], active: Option<WindowId>) {
         let waits = |id: WindowId| {
             self.kept.iter().any(|kept| {
                 kept.status.window == Some(id) && kept.status.state == ProgramState::Waiting
@@ -188,7 +188,7 @@ impl Statuses {
                 std::iter::once(&mut monitor.workspace).chain(monitor.workspaces.iter_mut())
             {
                 for window in &mut workspace.detailed_windows {
-                    window.is_urgent |= !window.is_focused && waits(window.handle);
+                    window.is_urgent |= active != Some(window.handle) && waits(window.handle);
                 }
             }
         }
