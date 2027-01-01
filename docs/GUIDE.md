@@ -877,8 +877,8 @@ A tool is asked by its word, with what it is to find after it:
 | `beacon work` | The sessions of the terminal Beacon (1.0.9 or later), those that wait for you first, found by their names and by what runs in them: goes to the one on show, opens the one that is not, or makes one of that name (with the tabs Beacon's `[[layout]]` of that name has). `gevrek launcher "beacon work" --run` does it with a key. What runs in a pane beside others (`beacon cargo`) can have a window of its own, without bars, which is tiled as any other (Beacon 1.0.15 or later) |
 | `workflow site` | Opens a saved workflow (below); `workflow save site` keeps the workspace in use as one |
 | `sums` | Answers that were copied lately |
-| `menu save` | What the menus of the window in use have (Windows); menus a program draws itself are found by their titles only |
-| `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows) |
+| `menu save` | What the menus of the window in use have (Windows and Linux); on Windows menus a program draws itself are found by their titles only. On Linux programs may have to be let speak first, which the list then offers: it switches the desktop's accessibility on. Programs of GTK 4 do not say what is in a menu that is closed |
+| `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows); on Linux the tabs of every program that says what it has |
 | `shots`, `shots invoice` | Pictures of the screen, the newest first; by a word in their name or in the picture itself. The words are read on this machine (on Linux and macOS with `tesseract`) when you first look for one, the newest thousand pictures, and kept in gevrek's cache folder |
 | `monitor` | How busy the machine is, and the programs that take the most memory |
 | `uninstall tool` | Begins a program's own way to be taken off (Windows); on Linux its package manager's, Flatpak's, Snap's or Steam's, in a terminal where it asks |

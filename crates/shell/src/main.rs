@@ -28,6 +28,8 @@ mod panel;
 
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[cfg(target_os = "linux")]
+mod accessible;
+#[cfg(target_os = "linux")]
 mod activate;
 #[cfg(target_os = "linux")]
 mod clipboard;

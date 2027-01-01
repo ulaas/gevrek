@@ -777,7 +777,8 @@ for a pass of their own. Sizes as in 2f.
 
 **What works on Windows and not on Linux**
 
-- [ ] **L** (M) G14 Menu items and tabs (`controls.rs`).
+- [x] **L** (M) G14 Menu items and tabs (`accessible.rs`)
+      *(2027-01-01)*. GTK 4 does not say what is in a closed menu.
 - [ ] **L** (M) G15 Snippets while one types, and a modifier pressed twice:
       both need the compositor to tell (`typing.rs`, `hyper.rs`). Four keys
       on Caps Lock are there by `caps:hyper`.

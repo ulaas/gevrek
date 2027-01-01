@@ -43,7 +43,7 @@ clap = { workspace = true }
 zbus = "6.8.0"
 # The next message of a stream of them (zbus 6 is only async: what the
 # shell's threads wait for is waited for in `zbus::block_on`).
-futures-util = { version = "0.3.34", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 # An answer that is waited for without holding a thread (the agent).
 async-channel = "2.5.0"
 # Pictures of the screen: asked of the compositor, written as PNG.

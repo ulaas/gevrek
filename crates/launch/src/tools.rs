@@ -105,6 +105,15 @@ pub enum Switch {
     Device(String, bool),
 }
 
+/// Another program's window, as the system finds it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    pub id: u64,
+    /// Its process, where that is known, or 0.
+    pub process: u32,
+    pub title: String,
+}
+
 /// Something that can be pressed in another program's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pressed {
@@ -114,6 +123,12 @@ pub struct Pressed {
     pub path: Vec<String>,
     /// The keys that do the same.
     pub keys: String,
+}
+
+impl Pressed {
+    /// The kind of no thing in a window: pressed, it lets programs say what
+    /// they have, which they do not do by themselves.
+    pub const ALLOW: u8 = 255;
 }
 
 /// One of them, as it is now.
@@ -171,10 +186,10 @@ pub struct System {
     pub opens: fn(&Path) -> Vec<(String, String)>,
     pub open_in: fn(&Path, &str) -> Result<Vec<String>, String>,
     /// The items of a window's menus, and the tabs of one.
-    pub menu: fn(u64) -> Vec<Pressed>,
-    pub tabs: fn(u64) -> Vec<Pressed>,
+    pub menu: fn(&Window) -> Vec<Pressed>,
+    pub tabs: fn(&Window) -> Vec<Pressed>,
     /// Press one of them in that window.
-    pub press: fn(u64, &Pressed) -> Result<(), String>,
+    pub press: fn(&Window, &Pressed) -> Result<(), String>,
     /// The file of a program that runs.
     pub program: fn(u32) -> Option<PathBuf>,
     /// Beacon's sessions. `None`: beacon does not say.
@@ -210,7 +225,7 @@ pub enum Job {
     /// Asked to end, and started again once it did.
     Restart(u32, String),
     /// Something in a window is pressed.
-    Press(u64, Pressed),
+    Press(Window, Pressed),
     /// A program is taken off, by its own way.
     TakeOff(String),
     /// A file is opened with a program that is chosen then (Windows).
@@ -973,7 +988,7 @@ impl Job {
             }
             Job::Press(window, what) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
-                (system.press)(window, &what)?;
+                (system.press)(&window, &what)?;
             }
             Job::TakeOff(how) => {
                 let system = setting.system.ok_or("The system cannot be asked")?;
@@ -1200,7 +1215,7 @@ pub struct Tools {
     shots: Later<Vec<files::Place>>,
     sessions: Later<Vec<Session>>,
     /// What can be pressed in which window.
-    pressed: Later<Vec<(u64, Pressed)>>,
+    pressed: Later<Vec<(Window, Pressed)>>,
     round: u64,
     /// That of the words in the pictures, as it was seen last.
     shots_round: u64,
@@ -1673,6 +1688,30 @@ impl Tools {
         found
     }
 
+    /// The windows that are wanted by their id and class, as the system is
+    /// asked of them.
+    fn told_windows(&self, wanted: impl Fn(u64, &str) -> bool) -> Vec<Window> {
+        let named = self.named_windows().into_iter();
+        named
+            .filter(|(id, class, _)| wanted(*id, class))
+            .map(|(id, _, title)| Window {
+                id,
+                process: self.process_of(id).unwrap_or_default(),
+                title,
+            })
+            .collect()
+    }
+
+    fn process_of(&self, id: u64) -> Option<u32> {
+        let monitors = self.wm["monitors"].as_array()?.iter();
+        let workspaces =
+            monitors.flat_map(|one| one["workspaces"].as_array().into_iter().flatten());
+        let mut windows =
+            workspaces.flat_map(|one| one["detailed_windows"].as_array().into_iter().flatten());
+        let window = windows.find(|window| window["window_id"].as_u64() == Some(id))?;
+        window["pid"].as_u64()?.try_into().ok()
+    }
+
     /// Something was chosen: where the windows it moves stood is known, to
     /// put them there again; and what is not a text of the person's is
     /// remembered by its name (`title`), to go first the next time.
@@ -2008,21 +2047,32 @@ impl Tools {
         &mut self,
         key: &str,
         typed: &str,
-        windows: Vec<u64>,
+        windows: Vec<Window>,
         none: &str,
-        ask: fn(u64) -> Vec<Pressed>,
+        ask: fn(&Window) -> Vec<Pressed>,
     ) -> Vec<Found> {
-        let lasts = Duration::from_secs(20);
-        let found = self.pressed.get(key, Duration::ZERO, lasts, move || {
+        // (Each window's by itself: another may be in use the next time.)
+        let ids: Vec<String> = windows.iter().map(|one| one.id.to_string()).collect();
+        let key = format!("{key} {}", ids.join(" "));
+        let minute = Duration::from_secs(60);
+        self.pressed
+            .known
+            .retain(|_, (_, at)| at.elapsed() < minute);
+        let refused = self.pressed.known.get(&key).is_some_and(|(all, _)| {
+            let mut all = all.iter().flatten();
+            all.any(|(_, one)| one.kind == Pressed::ALLOW)
+        });
+        let lasts = Duration::from_secs(if refused { 2 } else { 20 });
+        let found = self.pressed.get(&key, Duration::ZERO, lasts, move || {
             // (At the same time: one program that hangs is waited for once.)
             Ok(std::thread::scope(|all| {
                 let each: Vec<_> = windows
                     .iter()
-                    .map(|window| (*window, all.spawn(move || ask(*window))))
+                    .map(|window| (window.clone(), all.spawn(move || ask(window))))
                     .collect();
                 let each = each.into_iter().flat_map(|(window, asked)| {
                     let found = asked.join().unwrap_or_default();
-                    found.into_iter().map(move |one| (window, one))
+                    found.into_iter().map(move |one| (window.clone(), one))
                 });
                 each.collect()
             }))
@@ -2034,14 +2084,21 @@ impl Tools {
             return vec![Found::new(none, "", Sign::Window, Act::Nothing)];
         }
         let found = found.clone();
-        let titles: HashMap<u64, String> = self
-            .named_windows()
-            .into_iter()
-            .map(|(id, _, title)| (id, title))
-            .collect();
+        // (Asked of every window, and answered by the session for all.)
+        if let Some((window, one)) = found.iter().find(|(_, one)| one.kind == Pressed::ALLOW) {
+            if found.iter().all(|(_, one)| one.kind == Pressed::ALLOW) {
+                return vec![Found::new(
+                    one.path.join(" "),
+                    "Accessibility is off. Programs begun after it is on may need it too",
+                    Sign::Window,
+                    Act::Do(Job::Press(window.clone(), one.clone())),
+                )];
+            }
+        }
         let typed = gevrek_letters::plain(typed);
         found
             .into_iter()
+            .filter(|(_, one)| one.kind != Pressed::ALLOW)
             .filter(|(_, one)| {
                 let all = gevrek_letters::plain(&one.path.join(" "));
                 typed.split_whitespace().all(|word| all.contains(word))
@@ -2050,14 +2107,14 @@ impl Tools {
             .filter_map(|(window, one)| {
                 let (name, before) = one.path.split_last()?;
                 let detail = match before.is_empty() {
-                    true => titles.get(&window).cloned().unwrap_or_default(),
+                    true => window.title.clone(),
                     false => before.join(" \u{203a} "),
                 };
                 let detail = match one.keys.is_empty() {
                     true => detail,
                     false => format!("{detail}  \u{b7}  {}", one.keys),
                 };
-                let to = json!({"command": "focus_window", "selector": handle(window)});
+                let to = json!({"command": "focus_window", "selector": handle(window.id)});
                 let (name, press) = (name.clone(), Act::Do(Job::Press(window, one)));
                 let act = Act::All(vec![Act::Dispatch(vec![to]), press]);
                 Some(Found::new(name, detail, Sign::Window, act))
@@ -2070,7 +2127,8 @@ impl Tools {
             return Vec::new();
         };
         let in_use = self.windows().into_iter().find(|(.., focused)| *focused);
-        let windows: Vec<u64> = in_use.into_iter().map(|(id, ..)| id).collect();
+        let in_use = in_use.map(|(id, ..)| id);
+        let windows = self.told_windows(|id, _| Some(id) == in_use);
         let none = "The window in use has no menus that can be read";
         self.pressed("menu", typed, windows, none, system.menu)
     }
@@ -2087,11 +2145,10 @@ impl Tools {
             "cabinetwclass",
             "cascadia_hosting_window_class",
         ];
-        let windows = self.named_windows().into_iter();
-        let windows = windows
-            .filter(|(_, class, _)| TABBED.contains(&class.to_lowercase().as_str()))
-            .map(|(id, ..)| id)
-            .collect();
+        // (On Linux a class says nothing of it.)
+        let windows = self.told_windows(|_, class| {
+            cfg!(target_os = "linux") || TABBED.contains(&class.to_lowercase().as_str())
+        });
         self.pressed("tabs", typed, windows, "No tabs are found", system.tabs)
     }
 
@@ -3982,6 +4039,39 @@ mod tests {
         assert!(tools.asked("window beside nobody").unwrap().is_empty());
     }
 
+    #[test]
+    fn each_window_has_its_own_menus_and_programs_may_have_to_be_let_speak() {
+        let mut tools = tools();
+        let window = |id: u64, used| {
+            json!({"window_id": id, "pid": 30 + id, "title": "One", "is_focused": used,
+                "position": {"x": 0, "y": 0}, "size": {"width": 300, "height": 200}})
+        };
+        let wm = |used: u64| {
+            let all = [window(1, used == 1), window(2, used == 2)];
+            json!({"monitors": [{"workspaces": [{"detailed_windows": all}]}]})
+        };
+        tools.setting.system = Some(System {
+            // (The second program is silent.)
+            menu: |window| {
+                let kind = if window.id == 2 { Pressed::ALLOW } else { 0 };
+                vec![Pressed {
+                    kind,
+                    path: vec![format!("Item of {}", window.process)],
+                    keys: String::new(),
+                }]
+            },
+            ..a_system()
+        });
+        tools.wm = wm(1);
+        assert_eq!(titles(&waited(&mut tools, "menu ")), ["Item of 31"]);
+        assert!(waited(&mut tools, "menu other").is_empty());
+        tools.wm = wm(2);
+        // (Offered whatever is typed.)
+        let found = waited(&mut tools, "menu other");
+        assert_eq!(titles(&found), ["Item of 32"]);
+        assert!(matches!(&found[0].act, Act::Do(Job::Press(..))));
+    }
+
     /// A system that answers the same on every machine.
     fn a_system() -> System {
         System {
@@ -4120,7 +4210,7 @@ mod tests {
             panic!()
         };
         assert!(matches!(&acts[0], Act::Dispatch(all) if all[0]["command"] == "focus_window"));
-        assert!(matches!(&acts[1], Act::Do(Job::Press(7, _))));
+        assert!(matches!(&acts[1], Act::Do(Job::Press(window, _)) if window.id == 7));
         assert!(tools.asked("menu nothing").unwrap().is_empty());
         // Beacon's sessions: what waits first, then the one of that name.
         let found = tools.asked("beacon work").unwrap();

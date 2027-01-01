@@ -1880,15 +1880,15 @@ fn system() -> tools::System {
         all.collect()
     }
     #[cfg(windows)]
-    fn menu(window: u64) -> Vec<tools::Pressed> {
-        pressed(gevrek_system::controls::menu(window))
+    fn menu(window: &tools::Window) -> Vec<tools::Pressed> {
+        pressed(gevrek_system::controls::menu(window.id))
     }
     #[cfg(windows)]
-    fn tabs(window: u64) -> Vec<tools::Pressed> {
-        pressed(gevrek_system::controls::tabs(window))
+    fn tabs(window: &tools::Window) -> Vec<tools::Pressed> {
+        pressed(gevrek_system::controls::tabs(window.id))
     }
     #[cfg(windows)]
-    fn press(window: u64, what: &tools::Pressed) -> Result<(), String> {
+    fn press(window: &tools::Window, what: &tools::Pressed) -> Result<(), String> {
         use gevrek_system::controls::{Control, Kind};
         let kinds = [Kind::Menu, Kind::Drawn, Kind::Tab];
         let kind = kinds.into_iter().find(|kind| *kind as u8 == what.kind);
@@ -1897,17 +1897,19 @@ fn system() -> tools::System {
             path: what.path.clone(),
             keys: what.keys.clone(),
         };
-        gevrek_system::controls::press(window, &control)
+        gevrek_system::controls::press(window.id, &control)
     }
-    // (Other systems' windows are not asked.)
-    #[cfg(not(windows))]
-    fn menu(_: u64) -> Vec<tools::Pressed> {
+    #[cfg(target_os = "linux")]
+    use crate::accessible::{menu, press, tabs};
+    // (macOS' windows are not asked.)
+    #[cfg(target_os = "macos")]
+    fn menu(_: &tools::Window) -> Vec<tools::Pressed> {
         Vec::new()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     use menu as tabs;
-    #[cfg(not(windows))]
-    fn press(_: u64, _: &tools::Pressed) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    fn press(_: &tools::Window, _: &tools::Pressed) -> Result<(), String> {
         Err("Other programs' windows are not pressed here".to_string())
     }
     fn program(process: u32) -> Option<std::path::PathBuf> {

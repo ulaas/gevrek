@@ -35,6 +35,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **Menus and tabs on Linux.** `menu save` presses a menu's item in the window
+  in use, and `tabs mail` goes to a tab of any window.
 - **Emoji in colour.** The launcher draws every emoji the way your system
   does, the newer ones too.
 - **Programs taken off on Linux.** `uninstall` finds what brought a program,
