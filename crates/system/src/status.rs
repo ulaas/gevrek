@@ -480,7 +480,9 @@ pub fn wait_for_network_change() -> bool {
         let run_loop = cf::CFRunLoopGetCurrent();
         cf::CFRunLoopAddSource(run_loop, source.as_ptr(), cf::kCFRunLoopDefaultMode);
         cf::CFRunLoopRunInMode(cf::kCFRunLoopDefaultMode, 3600.0, true);
-        // (The source is released with the store; the run loop drops it.)
+        // (The run loop keeps what is added to it: taken off, or each wait
+        // would leave one more behind.)
+        cf::CFRunLoopRemoveSource(run_loop, source.as_ptr(), cf::kCFRunLoopDefaultMode);
     }
     true
 }

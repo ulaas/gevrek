@@ -483,9 +483,13 @@ impl KeyTap {
             );
         }
         // SAFETY: the port is valid; its source is owned (a Create call) and
-        // added to this thread's run loop.
+        // added to this thread's run loop. Without one the port is let go.
         let (source, run_loop) = unsafe {
             let source = ffi::CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+            if source.is_null() {
+                ffi::CFRelease(port);
+                anyhow::bail!("the keyboard cannot be watched: its events have no way here");
+            }
             let run_loop = ffi::CFRunLoopGetCurrent();
             ffi::CFRunLoopAddSource(run_loop, source, ffi::kCFRunLoopDefaultMode);
             ffi::CGEventTapEnable(port, true);

@@ -58,14 +58,14 @@ fn read_entry(entry: &Cf) -> Option<ServerWindow> {
         if !raw_bounds.is_null() {
             ffi::CGRectMakeWithDictionaryRepresentation(raw_bounds, &mut bounds);
         }
-        let on_screen = get(ffi::kCGWindowIsOnscreen);
+        let on_screen = Cf::retained(get(ffi::kCGWindowIsOnscreen));
         Some(ServerWindow {
             id: ffi::number_of(get(ffi::kCGWindowNumber))? as CGWindowID,
             pid: ffi::number_of(get(ffi::kCGWindowOwnerPID))? as i32,
             owner: ffi::string_of(get(ffi::kCGWindowOwnerName)).unwrap_or_default(),
             layer: ffi::number_of(get(ffi::kCGWindowLayer)).unwrap_or(NORMAL_LAYER),
             bounds: crate::ax::rect_of(bounds),
-            on_screen: !on_screen.is_null() && ffi::CFBooleanGetValue(on_screen),
+            on_screen: on_screen.and_then(|shown| shown.to_bool()) == Some(true),
         })
     }
 }

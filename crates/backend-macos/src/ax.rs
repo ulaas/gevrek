@@ -127,6 +127,19 @@ impl Element {
         Some(element)
     }
 
+    /// What a program answered with, where an element was asked for: one,
+    /// waited for as every element is. `None` for a value of another kind,
+    /// which is not to be asked as an element.
+    fn of(value: Cf) -> Option<Self> {
+        // SAFETY: a valid object, asked only what it is.
+        if unsafe { ffi::CFGetTypeID(value.as_ptr()) != ffi::AXUIElementGetTypeID() } {
+            return None;
+        }
+        let element = Self(value);
+        element.set_timeout(TIMEOUT);
+        Some(element)
+    }
+
     pub(crate) fn as_ptr(&self) -> ffi::AXUIElementRef {
         self.0.as_ptr()
     }
@@ -198,7 +211,7 @@ impl Element {
 
     /// The element an attribute names (`AXExtrasMenuBar`).
     pub fn element(&self, name: &str) -> Result<Element, AxError> {
-        self.attribute(name).map(Element)
+        Element::of(self.attribute(name)?).ok_or(AxError::NO_VALUE)
     }
 
     /// The elements an attribute names (`AXChildren`, `AXWindows`).
@@ -207,19 +220,13 @@ impl Element {
         Ok(list
             .array_items()
             .into_iter()
-            .map(|item| {
-                let element = Element(item);
-                element.set_timeout(TIMEOUT);
-                element
-            })
+            .filter_map(Element::of)
             .collect())
     }
 
     /// The window of a program that has its keyboard focus.
     pub fn focused_window(&self) -> Result<Element, AxError> {
-        let window = self.attribute("AXFocusedWindow").map(Element)?;
-        window.set_timeout(TIMEOUT);
-        Ok(window)
+        self.element("AXFocusedWindow")
     }
 
     pub fn string(&self, name: &str) -> Option<String> {
@@ -366,9 +373,7 @@ impl Element {
     /// Ask the window to close, as its close button does (a program may
     /// ask first whether to save).
     pub fn close(&self) -> Result<(), AxError> {
-        let button = self.attribute("AXCloseButton").map(Element)?;
-        button.set_timeout(TIMEOUT);
-        button.perform("AXPress")
+        self.element("AXCloseButton")?.perform("AXPress")
     }
 
     /// Give the window the keyboard: make its program the frontmost one,

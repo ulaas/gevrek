@@ -151,6 +151,10 @@ mod mac {
     }
 
     pub fn of_window(handle: isize, side: u32) -> Option<Picture> {
+        crate::macos_cf::pooled(|| taken(handle, side))
+    }
+
+    fn taken(handle: isize, side: u32) -> Option<Picture> {
         if !allowed() {
             return None;
         }

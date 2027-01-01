@@ -9,7 +9,10 @@
 //!
 //! Each registration carries what it is for: the window's id is known from
 //! the registration, so that a window that is gone (whose element no
-//! longer says which window it was) is still named.
+//! longer says which window it was) is still named. macOS is given a
+//! number for it, not a pointer: an event may come after the window is let
+//! go (it was on its way already, or a program that hung took the
+//! registration after gevrek had given up), and then names nothing.
 //!
 //! The events come on the thread whose run loop the observer was added to,
 //! while that run loop runs: the window manager's main thread. An observer
@@ -19,6 +22,8 @@
 
 use crate::ax::{AxError, Element};
 use crate::ffi::{self, CGWindowID, Cf};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::sync::mpsc::Sender;
@@ -98,10 +103,48 @@ pub const WINDOW_NOTIFICATIONS: &[&str] = &[
 
 /// What one registration is for: where its events go, and the window it
 /// is about (none for the program's own).
+#[derive(Clone)]
 struct Registration {
     pid: i32,
     sender: Sender<AxEvent>,
     window: Option<CGWindowID>,
+}
+
+thread_local! {
+    /// The registrations by their numbers. (An observer stays on its
+    /// thread, and its events come on it.)
+    static REGISTRATIONS: RefCell<HashMap<usize, Registration>> = RefCell::new(HashMap::new());
+    /// The last number given; none is given twice.
+    static LAST: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A registration's number, known for as long as this is kept.
+struct Registered(usize);
+
+impl Registered {
+    fn new(registration: Registration) -> Self {
+        let number = LAST.get() + 1;
+        LAST.set(number);
+        REGISTRATIONS.with_borrow_mut(|all| all.insert(number, registration));
+        Self(number)
+    }
+
+    /// What macOS hands back with each event: the number, in a pointer's
+    /// place.
+    fn refcon(&self) -> *mut c_void {
+        std::ptr::without_provenance_mut(self.0)
+    }
+
+    fn of(refcon: *mut c_void) -> Option<Registration> {
+        REGISTRATIONS.with_borrow(|all| all.get(&refcon.addr()).cloned())
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        // (Where the thread itself is ending, they are gone already.)
+        let _ = REGISTRATIONS.try_with(|all| all.borrow_mut().remove(&self.0));
+    }
 }
 
 /// One program, watched.
@@ -112,9 +155,8 @@ pub struct Observer {
     source: ffi::CFTypeRef,
     sender: Sender<AxEvent>,
     program: Element,
-    /// Boxed: the observer holds a pointer to each while it is registered.
-    own: Box<Registration>,
-    windows: Vec<(CGWindowID, Element, Box<Registration>)>,
+    own: Registered,
+    windows: Vec<(CGWindowID, Element, Registered)>,
     /// Stays on the thread whose run loop it is on.
     _thread: PhantomData<*const ()>,
 }
@@ -138,7 +180,7 @@ impl Observer {
             (run_loop, source)
         };
         let program = Element::application(pid);
-        let own = Box::new(Registration {
+        let own = Registered::new(Registration {
             pid,
             sender: sender.clone(),
             window: None,
@@ -154,7 +196,7 @@ impl Observer {
             windows: Vec::new(),
             _thread: PhantomData,
         };
-        let refcon = &*this.own as *const Registration as *mut c_void;
+        let refcon = this.own.refcon();
         let program = this.program.clone();
         let added = this.add(&program, PROGRAM_NOTIFICATIONS, refcon);
         if added == 0 {
@@ -182,9 +224,8 @@ impl Observer {
                     return false;
                 }
                 let name = Cf::string(name);
-                // SAFETY: a valid observer, element and name; refcon points
-                // into a box this observer keeps until the registration is
-                // removed or the observer is dropped.
+                // SAFETY: a valid observer, element and name; refcon is a
+                // number, which nobody reads through.
                 let code = unsafe {
                     ffi::AXObserverAddNotification(
                         self.observer.as_ptr(),
@@ -207,12 +248,12 @@ impl Observer {
         if self.windows.iter().any(|(watched, ..)| *watched == id) {
             return Ok(id);
         }
-        let registration = Box::new(Registration {
+        let registration = Registered::new(Registration {
             pid: self.pid,
             sender: self.sender.clone(),
             window: Some(id),
         });
-        let refcon = &*registration as *const Registration as *mut c_void;
+        let refcon = registration.refcon();
         if self.add(element, WINDOW_NOTIFICATIONS, refcon) == 0 {
             return Err(AxError(-25207));
         }
@@ -258,8 +299,8 @@ impl Drop for Observer {
         }
         self.remove(&self.program, PROGRAM_NOTIFICATIONS);
         // SAFETY: the source was added to this run loop in `new`, on this
-        // thread (the observer is not Send). After it is removed no
-        // callback can come, and the registrations may go.
+        // thread (the observer is not Send), and lives as long as the
+        // observer, which is let go after this.
         unsafe {
             ffi::CFRunLoopRemoveSource(self.run_loop, self.source, ffi::kCFRunLoopDefaultMode)
         };
@@ -272,12 +313,10 @@ extern "C" fn callback(
     name: ffi::CFStringRef,
     refcon: *mut c_void,
 ) {
-    if refcon.is_null() {
+    // (One that is let go: its window is no longer watched.)
+    let Some(registration) = Registered::of(refcon) else {
         return;
-    }
-    // SAFETY: refcon is the registration the notification was asked with,
-    // which the observer keeps while it can be called (see `Drop`).
-    let registration = unsafe { &*(refcon as *const Registration) };
+    };
     // SAFETY: the name and element are lent for the call.
     let kind = AxEventKind::of(&unsafe { ffi::string_of(name) }.unwrap_or_default());
     // SAFETY: the element is lent for the call, and retained to be kept.
@@ -299,4 +338,27 @@ extern "C" fn callback(
 pub fn run_for(seconds: f64) {
     // SAFETY: the default mode constant; this thread's run loop.
     unsafe { ffi::CFRunLoopRunInMode(ffi::kCFRunLoopDefaultMode, seconds, false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_for_a_window_that_was_let_go_tells_nobody() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let registered = Registered::new(Registration {
+            pid: 7,
+            sender,
+            window: Some(9),
+        });
+        let refcon = registered.refcon();
+        let none = std::ptr::null();
+        callback(none, none, none, refcon);
+        assert_eq!(events.try_recv().unwrap().window, Some(9));
+        drop(registered);
+        callback(none, none, none, refcon);
+        callback(none, none, none, std::ptr::null_mut());
+        assert!(events.try_recv().is_err());
+    }
 }

@@ -94,7 +94,7 @@ pub use self::macos::{modifier_held, press, press_chord, shift_held};
 mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::{class, msg_send, Encoding, RefEncode};
     use objc2_foundation::NSPoint;
     use std::ffi::c_void;
 
@@ -115,6 +115,18 @@ mod macos {
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         fn CFRelease(cf: *const c_void);
+    }
+
+    /// Core Graphics' event, as AppKit's methods name it. (Said to be any
+    /// pointer, it is refused by objc2's own look at what a method answers
+    /// with, which a build with debug assertions makes.)
+    #[repr(C)]
+    struct CGEvent {
+        _opaque: [u8; 0],
+    }
+    // SAFETY: what Objective-C writes for a `CGEventRef`.
+    unsafe impl RefEncode for CGEvent {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
     }
 
     const SHIFT: u64 = 0x0002_0000;
@@ -179,9 +191,9 @@ mod macos {
                 let Some(event) = event else {
                     return;
                 };
-                let cg: *const c_void = msg_send![&event, CGEvent];
+                let cg: *const CGEvent = msg_send![&*event, CGEvent];
                 if !cg.is_null() {
-                    CGEventPost(0, cg);
+                    CGEventPost(0, cg.cast());
                 }
             }
         }

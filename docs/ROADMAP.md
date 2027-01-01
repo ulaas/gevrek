@@ -969,8 +969,21 @@ work.
 
 - [x] **M** Type-checked again (`scripts/check-macos.sh`), here and in
       the CI's macOS job (2026-12-10, 6f09453).
-- [ ] **M** The `unsafe` of macOS read through (`crates/backend-macos`,
-      the macOS halves of `shellkit` and `system`, some 250 places).
+- [x] **any** The `unsafe` of macOS read through *(2027-01-01)*
+      (`crates/backend-macos`, the macOS halves of `shellkit` and
+      `system`). Found and put right, type-checked for macOS but not run
+      on a Mac:
+  - An event for a window no longer watched was read through a pointer
+    to what was freed: macOS is given a number now.
+  - The loops of the window manager and the shell, and the threads that
+    look again and again, kept everything AppKit lent them: each turn has
+    a pool of its own.
+  - What another program answers is known for an element, a place or a
+    size before it is read as one; the networks' watch left a source
+    behind at each change; the media keys panicked in a development build.
+- [ ] **person, M** The same seen on a Mac: `cargo test -p gevrek-macos`
+      (its `observer` test), a program closed while it hangs, the media
+      keys, and the memory of `gevrek-wm` and `gevrek-shell` after a day.
 - [ ] **person, M** A window whose program hangs does not hold the keys up
       for seconds; a parked window whose program is slow comes back.
 - [ ] **person, M** The location question answered for Gevrek, then the

@@ -17,6 +17,7 @@ extern "C" {
     pub fn CFNumberGetTypeID() -> usize;
     pub fn CFBooleanGetTypeID() -> usize;
     pub fn CFArrayGetTypeID() -> usize;
+    pub fn CFDictionaryGetTypeID() -> usize;
     pub fn CFBooleanGetValue(b: CFTypeRef) -> bool;
     pub fn CFStringCreateWithBytes(
         alloc: CFTypeRef,
@@ -41,6 +42,7 @@ extern "C" {
     pub fn CFDictionaryGetValue(d: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     pub fn CFRunLoopGetCurrent() -> CFTypeRef;
     pub fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFTypeRef);
+    pub fn CFRunLoopRemoveSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFTypeRef);
     pub fn CFRunLoopRunInMode(mode: CFTypeRef, seconds: f64, after_source: bool) -> i32;
 }
 
@@ -48,6 +50,8 @@ extern "C" {
 extern "C" {
     pub fn AXIsProcessTrusted() -> bool;
     pub fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    pub fn AXUIElementGetTypeID() -> usize;
+    pub fn AXValueGetTypeID() -> usize;
     pub fn AXUIElementCopyAttributeValue(
         element: CFTypeRef,
         attribute: CFTypeRef,
@@ -57,11 +61,29 @@ extern "C" {
     pub fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
 }
 
-/// An attribute of an accessibility element (owned), if it has one.
+/// Run `work` in a pool of its own: what AppKit and its like lend meanwhile
+/// goes with it. A thread that is not theirs keeps all of it until it ends,
+/// which for one that looks again and again is never.
+pub fn pooled<T>(work: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| work())
+}
+
+/// Whether an object is an accessibility element: what another program
+/// answers with is looked at before it is asked as one.
+pub fn is_element(object: &Cf) -> bool {
+    // SAFETY: a valid object, asked only what it is.
+    unsafe { CFGetTypeID(object.0) == AXUIElementGetTypeID() }
+}
+
+/// An attribute of an accessibility element (owned), if it has one; `None`
+/// for an object that is no element.
 ///
 /// # Safety
-/// `element` is a valid AXUIElement.
+/// `element` is a valid Core Foundation object.
 pub unsafe fn attribute(element: CFTypeRef, name: &str) -> Option<Cf> {
+    if CFGetTypeID(element) != AXUIElementGetTypeID() {
+        return None;
+    }
     let name = Cf::string(name);
     let mut value: CFTypeRef = std::ptr::null();
     if AXUIElementCopyAttributeValue(element, name.as_ptr(), &mut value) != 0 {
@@ -171,11 +193,14 @@ pub unsafe fn bool_of(cf: CFTypeRef) -> Option<bool> {
 }
 
 /// A value of a dictionary, by its key's text (lent, as the dictionary
-/// holds it).
+/// holds it); null for an object that is no dictionary.
 ///
 /// # Safety
-/// `dictionary` is a valid CFDictionary.
+/// `dictionary` is a valid Core Foundation object.
 pub unsafe fn value(dictionary: CFTypeRef, key: &str) -> CFTypeRef {
+    if CFGetTypeID(dictionary) != CFDictionaryGetTypeID() {
+        return std::ptr::null();
+    }
     let key = Cf::string(key);
     CFDictionaryGetValue(dictionary, key.as_ptr())
 }

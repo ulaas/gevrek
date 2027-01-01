@@ -223,47 +223,55 @@ impl MacRuntime {
         Ok(())
     }
 
+    /// One turn of the loop; `false` once it is asked to stop.
+    fn turn(&mut self) -> bool {
+        gevrek_host::heartbeat::beat();
+        observer::run_for(PASS.as_secs_f64());
+        if self.host.stop_requested() {
+            log::info!("Stop requested");
+            return false;
+        }
+        self.handle_ax_events();
+        self.handle_keys();
+        self.handle_gestures();
+        self.raise_overlays_due();
+        self.handle_clicks();
+        self.run_queued_commands();
+        self.apply_configuration_changes();
+        if self.looked_at_programs.elapsed() >= Duration::from_millis(500) {
+            self.looked_at_programs = Instant::now();
+            self.follow_programs();
+            self.follow_displays();
+        }
+        if self.looked_at_windows.elapsed() >= Duration::from_secs(1) {
+            self.looked_at_windows = Instant::now();
+            self.follow_windows();
+            if let Some(tap) = &self.tap {
+                tap.keep_on();
+            }
+            // (A program can raise its window after macOS said the
+            // focus changed: its border and bar are put back above it.)
+            if let Some(focused) = self.desktop.focused {
+                self.desktop.raise_overlays(focused);
+            }
+        }
+        if !self.host.paused() {
+            self.host.startup.tick();
+        }
+        self.host.tick_remote(&self.config.desktop.remote);
+        self.publish_config_if_changed();
+        true
+    }
+
     /// Run until asked to stop. Every window gevrek parked is put back
     /// before it returns.
     pub fn run(&mut self) -> anyhow::Result<()> {
         let mut passes = 0u32;
         let mut counted = Instant::now();
-        while self.running {
-            gevrek_host::heartbeat::beat();
-            observer::run_for(PASS.as_secs_f64());
-            if self.host.stop_requested() {
-                log::info!("Stop requested");
-                break;
-            }
-            self.handle_ax_events();
-            self.handle_keys();
-            self.handle_gestures();
-            self.raise_overlays_due();
-            self.handle_clicks();
-            self.run_queued_commands();
-            self.apply_configuration_changes();
-            if self.looked_at_programs.elapsed() >= Duration::from_millis(500) {
-                self.looked_at_programs = Instant::now();
-                self.follow_programs();
-                self.follow_displays();
-            }
-            if self.looked_at_windows.elapsed() >= Duration::from_secs(1) {
-                self.looked_at_windows = Instant::now();
-                self.follow_windows();
-                if let Some(tap) = &self.tap {
-                    tap.keep_on();
-                }
-                // (A program can raise its window after macOS said the
-                // focus changed: its border and bar are put back above it.)
-                if let Some(focused) = self.desktop.focused {
-                    self.desktop.raise_overlays(focused);
-                }
-            }
-            if !self.host.paused() {
-                self.host.startup.tick();
-            }
-            self.host.tick_remote(&self.config.desktop.remote);
-            self.publish_config_if_changed();
+        // (Each turn in a pool of its own: what AppKit lends, an event or a
+        // list of programs, goes with the turn. Without one it is kept for
+        // as long as the program runs, since the loop is not AppKit's own.)
+        while self.running && objc2::rc::autoreleasepool(|_| self.turn()) {
             passes += 1;
             if counted.elapsed() >= Duration::from_secs(1) {
                 self.passes_per_second = f64::from(passes) / counted.elapsed().as_secs_f64();

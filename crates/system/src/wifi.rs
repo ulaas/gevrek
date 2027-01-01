@@ -341,6 +341,7 @@ pub use mac::{join, read, rescan, set_enabled};
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{in_order, Network, Wifi};
+    use crate::macos_cf::pooled;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -499,6 +500,10 @@ mod mac {
     }
 
     pub fn read() -> Option<Wifi> {
+        pooled(look)
+    }
+
+    fn look() -> Option<Wifi> {
         let interface = interface()?;
         // SAFETY: a plain property of the interface.
         let enabled: bool = unsafe { msg_send![&*interface, powerOn] };
@@ -528,17 +533,23 @@ mod mac {
 
     /// Switch the radio on, or off. Whether the system took it.
     pub fn set_enabled(on: bool) -> bool {
-        let Some(interface) = interface() else {
-            return false;
-        };
-        // SAFETY: the interface's own setter; no error is read back.
-        unsafe {
-            msg_send![&*interface, setPower: on, error: std::ptr::null_mut::<*mut AnyObject>()]
-        }
+        pooled(|| {
+            let Some(interface) = interface() else {
+                return false;
+            };
+            // SAFETY: the interface's own setter; no error is read back.
+            unsafe {
+                msg_send![&*interface, setPower: on, error: std::ptr::null_mut::<*mut AnyObject>()]
+            }
+        })
     }
 
     /// Look around for networks again. Whether it could.
     pub fn rescan() -> bool {
+        pooled(look_around)
+    }
+
+    fn look_around() -> bool {
         let Some(interface) = interface() else {
             return false;
         };
@@ -581,6 +592,10 @@ mod mac {
     /// Join a network by its name, with its password where it asks for
     /// one (a known one's is the system's own). Whether it was joined.
     pub fn join(name: &str, _known: bool, password: Option<&str>) -> bool {
+        pooled(|| associate(name, password))
+    }
+
+    fn associate(name: &str, password: Option<&str>) -> bool {
         let Some(interface) = interface() else {
             return false;
         };

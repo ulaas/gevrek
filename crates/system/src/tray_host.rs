@@ -356,18 +356,26 @@ mod mac {
             cf::attribute(bar.as_ptr(), "AXChildren")
                 .map(|children| cf::items(children.as_ptr()))
                 .unwrap_or_default()
+                .into_iter()
+                .filter(cf::is_element)
+                .collect()
         }
     }
 
     /// Where an item is, in points from the top left of the main display.
     fn frame_of(item: &Cf) -> Option<(f64, f64, f64, f64)> {
-        // SAFETY: AXValues of a point and a size, read into their kinds.
+        // SAFETY: both are valid objects, read only once they are known to
+        // be AXValues, into the kinds asked for (a value of another kind
+        // answers no).
         unsafe {
             let mut at = [0f64; 2];
             let mut size = [0f64; 2];
             let position = cf::attribute(item.as_ptr(), "AXPosition")?;
             let extent = cf::attribute(item.as_ptr(), "AXSize")?;
-            (cf::AXValueGetValue(position.as_ptr(), 1, at.as_mut_ptr().cast())
+            let kind = cf::AXValueGetTypeID();
+            (cf::CFGetTypeID(position.as_ptr()) == kind
+                && cf::CFGetTypeID(extent.as_ptr()) == kind
+                && cf::AXValueGetValue(position.as_ptr(), 1, at.as_mut_ptr().cast())
                 && cf::AXValueGetValue(extent.as_ptr(), 2, size.as_mut_ptr().cast()))
             .then_some((at[0], at[1], size[0], size[1]))
         }
@@ -444,7 +452,7 @@ mod mac {
                 .spawn(move || {
                     let mut told: Option<Vec<Icon>> = None;
                     while !stopped.load(Ordering::Relaxed) {
-                        let now = icons();
+                        let now = cf::pooled(icons);
                         if told.as_ref() != Some(&now) {
                             log::debug!("{} item(s) of other programs in the menu bar", now.len());
                             changed(now.clone());

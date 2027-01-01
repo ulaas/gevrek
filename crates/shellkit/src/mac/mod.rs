@@ -1697,7 +1697,7 @@ extern "C" fn pass_now(_timer: *const c_void, _info: *mut c_void) {
     if let Some(pass) = PASS.with(|kept| kept.get()) {
         // SAFETY: set only while the loop waits, and the pass it points to
         // outlives the wait (see `run_with_outputs`).
-        unsafe { (*pass)() };
+        objc2::rc::autoreleasepool(|_| unsafe { (*pass)() });
     }
     PASSING.with(|passing| passing.set(false));
 }
@@ -1805,6 +1805,108 @@ impl<M: 'static> Shell<M> {
         self.run_with_outputs(until_empty, on_message, |_, _| {})
     }
 
+    /// One turn of the loop: a wait, and what came meanwhile. `false` once
+    /// the shell is to end.
+    fn turn(
+        &mut self,
+        until_empty: bool,
+        during: &mut Option<DuringDrag>,
+        known: &mut Vec<String>,
+        names: &impl Fn(&Host) -> Vec<String>,
+        on_message: &mut impl FnMut(M, &mut Control),
+        on_outputs: &mut impl FnMut(&[String], &mut Control),
+    ) -> bool {
+        if self.host.control.quit || (until_empty && self.host.surfaces.is_empty()) {
+            return false;
+        }
+        // Sleep until AppKit has an event, another thread a message, a
+        // surface is due, or the buttons are to be looked at.
+        let now = Instant::now();
+        let mut wait = if self.host.surfaces.iter().any(|surface| surface.redraw) {
+            Duration::ZERO
+        } else {
+            self.host
+                .surfaces
+                .iter()
+                .filter_map(|surface| surface.again_at)
+                .min()
+                .map_or(Duration::from_secs(3600), |at| {
+                    at.saturating_duration_since(now)
+                })
+        };
+        if self
+            .host
+            .surfaces
+            .iter()
+            .any(Surface::takes_presses_outside)
+        {
+            wait = wait.min(OUTSIDE_LOOK);
+        }
+        wait = wait.min(DISPLAYS_LOOK);
+        // A drag out of a surface: AppKit runs it in a loop of its own
+        // (from within the wait below) until it is over. The shell's
+        // own pass is made from inside that loop meanwhile, by a timer
+        // that is there only while the drag is.
+        if drag::dragging_out() && during.is_none() {
+            *during = Some(DuringDrag::new(self.host.mtm));
+        }
+        {
+            let (host, messages) = (&mut self.host, &self.messages);
+            let mut pass = || nested_pass(host, messages, on_message);
+            let pass: &mut dyn FnMut() = &mut pass;
+            // SAFETY: the same pointer with a longer name for its
+            // lifetime: it is taken back below, before `pass` ends,
+            // and used only from the timer, which runs within the wait.
+            let pass: *mut (dyn FnMut() + 'static) =
+                unsafe { std::mem::transmute(pass as *mut dyn FnMut()) };
+            PASS.with(|kept| kept.set(Some(pass)));
+            // SAFETY: the default mode; this thread's run loop.
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait.as_secs_f64(), true) };
+            PASS.with(|kept| kept.set(None));
+        }
+        if !drag::dragging_out() {
+            *during = None;
+        }
+        // What AppKit has: the surfaces' own as egui input, the rest
+        // to AppKit as its own loop would hand it on.
+        let past = NSDate::distantPast();
+        // SAFETY: the system's constant.
+        let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
+        while let Some(event) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any,
+            Some(&past),
+            mode,
+            true,
+        ) {
+            if !self.host.take_in(&event) {
+                self.app.sendEvent(&event);
+            }
+        }
+        self.host.look_at_the_buttons();
+        self.host.take_in_drags();
+        self.host.access_news();
+        for message in self.messages.try_iter() {
+            on_message(message, &mut self.host.control);
+        }
+        self.host.carry_out();
+        if self.host.displays_looked.elapsed() >= DISPLAYS_LOOK {
+            self.host.displays_looked = Instant::now();
+            let now = displays(self.host.mtm);
+            if now != self.host.displays {
+                self.host.displays = now;
+                self.host.settle_all();
+                let names = names(&self.host);
+                if names != *known {
+                    on_outputs(&names, &mut self.host.control);
+                    *known = names;
+                }
+            }
+        }
+        self.host.draw_due();
+        self.host.carry_out();
+        true
+    }
+
     /// As [`Shell::run`]; `on_outputs` is told the names of the displays
     /// when the shell starts and each time one comes or goes.
     pub fn run_with_outputs(
@@ -1826,96 +1928,19 @@ impl<M: 'static> Shell<M> {
         on_outputs(&known, &mut self.host.control);
         self.host.carry_out();
         let mut during: Option<DuringDrag> = None;
-        loop {
-            if self.host.control.quit || (until_empty && self.host.surfaces.is_empty()) {
-                break;
-            }
-            // Sleep until AppKit has an event, another thread a message, a
-            // surface is due, or the buttons are to be looked at.
-            let now = Instant::now();
-            let mut wait = if self.host.surfaces.iter().any(|surface| surface.redraw) {
-                Duration::ZERO
-            } else {
-                self.host
-                    .surfaces
-                    .iter()
-                    .filter_map(|surface| surface.again_at)
-                    .min()
-                    .map_or(Duration::from_secs(3600), |at| {
-                        at.saturating_duration_since(now)
-                    })
-            };
-            if self
-                .host
-                .surfaces
-                .iter()
-                .any(Surface::takes_presses_outside)
-            {
-                wait = wait.min(OUTSIDE_LOOK);
-            }
-            wait = wait.min(DISPLAYS_LOOK);
-            // A drag out of a surface: AppKit runs it in a loop of its own
-            // (from within the wait below) until it is over. The shell's
-            // own pass is made from inside that loop meanwhile, by a timer
-            // that is there only while the drag is.
-            if drag::dragging_out() && during.is_none() {
-                during = Some(DuringDrag::new(self.host.mtm));
-            }
-            {
-                let (host, messages) = (&mut self.host, &self.messages);
-                let mut pass = || nested_pass(host, messages, &mut on_message);
-                let pass: &mut dyn FnMut() = &mut pass;
-                // SAFETY: the same pointer with a longer name for its
-                // lifetime: it is taken back below, before `pass` ends,
-                // and used only from the timer, which runs within the wait.
-                let pass: *mut (dyn FnMut() + 'static) =
-                    unsafe { std::mem::transmute(pass as *mut dyn FnMut()) };
-                PASS.with(|kept| kept.set(Some(pass)));
-                // SAFETY: the default mode; this thread's run loop.
-                unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait.as_secs_f64(), true) };
-                PASS.with(|kept| kept.set(None));
-            }
-            if !drag::dragging_out() {
-                during = None;
-            }
-            // What AppKit has: the surfaces' own as egui input, the rest
-            // to AppKit as its own loop would hand it on.
-            let past = NSDate::distantPast();
-            // SAFETY: the system's constant.
-            let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
-            while let Some(event) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
-                NSEventMask::Any,
-                Some(&past),
-                mode,
-                true,
-            ) {
-                if !self.host.take_in(&event) {
-                    self.app.sendEvent(&event);
-                }
-            }
-            self.host.look_at_the_buttons();
-            self.host.take_in_drags();
-            self.host.access_news();
-            for message in self.messages.try_iter() {
-                on_message(message, &mut self.host.control);
-            }
-            self.host.carry_out();
-            if self.host.displays_looked.elapsed() >= DISPLAYS_LOOK {
-                self.host.displays_looked = Instant::now();
-                let now = displays(self.host.mtm);
-                if now != self.host.displays {
-                    self.host.displays = now;
-                    self.host.settle_all();
-                    let names = names(&self.host);
-                    if names != known {
-                        on_outputs(&names, &mut self.host.control);
-                        known = names;
-                    }
-                }
-            }
-            self.host.draw_due();
-            self.host.carry_out();
-        }
+        // (Each turn in a pool of its own: the events AppKit lends go with
+        // the turn. Without one they are kept for as long as the shell
+        // runs, since the loop is not AppKit's own.)
+        while objc2::rc::autoreleasepool(|_| {
+            self.turn(
+                until_empty,
+                &mut during,
+                &mut known,
+                &names,
+                &mut on_message,
+                &mut on_outputs,
+            )
+        }) {}
         drop(during);
         for surface in self.host.surfaces.drain(..) {
             surface.window.orderOut(None);

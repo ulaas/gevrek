@@ -111,6 +111,9 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
 - **A log that says what matters.** A fault names its window and what was
   asked, a key at the edge of the desktop is no error any more, and the warning
   that Windows took gevrek's keys away comes only where somebody is typing.
+- **macOS, steadier.** News of a window that has closed is no longer read from
+  memory that was let go, and the window manager and the shell let go of what
+  macOS lends them at each turn. Not yet tried on a Mac.
 
 ## 0.8.7 (2026-12-30)
 

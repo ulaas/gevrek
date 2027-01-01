@@ -130,6 +130,7 @@ pub fn can_connect() -> bool {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{Bluetooth, Device};
+    use crate::macos_cf::pooled;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -171,6 +172,10 @@ mod mac {
     }
 
     pub fn read() -> Option<Bluetooth> {
+        pooled(look)
+    }
+
+    fn look() -> Option<Bluetooth> {
         if !allowed() {
             log::debug!("bluetooth is shown by gevrek's application only (it says why it uses it)");
             return None;
@@ -208,6 +213,10 @@ mod mac {
     }
 
     pub fn connect(address: &str, on: bool) {
+        pooled(|| switch(address, on));
+    }
+
+    fn switch(address: &str, on: bool) {
         if !allowed() {
             return;
         }

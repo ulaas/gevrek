@@ -292,11 +292,10 @@ mod mac_keeper {
             .spawn(move || {
                 let board = NSPasteboard::generalPasteboard();
                 let mut seen = board.changeCount();
-                loop {
-                    std::thread::sleep(LOOK);
+                let mut look = || {
                     let count = board.changeCount();
                     if count == seen {
-                        continue;
+                        return;
                     }
                     seen = count;
                     let concealed = board.types().is_some_and(|types| {
@@ -305,7 +304,7 @@ mod mac_keeper {
                             .any(|kind| NOT_KEPT.contains(&kind.to_string().as_str()))
                     });
                     if concealed {
-                        continue;
+                        return;
                     }
                     // SAFETY: the system's constant.
                     let Some(text) = board.stringForType(unsafe { NSPasteboardTypeString }) else {
@@ -314,11 +313,15 @@ mod mac_keeper {
                         if let Some(png) = png {
                             crate::copied_pictures::remember(png.to_vec());
                         }
-                        continue;
+                        return;
                     };
                     let mut texts = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     remember(&mut texts, &text.to_string());
                     super::save(&texts);
+                };
+                loop {
+                    std::thread::sleep(LOOK);
+                    crate::macos_cf::pooled(&mut look);
                 }
             })
             .ok()?;
