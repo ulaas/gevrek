@@ -23,6 +23,7 @@ pub mod event_coalescing;
 pub mod events;
 pub mod executor;
 pub mod expose;
+pub mod far_view;
 pub mod focus;
 pub mod focus_manager;
 pub mod gesture;

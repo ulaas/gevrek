@@ -650,9 +650,57 @@ struct Overview {
     /// The window that had the keyboard before.
     before: Option<WindowHandle>,
     opened: Instant,
-    /// Of a space: what the engine says of each window. Empty for the
-    /// overview of any other workspace.
-    space: Vec<gevrek_engine::contract::ZoomedOut>,
+    titles: HashMap<WindowHandle, String>,
+    /// Of a space: the canvas from far away, whose pictures `items` are.
+    far: Option<gevrek_engine::far_view::FarView>,
+}
+
+impl Overview {
+    /// The pictures of a space are where the far view has them now, and
+    /// the one that is pointed at still is.
+    fn follow_far_view(&mut self) {
+        let Some(far) = &self.far else {
+            return;
+        };
+        let marked = self.marked_window();
+        self.items = far
+            .pictures()
+            .iter()
+            .map(|picture| (picture.window, picture.rect))
+            .collect();
+        self.mark_window(marked);
+    }
+
+    fn marked_window(&self) -> Option<WindowHandle> {
+        self.items.get(self.marked?).map(|(window, _)| *window)
+    }
+
+    fn mark_window(&mut self, window: Option<WindowHandle>) {
+        self.marked =
+            window.and_then(|window| self.items.iter().position(|(one, _)| *one == window));
+    }
+
+    /// The pictures as the window behind them draws around them.
+    fn shown(&self) -> Vec<super::overview::Shown> {
+        let pictures = self.far.as_ref().map(|far| far.pictures());
+        let titled = |window: WindowHandle| {
+            pictures.as_ref().is_none_or(|pictures| {
+                pictures
+                    .iter()
+                    .any(|picture| picture.window == window && picture.titled)
+            })
+        };
+        self.items
+            .iter()
+            .map(|(window, rect)| super::overview::Shown {
+                rect: *rect,
+                title: match self.titles.get(window) {
+                    Some(title) if titled(*window) => title.clone(),
+                    _ => String::new(),
+                },
+            })
+            .collect()
+    }
 }
 
 /// How an overview ends.
@@ -660,6 +708,12 @@ struct Overview {
 enum OverviewEnd {
     /// With this window chosen: it gets the keyboard.
     Chosen(WindowHandle),
+    /// The person went near enough to a part of a space: the view is
+    /// there, and this window has the keyboard.
+    There {
+        camera: (i32, i32),
+        window: WindowHandle,
+    },
     /// With none chosen: the window that had the keyboard has it again.
     Back,
     /// The keyboard went elsewhere meanwhile: it stays there.
@@ -773,6 +827,8 @@ pub struct WindowManager {
     /// does not go on). They count as hidden all the while, and are hidden
     /// again when their picture goes.
     shown_for_pictures: HashSet<WindowHandle>,
+    /// What was done to a space from far away, for the engine to take.
+    pub(crate) canvas_changes: Vec<gevrek_engine::far_view::CanvasChange>,
     /// What was hidden along with the window it belongs to (the dialogs a
     /// window has open, when the window is put away with its workspace):
     /// shown again when that window is.
@@ -1078,6 +1134,7 @@ impl WindowManager {
             overview_leaving: HashSet::new(),
             space_landing: HashSet::new(),
             shown_for_pictures: HashSet::new(),
+            canvas_changes: Vec::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
@@ -1133,6 +1190,7 @@ impl WindowManager {
             overview_leaving: HashSet::new(),
             space_landing: HashSet::new(),
             shown_for_pictures: HashSet::new(),
+            canvas_changes: Vec::new(),
             hidden_with_owner: RefCell::new(HashMap::new()),
             hidden_places: RefCell::new(HashMap::new()),
             cut: RefCell::new(HashMap::new()),
@@ -4740,41 +4798,38 @@ impl WindowManager {
                 Some((handle, *home, place))
             })
             .collect();
-        self.open_overview(places, Vec::new(), area)
+        self.open_overview(places, None, area)
     }
 
     /// As `toggle_window_overview`, of a space: each picture where its
     /// window is on the canvas. A window that is out of view is hidden;
     /// it is shown for its picture, see-through, and hidden again after.
-    pub fn toggle_space_overview(
-        &mut self,
-        windows: &[gevrek_engine::contract::ZoomedOut],
-        area: crate::dwm::container::Rect,
-    ) -> bool {
+    pub fn toggle_space_overview(&mut self, mut far: gevrek_engine::far_view::FarView) -> bool {
         if self.overview.0.is_some() {
             self.close_window_overview(OverviewEnd::Back);
             return false;
         }
-        let space: Vec<gevrek_engine::contract::ZoomedOut> = windows
+        far.keep(|window| {
+            let hwnd = window.to_hwnd();
+            // SAFETY: plain questions about a window that may be gone.
+            let there = unsafe {
+                IsWindow(Some(hwnd)).as_bool()
+                    && !IsIconic(hwnd).as_bool()
+                    && (IsWindowVisible(hwnd).as_bool() || super::hidden_journal::is_hidden(window))
+            };
+            there && !is_hung(hwnd)
+        });
+        far.fit();
+        let places = far
+            .pictures()
             .iter()
-            .copied()
-            .filter(|one| {
-                let hwnd = one.window.to_hwnd();
-                // SAFETY: plain questions about a window that may be gone.
-                let there = unsafe {
-                    IsWindow(Some(hwnd)).as_bool()
-                        && !IsIconic(hwnd).as_bool()
-                        && (IsWindowVisible(hwnd).as_bool()
-                            || super::hidden_journal::is_hidden(one.window))
-                };
-                there && !is_hung(hwnd)
+            .filter_map(|picture| {
+                let home = far.home(picture.window, far.camera())?;
+                Some((picture.window, home, picture.rect))
             })
             .collect();
-        let places = space
-            .iter()
-            .map(|one| (one.window, one.home, one.place))
-            .collect();
-        self.open_overview(places, space, area)
+        let area = far.area;
+        self.open_overview(places, Some(far), area)
     }
 
     /// Show an overview of these windows: each with where it is seen now
@@ -4786,7 +4841,7 @@ impl WindowManager {
             crate::dwm::container::Rect,
             crate::dwm::container::Rect,
         )>,
-        space: Vec<gevrek_engine::contract::ZoomedOut>,
+        mut far: Option<gevrek_engine::far_view::FarView>,
         area: crate::dwm::container::Rect,
     ) -> bool {
         // (One that is still on its way out is out.)
@@ -4804,18 +4859,23 @@ impl WindowManager {
         let mut items = Vec::new();
         for (handle, home, place) in places {
             if self.picture_for_overview(handle, home, place, now) {
+                // (The canvas goes on beyond the display; what is seen of
+                // it does not.)
+                if far.is_some() {
+                    self.stand_ins.keep_within(handle, area);
+                }
                 items.push((handle, place));
             }
         }
         if items.is_empty() {
             return false;
         }
-        let shown = items
+        if let Some(far) = far.as_mut() {
+            far.keep(|window| items.iter().any(|(handle, _)| *handle == window));
+        }
+        let titles = items
             .iter()
-            .map(|(handle, place)| super::overview::Shown {
-                rect: *place,
-                title: self.get_window_title_live(*handle),
-            })
+            .map(|(handle, _)| (*handle, self.get_window_title_live(*handle)))
             .collect();
         let accent = self
             .border_windows
@@ -4823,7 +4883,7 @@ impl WindowManager {
             .next()
             .map(|border| border.active_color)
             .unwrap_or((90, 150, 255));
-        let Some(backdrop) = super::overview::Backdrop::open(area, shown, accent) else {
+        let Some(backdrop) = super::overview::Backdrop::open(area, Vec::new(), accent) else {
             for (handle, _) in items {
                 self.end_stand_in(handle);
             }
@@ -4839,15 +4899,17 @@ impl WindowManager {
         // Enter goes back to it, the arrows go on from it.
         let marked =
             before.and_then(|before| items.iter().position(|(handle, _)| *handle == before));
-        backdrop.mark(marked);
-        self.overview.0 = Some(Overview {
+        let overview = Overview {
             backdrop,
             items,
             marked,
             before,
             opened: now,
-            space,
-        });
+            titles,
+            far,
+        };
+        overview.backdrop.show(overview.shown(), overview.marked);
+        self.overview.0 = Some(overview);
         true
     }
 
@@ -4919,35 +4981,44 @@ impl WindowManager {
         };
         let now = Instant::now();
         // The pictures of a space go to where the windows will be: the
-        // view moves to the one that was chosen.
+        // view moves to the one that was chosen, and what was dragged
+        // stays where it was let go of.
+        let camera = overview.far.as_ref().map_or((0, 0), |far| {
+            let changes = far.changes();
+            let camera = match end {
+                OverviewEnd::Chosen(chosen) => far.camera_for(Some(chosen)),
+                OverviewEnd::There { camera, .. } => camera,
+                OverviewEnd::Back if !changes.is_empty() => far.camera_for(None),
+                OverviewEnd::Back | OverviewEnd::Away => far.camera(),
+            };
+            self.canvas_changes.extend(changes);
+            camera
+        });
+        if let OverviewEnd::There { camera, window } = end {
+            self.canvas_changes
+                .push(gevrek_engine::far_view::CanvasChange::Viewed { window, camera });
+        }
         let of_space = |handle: WindowHandle| {
-            overview
-                .space
+            let far = overview.far.as_ref()?;
+            far.windows()
                 .iter()
-                .find(|one| one.window == handle)
-                .copied()
-        };
-        let view_moves = match end {
-            OverviewEnd::Chosen(chosen) => of_space(chosen).map_or((0, 0), |one| one.view_moves),
-            OverviewEnd::Back | OverviewEnd::Away => (0, 0),
+                .any(|one| one.window == handle && one.on_canvas)
+                .then(|| far.home(handle, camera))?
         };
         for (handle, place) in &overview.items {
             if !self.stand_ins.has(*handle) {
                 continue;
             }
             let from = self.stand_ins.rect(*handle).unwrap_or(*place);
-            let home = match of_space(*handle).filter(|one| one.on_canvas) {
-                Some(one) => Ok(crate::dwm::container::Rect::new(
-                    one.home.x - view_moves.0,
-                    one.home.y - view_moves.1,
-                    one.home.width,
-                    one.home.height,
-                )),
+            let home = match of_space(*handle) {
+                Some(home) => {
+                    if end != OverviewEnd::Away {
+                        self.space_landing.insert(*handle);
+                    }
+                    Ok(home)
+                }
                 None => self.get_window_rect(*handle),
             };
-            if end != OverviewEnd::Away && of_space(*handle).is_some_and(|one| one.on_canvas) {
-                self.space_landing.insert(*handle);
-            }
             let moves = home.is_ok_and(|home| {
                 self.animation_scheduler.schedule_rect(
                     *handle,
@@ -4967,7 +5038,7 @@ impl WindowManager {
         // (Its window goes: the pictures fly back over the desktop.)
         drop(overview);
         let to = match end {
-            OverviewEnd::Chosen(chosen) => Some(chosen),
+            OverviewEnd::Chosen(window) | OverviewEnd::There { window, .. } => Some(window),
             OverviewEnd::Back => before,
             OverviewEnd::Away => None,
         };
@@ -5020,45 +5091,79 @@ impl WindowManager {
             self.close_window_overview(OverviewEnd::Back);
             return;
         }
-        let places: Vec<crate::dwm::container::Rect> =
-            overview.items.iter().map(|(_, place)| *place).collect();
-        let at = |x: i32, y: i32| {
-            // (Of two on one another the one on top: the last.)
-            places.iter().rposition(|place| {
-                x >= place.x
-                    && x < place.x + place.width
-                    && y >= place.y
-                    && y < place.y + place.height
-            })
-        };
+        use gevrek_engine::far_view::{LetGo, Zoomed};
         let mut end = None;
+        // Whether the pictures of a space are elsewhere.
+        let mut moved = false;
         for said in overview.backdrop.said() {
-            match said {
-                Said::Pointed(x, y) => {
+            let places: Vec<crate::dwm::container::Rect> =
+                overview.items.iter().map(|(_, place)| *place).collect();
+            let at = |x: i32, y: i32| {
+                // (Of two on one another the one on top: the last.)
+                places.iter().rposition(|place| {
+                    x >= place.x
+                        && x < place.x + place.width
+                        && y >= place.y
+                        && y < place.y + place.height
+                })
+            };
+            let mut zoomed = Zoomed::Same;
+            let mut changed = false;
+            match (said, overview.far.as_mut()) {
+                (Said::Pointed(x, y), Some(far)) if far.is_pressed() => {
+                    changed = far.drag((x, y));
+                }
+                (Said::Pointed(x, y), _) => {
                     // (Off the pictures, the one the keys went to stays.)
                     if let Some(pointed) = at(x, y) {
                         overview.marked = Some(pointed);
                     }
                 }
-                Said::Pressed(x, y) => {
+                (Said::Down(x, y), Some(far)) => far.press((x, y)),
+                (Said::Pressed(x, y), Some(far)) => {
+                    changed = far.drag((x, y));
+                    match far.let_go() {
+                        Some(LetGo::Chosen(window)) => end = Some(OverviewEnd::Chosen(window)),
+                        Some(LetGo::Ground) => end = Some(OverviewEnd::Back),
+                        Some(LetGo::Dragged(_)) | None => {}
+                    }
+                }
+                (Said::LetGo, Some(far)) => {
+                    far.let_go();
+                }
+                (Said::Wheel(x, y, steps), Some(far)) => zoomed = far.zoom((x, y), steps),
+                (Said::Pressed(x, y), None) => {
                     end = Some(match at(x, y) {
                         Some(pressed) => OverviewEnd::Chosen(overview.items[pressed].0),
                         None => OverviewEnd::Back,
                     });
                 }
+                (Said::Down(..) | Said::LetGo | Said::Wheel(..), None) => {}
                 // Escape.
-                Said::Key(0x1B) => end = Some(OverviewEnd::Back),
+                (Said::Key(0x1B), _) => end = Some(OverviewEnd::Back),
                 // Enter and the space bar.
-                Said::Key(0x0D | 0x20) => {
+                (Said::Key(0x0D | 0x20), _) => {
                     end = Some(match overview.marked {
                         Some(marked) => OverviewEnd::Chosen(overview.items[marked].0),
                         None => OverviewEnd::Back,
                     });
                 }
+                // Plus and minus, beside the letters and on the number pad:
+                // a space nearer and further. Nought: all of it.
+                (Said::Key(key @ (0xBB | 0x6B | 0xBD | 0x6D)), Some(far)) => {
+                    let steps = if matches!(key, 0xBB | 0x6B) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let marked = overview.marked.and_then(|at| overview.items.get(at));
+                    zoomed = far.zoom_by_key(marked.map(|(window, _)| *window), steps);
+                }
+                (Said::Key(0x30 | 0x60), Some(far)) => changed = far.fit(),
                 // The arrows, and Tab for the next.
-                Said::Key(key @ (0x25..=0x28 | 0x09)) => {
+                (Said::Key(key @ (0x25..=0x28 | 0x09)), far) => {
                     let count = places.len();
-                    overview.marked = Some(match (overview.marked, key) {
+                    let next = match (overview.marked, key) {
                         (None, _) => 0,
                         (Some(from), 0x09) => (from + 1) % count,
                         (Some(from), key) => {
@@ -5071,18 +5176,64 @@ impl WindowManager {
                             gevrek_engine::expose::towards(&places, from, across, down)
                                 .unwrap_or(from)
                         }
-                    });
+                    };
+                    overview.marked = Some(next);
+                    if let (Some(far), Some((window, _))) = (far, overview.items.get(next)) {
+                        changed = far.reveal(*window);
+                    }
                 }
-                Said::Key(_) => {}
-                Said::Left => end = Some(OverviewEnd::Away),
+                (Said::Key(_), _) => {}
+                (Said::Left, _) => end = Some(OverviewEnd::Away),
+            }
+            match zoomed {
+                Zoomed::Same => {}
+                Zoomed::Changed => changed = true,
+                Zoomed::There { camera, window } => {
+                    end = Some(OverviewEnd::There { camera, window });
+                }
+            }
+            if changed {
+                moved = true;
+                overview.follow_far_view();
+                if let Some(dragged) = overview.far.as_ref().and_then(|far| far.dragged()) {
+                    overview.mark_window(Some(dragged));
+                }
             }
             if end.is_some() {
                 break;
             }
         }
-        overview.backdrop.mark(overview.marked);
+        if moved {
+            self.show_far_view();
+        } else if let Some(overview) = &self.overview.0 {
+            overview.backdrop.mark(overview.marked);
+        }
         if let Some(end) = end {
             self.close_window_overview(end);
+        }
+    }
+
+    /// The pictures of a space were dragged, or made nearer or further:
+    /// each is where it is now, at once.
+    fn show_far_view(&mut self) {
+        let Some(overview) = &self.overview.0 else {
+            return;
+        };
+        overview.backdrop.show(overview.shown(), overview.marked);
+        let dragged = overview.far.as_ref().and_then(|far| far.dragged());
+        let items = overview.items.clone();
+        if let Some(dragged) = dragged {
+            self.stand_ins.raise(dragged);
+        }
+        for (handle, place) in items {
+            // (One still on its way here from its home is here now.)
+            self.animation_scheduler.cancel_rect(handle);
+            if self.stand_ins.rect(handle) == Some(place) {
+                continue;
+            }
+            if let Some(part) = self.seen_part(handle.to_hwnd()) {
+                self.stand_ins.place(handle, place, part);
+            }
         }
     }
 
@@ -11240,6 +11391,7 @@ mod exit_animation_tests {
 
     #[test]
     fn an_overview_shows_pictures_of_the_windows_and_leaves_them_as_they_are() {
+        let _alone = super::super::overview::alone();
         let mut window_manager = WindowManager::new();
         window_manager.set_animation_profile(workspace_slide_profile(false, false));
         let (one, two) = (shown_window_out_of_sight(), shown_window_out_of_sight());
@@ -11675,6 +11827,7 @@ mod exit_animation_tests {
 
     #[test]
     fn an_overview_ends_when_a_window_of_it_goes() {
+        let _alone = super::super::overview::alone();
         let mut window_manager = WindowManager::new();
         window_manager.set_animation_profile(workspace_slide_profile(false, false));
         let (one, two) = (shown_window_out_of_sight(), shown_window_out_of_sight());
@@ -11705,16 +11858,12 @@ mod exit_animation_tests {
         }
     }
 
-    /// Three windows of a space: one in view, one out of view and hidden,
-    /// and how each is seen from far away.
+    /// Two windows of a space: one in view with the keyboard, one out of
+    /// view and hidden, and how they are seen from far away.
     fn a_space_from_far_away(
         window_manager: &mut WindowManager,
-    ) -> (
-        WindowHandle,
-        WindowHandle,
-        Vec<gevrek_engine::contract::ZoomedOut>,
-        Rect,
-    ) {
+    ) -> (WindowHandle, WindowHandle, gevrek_engine::far_view::FarView) {
+        use gevrek_engine::far_view::{FarView, Standing};
         window_manager.set_animation_profile(workspace_slide_profile(false, false));
         let (seen, away) = (shown_window_out_of_sight(), shown_window_out_of_sight());
         // (Known to gevrek: else the one is taken for what the program
@@ -11729,18 +11878,22 @@ mod exit_animation_tests {
         window_manager.hide_window(away).unwrap();
         runs_until(window_manager, |_| !is_shown(away));
         assert!(!is_shown(away));
-        let of = |window, x, place, view_moves| gevrek_engine::contract::ZoomedOut {
+        let of = |window, x| Standing {
             window,
-            home: Rect::new(x, -30000, 800, 900),
-            place,
-            view_moves,
+            home: Rect::new(area.x + x, area.y, 800, 900),
+            place: Rect::new(x, 0, 800, 900),
             on_canvas: true,
+            focused: window == seen,
         };
-        let windows = vec![
-            of(seen, -30000, Rect::new(-29900, -29800, 300, 337), (0, 0)),
-            of(away, -28400, Rect::new(-29200, -29800, 300, 337), (800, 0)),
-        ];
-        (seen, away, windows, area)
+        let windows = vec![of(seen, 0), of(away, 1600)];
+        let far = FarView::new(area, area, (0, 0), false, true, windows).unwrap();
+        (seen, away, far)
+    }
+
+    fn picture_of(far: &gevrek_engine::far_view::FarView, window: WindowHandle) -> Rect {
+        let pictures = far.pictures();
+        let found = pictures.iter().find(|picture| picture.window == window);
+        found.unwrap().rect
     }
 
     fn runs_until(window_manager: &mut WindowManager, done: impl Fn(&WindowManager) -> bool) {
@@ -11764,9 +11917,10 @@ mod exit_animation_tests {
 
     #[test]
     fn a_hidden_window_of_a_space_is_shown_unseen_for_its_picture_alone() {
+        let _alone = super::super::overview::alone();
         let mut window_manager = WindowManager::new();
-        let (seen, away, windows, area) = a_space_from_far_away(&mut window_manager);
-        assert!(window_manager.toggle_space_overview(&windows, area));
+        let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+        assert!(window_manager.toggle_space_overview(far.clone()));
         runs_until(&mut window_manager, |manager| {
             is_shown(away)
                 && [seen, away]
@@ -11780,9 +11934,12 @@ mod exit_animation_tests {
         assert_eq!(layered_alpha(away), Some(0));
         assert!(super::super::hidden_journal::is_hidden(away));
         assert!(!window_manager.shown_while_put_away(away));
-        assert_eq!(window_manager.stand_ins.rect(away), Some(windows[1].place));
+        assert_eq!(
+            window_manager.stand_ins.rect(away),
+            Some(picture_of(&far, away))
+        );
         // Put away: hidden again, and as solid as it was.
-        assert!(!window_manager.toggle_space_overview(&windows, area));
+        assert!(!window_manager.toggle_space_overview(far));
         runs_until(&mut window_manager, |manager| {
             manager.stand_ins.count() == 0 && manager.solid_later.is_empty() && !is_shown(away)
         });
@@ -11798,10 +11955,67 @@ mod exit_animation_tests {
     }
 
     #[test]
-    fn the_pictures_of_a_space_land_where_the_view_goes() {
+    fn a_picture_dragged_from_far_away_takes_its_window_along() {
+        use super::super::overview::{tell, Said};
+        use gevrek_engine::far_view::CanvasChange;
+        // (What is said is said to the one overview there is.)
+        let _alone = super::super::overview::alone();
         let mut window_manager = WindowManager::new();
-        let (seen, away, windows, area) = a_space_from_far_away(&mut window_manager);
-        assert!(window_manager.toggle_space_overview(&windows, area));
+        let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+        assert!(window_manager.toggle_space_overview(far.clone()));
+        let was = picture_of(&far, away);
+        let (x, y) = (was.x + 20, was.y + 20);
+        for said in [
+            Said::Down(x, y),
+            Said::Pointed(x + 30, y + 40),
+            Said::Pressed(x + 30, y + 90),
+        ] {
+            tell(said);
+        }
+        window_manager.tick_runtime_animations().unwrap();
+        // The picture is there at once, though it was on its way, and the
+        // overview goes on.
+        let now = window_manager.stand_ins.rect(away).unwrap();
+        assert!((now.x - was.x - 30).abs() <= 1 && (now.y - was.y - 90).abs() <= 1);
+        assert!(window_manager.window_overview_is_shown());
+        assert!(window_manager.canvas_changes.is_empty());
+        // Put away: the engine is told where the window stands.
+        tell(Said::Key(0x1B));
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!window_manager.window_overview_is_shown());
+        let changes = std::mem::take(&mut window_manager.canvas_changes);
+        let [CanvasChange::Placed { window, place }] = changes[..] else {
+            panic!("{changes:?}");
+        };
+        assert_eq!(window, away);
+        assert!(place.x > 1600 && place.y > 90);
+        runs_until(&mut window_manager, |manager| {
+            manager.stand_ins.count() == 0 && !is_shown(away)
+        });
+
+        // The wheel, turned until one is there: the view is told.
+        assert!(window_manager.toggle_space_overview(far.clone()));
+        for _ in 0..40 {
+            tell(Said::Wheel(x, y, 1.0));
+        }
+        window_manager.tick_runtime_animations().unwrap();
+        assert!(!window_manager.window_overview_is_shown());
+        assert!(matches!(
+            window_manager.canvas_changes[..],
+            [CanvasChange::Viewed { window, camera: (800, 0) }] if window == away
+        ));
+        runs_until(&mut window_manager, |manager| {
+            manager.stand_ins.count() == 0
+        });
+        destroyed(&[seen, away]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_space_land_where_the_view_goes() {
+        let _alone = super::super::overview::alone();
+        let mut window_manager = WindowManager::new();
+        let (seen, away, far) = a_space_from_far_away(&mut window_manager);
+        assert!(window_manager.toggle_space_overview(far.clone()));
         runs_until(&mut window_manager, |manager| {
             is_shown(away)
                 && [seen, away]

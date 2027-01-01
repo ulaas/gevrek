@@ -60,6 +60,7 @@ impl Executor {
         window_manager: &mut dyn Desktop,
         monitor_manager: &mut MonitorManager,
     ) -> Result<()> {
+        self.take_canvas_changes(window_manager, monitor_manager);
         if self.pending_layout_monitors.is_empty() {
             return self.settle_visibility(window_manager, monitor_manager);
         }
@@ -97,6 +98,42 @@ impl Executor {
         }
 
         self.settle_visibility(window_manager, monitor_manager)
+    }
+
+    /// What was done to a space from far away (`far_view`) is so on its
+    /// canvas, before it is laid out.
+    fn take_canvas_changes(
+        &mut self,
+        window_manager: &mut dyn Desktop,
+        monitor_manager: &mut MonitorManager,
+    ) {
+        use crate::far_view::CanvasChange;
+        for change in window_manager.take_canvas_changes() {
+            let (CanvasChange::Placed { window, .. } | CanvasChange::Viewed { window, .. }) =
+                change;
+            let Some((monitor, index)) = monitor_manager.find_window(window) else {
+                continue;
+            };
+            let Some(area) = monitor_manager.get_adjusted_work_area(monitor, window_manager) else {
+                continue;
+            };
+            let Some(workspace) = monitor_manager
+                .get_workspaces_mut(monitor)
+                .and_then(|workspaces| workspaces.get_mut(index))
+            else {
+                continue;
+            };
+            let changed = match change {
+                CanvasChange::Placed { place, .. } => {
+                    workspace.place_on_canvas(window, place, area)
+                }
+                CanvasChange::Viewed { camera, .. } => workspace.view_at(camera, area),
+            };
+            log::debug!("From far away: {change:?}, changed: {changed}");
+            if changed {
+                self.mark_layout_dirty(monitor);
+            }
+        }
     }
 
     /// Where a layout pass changed which columns are out of view

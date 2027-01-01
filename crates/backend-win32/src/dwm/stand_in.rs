@@ -59,6 +59,8 @@ struct StandIn {
     rect: Rect,
     /// How solid the window is to be when it is seen again.
     alpha: u8,
+    /// Nothing of the picture is seen outside this.
+    within: Option<Rect>,
 }
 
 impl StandIn {
@@ -177,6 +179,7 @@ impl StandIns {
                 origin,
                 rect,
                 alpha,
+                within: None,
             };
             if !show_picture(&stand_in, rect, part) {
                 stand_in.destroy();
@@ -227,6 +230,14 @@ impl StandIns {
         if let Some(stand_in) = self.live.get_mut(&handle) {
             stand_in.fit = Fit::Cut;
             stand_in.settles = Some(settles);
+        }
+    }
+
+    /// Nothing of the picture of `handle` is seen outside `within` from
+    /// its next move on.
+    pub fn keep_within(&mut self, handle: WindowHandle, within: Rect) {
+        if let Some(stand_in) = self.live.get_mut(&handle) {
+            stand_in.within = Some(within);
         }
     }
 
@@ -344,11 +355,50 @@ fn cut(part: RECT, (width, height): (i32, i32)) -> RECT {
     }
 }
 
+/// What is left of a picture of `part` at `rect` where nothing is seen
+/// outside `within`. `None`: nothing.
+fn inside(rect: Rect, part: RECT, within: Rect) -> Option<(Rect, RECT)> {
+    // Along one side: where it begins and how long it is, and the same of
+    // the window.
+    let along = |at: (i32, i32), of: (i32, i32), bounds: (i32, i32)| {
+        let (from, to) = (at.0.max(bounds.0), (at.0 + at.1).min(bounds.0 + bounds.1));
+        let source = |point: i32| {
+            of.0 + (i64::from(point - at.0) * i64::from(of.1 - of.0) / i64::from(at.1.max(1)))
+                as i32
+        };
+        (from < to).then(|| ((from, to - from), (source(from), source(to))))
+    };
+    let (x, across) = along(
+        (rect.x, rect.width),
+        (part.left, part.right),
+        (within.x, within.width),
+    )?;
+    let (y, down) = along(
+        (rect.y, rect.height),
+        (part.top, part.bottom),
+        (within.y, within.height),
+    )?;
+    Some((
+        Rect::new(x.0, y.0, x.1, y.1),
+        RECT {
+            left: across.0,
+            top: down.0,
+            right: across.1.max(across.0 + 1),
+            bottom: down.1.max(down.0 + 1),
+        },
+    ))
+}
+
 /// Show `part` of the window at `rect` on the screen.
 fn show_picture(stand_in: &StandIn, rect: Rect, part: RECT) -> bool {
     let part = match stand_in.fit {
         Fit::Scaled => part,
         Fit::Cut => cut(part, (rect.width, rect.height)),
+    };
+    let (rect, part, seen) = match stand_in.within.map(|within| inside(rect, part, within)) {
+        Some(Some((rect, part))) => (rect, part, true),
+        Some(None) => (rect, part, false),
+        None => (rect, part, true),
     };
     let properties = DWM_THUMBNAIL_PROPERTIES {
         dwFlags: DWM_TNP_RECTDESTINATION
@@ -364,7 +414,7 @@ fn show_picture(stand_in: &StandIn, rect: Rect, part: RECT) -> bool {
         },
         rcSource: part,
         opacity: stand_in.alpha,
-        fVisible: true.into(),
+        fVisible: seen.into(),
         fSourceClientAreaOnly: false.into(),
     };
     // SAFETY: the thumbnail is this program's own.
@@ -385,6 +435,26 @@ mod tests {
             hold_for(Rect::new(0, 0, 300, 800), Rect::new(0, 400, 600, 400)),
             Rect::new(0, 0, 600, 800)
         );
+    }
+
+    #[test]
+    fn nothing_of_a_picture_is_seen_outside_its_display() {
+        let part = RECT {
+            left: 10,
+            top: 0,
+            right: 1010,
+            bottom: 800,
+        };
+        let display = Rect::new(0, 0, 1000, 1000);
+        // Half as large as the window, a quarter of it beyond the left edge.
+        let shown = inside(Rect::new(-125, 100, 500, 400), part, display).unwrap();
+        assert_eq!(shown.0, Rect::new(0, 100, 375, 400));
+        assert_eq!((shown.1.left, shown.1.right), (260, 1010));
+        assert_eq!((shown.1.top, shown.1.bottom), (0, 800));
+        // All of it, and none.
+        let whole = Rect::new(100, 100, 500, 400);
+        assert_eq!(inside(whole, part, display), Some((whole, part)));
+        assert_eq!(inside(Rect::new(1000, 0, 500, 400), part, display), None);
     }
 
     #[test]

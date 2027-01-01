@@ -159,55 +159,43 @@ pub fn seen(
     (at, out)
 }
 
-/// Where the pictures of windows at these places go when all of them are
-/// seen at once in `area`: where the windows are to each other, all smaller
-/// by the same measure, the whole in the middle. Each leaves room for its
-/// title at its foot, and keeps its shape.
-pub fn zoomed_out(places: &[Rect], area: Rect) -> Vec<Rect> {
-    use crate::expose::{PICTURE_LARGEST, PICTURE_TITLE};
-    let (Some(left), Some(top), Some(right), Some(bottom)) = (
-        places.iter().map(|place| place.x).min(),
-        places.iter().map(|place| place.y).min(),
-        places.iter().map(|place| place.x + place.width).max(),
-        places.iter().map(|place| place.y + place.height).max(),
-    ) else {
-        return Vec::new();
-    };
-    let margin = ((area.width / 14).max(24), (area.height / 14).max(24));
-    let room = (
-        f64::from((area.width - 2 * margin.0).max(1)),
-        f64::from((area.height - 2 * margin.1).max(1)),
-    );
-    let whole = (
-        f64::from((right - left).max(1)),
-        f64::from((bottom - top).max(1)),
-    );
-    let measure = (room.0 / whole.0)
-        .min(room.1 / whole.1)
-        .min(PICTURE_LARGEST);
-    let from = (
-        f64::from(area.x) + (f64::from(area.width) - whole.0 * measure) / 2.0,
-        f64::from(area.y) + (f64::from(area.height) - whole.1 * measure) / 2.0,
-    );
+/// Which of these places has the keyboard once the view is at `camera`:
+/// the one that has it (`focused`) where it is in view there, else the one
+/// nearest the view's middle. `None` where nothing is in view.
+pub fn keyboard_in_view(
+    camera: (i32, i32),
+    places: &[Rect],
+    area: &Rect,
+    room: &Rect,
+    whole: bool,
+    focused: Option<usize>,
+) -> Option<usize> {
+    let in_view = |place: &Rect| !seen(place, camera, area, room, whole).1;
+    if let Some(focused) = focused.filter(|index| places.get(*index).is_some_and(in_view)) {
+        return Some(focused);
+    }
+    nearest(camera, places, room, in_view)
+}
+
+/// The place nearest to the middle of the view at `camera`, of those that
+/// `counts`.
+pub fn nearest(
+    camera: (i32, i32),
+    places: &[Rect],
+    room: &Rect,
+    counts: impl Fn(&Rect) -> bool,
+) -> Option<usize> {
+    let middle = |start: i32, length: i32| i64::from(start) * 2 + i64::from(length);
     places
         .iter()
-        .map(|place| {
-            let x = from.0 + f64::from(place.x - left) * measure;
-            let y = from.1 + f64::from(place.y - top) * measure;
-            let wide = f64::from(place.width) * measure;
-            let high = f64::from(place.height) * measure;
-            // (One too small for a title has none.)
-            let title = f64::from(PICTURE_TITLE);
-            let title = if high >= 4.0 * title { title } else { 0.0 };
-            let shown = (high - title) / high.max(1.0);
-            Rect::new(
-                (x + wide * (1.0 - shown) / 2.0).round() as i32,
-                y.round() as i32,
-                ((wide * shown).round() as i32).max(1),
-                ((high * shown).round() as i32).max(1),
-            )
+        .enumerate()
+        .filter(|(_, place)| counts(place))
+        .min_by_key(|(_, place)| {
+            let x = middle(place.x, place.width) - middle(camera.0, room.width.max(1));
+            let y = middle(place.y, place.height) - middle(camera.1, room.height.max(1));
+            x.pow(2) + y.pow(2)
         })
-        .collect()
+        .map(|(index, _)| index)
 }
 
 #[cfg(test)]
@@ -467,59 +455,78 @@ mod tests {
         let mut workspace = space(3, true);
         go_to(&mut workspace, 2);
         open(&mut workspace, 4);
-        let seen = workspace.zoomed_out(AREA, &[]);
-        assert_eq!(seen.len(), 4);
+        let far = workspace.far_view(AREA, &[]).unwrap();
+        let pictures = far.pictures();
+        assert_eq!(pictures.len(), 4);
         let of = |window: isize| {
-            *seen
+            pictures
                 .iter()
                 .find(|one| one.window == WindowHandle(window))
                 .unwrap()
+                .rect
         };
         // One, two and three in a row, four below the second.
-        let places: Vec<Rect> = (1..=4).map(|window| of(window).place).collect();
-        assert!(places[0].x + places[0].width <= places[1].x);
-        assert!(places[1].x + places[1].width <= places[2].x);
-        assert_eq!(places[0].y, places[2].y);
-        assert_eq!(places[3].x, places[1].x);
-        assert!(places[1].y + places[1].height <= places[3].y);
-        for place in &places {
+        assert!(of(1).x + of(1).width <= of(2).x);
+        assert!(of(2).x + of(2).width <= of(3).x);
+        assert_eq!(of(1).y, of(3).y);
+        assert_eq!(of(4).x, of(2).x);
+        assert!(of(2).y + of(2).height <= of(4).y);
+        for place in (1..=4).map(of) {
             assert!(place.x >= AREA.x && place.x + place.width <= AREA.width);
             assert!(place.y >= AREA.y && place.y + place.height <= AREA.height);
         }
         // At home each is where it would be seen were the display larger,
         // also where a hidden one waits inside it.
-        assert_eq!(workspace.camera, (1000, 1000));
-        assert_eq!(of(1).home, Rect::new(-1000, -1000, 1000, 1000));
-        assert_eq!(of(4).home, Rect::new(0, 0, 1000, 1000));
-        // Chosen, the view goes just as far as it says.
+        let camera = workspace.camera;
+        assert_eq!(camera, (1000, 1000));
+        assert_eq!(
+            far.home(WindowHandle(1), camera),
+            Some(Rect::new(-1000, -1000, 1000, 1000))
+        );
+        assert_eq!(
+            far.home(WindowHandle(4), camera),
+            Some(Rect::new(0, 0, 1000, 1000))
+        );
+        // Chosen, the view goes just where it says.
         for window in [3, 1, 4, 2] {
-            let seen = workspace.zoomed_out(AREA, &[]);
-            let told = seen
-                .iter()
-                .find(|one| one.window == WindowHandle(window))
-                .unwrap();
-            let before = workspace.camera;
+            let handle = WindowHandle(window);
+            let far = workspace.far_view(AREA, &[]).unwrap();
+            let told = far.camera_for(Some(handle));
             go_to(&mut workspace, window);
-            assert_eq!(
-                workspace.camera,
-                (before.0 + told.view_moves.0, before.1 + told.view_moves.1)
-            );
-            assert_eq!(
-                rect(&workspace, window),
-                Rect::new(
-                    told.home.x - told.view_moves.0,
-                    told.home.y - told.view_moves.1,
-                    told.home.width,
-                    told.home.height
-                )
-            );
+            assert_eq!(workspace.camera, told);
+            assert_eq!(Some(rect(&workspace, window)), far.home(handle, told));
         }
         // One that floats is shown over the part that is in view.
         let floats = Rect::new(100, 100, 300, 200);
-        let seen = workspace.zoomed_out(AREA, &[(WindowHandle(9), floats)]);
-        let last = seen.last().unwrap();
+        let far = workspace
+            .far_view(AREA, &[(WindowHandle(9), floats)])
+            .unwrap();
+        let last = far.windows().last().unwrap();
         assert_eq!((last.window, last.home), (WindowHandle(9), floats));
-        assert!(!last.on_canvas && last.view_moves == (0, 0));
+        assert!(!last.on_canvas);
+        assert!(workspace.far_view(AREA, &[]).is_some());
+        assert!(empty(true).far_view(AREA, &[]).is_none());
+    }
+
+    #[test]
+    fn what_was_dragged_from_far_away_is_as_it_was_let_go_of() {
+        let mut workspace = space(3, true);
+        let to = Rect::new(2000, 1000, 1000, 1000);
+        assert!(workspace.place_on_canvas(WindowHandle(3), to, AREA));
+        assert!(!workspace.place_on_canvas(WindowHandle(3), to, AREA));
+        assert!(!workspace.place_on_canvas(WindowHandle(7), to, AREA));
+        workspace.apply_layout(AREA);
+        assert_eq!(place(&workspace, 3), to);
+        // It has the keyboard: the view went along.
+        assert_eq!(workspace.camera, (1000, 1000));
+        // The view put by hand: it stays, and a window in it has the
+        // keyboard.
+        assert!(workspace.view_at((0, 0), AREA));
+        workspace.apply_layout(AREA);
+        assert_eq!(workspace.camera, (0, 0));
+        assert_eq!(in_view(&workspace), [1, 2]);
+        assert_ne!(workspace.focused_window(), Some(WindowHandle(3)));
+        assert!(!workspace.view_at((0, 0), AREA));
     }
 
     #[test]

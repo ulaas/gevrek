@@ -358,7 +358,12 @@ hidden until the view reaches it, unless
 Super+O on a space goes far enough away to see all of it: a live picture of
 every window, those out of view included, each where the window really is.
 The arrow keys and the mouse choose one, and the view goes to it; Escape or
-Super+O leaves the view where it was.
+Super+O leaves the view where it was. A picture that is dragged takes its
+window along on the canvas, and the ground that is dragged moves the whole.
+The wheel goes nearer and further around the pointer, as do the keys `=` and
+`-` around the chosen window; `0` shows all of it again. Near enough, the
+display is there, at full size. A window that floats can be chosen there and
+not dragged.
 
 `desktop.layouts` holds what every workspace has: the layout of a workspace
 that names none, the gaps (`gaps_in`, `gaps_out`), whether a new window gets

@@ -204,7 +204,7 @@ pub fn activate(
 }
 
 /// As [`activate`], with the places given: the windows of a space, each
-/// where it is on the canvas (`Workspace::zoomed_out`).
+/// where it is on the canvas (`Workspace::far_view`).
 pub fn activate_at(
     workspace: &mut Workspace,
     places: &[(WindowId, Rect)],

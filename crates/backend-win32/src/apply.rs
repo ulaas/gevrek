@@ -389,12 +389,12 @@ impl gevrek_engine::contract::Desktop for WindowManager {
         Some(WindowManager::toggle_window_overview(self, windows, area))
     }
 
-    fn toggle_space_overview(
-        &mut self,
-        windows: &[gevrek_engine::contract::ZoomedOut],
-        area: gevrek_model::geometry::Rect,
-    ) -> Option<bool> {
-        Some(WindowManager::toggle_space_overview(self, windows, area))
+    fn toggle_space_overview(&mut self, far: gevrek_engine::far_view::FarView) -> Option<bool> {
+        Some(WindowManager::toggle_space_overview(self, far))
+    }
+
+    fn take_canvas_changes(&mut self) -> Vec<gevrek_engine::far_view::CanvasChange> {
+        std::mem::take(&mut self.canvas_changes)
     }
 
     fn begin_workspace_transition(

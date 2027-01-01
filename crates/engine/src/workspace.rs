@@ -2253,22 +2253,21 @@ impl Workspace {
         }
     }
 
-    /// Every window of the space as it is seen from so far away that all
-    /// are in view, in `work_area`: those on the canvas (of a group the
-    /// tab in front), then those that float, over them. `floating`: the
-    /// windows that float, and where they are on the display.
-    pub fn zoomed_out(
+    /// The space as it is seen from so far away that every window is in
+    /// view, in `work_area`: those on the canvas (of a group the tab in
+    /// front), then those that float, over them. `floating`: the windows
+    /// that float, and where they are on the display.
+    pub fn far_view(
         &self,
         work_area: Rect,
         floating: &[(WindowHandle, Rect)],
-    ) -> Vec<crate::contract::ZoomedOut> {
+    ) -> Option<crate::far_view::FarView> {
+        use crate::far_view::{FarView, Standing};
         use crate::layouts::space;
         let room = work_area.with_padding(self.outer_gaps());
         let size = (room.width.max(1), room.height.max(1));
         let inner = self.inner_gaps();
-        let held = self.camera_held.is_some();
         let focused = self.containers.focused_idx();
-        let mut places = Vec::new();
         let mut windows = Vec::new();
         for index in self.active_container_indices() {
             let (Some(container), Some(place)) =
@@ -2291,42 +2290,63 @@ impl Workspace {
                 Some((width, height)) => pseudotile_rect(tile, *width, *height),
                 None => tile,
             };
-            let home = self.content_rect(tile, container.windows.len());
-            let now = space::followed(self.camera, &place, size);
-            let stays = held && index == focused;
-            places.push(place);
-            windows.push(crate::contract::ZoomedOut {
+            windows.push(Standing {
                 window,
-                home,
-                place: home,
-                view_moves: if stays {
-                    (0, 0)
-                } else {
-                    (now.0 - self.camera.0, now.1 - self.camera.1)
-                },
+                home: self.content_rect(tile, container.windows.len()),
+                place,
                 on_canvas: true,
+                focused: index == focused,
             });
         }
         for (window, rect) in floating {
-            places.push(Rect::new(
-                rect.x.saturating_sub(room.x).saturating_add(self.camera.0),
-                rect.y.saturating_sub(room.y).saturating_add(self.camera.1),
-                rect.width.max(1),
-                rect.height.max(1),
-            ));
-            windows.push(crate::contract::ZoomedOut {
+            windows.push(Standing {
                 window: *window,
                 home: *rect,
-                place: *rect,
-                view_moves: (0, 0),
+                place: Rect::new(
+                    rect.x.saturating_sub(room.x).saturating_add(self.camera.0),
+                    rect.y.saturating_sub(room.y).saturating_add(self.camera.1),
+                    rect.width.max(1),
+                    rect.height.max(1),
+                ),
                 on_canvas: false,
+                focused: false,
             });
         }
-        let pictures = space::zoomed_out(&places, work_area);
-        for (window, picture) in windows.iter_mut().zip(pictures) {
-            window.place = picture;
+        FarView::new(
+            work_area,
+            room,
+            self.camera,
+            self.camera_held.is_some(),
+            self.scroll_whole_columns,
+            windows,
+        )
+    }
+
+    /// Give a window this place on the canvas (the space layout). Returns
+    /// whether it is another than it had.
+    pub fn place_on_canvas(&mut self, handle: WindowHandle, place: Rect, work_area: Rect) -> bool {
+        if self.layout != LayoutType::Space {
+            return false;
         }
-        windows
+        let Some(index) = self.find_container(handle) else {
+            return false;
+        };
+        let room = work_area.with_padding(self.outer_gaps());
+        let place = crate::layouts::space::kept_to(place, (room.width, room.height));
+        if self.canvas_place(index) == Some(place) {
+            return false;
+        }
+        self.set_canvas_place(index, place);
+        true
+    }
+
+    /// Put the view of the canvas here (`pan_view`).
+    pub fn view_at(&mut self, camera: (i32, i32), work_area: Rect) -> bool {
+        let by = (
+            camera.0.saturating_sub(self.camera.0),
+            camera.1.saturating_sub(self.camera.1),
+        );
+        self.pan_view(by, work_area)
     }
 
     /// Where the windows of a container of so many are in its room: under
@@ -2376,24 +2396,18 @@ impl Workspace {
         if now == self.camera {
             return false;
         }
-        let in_view: Vec<(usize, Rect)> = places
-            .into_iter()
-            .filter(|(_, place)| {
-                !space::seen(place, now, &work_area, &room, self.scroll_whole_columns).1
-            })
-            .collect();
-        let middle = |start: i32, length: i32| i64::from(start) * 2 + i64::from(length);
-        let Some((nearest, _)) = in_view.iter().min_by_key(|(_, place)| {
-            let x = middle(place.x, place.width) - middle(now.0, size.0);
-            let y = middle(place.y, place.height) - middle(now.1, size.1);
-            x.pow(2) + y.pow(2)
-        }) else {
+        let focused = self.containers.focused_idx();
+        let Some(keyboard) = space::keyboard_in_view(
+            now,
+            &all,
+            &work_area,
+            &room,
+            self.scroll_whole_columns,
+            places.iter().position(|(index, _)| *index == focused),
+        ) else {
             return false;
         };
-        let focused = self.containers.focused_idx();
-        if !in_view.iter().any(|(index, _)| *index == focused) {
-            self.containers.focus_at(*nearest);
-        }
+        self.containers.focus_at(places[keyboard].0);
         self.camera = now;
         self.camera_held = self.containers.focused().map(|container| container.id);
         true

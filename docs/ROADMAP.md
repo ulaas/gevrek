@@ -674,7 +674,21 @@ are live pictures, as in the overview.
         as it has a picture, and hidden again after.*
       - *Seen on a headless Linux desktop with real windows; on Windows
         with windows of the tests' own, not yet on a running desktop.)*
-- [ ] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
+- [x] **any** (M-L) 3.4 Dragging, panning and zooming while zoomed out.
+      *(2027-01-01, `far_view.rs` in the engine, the same on every desktop;
+      the desktops only show its pictures and tell it of the mouse:*
+      - *A picture dragged takes its window along; the ground dragged moves
+        the whole; the wheel and `=`, `-`, `0` go nearer, further and back
+        to all of it; near enough is full size, with the keyboard on the
+        window under the pointer.*
+      - *No window is moved meanwhile: the canvas is told when the overview
+        is over (on Linux when the button comes up).*
+      - *On Windows a picture is cut off at its display's edge, so that the
+        canvas is not seen on the display beside.*
+      - *Found on the way: with `focus_follows_mouse` on Linux the pointer
+        ended an overview by going over a picture.*
+      - *Held by tests on Windows and Linux; not yet seen on a running
+        Windows desktop, nor with a touchpad.)*
 - [ ] **any** (M) 3.5 Snapping, tidying up, a small map.
 
 **Phase 4: nothing is lost**

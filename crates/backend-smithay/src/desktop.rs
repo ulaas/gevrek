@@ -350,6 +350,11 @@ pub struct WlDesktop {
     /// (`overview.rs`): a place a window is given meanwhile is its place,
     /// not a place in an overview.
     pub overview_all: bool,
+    /// The overview that is up is of a space: the canvas from far away,
+    /// whose pictures can be dragged (`window_overview.rs`).
+    pub far: Option<gevrek_engine::far_view::FarView>,
+    /// What was done to a space from far away, for the engine to take.
+    pub canvas_changes: Vec<gevrek_engine::far_view::CanvasChange>,
     /// The next change of workspace is made at once, with no sliding or
     /// fading (the overview of every workspace shows it its own way).
     pub plain_workspace_change: bool,
@@ -454,6 +459,8 @@ impl WlDesktop {
             follow: false,
             follow_workspace: None,
             overview_all: false,
+            far: None,
+            canvas_changes: Vec::new(),
             plain_workspace_change: false,
         }
     }
@@ -732,7 +739,7 @@ impl WlDesktop {
 
     /// A window comes to the top, and with it the windows that belong to
     /// it: a dialog is not left under the window it asks about.
-    fn raise(&mut self, id: WindowHandle) {
+    pub(crate) fn raise(&mut self, id: WindowHandle) {
         self.stacking = raised(&self.stacking, id, |other| self.parent_of(other));
     }
 
@@ -1211,7 +1218,41 @@ impl WindowQueries for WlDesktop {
     }
 }
 
+impl WlDesktop {
+    /// The pictures of a space are where the far view has them.
+    pub(crate) fn follow_far_view(&mut self) {
+        let Some(far) = &self.far else {
+            return;
+        };
+        for picture in far.pictures() {
+            if let Some(window) = self.windows.get_mut(&picture.window) {
+                window.overview = Some(fitted(window.rect, picture.rect));
+            }
+        }
+        self.needs_redraw = true;
+    }
+}
+
 impl Desktop for WlDesktop {
+    /// (The engine puts the windows where the pictures are; the far view
+    /// is kept for what a hand does to them there.)
+    fn toggle_space_overview(&mut self, mut far: gevrek_engine::far_view::FarView) -> Option<bool> {
+        let order = self.drawn_in_order();
+        far.in_order(|window| {
+            order
+                .iter()
+                .position(|one| *one == window)
+                // (Out of view, and so under all that is in it.)
+                .map_or(0, |at| at + 1)
+        });
+        self.far = Some(far);
+        None
+    }
+
+    fn take_canvas_changes(&mut self) -> Vec<gevrek_engine::far_view::CanvasChange> {
+        std::mem::take(&mut self.canvas_changes)
+    }
+
     fn apply(&mut self, effect: &Effect) -> anyhow::Result<()> {
         match effect {
             Effect::Configure { id, rect, states } => {

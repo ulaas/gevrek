@@ -691,6 +691,111 @@ fn a_space_from_far_away_shows_the_windows_that_are_out_of_view_too() {
 }
 
 #[test]
+fn a_space_is_rearranged_and_gone_about_from_far_away() {
+    const LEFT: u32 = 0x110;
+    const KEY_ESC: u32 = 1;
+    let mut harness = Harness::new(Config::new());
+    let client = harness.connect();
+    harness
+        .state
+        .run_command(DispatchCommand::SetLayout {
+            layout: gevrek_model::layout::LayoutType::Space,
+        })
+        .expect("the space layout");
+    let windows: Vec<_> = (0..4)
+        .map(|n| harness.open(client, &format!("w{n}"), "org.test.w").1)
+        .collect();
+    harness.pump();
+    let toggle = |harness: &mut Harness| {
+        harness
+            .state
+            .run_command(DispatchCommand::ToggleExpose)
+            .unwrap();
+        harness.pump();
+        harness.state.sync_window_overview();
+    };
+    let point = |harness: &mut Harness, at: (i32, i32)| {
+        harness
+            .state
+            .pointer_moved((f64::from(at.0), f64::from(at.1)).into(), 0);
+    };
+    let picture = |harness: &Harness, id| harness.state.desktop.windows[&id].overview.unwrap();
+
+    toggle(&mut harness);
+    let focused = harness.state.desktop.focused.unwrap();
+    assert_eq!(focused, windows[3]);
+    let was = picture(&harness, focused);
+    let other = picture(&harness, windows[1]);
+    let size = harness.rect(focused);
+    let at = (was.x + was.width / 2, was.y + was.height / 2);
+    point(&mut harness, at);
+    harness.state.pointer_button(LEFT, true, 0);
+    point(&mut harness, (at.0, at.1 + 60));
+    harness.state.pointer_button(LEFT, false, 0);
+    harness.pump();
+    // It is where it was let go of, the overview goes on, and nothing was
+    // moved or asked for another size.
+    assert!(harness.state.window_overview_is_up());
+    let now = picture(&harness, focused);
+    assert_eq!(now.x, was.x);
+    assert!((now.y - was.y - 60).abs() <= 1, "{now:?} after {was:?}");
+    assert_eq!(picture(&harness, windows[1]), other);
+    assert_eq!(harness.rect(focused), size);
+    // Put away: it stands lower on the canvas, and the view, which is on
+    // it, has gone along; the one it stood beside is further up.
+    harness.chord(&[KEY_ESC]);
+    harness.state.sync_window_overview();
+    assert!(!harness.state.window_overview_is_up());
+    assert!(harness.state.desktop.far.is_none());
+    let (mine, beside) = (harness.rect(focused), harness.rect(windows[2]));
+    assert!(mine.y > beside.y + 60, "{mine:?} beside {beside:?}");
+
+    // The wheel, turned over the first window until one is there.
+    toggle(&mut harness);
+    let first = picture(&harness, windows[0]);
+    point(
+        &mut harness,
+        (first.x + first.width / 2, first.y + first.height / 2),
+    );
+    assert!(harness.state.far_view_wheel(1.0));
+    assert!(picture(&harness, windows[0]).width > first.width);
+    for _ in 0..40 {
+        if !harness.state.far_view_wheel(1.0) {
+            break;
+        }
+        harness.state.sync_window_overview();
+    }
+    harness.pump();
+    harness.state.sync_window_overview();
+    assert!(!harness.state.window_overview_is_up());
+    assert_eq!(harness.state.desktop.focused, Some(windows[0]));
+    assert!(!harness.state.desktop.windows[&windows[0]].hidden_by_wm);
+
+    // A press on the ground puts it away, and a press on a picture goes
+    // to its window when the button comes up.
+    toggle(&mut harness);
+    point(&mut harness, (3, 3));
+    harness.state.pointer_button(LEFT, true, 0);
+    harness.state.pointer_button(LEFT, false, 0);
+    harness.pump();
+    harness.state.sync_window_overview();
+    assert!(!harness.state.window_overview_is_up());
+    toggle(&mut harness);
+    let third = picture(&harness, windows[2]);
+    point(
+        &mut harness,
+        (third.x + third.width / 2, third.y + third.height / 2),
+    );
+    harness.state.pointer_button(LEFT, true, 0);
+    assert!(harness.state.window_overview_is_up());
+    harness.state.pointer_button(LEFT, false, 0);
+    harness.pump();
+    harness.state.sync_window_overview();
+    assert!(!harness.state.window_overview_is_up());
+    assert_eq!(harness.state.desktop.focused, Some(windows[2]));
+}
+
+#[test]
 fn the_overview_of_the_windows_has_titles_a_mark_and_keys() {
     // evdev: Escape, Enter, the right arrow.
     const KEY_ESC: u32 = 1;

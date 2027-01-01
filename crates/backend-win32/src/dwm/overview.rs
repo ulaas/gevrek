@@ -23,6 +23,7 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: windows::core::PCWSTR = windows::core::w!("Gevrek_BorderOverview");
@@ -38,8 +39,16 @@ const MARK: i32 = 5;
 pub enum Said {
     /// The pointer is here (on the screen).
     Pointed(i32, i32),
-    /// The mouse was pressed and let go here.
+    /// The mouse was pressed here,
+    Down(i32, i32),
+    /// and let go here.
     Pressed(i32, i32),
+    /// The mouse went to another window while it was held: nothing is
+    /// held any more.
+    LetGo,
+    /// The wheel was turned here, by so many steps (away from the person:
+    /// more than none).
+    Wheel(i32, i32, f64),
     /// A key went down (its virtual key code).
     Key(u32),
     /// The keyboard went to another window.
@@ -108,13 +117,18 @@ fn point_of(lparam: LPARAM, origin: (i32, i32)) -> (i32, i32) {
 
 /// # Safety
 /// `hwnd` is the overview's window, on its thread, while it is asked to
-/// paint. The brush and the font made here are let go of here, the font after
-/// it is taken out of the device context.
+/// paint. What is made here to draw with is let go of here, after it is taken
+/// out of the device context.
 unsafe fn paint(hwnd: HWND) {
     let mut painted = PAINTSTRUCT::default();
-    let dc = BeginPaint(hwnd, &mut painted);
+    let screen = BeginPaint(hwnd, &mut painted);
     let mut all = RECT::default();
     let _ = GetClientRect(hwnd, &mut all);
+    // (Put together out of sight and shown at once: while a picture is
+    // dragged this is painted with every move, and would flicker.)
+    let dc = CreateCompatibleDC(Some(screen));
+    let sheet = CreateCompatibleBitmap(screen, all.right.max(1), all.bottom.max(1));
+    let bare = SelectObject(dc, sheet.into());
     FillRect(dc, &all, HBRUSH(GetStockObject(BLACK_BRUSH).0));
     let shared = shared();
     let within = |rect: &Rect| RECT {
@@ -184,6 +198,10 @@ unsafe fn paint(hwnd: HWND) {
     SelectObject(dc, before);
     let _ = DeleteObject(font.into());
     drop(shared);
+    let _ = BitBlt(screen, 0, 0, all.right, all.bottom, Some(dc), 0, 0, SRCCOPY);
+    SelectObject(dc, bare);
+    let _ = DeleteObject(sheet.into());
+    let _ = DeleteDC(dc);
     let _ = EndPaint(hwnd, &painted);
 }
 
@@ -208,10 +226,30 @@ unsafe extern "system" fn procedure(
             note(Said::Pointed(x, y));
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            let origin = shared().origin;
+            let (x, y) = point_of(lparam, origin);
+            // (What is dragged is followed wherever the pointer goes.)
+            SetCapture(hwnd);
+            note(Said::Down(x, y));
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             let origin = shared().origin;
             let (x, y) = point_of(lparam, origin);
             note(Said::Pressed(x, y));
+            let _ = ReleaseCapture();
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            note(Said::LetGo);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            // (Told where on the screen, not where in the window.)
+            let (x, y) = point_of(lparam, (0, 0));
+            let turned = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            note(Said::Wheel(x, y, f64::from(turned) / 120.0));
             LRESULT(0)
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -318,6 +356,19 @@ impl Backdrop {
         }
     }
 
+    /// The pictures are elsewhere now, and this one is pointed at.
+    pub fn show(&self, shown: Vec<Shown>, marked: Option<usize>) {
+        {
+            let mut shared = shared();
+            shared.shown = shown;
+            shared.marked = marked;
+        }
+        // SAFETY: the window is this program's own.
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
     /// The picture that is pointed at (by its place among them).
     pub fn mark(&self, marked: Option<usize>) {
         let mut shared = shared();
@@ -350,4 +401,20 @@ impl Drop for Backdrop {
             let _ = DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// Say this at the overview, as its window would (tests).
+#[cfg(test)]
+pub(crate) fn tell(said: Said) {
+    shared().said.push(said);
+}
+
+/// One test at a time has an overview others would hear (tests): what is
+/// said is kept in one place for the whole program.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

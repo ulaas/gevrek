@@ -27,7 +27,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use smithay::wayland::shell::wlr_layer::Layer;
 
 /// `BTN_LEFT` of linux/input-event-codes.h.
-const BUTTON_LEFT: u32 = 0x110;
+pub(crate) const BUTTON_LEFT: u32 = 0x110;
 /// `BTN_RIGHT`.
 const BUTTON_RIGHT: u32 = 0x111;
 /// A held key starts repeating its binding after this long, then at this rate.
@@ -169,6 +169,16 @@ impl State {
             }
             InputEvent::PointerAxis { event } => {
                 self.pointer_was_used(std::time::Instant::now());
+                // A space seen from far away is nearer or further. (A step
+                // of a wheel is 120; fingers send pixels.)
+                let steps = event
+                    .amount_v120(Axis::Vertical)
+                    .map(|steps| steps / 120.0)
+                    .or_else(|| event.amount(Axis::Vertical).map(|pixels| pixels / 60.0))
+                    .unwrap_or(0.0);
+                if self.far_view_wheel(-steps) {
+                    return;
+                }
                 // A binding on the wheel runs instead of scrolling.
                 let turned = event
                     .amount(Axis::Vertical)
@@ -430,6 +440,11 @@ impl State {
         }
         if !pressed && self.overview_button == Some(button) {
             self.overview_button = None;
+            return;
+        }
+        // A space is seen from far away: its pictures are dragged, and one
+        // is chosen by the button that comes up where it went down.
+        if self.far_view_button(button, pressed) {
             return;
         }
         // A menu is open: a press on anything of its own program is that
@@ -1162,7 +1177,9 @@ impl State {
         // overview may be gone by then.
         if chord == (false, false, false, false)
             && ((pressed
-                && crate::window_overview::is_its_key(&name)
+                && (crate::window_overview::is_its_key(&name)
+                    || (self.desktop.far.is_some()
+                        && crate::window_overview::is_a_far_views_key(&name)))
                 && self.window_overview_is_up())
                 || (!pressed && self.window_overview.held.contains(&code)))
         {
@@ -1439,7 +1456,12 @@ impl State {
             }
             pointer.frame(self);
         }
-        if self.config.desktop.focus.focus_follows_mouse && window != before {
+        // (Not in the overview of the windows: there the one that takes the
+        // keyboard is the one chosen, and the pointer only points.)
+        if self.config.desktop.focus.focus_follows_mouse
+            && window != before
+            && !self.window_overview_is_up()
+        {
             if let Some(id) = window {
                 self.focus_window(id);
             }

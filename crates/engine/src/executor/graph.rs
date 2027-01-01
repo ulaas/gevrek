@@ -1048,18 +1048,18 @@ impl Executor {
     }
 
     /// The windows of a space as they are seen from far away in `area`.
-    fn zoomed_out(
+    fn far_view(
         workspace: &crate::workspace::Workspace,
         window_manager: &dyn Desktop,
         area: crate::container::Rect,
-    ) -> Vec<crate::contract::ZoomedOut> {
+    ) -> Option<crate::far_view::FarView> {
         let floating: Vec<_> = workspace
             .floating_windows
             .iter()
             .filter(|window| queries(window_manager).is_visible(**window))
             .filter_map(|window| Some((*window, queries(window_manager).rect(*window).ok()?)))
             .collect();
-        workspace.zoomed_out(area, &floating)
+        workspace.far_view(area, &floating)
     }
 
     /// Enter or leave the window overview on the active window's workspace. Shared by the graph node and the dispatch command.
@@ -1090,8 +1090,10 @@ impl Executor {
                 // (A space from far away: every window where it is.)
                 let shown = match monitor_manager.get_focused_workspace(monitor.handle) {
                     Some(workspace) if Self::is_a_space(workspace) => {
-                        let windows = Self::zoomed_out(workspace, window_manager, area);
-                        window_manager.toggle_space_overview(&windows, area)
+                        match Self::far_view(workspace, window_manager, area) {
+                            Some(far) => window_manager.toggle_space_overview(far),
+                            None => window_manager.toggle_window_overview(&windows, area),
+                        }
                     }
                     _ => window_manager.toggle_window_overview(&windows, area),
                 };
@@ -1140,9 +1142,10 @@ impl Executor {
                     } else {
                         // A space from far away: every window where it is,
                         // those out of view too, which are shown for it.
-                        let zoomed = Self::is_a_space(workspace)
-                            .then(|| Self::zoomed_out(workspace, window_manager, work_area));
-                        if zoomed.is_some() && workspace.bring_all_into_view() {
+                        let far = Self::is_a_space(workspace)
+                            .then(|| Self::far_view(workspace, window_manager, work_area))
+                            .flatten();
+                        if far.is_some() && workspace.bring_all_into_view() {
                             workspace.visibility_stale = false;
                             self.sync_group_visibility(workspace, window_manager)?;
                         }
@@ -1158,11 +1161,12 @@ impl Executor {
                                 .map_err(anyhow::Error::msg)
                                 .ok()
                         };
-                        let grid = match zoomed {
-                            Some(zoomed) => {
-                                let places: Vec<_> = zoomed
+                        let grid = match far {
+                            Some(far) => {
+                                let places: Vec<_> = far
+                                    .pictures()
                                     .iter()
-                                    .map(|zoomed| (zoomed.window, zoomed.place))
+                                    .map(|picture| (picture.window, picture.rect))
                                     .collect();
                                 expose::activate_at(workspace, &places, current)
                             }

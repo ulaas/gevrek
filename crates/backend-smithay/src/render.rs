@@ -1528,6 +1528,7 @@ impl State {
             let (x, y) = (shown.rect.x - screen.x, shown.rect.y - screen.y);
             let (w, h) = (shown.rect.width, shown.rect.height);
             let t = crate::window_overview::MARK;
+            // (Too small for a title under it: a frame, if it is pointed at.)
             match MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
                 (
@@ -1540,6 +1541,7 @@ impl State {
                 None,
                 Kind::Unspecified,
             ) {
+                Ok(_) if !shown.titled => {}
                 Ok(element) => {
                     OVERVIEW_TITLE.worked();
                     elements.push(OutputElement::Memory(element))
