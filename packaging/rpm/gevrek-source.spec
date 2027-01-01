@@ -134,7 +134,7 @@ if [ "$1" -eq 0 ] && command -v semodule >/dev/null 2>&1; then
 fi
 
 %files
-%license LICENSE
+%license LICENSE THIRD-PARTY-NOTICES.md
 %doc docs/LINUX.md
 %{_bindir}/gevrek
 %{_bindir}/gevrek-wl

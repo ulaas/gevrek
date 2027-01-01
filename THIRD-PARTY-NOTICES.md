@@ -24,11 +24,57 @@ gevrek's programs carry the fonts that egui carries
 **emoji-icon-font** (MIT). Where the system has a font of its own for the
 interface, gevrek reads that from the system and carries no copy of it.
 
-## Data in the programs
+## Switchblade
 
-The launcher's list of emoji with the words they are found by
-(`crates/launch/data/emoji.txt`) is taken from **Switchblade** (MIT,
-Copyright (c) 2026 Anomaly).
+[Switchblade](https://github.com/anomalyco/switchblade) is a launcher by
+Anomaly, written in Blood and published under the MIT licence. gevrek has
+from it:
+
+- **Directly:** the list of emoji with their names and the words they are
+  found by (`crates/launch/data/emoji.txt`; a few lines were changed).
+- **Adapted:** parts of the launcher (`crates/launch`) were written in Rust
+  after Switchblade's source: the reader of Raycast's `.rayconfig`
+  (`rayconfig.rs`), the formats of `switchblade.toml` and of the lines at a
+  script's head (`packs.rs`, `scripts.rs`), and some of what its lists and
+  tables hold, such as units, colours, pages of the system's settings and
+  ways to change a text (`sums.rs`, `colour.rs`, `spots.rs`, `text.rs`).
+- **Ideas:** many of the launcher's tools and how they behave.
+
+Its licence, which goes for what is taken and adapted:
+
+```
+MIT License
+
+Copyright (c) 2026 Anomaly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ratspace
+
+[ratspace](https://github.com/orhun/ratspace) is a programmable Wayland
+desktop around a terminal multiplexer, by Orhun Parmaksız (Copyright (c)
+2026 Orhun Parmaksız, MIT OR Apache-2.0). gevrek has **ideas** from it and
+none of its code: the endless canvas behind the layout Space, programs that
+say what they are doing and the key that goes to what waits, questions from
+a script (`gevrek confirm`), panel modules that go on writing, and saved
+workflows. Ideas need no licence; they are named here because they are owed.
 
 ## Its own marks
 
@@ -37,19 +83,19 @@ are gevrek's own and are published with it under the MIT licence.
 
 ## Every crate
 
-691 crates, as Cargo.lock has them. Not every one is in every program: some are
+717 crates, as Cargo.lock has them. Not every one is in every program: some are
 for one system only, some only build or test gevrek.
 
 | Licence | Crates |
 |---|---|
-| MIT OR Apache-2.0 | 314 |
-| MIT | 179 |
-| Apache-2.0 OR MIT | 56 |
+| MIT OR Apache-2.0 | 324 |
+| MIT | 180 |
+| Apache-2.0 OR MIT | 61 |
 | Apache-2.0 | 26 |
-| MIT/Apache-2.0 | 21 |
+| MIT/Apache-2.0 | 26 |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 14 |
 | Zlib OR Apache-2.0 OR MIT | 13 |
 | Unlicense OR MIT | 11 |
-| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 9 |
 | MIT OR Apache-2.0 OR Zlib | 7 |
 | BSD-3-Clause | 5 |
 | ISC | 5 |
@@ -95,6 +141,9 @@ for one system only, some only build or test gevrek.
 | accesskit_windows | 0.35.3 | MIT OR Apache-2.0 | <https://github.com/AccessKit/accesskit> |
 | accesskit_winit | 0.34.3 | Apache-2.0 | <https://github.com/AccessKit/accesskit> |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | <https://github.com/oyvindln/adler2> |
+| aead | 0.6.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| aes | 0.9.4 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| aes-gcm | 0.11.1 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/AEADs> |
 | ahash | 0.8.17 | MIT OR Apache-2.0 | <https://github.com/tkaitchuck/ahash> |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | <https://github.com/BurntSushi/aho-corasick> |
 | allocator-api2 | 0.2.22 | MIT OR Apache-2.0 | <https://github.com/zakarumych/allocator-api2> |
@@ -171,6 +220,7 @@ for one system only, some only build or test gevrek.
 | clap_derive | 4.6.9 | MIT OR Apache-2.0 | <https://github.com/clap-rs/clap> |
 | clap_lex | 1.1.2 | MIT OR Apache-2.0 | <https://github.com/clap-rs/clap> |
 | clipboard-win | 5.5.0 | BSL-1.0 | <https://github.com/DoumanAsh/clipboard-win> |
+| cmov | 0.5.4 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | codespan-reporting | 0.13.1 | Apache-2.0 | <https://github.com/brendanzab/codespan> |
 | color | 0.3.3 | Apache-2.0 OR MIT | <https://github.com/linebender/color> |
 | color_quant | 1.1.0 | MIT | <https://github.com/image-rs/color_quant.git> |
@@ -183,6 +233,7 @@ for one system only, some only build or test gevrek.
 | core-graphics | 0.23.2 | MIT OR Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core-graphics-types | 0.1.3 | MIT OR Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core_detect | 1.0.0 | MIT/Apache-2.0 | <https://github.com/thomcc/core_detect> |
+| cpubits | 0.1.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
@@ -194,7 +245,9 @@ for one system only, some only build or test gevrek.
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | csscolorparser | 0.9.2 | MIT OR Apache-2.0 | <https://github.com/mazznoer/csscolorparser-rs> |
 | ctor | 0.10.1 | Apache-2.0 OR MIT | <https://github.com/mmastrac/rust-ctor> |
+| ctr | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | ctrlc | 3.5.4 | MIT OR Apache-2.0 | <https://github.com/Detegr/rust-ctrlc.git> |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/cursor-icon> |
 | data-encoding | 2.12.0 | MIT | <https://github.com/ia0/data-encoding> |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
@@ -284,6 +337,7 @@ for one system only, some only build or test gevrek.
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
+| ghash | 0.6.0 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/universal-hashes> |
 | gif | 0.14.2 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-gif> |
 | gl_generator | 0.14.0 | Apache-2.0 | <https://github.com/brendanzab/gl-rs/> |
 | glifo | 0.5.0 | Apache-2.0 OR MIT | <https://github.com/linebender/vello> |
@@ -306,6 +360,7 @@ for one system only, some only build or test gevrek.
 | hermit-abi | 0.3.9 | MIT OR Apache-2.0 | <https://github.com/hermit-os/hermit-rs> |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 | <https://github.com/hermit-os/hermit-rs> |
 | hex | 0.4.3 | MIT OR Apache-2.0 | <https://github.com/KokaKiwi/rust-hex> |
+| hmac | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/MACs> |
 | home | 0.5.12 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cargo> |
 | http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
 | http-body | 1.1.0 | MIT | <https://github.com/hyperium/http-body> |
@@ -351,6 +406,7 @@ for one system only, some only build or test gevrek.
 | kurbo | 0.13.2 | Apache-2.0 OR MIT | <https://github.com/linebender/kurbo> |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | <https://github.com/rust-lang-nursery/lazy-static.rs> |
 | lazycell | 1.3.0 | MIT/Apache-2.0 | <https://github.com/indiv0/lazycell> |
+| leb128fmt | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/bluk/leb128fmt> |
 | libc | 0.2.192 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
 | libloading | 0.8.9 | ISC | <https://github.com/nagisa/rust_libloading/> |
 | libm | 0.2.16 | MIT | <https://github.com/rust-lang/compiler-builtins> |
@@ -442,6 +498,7 @@ for one system only, some only build or test gevrek.
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | paste | 1.0.15 | MIT OR Apache-2.0 | <https://github.com/dtolnay/paste> |
+| pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | peniko | 0.6.1 | Apache-2.0 OR MIT | <https://github.com/linebender/peniko> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
 | petgraph | 0.8.3 | MIT OR Apache-2.0 | <https://github.com/petgraph/petgraph> |
@@ -465,6 +522,7 @@ for one system only, some only build or test gevrek.
 | polling | 3.12.0 | Apache-2.0 OR MIT | <https://github.com/smol-rs/polling> |
 | pollster | 1.0.3 | MIT OR Apache-2.0 | <https://github.com/zesterer/pollster> |
 | polycool | 0.4.0 | MIT OR Apache-2.0 | <https://github.com/linebender/kurbo> |
+| polyval | 0.7.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/universal-hashes> |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | <https://github.com/taiki-e/portable-atomic> |
 | portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT | <https://github.com/taiki-e/portable-atomic-util> |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/jhpratt/powerfmt> |
@@ -536,11 +594,13 @@ for one system only, some only build or test gevrek.
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-webpki | 0.103.17 | ISC | <https://github.com/rustls/webpki> |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | <https://github.com/dtolnay/rustversion> |
+| salsa20 | 0.11.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/stream-ciphers> |
 | same-file | 1.0.6 | Unlicense/MIT | <https://github.com/BurntSushi/same-file> |
 | schemars | 1.2.3 | MIT | <https://github.com/GREsau/schemars> |
 | schemars_derive | 1.2.3 | MIT | <https://github.com/GREsau/schemars> |
 | scoped-tls | 1.0.1 | MIT/Apache-2.0 | <https://github.com/alexcrichton/scoped-tls> |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | <https://github.com/bluss/scopeguard> |
+| scrypt | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | <https://github.com/Voultapher/self_cell> |
 | semver | 1.0.28 | MIT OR Apache-2.0 | <https://github.com/dtolnay/semver> |
 | send_wrapper | 0.6.0 | MIT/Apache-2.0 | <https://github.com/thk1/send_wrapper> |
@@ -571,10 +631,12 @@ for one system only, some only build or test gevrek.
 | smol_str | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/rust-analyzer/smol_str> |
 | socket2 | 0.6.7 | MIT OR Apache-2.0 | <https://github.com/rust-lang/socket2> |
 | softbuffer | 0.4.8 | MIT OR Apache-2.0 | <https://github.com/rust-windowing/softbuffer> |
+| spin | 0.9.9 | MIT | <https://github.com/mvdnes/spin-rs.git> |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | <https://github.com/gfx-rs/rspirv> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
 | strict-num | 0.1.1 | MIT | <https://github.com/RazrFalcon/strict-num> |
+| string-interner | 0.19.0 | MIT/Apache-2.0 | <https://github.com/robbepop/string-interner> |
 | strsim | 0.11.1 | MIT | <https://github.com/rapidfuzz/strsim-rs> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
 | svgtypes | 0.16.2 | Apache-2.0 OR MIT | <https://github.com/linebender/svgtypes> |
@@ -634,6 +696,7 @@ for one system only, some only build or test gevrek.
 | unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/unicode-rs/unicode-properties> |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-segmentation> |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-width> |
+| universal-hash | 0.6.1 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
 | users | 0.10.0 | MIT | <https://github.com/ogham/rust-users> |
 | users | 0.11.0 | MIT | <https://github.com/ogham/rust-users> |
@@ -655,6 +718,15 @@ for one system only, some only build or test gevrek.
 | wasm-bindgen-macro | 0.2.130 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro> |
 | wasm-bindgen-macro-support | 0.2.130 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support> |
 | wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | <https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared> |
+| wasm-encoder | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder> |
+| wasmi | 2.0.6 | MIT/Apache-2.0 | <https://github.com/wasmi-labs/wasmi> |
+| wasmi_collections | 2.0.6 | MIT/Apache-2.0 | <https://github.com/wasmi-labs/wasmi> |
+| wasmi_core | 2.0.6 | MIT/Apache-2.0 | <https://github.com/wasmi-labs/wasmi> |
+| wasmi_ir | 2.0.6 | MIT/Apache-2.0 | <https://github.com/wasmi-labs/wasmi> |
+| wasmparser | 0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser> |
+| wasmparser | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser> |
+| wast | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wast> |
+| wat | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wat> |
 | wayland-backend | 0.3.17 | MIT | <https://github.com/smithay/wayland-rs> |
 | wayland-client | 0.31.15 | MIT | <https://github.com/smithay/wayland-rs> |
 | wayland-csd-frame | 0.3.0 | MIT | <https://github.com/rust-windowing/wayland-csd-frame> |
@@ -750,14 +822,14 @@ for one system only, some only build or test gevrek.
 | yasna | 0.6.0 | MIT OR Apache-2.0 | <https://github.com/qnighy/yasna.rs> |
 | yoke | 0.8.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | yoke-derive | 0.8.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
-| zbus | 5.19.0 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zbus | 6.8.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus | 5.19.3 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus | 6.12.0 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus-lockstep | 0.5.2 | MIT | <https://github.com/luukvanderduim/zbus-lockstep> |
 | zbus-lockstep-macros | 0.5.2 | MIT | <https://github.com/luukvanderduim/zbus-lockstep> |
-| zbus_macros | 5.19.0 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zbus_macros | 6.8.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus_macros | 5.19.3 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus_macros | 6.12.0 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_names | 4.3.5 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zbus_utils | 6.2.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zbus_utils | 6.3.0 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zbus_xml | 5.2.1 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zcheapstr | 1.4.0 | MIT | <https://github.com/z-galaxy/zcheapstr/> |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | <https://github.com/google/zerocopy> |
@@ -767,11 +839,11 @@ for one system only, some only build or test gevrek.
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | zlib-rs | 0.6.10 | Zlib | <https://github.com/trifectatechfoundation/zlib-rs> |
 | zmij | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
-| zocket | 0.2.1 | MIT | <https://github.com/z-galaxy/zocket> |
-| zoter | 0.3.0 | MIT | <https://github.com/z-galaxy/zoter> |
-| zruntime | 0.2.5 | MIT | <https://github.com/z-galaxy/zruntime> |
+| zocket | 0.3.0 | MIT | <https://github.com/z-galaxy/zocket> |
+| zoter | 0.3.1 | MIT | <https://github.com/z-galaxy/zoter> |
+| zruntime | 0.3.1 | MIT | <https://github.com/z-galaxy/zruntime> |
 | zune-core | 0.5.5 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
 | zune-jpeg | 0.5.17 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
-| zvariant | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant | 5.15.3 | MIT | <https://github.com/z-galaxy/zbus/> |
 | zvariant_derive | 5.15.1 | MIT | <https://github.com/z-galaxy/zbus/> |
-| zvariant_utils | 4.2.0 | MIT | <https://github.com/z-galaxy/zbus/> |
+| zvariant_utils | 4.2.2 | MIT | <https://github.com/z-galaxy/zbus/> |

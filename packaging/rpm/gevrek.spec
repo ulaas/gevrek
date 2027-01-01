@@ -64,10 +64,12 @@ auth       required     pam_fprintd.so
 account    include      system-auth
 PAM
 install -D -m 0644 %{gevrek_root}/LICENSE %{buildroot}%{_licensedir}/gevrek/LICENSE
+install -D -m 0644 %{gevrek_root}/THIRD-PARTY-NOTICES.md %{buildroot}%{_licensedir}/gevrek/THIRD-PARTY-NOTICES.md
 install -D -m 0644 %{gevrek_root}/docs/LINUX.md %{buildroot}%{_docdir}/gevrek/LINUX.md
 
 %files
 %license %{_licensedir}/gevrek/LICENSE
+%license %{_licensedir}/gevrek/THIRD-PARTY-NOTICES.md
 %doc %{_docdir}/gevrek/LINUX.md
 %{_bindir}/gevrek
 %{_bindir}/gevrek-wl

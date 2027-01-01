@@ -72,6 +72,7 @@ Source: "{#Source}\gevrek-remote.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\gevrek-remote-window.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; Where install.ps1 puts them, by the same names.

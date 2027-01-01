@@ -40,9 +40,10 @@ its Wayland compositor.
 
 **Windows that arrange themselves**
 
-- Twelve layouts: dwindle, binary splits, main and stack, centred main,
+- Thirteen layouts: dwindle, binary splits, main and stack, centred main,
   columns, rows, grid, spiral, a scrolling strip, monocle, an ultrawide
-  stack, and plain floating
+  stack, plain floating, and Space, a canvas larger than the display
+- Workflows: a workspace saved with its programs and opened again
 - Workspaces for each display, named or numbered, with keys to show one and
   to take a window along
 - Tabs (several windows in one place), scratchpads, tiles that trade places
@@ -113,7 +114,7 @@ them. [ARCHITECTURE.md](ARCHITECTURE.md) has the whole picture, and
 [docs/CAPABILITY_MATRIX.md](docs/CAPABILITY_MATRIX.md) says which backend
 offers what.
 
-gevrek is at version 0.7 and young: expect rough edges, and keep the way
+gevrek is at version 0.9 and young: expect rough edges, and keep the way
 out in mind (`gevrek stop all` puts every window back).
 [What gevrek is not](docs/WHAT_IT_IS_NOT.md) says what not to expect of it.
 
@@ -232,8 +233,21 @@ gevrek stands on the work of others, above all:
   [tonic](https://github.com/hyperium/tonic) and
   [Phosphor Icons](https://phosphoricons.com)
 
+Two projects shaped what is new in 0.9:
+
+- [Switchblade](https://github.com/anomalyco/switchblade) by Anomaly (MIT).
+  The launcher's list of emoji is taken from it directly. The reader of
+  Raycast's exports, the formats of extension packs and script headers and
+  parts of the launcher's lists were written in Rust after its source, and
+  many of the launcher's tools are its ideas.
+- [ratspace](https://github.com/orhun/ratspace) by Orhun Parmaksız (MIT OR
+  Apache-2.0). Ideas only, none of its code: the canvas behind the layout
+  Space, programs that say what they are doing, questions from scripts,
+  panel modules that go on writing, and saved workflows.
+
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every crate gevrek is
-built with and its licence.
+built with and its licence, and the licence of what was taken from
+Switchblade.
 
 ## Licence
 

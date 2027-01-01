@@ -1,7 +1,7 @@
 //! Emoji by their names and by what they are used for.
 //!
-//! The list (`data/emoji.txt`) is Switchblade's: a line for each, its
-//! group, the emoji, its name and the words it is found by.
+//! The list (`data/emoji.txt`) is Switchblade's (MIT; its licence is
+//! `data/LICENSE-switchblade.txt`): a line for each, the emoji, its name and the words it is found by.
 
 use std::sync::LazyLock;
 

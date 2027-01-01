@@ -95,5 +95,6 @@ PAM
     # itself: `semodule -i` it, as scripts/install-dm.sh does.)
     install -Dm644 resources/dm/gevrek-dm.cil "$pkgdir/usr/share/selinux/packages/gevrek-dm.cil"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/gevrek-git/LICENSE"
+    install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/gevrek-git/THIRD-PARTY-NOTICES.md"
     install -Dm644 docs/LINUX.md "$pkgdir/usr/share/doc/gevrek-git/LINUX.md"
 }

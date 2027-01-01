@@ -37,6 +37,7 @@ for program in gevrek-wm gevrek gevrek-studio gevrek-shell; do
 done
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp assets/brand/app-icon/macos/gevrek.icns "$app/Contents/Resources/gevrek.icns"
+cp LICENSE THIRD-PARTY-NOTICES.md "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 identity="${GEVREK_SIGN_IDENTITY:-}"

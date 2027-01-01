@@ -837,7 +837,12 @@ fn windows_package(out: &Path, name: &str, debug: bool) -> Result<(PathBuf, Path
         std::fs::copy(scripts.join(file), folder.join(file))
             .with_context(|| format!("packaging/windows/{file}"))?;
     }
-    for file in ["LICENSE", "LICENSE.md", "LICENSE.txt"] {
+    for file in [
+        "LICENSE",
+        "LICENSE.md",
+        "LICENSE.txt",
+        "THIRD-PARTY-NOTICES.md",
+    ] {
         if root().join(file).exists() {
             std::fs::copy(root().join(file), folder.join(file))?;
         }
@@ -984,12 +989,14 @@ fn dist(arguments: &[String]) -> Result<()> {
         if wanted("tar") {
             let folder = work.join(&name);
             linux_tree(&programs, &folder, PAM_FEDORA)?;
-            std::fs::copy(root().join("LICENSE"), folder.join("LICENSE"))?;
+            for file in ["LICENSE", "THIRD-PARTY-NOTICES.md"] {
+                std::fs::copy(root().join(file), folder.join(file))?;
+                mode(&folder.join(file), false)?;
+            }
             std::fs::copy(
                 root().join("packaging").join("linux").join("README.txt"),
                 folder.join("README.txt"),
             )?;
-            mode(&folder.join("LICENSE"), false)?;
             mode(&folder.join("README.txt"), false)?;
             let file = out.join(format!("{name}.tar.gz"));
             run(
@@ -1127,6 +1134,11 @@ fn linux_tree(built: &Path, tree: &Path, pam: &str) -> Result<()> {
     put(
         &root().join("LICENSE"),
         "usr/share/licenses/gevrek/LICENSE",
+        false,
+    )?;
+    put(
+        &root().join("THIRD-PARTY-NOTICES.md"),
+        "usr/share/licenses/gevrek/THIRD-PARTY-NOTICES.md",
         false,
     )?;
     let lock = tree.join("etc/pam.d/gevrek-lock");
