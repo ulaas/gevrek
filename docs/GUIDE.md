@@ -872,6 +872,7 @@ A tool is asked by its word, with what it is to find after it:
 | `kill`, `port 8080` | Programs that run and what listens on a port, to end one |
 | `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser or Firefox, pages of the system's settings |
 | `beacon work` | The sessions of the terminal Beacon (1.0.9 or later), those that wait for you first, found by their names and by what runs in them: goes to the one on show, opens the one that is not, or makes one of that name (with the tabs Beacon's `[[layout]]` of that name has). `gevrek launcher "beacon work" --run` does it with a key |
+| `workflow site` | Opens a saved workflow (below); `workflow save site` keeps the workspace in use as one |
 | `sums` | Answers that were copied lately |
 | `menu save` | What the menus of the window in use have (Windows); menus a program draws itself are found by their titles only |
 | `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows) |
@@ -1190,6 +1191,38 @@ started from the command line with `gevrek exec firefox --new-window`.
 left to right the way things happen; "Fit" shows the whole graph. A node
 shows what it is set to in its header (the keys of a key node, the text of a
 text node).
+
+## Workflows
+
+A workflow is a workspace to come back to: its programs with what they were
+started with and the folders they were in, its layout and the order of its
+windows, where the floating ones stood, and under the layout Space the places
+on the canvas.
+
+```
+gevrek workflow save site      # the workspace in use, under a name
+gevrek workflow open site      # a workspace of that name, with all of it
+gevrek workflow list
+gevrek workflow remove site
+```
+
+The launcher has the same: `workflow save site`, and `workflow site`. For a
+key, bind the command "Start a program" to `gevrek workflow open site`.
+
+- Opened while its workspace has windows, it is only shown.
+- A window of the terminal Beacon is kept with its session, whose shells run
+  on or are brought back by Beacon. A session that a window shows elsewhere
+  stays there.
+- Each window is waited for a minute, and known by its process or its
+  program's name. What is in a program (its tabs, its documents) is the
+  program's own to bring back.
+- Left out, and said so when it is saved: folders of Windows' Explorer, older
+  Store apps, and programs that run as an administrator. Windows that share a
+  tile as a group open side by side.
+
+Each is a file, `workflows/site.json` in gevrek's configuration folder, to be
+changed by hand as well. A program's arguments are written there as they
+were: look at them before you share such a file.
 
 ## Zones on the desktop
 

@@ -465,6 +465,7 @@ impl WmCore {
                 exe: desktop.exe(handle),
                 app_id: desktop.app_id(handle),
                 icon: desktop.icon(handle),
+                pid: desktop.pid(handle),
                 x: window_info.x,
                 y: window_info.y,
                 width: window_info.width,

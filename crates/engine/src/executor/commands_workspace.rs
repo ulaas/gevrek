@@ -123,6 +123,9 @@ impl Executor {
                 name,
                 layout,
             } => self.ensure_named_workspace(window_manager, monitor_manager, target, name, layout),
+            DispatchCommand::OpenWorkflow { workflow } => {
+                self.open_workflow(window_manager, monitor_manager, *workflow)
+            }
             DispatchCommand::ToggleWindowContainerBehaviour => {
                 self.toggle_window_container_behaviour(window_manager, monitor_manager)
             }

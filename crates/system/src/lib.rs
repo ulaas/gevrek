@@ -62,6 +62,7 @@ pub mod status;
 pub mod tray_host;
 pub mod typing;
 pub mod wifi;
+pub mod workflows;
 pub mod zones;
 
 /// Windows' way of letting a thread talk to the shell's objects.

@@ -1810,6 +1810,8 @@ fn system() -> tools::System {
         sessions,
         is_session: gevrek_system::beacon::is_session,
         show_session: gevrek_system::beacon::show,
+        note_workflow: gevrek_system::workflows::noted,
+        ready_workflow: gevrek_system::workflows::ready,
     }
 }
 
@@ -2002,6 +2004,7 @@ pub fn work(job: tools::Job, setting: tools::Setting, tell: impl FnOnce(News) + 
             Ok(tools::Told::Nothing) => {}
             Ok(tools::Told::Say(title, text)) => tell(said(title, text)),
             Ok(tools::Told::Copy(text)) => tell(News::Copy(text)),
+            Ok(tools::Told::Dispatch(command)) => tell(News::Dispatch(command.to_string())),
             Ok(tools::Told::Window(process)) => {
                 tell(News::Dispatch(crate::panel::go_to_window_of(process)))
             }

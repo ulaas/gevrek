@@ -523,6 +523,13 @@ pub enum DispatchCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layout: Option<LayoutType>,
     },
+    /// Open a saved workflow (`gevrek workflow open`): the workspace of its
+    /// name is shown, its programs are started, and each window that opens
+    /// for one is taken to its place there. Where that workspace has
+    /// windows already it is shown, and nothing is started.
+    OpenWorkflow {
+        workflow: Box<crate::workflow::Workflow>,
+    },
     /// Toggle the focused workspace's window container behaviour between
     /// Column (new windows get their own container) and Append (new windows
     /// join the focused container).
@@ -998,6 +1005,7 @@ impl DispatchCommand {
             Self::CloseWorkspace => "Close focused workspace",
             Self::EnsureWorkspaces { .. } => "Ensure workspace count on monitor",
             Self::EnsureNamedWorkspace { .. } => "Ensure named workspace on monitor",
+            Self::OpenWorkflow { .. } => "Open a saved workflow",
             Self::ToggleWindowContainerBehaviour => "Toggle window container behaviour",
             Self::ToggleWorkspaceWindowContainerBehaviour { .. } => {
                 "Toggle workspace window container behaviour"

@@ -2649,6 +2649,24 @@ impl Workspace {
         self.set_layout(all_layouts[next_idx]);
     }
 
+    /// Put a container at another place in the order; the one with the
+    /// keyboard keeps it.
+    pub fn move_container(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.containers.len() || to >= self.containers.len() {
+            return;
+        }
+        let focused = self.containers.focused().map(|container| container.id);
+        let all = self.containers.elements_mut();
+        let moved = all.remove(from);
+        all.insert(to, moved);
+        let now = all
+            .iter()
+            .position(|container| Some(container.id) == focused);
+        if let Some(now) = now {
+            self.containers.focus_at(now);
+        }
+    }
+
     /// Get the focused container
     pub fn focused_container(&self) -> Option<&Container> {
         self.containers.focused()

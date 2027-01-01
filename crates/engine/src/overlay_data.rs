@@ -458,6 +458,8 @@ pub struct DetailedWindowInfo {
     /// The picture the window's program gave it itself (see
     /// `WindowQueries::icon`); empty where it gave none.
     pub icon: String,
+    /// The process it belongs to, where the system says.
+    pub pid: Option<u32>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -608,6 +610,7 @@ mod change_tests {
             exe: String::new(),
             app_id: String::new(),
             icon: String::new(),
+            pid: None,
             x: 0,
             y: 0,
             width: 800,

@@ -398,6 +398,7 @@ impl Executor {
             | DispatchCommand::CloseWorkspace
             | DispatchCommand::EnsureWorkspaces { .. }
             | DispatchCommand::EnsureNamedWorkspace { .. }
+            | DispatchCommand::OpenWorkflow { .. }
             | DispatchCommand::ToggleWindowContainerBehaviour
             | DispatchCommand::ToggleWorkspaceWindowContainerBehaviour { .. }
             | DispatchCommand::ToggleWorkspaceFloatOverride { .. }

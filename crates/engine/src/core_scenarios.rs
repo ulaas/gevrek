@@ -5196,3 +5196,168 @@ fn the_places_of_a_space_are_saved_with_the_session_and_forgotten_with_the_windo
     let workspace = core.monitor_manager.get_focused_workspace(OUTPUT).unwrap();
     assert!(!workspace.canvas.contains_key(&first));
 }
+
+/// A saved workflow is opened: its workspace is made and shown, and each
+/// window comes to its place there, in whatever order they open.
+#[test]
+fn a_workflow_is_opened_with_every_window_at_its_place() {
+    use gevrek_model::settings::LaunchProfile;
+    use gevrek_model::workflow::{Workflow, WorkflowWindow};
+    let (mut core, mut desktop) = setup(&["main"]);
+    let editor = open(&mut core, &mut desktop, "editor");
+    let window = |app: &str, floating: bool, place: Option<Rect>| WorkflowWindow {
+        app: app.to_string(),
+        launch: LaunchProfile {
+            program: format!("run-{app}"),
+            ..Default::default()
+        },
+        floating,
+        place,
+        ..Default::default()
+    };
+    let far = Rect::new(4000, -300, 700, 500);
+    let site = |layout| Workflow {
+        name: "site".to_string(),
+        layout: Some(layout),
+        windows: vec![
+            window("one", false, Some(far)),
+            window("two", false, None),
+            window("notes", true, Some(Rect::new(30, 40, 500, 400))),
+            window("three", false, None),
+        ],
+        extra: Default::default(),
+    };
+    let opening = |workflow: Workflow| DispatchCommand::OpenWorkflow {
+        workflow: Box::new(workflow),
+    };
+    core.dispatch(&mut desktop, opening(site(LayoutType::Space)))
+        .expect("opened");
+    assert_eq!(
+        desktop.launched,
+        ["run-one", "run-two", "run-notes", "run-three"]
+    );
+    let shown = |core: &WmCore| {
+        let workspace = core.monitor_manager.get_focused_workspace(OUTPUT);
+        workspace.expect("a workspace").clone()
+    };
+    assert_eq!(shown(&core).name, "site");
+    assert_eq!(shown(&core).layout, LayoutType::Space);
+    // Asked for again while they are on their way: they are started once.
+    core.dispatch(&mut desktop, opening(site(LayoutType::Space)))
+        .expect("asked again");
+    assert_eq!(desktop.launched.len(), 4);
+
+    let mut come = |core: &mut WmCore, exe: &str| {
+        let id = desktop.open(exe, exe);
+        core.handle_window_event(&mut desktop, WindowEvent::Created(id))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        (id, desktop.windows[&id].rect)
+    };
+    let (three, _) = come(&mut core, "three.exe");
+    let (notes, at) = come(&mut core, "notes.exe");
+    // (The person looks at another workspace meanwhile.)
+    let (one, _) = come(&mut core, "one.exe");
+    let (stranger, _) = come(&mut core, "stranger.exe");
+    let (two, _) = come(&mut core, "two.exe");
+    let now = shown(&core);
+    let order = tiled(&core);
+    let of_the_workflow: Vec<_> = order.iter().filter(|id| **id != stranger).collect();
+    assert_eq!(of_the_workflow, [&one, &two, &three]);
+    assert!(now.floating_windows.elements().contains(&notes));
+    let room = core
+        .monitor_manager
+        .get_adjusted_work_area(OUTPUT, &desktop)
+        .expect("room");
+    assert_eq!(at, Rect::new(room.x + 30, room.y + 40, 500, 400));
+    assert_eq!(now.canvas.get(&one), Some(&far));
+    assert!(!order.contains(&editor));
+
+    // It is open: shown, and nothing is started.
+    core.dispatch(
+        &mut desktop,
+        DispatchCommand::SwitchWorkspaceSelector {
+            selector: WorkspaceSelector::Name("main".to_string()),
+        },
+    )
+    .expect("switched");
+    core.dispatch(&mut desktop, opening(site(LayoutType::Grid)))
+        .expect("shown");
+    assert_eq!(shown(&core).name, "site");
+    assert_eq!(shown(&core).layout, LayoutType::Space, "left as it is");
+    assert_eq!(desktop.launched.len(), 4);
+}
+
+/// The windows come while the person is on another workspace; one is a
+/// splash screen first; and a program that is not there is told of, with
+/// the others started.
+#[test]
+fn a_workflows_windows_go_to_it_out_of_sight_too() {
+    use gevrek_model::settings::LaunchProfile;
+    use gevrek_model::workflow::{Workflow, WorkflowWindow};
+    let (mut core, mut desktop) = setup(&["main"]);
+    let window = |app: &str| WorkflowWindow {
+        app: app.to_string(),
+        launch: LaunchProfile {
+            program: app.to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let workflow = Workflow {
+        name: "site".to_string(),
+        layout: Some(LayoutType::Columns),
+        windows: vec![window("missing"), window("paint")],
+        extra: Default::default(),
+    };
+    let told = core.dispatch(
+        &mut desktop,
+        DispatchCommand::OpenWorkflow {
+            workflow: Box::new(workflow),
+        },
+    );
+    assert!(format!("{:#}", told.unwrap_err()).contains("missing"));
+    let site = core
+        .monitor_manager
+        .get_focused_workspace(OUTPUT)
+        .expect("a workspace")
+        .id;
+    let keep = open(&mut core, &mut desktop, "keeps it open");
+    core.dispatch(
+        &mut desktop,
+        DispatchCommand::SwitchWorkspaceSelector {
+            selector: WorkspaceSelector::Name("main".to_string()),
+        },
+    )
+    .expect("switched");
+    let workspace_of = |core: &WmCore, id| {
+        let (output, index) = core.monitor_manager.find_window(id)?;
+        let workspaces = core.monitor_manager.get_workspaces(output)?;
+        workspaces.get(index).map(|workspace| workspace.id)
+    };
+    let mut come = |core: &mut WmCore| {
+        let id = desktop.open("paint", "paint.exe");
+        core.handle_window_event(&mut desktop, WindowEvent::Created(id))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        id
+    };
+    let splash = come(&mut core);
+    assert_eq!(workspace_of(&core, splash), Some(site));
+    desktop.close(splash);
+    core.handle_window_event(&mut desktop, WindowEvent::Destroyed(splash))
+        .expect("destroyed");
+    let mut come = |core: &mut WmCore| {
+        let id = desktop.open("paint", "paint.exe");
+        core.handle_window_event(&mut desktop, WindowEvent::Created(id))
+            .expect("created");
+        core.flush_pending_layouts(&mut desktop).expect("layout");
+        id
+    };
+    let paint = come(&mut core);
+    assert_eq!(workspace_of(&core, paint), Some(site));
+    assert_eq!(workspace_of(&core, keep), Some(site));
+    // The next one of that program is the person's own.
+    let another = come(&mut core);
+    assert_ne!(workspace_of(&core, another), Some(site));
+}

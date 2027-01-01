@@ -39,6 +39,7 @@ pub fn dispatch_command_to_proto(
         | DispatchCommand::Shell { .. }
         | DispatchCommand::Notify { .. }
         | DispatchCommand::Ask { .. }
+        | DispatchCommand::OpenWorkflow { .. }
         | DispatchCommand::Answer { .. }
         | DispatchCommand::ProgramStatus { .. }
         | DispatchCommand::AppShortcut { .. }

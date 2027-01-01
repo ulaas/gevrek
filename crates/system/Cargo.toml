@@ -84,6 +84,10 @@ windows = { workspace = true, features = [
     "Globalization",
     "Storage_Streams",
     "Win32_System_IO",
+    # (How a program was started: `processes::started_as`.)
+    "Wdk_System_Threading",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
     # (Helpers that end with the program: `helper`.)
     "Win32_System_JobObjects",
     # (The names of the devices to play on.)

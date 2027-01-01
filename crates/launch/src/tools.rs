@@ -21,6 +21,8 @@ use crate::{
     addresses, copies, emoji, files, imports, inspect, packs, processes, scripts, snippets, space,
     text, web, Answer,
 };
+use gevrek_model::command::DispatchCommand;
+use gevrek_model::workflow::{self, Workflow};
 use jiff::ZonedDateTime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -123,6 +125,9 @@ pub struct Switched {
     pub by: Switch,
 }
 
+/// A workflow, and what was left out of it.
+pub type Noted = (Workflow, Vec<String>);
+
 /// A session of the terminal beacon.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Session {
@@ -165,6 +170,12 @@ pub struct System {
     /// Show a session, or make it. Tells the process of the window that
     /// has it, where there is one already.
     pub show_session: fn(&str) -> Result<Option<u32>, String>,
+    /// The workspace in use as a workflow of a name, out of the window
+    /// manager's state; and what of it could not be noted.
+    pub note_workflow: fn(&Value, &str) -> Result<Noted, String>,
+    /// A workflow as it can be opened now, and the sessions left out
+    /// because a window shows them already.
+    pub ready_workflow: fn(Workflow) -> Noted,
 }
 
 /// What [`Job::run`] does.
@@ -200,6 +211,10 @@ pub enum Job {
     Connect(String),
     /// A session of beacon's is shown, or made.
     Session(String),
+    /// The workspace in use, out of this state, is kept under a name.
+    KeepWorkflow(String, Box<Value>),
+    OpenWorkflow(String),
+    ForgetWorkflow(String),
     KeepNote(String),
     ForgetNote(Note),
     /// The snippets of a file, to one's own.
@@ -228,6 +243,8 @@ pub enum Told {
     Copy(String),
     /// The window of this process is to have the keyboard.
     Window(u32),
+    /// A command for the window manager.
+    Dispatch(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -479,6 +496,12 @@ pub const TOOLS: &[Tool] = &[
         name: "Terminal sessions",
         detail: "Beacon's: go to one, open it again, or make one",
         find: Tools::sessions,
+    },
+    Tool {
+        words: &["workflow", "workflows"],
+        name: "Workflows",
+        detail: "workflow save site keeps the programs of this workspace; workflow site opens them",
+        find: Tools::workflows,
     },
     Tool {
         words: &["settings", "setting"],
@@ -943,6 +966,31 @@ impl Job {
                     None => Told::Nothing,
                 });
             }
+            Job::KeepWorkflow(name, state) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                let (kept, left) = (system.note_workflow)(&state, &name)?;
+                workflow::save(&setting.config, &kept)?;
+                let mut says = vec![counted(kept.windows.len(), "window")];
+                says.extend(left);
+                return Ok(Told::Say(format!("Workflow {name}"), says.join(". ")));
+            }
+            Job::OpenWorkflow(name) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                let kept = workflow::load(&setting.config, &name)?;
+                let (ready, left) = (system.ready_workflow)(kept);
+                if !left.is_empty() {
+                    log::info!(
+                        "the workflow {name} is opened without {}, on show",
+                        left.join(", ")
+                    );
+                }
+                let command = DispatchCommand::OpenWorkflow {
+                    workflow: Box::new(ready),
+                };
+                let command = serde_json::to_value(command).map_err(|error| error.to_string())?;
+                return Ok(Told::Dispatch(command));
+            }
+            Job::ForgetWorkflow(name) => workflow::remove(&setting.config, &name)?,
             Job::KeepNote(text) => {
                 notes::add(&notes_file(&setting.config), &text)
                     .map_err(|error| error.to_string())?;
@@ -2522,6 +2570,80 @@ impl Tools {
         found
     }
 
+    fn workflows(&mut self, typed: &str) -> Vec<Found> {
+        if self.setting.system.is_none() {
+            return Vec::new();
+        }
+        let typed = typed.trim();
+        let (word, name) = typed.split_once(' ').unwrap_or((typed, ""));
+        let name = name.trim();
+        let known = workflow::names(&self.setting.config);
+        if word == "save" && !known.iter().any(|known| known == typed) {
+            let (title, detail) = match name {
+                "" => ("Keep this workspace".to_string(), "Type a name for it"),
+                name if !workflow::is_name(name) => (
+                    format!("{name} cannot be its name"),
+                    "It is a file's name as well",
+                ),
+                name if known.iter().any(|known| known == name) => (
+                    format!("Keep this workspace as {name}"),
+                    "In place of the one of that name",
+                ),
+                name => (
+                    format!("Keep this workspace as {name}"),
+                    "Its programs, their folders and where they stand",
+                ),
+            };
+            let act = match workflow::is_name(name) {
+                true => Act::Do(Job::KeepWorkflow(
+                    name.to_string(),
+                    Box::new(self.wm.clone()),
+                )),
+                false => Act::Nothing,
+            };
+            return vec![Found::new(title, detail, Sign::Window, act)];
+        }
+        let none = known.is_empty();
+        let plain = gevrek_letters::plain(typed);
+        let mut all: Vec<String> = known
+            .into_iter()
+            .filter(|name| gevrek_letters::plain(name).contains(&plain))
+            .collect();
+        all.sort_by_key(|name| {
+            (
+                name != typed,
+                !gevrek_letters::plain(name).starts_with(&plain),
+            )
+        });
+        let mut found: Vec<Found> = all
+            .into_iter()
+            .map(|name| Found {
+                more: vec![(
+                    "Forget it".to_string(),
+                    Act::Do(Job::ForgetWorkflow(name.clone())),
+                )],
+                ..Found::new(
+                    name.clone(),
+                    match workflow::load(&self.setting.config, &name) {
+                        Ok(kept) => of_workflow(&kept),
+                        Err(why) => why,
+                    },
+                    Sign::Window,
+                    Act::Do(Job::OpenWorkflow(name)),
+                )
+            })
+            .collect();
+        if none && found.is_empty() {
+            found.push(Found::new(
+                "There are no workflows yet",
+                "workflow save and a name keeps this workspace",
+                Sign::Window,
+                Act::Nothing,
+            ));
+        }
+        found
+    }
+
     fn settings(&mut self, typed: &str) -> Vec<Found> {
         let lower = typed.to_lowercase();
         spots::SETTINGS
@@ -3155,6 +3277,33 @@ fn of_session(session: &Session) -> Found {
     )
 }
 
+fn counted(count: usize, what: &str) -> String {
+    match count {
+        1 => format!("1 {what}"),
+        count => format!("{count} {what}s"),
+    }
+}
+
+/// The programs of a workflow, each once.
+fn of_workflow(kept: &Workflow) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for window in &kept.windows {
+        let program = || {
+            let file = window.launch.program.rsplit(['/', '\\']).next();
+            file.unwrap_or("").to_string()
+        };
+        let name = match (&window.session, window.app.is_empty()) {
+            (Some(session), _) => format!("session {session}"),
+            (None, true) => program(),
+            (None, false) => window.app.clone(),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
 fn asking(what: &str) -> Found {
     Found::new("One moment\u{2026}", what, Sign::Clock, Act::Nothing)
 }
@@ -3446,7 +3595,52 @@ mod tests {
                 "work" => Ok(Some(70)),
                 _ => Err(name.to_string()),
             },
+            note_workflow: |state, name| {
+                let kept = Workflow {
+                    name: name.to_string(),
+                    layout: None,
+                    windows: vec![Default::default(); state["count"].as_u64().unwrap() as usize],
+                    extra: Default::default(),
+                };
+                Ok((kept, vec!["One is left out".to_string()]))
+            },
+            ready_workflow: |mut workflow| {
+                workflow.windows.pop();
+                (workflow, vec!["work".to_string()])
+            },
         });
+        // Workflows: kept, found, opened as they can be, and forgotten.
+        let config = std::env::temp_dir().join(format!("gevrek-tool-flows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&config);
+        let before = std::mem::replace(&mut tools.setting.config, config.clone());
+        let none = tools.asked("workflow ").unwrap();
+        assert_eq!(titles(&none), ["There are no workflows yet"]);
+        assert_eq!(
+            tools.asked("workflow save a/b").unwrap()[0].act,
+            Act::Nothing
+        );
+        let found = tools.asked("workflow save my site").unwrap();
+        assert!(matches!(&found[0].act, Act::Do(Job::KeepWorkflow(name, _)) if name == "my site"));
+        let state = Box::new(serde_json::json!({"count": 2}));
+        let kept = Job::KeepWorkflow("my site".to_string(), state).run(&tools.setting);
+        let says = "2 windows. One is left out".to_string();
+        assert_eq!(kept, Ok(Told::Say("Workflow my site".to_string(), says)));
+        let found = tools.asked("workflow site").unwrap();
+        let open = Job::OpenWorkflow("my site".to_string());
+        assert_eq!(found[0].act, Act::Do(open.clone()));
+        let Ok(Told::Dispatch(command)) = open.run(&tools.setting) else {
+            panic!()
+        };
+        assert_eq!(command["command"], "open_workflow");
+        let windows = command.pointer("/workflow/windows").unwrap();
+        assert_eq!(windows.as_array().unwrap().len(), 1);
+        let Act::Do(forget) = found[0].more[0].1.clone() else {
+            panic!()
+        };
+        forget.run(&tools.setting).unwrap();
+        assert!(tools.asked("workflow site").unwrap()[0].act == Act::Nothing);
+        std::fs::remove_dir_all(&config).unwrap();
+        tools.setting.config = before;
         let found = waited(&mut tools, "sound ");
         assert_eq!(titles(&found), ["\u{2713} Speakers", "Kopfh\u{f6}rer"]);
         let found = tools.asked("sound kopfho").unwrap();

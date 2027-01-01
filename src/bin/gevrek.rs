@@ -1202,6 +1202,15 @@ enum Commands {
         args: Vec<String>,
     },
 
+    /// Saved workflows: the programs of a workspace with their folders,
+    /// its layout and where each window stands, opened again under a name.
+    /// Each is a file in `workflows`, in gevrek's configuration folder
+    #[command(alias = "workflows")]
+    Workflow {
+        #[command(subcommand)]
+        action: WorkflowAction,
+    },
+
     /// Windows and programs of another machine that runs gevrek, shown here:
     /// `gevrek remote --help`
     #[command(disable_help_flag = true)]
@@ -1246,6 +1255,19 @@ enum Commands {
         #[arg(long, global = true, value_name = "MS")]
         timeout_ms: Option<u32>,
     },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+enum WorkflowAction {
+    /// Keep the workspace in use under a name (one of that name is replaced)
+    Save { name: String },
+    /// Show the workspace of that name, and start its programs there. Where
+    /// it has windows already nothing is started
+    Open { name: String },
+    /// The names of those that are kept
+    List,
+    /// Remove one; windows that are open stay
+    Remove { name: String },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -3970,6 +3992,51 @@ fn osd_command(said: &[String]) -> Result<gevrek_model::command::DispatchCommand
 async fn desktop_state(address: &str) -> Result<serde_json::Value> {
     let mut client = WMClient::connect(address.to_string()).await?;
     Ok(serde_json::to_value(client.get_overlay_data().await?)?)
+}
+
+/// `gevrek workflow`. (What the system is asked, beacon among it, takes a
+/// moment: beside the runtime.)
+async fn workflow(address: &str, action: WorkflowAction) -> Result<()> {
+    use gevrek_model::{command::DispatchCommand, workflow as kept};
+    let config = gevrek_model::paths::config_dir();
+    match action {
+        WorkflowAction::Save { name } => {
+            let state = desktop_state(address).await?;
+            let noted =
+                tokio::task::spawn_blocking(move || gevrek_system::workflows::noted(&state, &name));
+            let (workflow, left) = noted.await?.map_err(|error| anyhow!("{error}"))?;
+            let file = kept::save(&config, &workflow).map_err(|error| anyhow!("{error}"))?;
+            for why in left {
+                eprintln!("Left out: {why}");
+            }
+            println!(
+                "Kept {} windows in {}",
+                workflow.windows.len(),
+                file.display()
+            );
+        }
+        WorkflowAction::Open { name } => {
+            let workflow = kept::load(&config, &name).map_err(|error| anyhow!("{error}"))?;
+            let ready =
+                tokio::task::spawn_blocking(move || gevrek_system::workflows::ready(workflow));
+            let (workflow, left) = ready.await?;
+            for session in left {
+                eprintln!("Left where it is: the session {session}, which a window shows");
+            }
+            let workflow = Box::new(workflow);
+            run_json_command(address, &DispatchCommand::OpenWorkflow { workflow }).await?;
+        }
+        WorkflowAction::List => {
+            for name in kept::names(&config) {
+                println!("{name}");
+            }
+        }
+        WorkflowAction::Remove { name } => {
+            kept::remove(&config, &name).map_err(|error| anyhow!("{error}"))?;
+            println!("Removed {name}");
+        }
+    }
+    Ok(())
 }
 
 /// The settings of the launcher, as the configuration has them.
@@ -7443,6 +7510,7 @@ async fn run() -> Result<()> {
             }
             dispatch_command(&cli.address, request, &format!("Started {program}")).await?;
         }
+        Commands::Workflow { action } => workflow(&cli.address, action).await?,
         Commands::StartupLaunch { id } => {
             let mut request = dispatch_request(proto::DispatchType::LaunchStartup);
             request.argument = id;

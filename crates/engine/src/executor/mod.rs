@@ -66,6 +66,7 @@ mod nodes_workspace;
 mod rules;
 mod scratchpad;
 mod window;
+mod workflows;
 mod workspace;
 
 /// How a node's run ended.
@@ -422,6 +423,8 @@ pub struct Executor {
     /// Programs to start for workspaces that were just created empty:
     /// the workspace name and what to launch.
     pending_workspace_launches: Vec<(String, LaunchProfile)>,
+    /// The windows of a workflow that was opened, in its order.
+    awaited: Vec<workflows::Awaited>,
     persistent_window_sizes: PersistentSizes,
     /// Pending focus operation to be applied after hotkey execution
     pending_focus_op: Option<PendingFocusOp>,
@@ -704,6 +707,7 @@ impl Executor {
             rule_engine,
             rule_metadata: crate::rule_state::RuleMetadataMap::new(),
             pending_workspace_launches: Vec::new(),
+            awaited: Vec::new(),
             persistent_window_sizes: PersistentSizes::new(),
             pending_focus_op: None,
             pending_layout_monitors: HashSet::new(),

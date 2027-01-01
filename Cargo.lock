@@ -2136,6 +2136,7 @@ dependencies = [
  "dirs",
  "getrandom 0.4.4",
  "gevrek-letters",
+ "gevrek-model",
  "jiff",
  "log",
  "miniz_oxide 0.9.1",

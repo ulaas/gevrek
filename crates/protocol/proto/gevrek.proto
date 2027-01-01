@@ -1091,6 +1091,8 @@ message DetailedWindowInfo {
   bool is_always_on_top = 24;
   // It asks for attention: its program wants the person to look at it.
   bool is_urgent = 25;
+  // The process it belongs to; 0 where that is not known.
+  uint32 pid = 26;
 }
 
 // ============================================================================

@@ -571,6 +571,9 @@ impl Desktop for FakeDesktop {
 
     fn launch(&mut self, launch: &gevrek_model::settings::LaunchProfile) -> anyhow::Result<u32> {
         self.launched.push(launch.program.clone());
+        if launch.program == "missing" {
+            anyhow::bail!("there is no such program");
+        }
         Ok(4242)
     }
 

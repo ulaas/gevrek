@@ -702,9 +702,11 @@ are live pictures, as in the overview.
 
 **Phase 4: nothing is lost**
 
-- [ ] **any** (L) 4.4 Saved workflows: programs, folders, layout, beacon
+- [x] **any** (L) 4.4 Saved workflows: programs, folders, layout, beacon
       sessions and places on a canvas, opened again under a name. After
-      3.2 and beacon's 4.1.
+      3.2 and beacon's 4.1. *(2027-01-01: `gevrek workflow`, and
+      `workflow` in the launcher. Left: windows of one group open side by
+      side; seen on a running Windows desktop.)*
 
 **Phase 5: automation and remote**
 

@@ -12,6 +12,8 @@ jiff = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The commands of the window manager, and workflows.
+gevrek-model = { path = "../model" }
 # Names as one types them: without accents.
 gevrek-letters = { path = "../letters" }
 # Extensions are written in it.

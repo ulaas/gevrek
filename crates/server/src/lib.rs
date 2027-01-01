@@ -125,6 +125,7 @@ fn workspace_overlay_to_proto(
                 shadow_policy: window.shadow_policy.clone(),
                 app_id: window.app_id.clone(),
                 icon: window.icon.clone(),
+                pid: window.pid.unwrap_or(0),
             })
             .collect(),
         master_position: workspace.master_position.clone(),
@@ -2875,6 +2876,7 @@ mod overlay_conversion_tests {
             exe: "notepad.exe".to_string(),
             app_id: String::new(),
             icon: String::new(),
+            pid: None,
             x: 40,
             y: 50,
             width: 800,

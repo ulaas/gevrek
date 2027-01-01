@@ -701,6 +701,8 @@ impl Executor {
             // another) had nothing to act on then. Now it has.
             self.apply_initial_window_rules(window_manager, monitor_manager, handle)?;
         }
+        // (After the rules and the graph: it goes back to where it was.)
+        self.place_awaited(window_manager, monitor_manager, handle)?;
         // A new window on a workspace that is shown: the desktop is not
         // shown any more, and the other windows come back with it. (It
         // has its tile among theirs: alone it would stand in a part of a
