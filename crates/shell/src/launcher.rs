@@ -2173,6 +2173,68 @@ pub struct Asked {
     /// A line that copies was chosen with Ctrl+Enter: pasted at once into
     /// the window that gets the keyboard back.
     pub paste: bool,
+    /// A file's line is being dragged away.
+    pub drag: Option<std::path::PathBuf>,
+}
+
+/// The file or folder a line stands for, which can be dragged into another
+/// window.
+fn file_of(entry: &Entry) -> Option<std::path::PathBuf> {
+    let place = match (&entry.open, &entry.picture) {
+        (Some(place), _) => std::path::PathBuf::from(place),
+        (_, Some(Pictured::File(file))) => file.clone(),
+        _ => return None,
+    };
+    // (An address of a page is opened too, and is no file.)
+    (place.is_absolute() && place.exists()).then_some(place)
+}
+
+/// The drag of a file out of the launcher, with a small sheet that follows
+/// the pointer.
+pub fn drag_of(
+    file: &std::path::Path,
+    palette: &theme::Palette,
+    scale: f32,
+) -> gevrek_shellkit::dnd::DragStart {
+    use gevrek_shellkit::dnd::{DragImage, DragPayload, DragStart};
+    let (width, height) = ((36.0 * scale) as u32, (46.0 * scale) as u32);
+    let (paper, line) = (palette.control, palette.accent);
+    let corner = (12.0 * scale) as u32;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            // (Its upper right corner is folded away.)
+            let cut = x + corner > width + y;
+            let rim = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+            let fold = x + corner == width + y;
+            let colour = if rim || fold { line } else { paper };
+            let solid = if cut { 0 } else { 235 };
+            rgba.extend_from_slice(&[colour.r(), colour.g(), colour.b(), solid]);
+        }
+    }
+    let mut payload = DragPayload::files([file.to_string_lossy().into_owned()]);
+    // (A list of what was found is no place to lose a file from: it is
+    // copied, or a link to it is made.)
+    payload.allowed.moving = false;
+    DragStart {
+        payload,
+        image: Some(DragImage {
+            width,
+            height,
+            rgba,
+            hotspot: (width as i32 / 2, height as i32 / 2),
+            scale,
+        }),
+    }
+}
+
+/// Whether the drag out of the launcher is over, and whether it was taken.
+pub fn drag_ended(events: &[gevrek_shellkit::dnd::DragEvent]) -> Option<bool> {
+    use gevrek_shellkit::dnd::{DragEvent, DragOutcome};
+    events.iter().find_map(|event| match event {
+        DragEvent::Ended { outcome } => Some(*outcome != DragOutcome::Cancelled),
+        _ => None,
+    })
 }
 
 /// Paste what was just put on the clipboard into the window that has the
@@ -2602,7 +2664,7 @@ pub fn draw(
             let lines = if small { &[][..] } else { &entries[..] };
             for (index, entry) in lines.iter().enumerate() {
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(wide, 42.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(wide, 42.0), egui::Sense::click_and_drag());
                 // (While Tab is on the row, the list's choice is not the
                 // one Enter takes: it is shown fainter.)
                 let chosen = index == launcher.chosen;
@@ -2729,6 +2791,9 @@ pub fn draw(
                             asked.typed.clone_from(&launcher.typed);
                         }
                     }
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    asked.drag = file_of(entry);
                 }
                 if cfg!(target_os = "windows") && response.secondary_clicked() {
                     asked.run = Some(entry.clone());
@@ -4092,5 +4157,33 @@ mod tests {
         assert_eq!(moving_in(&of, true).unwrap()[0].0.resolution(), [80, 40]);
         std::fs::remove_file(&file).unwrap();
         assert!(moving_in(&of, true).is_none());
+    }
+
+    #[test]
+    fn a_file_that_is_there_can_be_dragged_and_an_address_cannot() {
+        let here = std::env::temp_dir();
+        let launcher = configured(Vec::new());
+        let of = |place: &str| {
+            launcher.entry_of_found(&Found {
+                act: Act::Open(place.to_string()),
+                ..Default::default()
+            })
+        };
+        assert_eq!(file_of(&of(&here.to_string_lossy())), Some(here.clone()));
+        assert_eq!(file_of(&of("https://example.com")), None);
+        assert_eq!(
+            file_of(&of(&here.join("not there").to_string_lossy())),
+            None
+        );
+        assert_eq!(file_of(&Entry::default()), None);
+        let palette =
+            theme::Settings::default().resolve(egui::Theme::Dark, egui::Color32::LIGHT_BLUE);
+        let drag = drag_of(&here, &palette, 1.5);
+        assert!(drag.image.unwrap().is_sound());
+        assert!(!drag.payload.allowed.moving);
+        use gevrek_shellkit::dnd::{DragEvent, DragOutcome};
+        let over = |outcome| drag_ended(&[DragEvent::Left, DragEvent::Ended { outcome }]);
+        assert_eq!(over(DragOutcome::Cancelled), Some(false));
+        assert_eq!(drag_ended(&[DragEvent::Left]), None);
     }
 }

@@ -3627,7 +3627,8 @@ fn open_launcher(state: &Rc<RefCell<State>>, typed: String, on: On, control: &mu
     let mut pictures: HashMap<String, egui::TextureHandle> = HashMap::new();
     let mut had_keyboard = false;
     let mut said = String::new();
-    let id = open_on(control, display, place, move |ui, _control| {
+    let mut dragging = false;
+    let id = open_on(control, display, place, move |ui, control| {
         let context = ui.ctx().clone();
         let mut held = shared.borrow_mut();
         let state = &mut *held;
@@ -3712,7 +3713,23 @@ fn open_launcher(state: &Rc<RefCell<State>>, typed: String, on: On, control: &mu
         // keyboard: it is drawn once before it hears that it has.
         let has_keyboard = context.input(|input| input.focused);
         had_keyboard |= has_keyboard;
-        let mut close = asked.close || (had_keyboard && !has_keyboard);
+        let mut close = asked.close || (had_keyboard && !has_keyboard && !dragging);
+        // A file dragged out of it: it stays until that is over.
+        let own = state.launcher.as_ref().map(|(own, _)| *own);
+        if let Some(own) = own {
+            if let Some(file) = &asked.drag {
+                let scale = context.pixels_per_point();
+                control.start_drag(own, launcher::drag_of(file, &palette, scale));
+                dragging = true;
+            }
+            if let Some(taken) = launcher::drag_ended(&control.drag_events(own)) {
+                dragging = false;
+                close |= taken || !has_keyboard;
+            }
+        }
+        let Some((_, launcher)) = state.launcher.as_mut() else {
+            return Flow::Close;
+        };
         if asked.run.is_some() {
             let setting = launcher.setting();
             run_line(state, asked, setting, expect.as_deref());

@@ -1765,6 +1765,20 @@ impl Studio {
             Page::Problems => self.problems(ui, palette),
             Page::DefaultApps => self.default_apps.show(ui),
             Page::Diagnostics => self.diagnostics(ui, palette),
+            Page::News => {
+                for release in gevrek_model::news::all() {
+                    widgets::card(ui, &release.title, |ui| {
+                        for news in &release.news {
+                            ui.add(egui::Label::new(RichText::new(&news.title).strong()).wrap());
+                            if !news.text.is_empty() {
+                                let text = RichText::new(&news.text).color(palette.muted);
+                                ui.add(egui::Label::new(text).wrap());
+                            }
+                            ui.add_space(6.0);
+                        }
+                    });
+                }
+            }
             Page::Zones => {
                 // (Whose desktop it is: the window manager's, and this
                 // program's own where none is on the line.)
@@ -3890,6 +3904,11 @@ mod tests {
             for _step in 0..5 {
                 pixels = painter.frame_of(&context, time, Vec::new(), |ui| studio.frame(ui));
                 time += 0.5;
+            }
+            // (What is new is another list with each version, and its
+            // picture would say no more than that.)
+            if page == Page::News {
+                continue;
             }
             let name = format!("{page:?}").to_lowercase();
             let file = folder.join(format!("{name}.png"));

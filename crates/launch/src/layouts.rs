@@ -34,14 +34,7 @@ pub fn keep(file: &Path, name: &str, windows: Option<Vec<Stood>>) -> std::io::Re
         Some(windows) => all.insert(name.to_string(), windows),
         None => all.remove(name),
     };
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let new = file.with_extension(format!("{}.new", std::process::id()));
-    std::fs::write(&new, serde_json::to_vec_pretty(&all)?)?;
-    std::fs::rename(&new, file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&new);
-    })
+    crate::write_whole(file, &serde_json::to_string_pretty(&all)?)
 }
 
 /// Which window goes where: each place takes a window of its program, the

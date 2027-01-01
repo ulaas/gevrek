@@ -1,0 +1,71 @@
+# What is new in gevrek
+
+For each thing a person can see or do: what it is, and a sentence or two. The studio shows this list
+("What is new", under Advanced) and the launcher finds in it (`news`).
+
+## Not released yet
+
+- **Space.** A layout that is a canvas larger than the display: windows lie
+  where you put them, their edges meet, and Super+O zooms out to where they
+  really are.
+- **Workflows.** A workspace is saved under a name, with its programs and
+  where their windows stand, and opened again.
+- **What programs are doing.** A program can say that it works or waits; its
+  window and a module of the panel show it, and a key goes to what waits for
+  you. `gevrek ask` puts a question on a card.
+- **Beacon.** The launcher lists its sessions, opens one again and gives a
+  pane a window of its own.
+- **A remote desktop.** Use this machine from another one, or have windows of
+  another machine among your own. Two machines come to know each other by a
+  short code, and send each other files and notifications.
+- **More that automations start with.** What happens outside the windows,
+  such as a display that is connected or a time of the day.
+- **Dictation.** What is said is typed into the window in use, by a speech
+  program on this machine.
+- **A launcher with tools.** Emoji, snippets, files, scripts, timers, sums,
+  money, the weather, notes, bookmarks and more, each found by its word; `/`
+  lists them.
+- **Pictures of the screen by the words in them.** `shots invoice` finds the
+  one that says so.
+- **Emoji put together.** `emoji add dog, fire = This is fine` keeps up to six
+  under a name.
+- **Snippets of other programs.** Those of Raycast, Alfred, TextExpander,
+  Espanso and macOS are taken in by `snip import`.
+- **Files out of the launcher.** A file it found can be dragged into another
+  window.
+- **Programs hidden and shown again.** `hide` and `show` minimize the windows
+  of a program and bring them back.
+- **Smoother motion.** What moves is drawn at the display's own rate, on every
+  system.
+- **No flicker on Windows.** A window that comes in is seen once, and only
+  gevrek moves the windows it manages.
+
+## 0.8.7 (2026-12-30)
+
+- **The launcher answers.** Sums, measures and times are worked out as you
+  type, the web is searched, and what you choose often comes first.
+- **Programs that freeze.** On Windows they no longer take gevrek along.
+- **Lighter borders and glows on Windows.** They are composed, not painted, and
+  a window laid out at another size goes there as a picture.
+- **Sleep on battery.** The machine sleeps by itself, if you want it so.
+- **Closing from the taskbar.** A window's menu there closes the window.
+
+## 0.8.6 (2026-12-26)
+
+- **Borders on Windows.** A window that closes takes its border along.
+
+## 0.8.5 (2026-12-26)
+
+- **Log in and unlock by a finger.** On Linux, where there is a reader.
+- **Pointers.** Five sets of gevrek's own on every system, in an accent of any
+  colour and a small size.
+- **Fonts in the panel.** Each module has a font and a size of its own, and the
+  panel keeps beside the notch of Apple's laptops.
+- **When the screen locks.** It has a card of its own in the studio.
+- **Night light on more displays.** On Linux it works where a display has no
+  gamma ramp.
+
+## 0.8.4 (2026-12-21)
+
+- **Several displays.** What is asked for on a panel opens on that panel's
+  display.

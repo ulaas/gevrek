@@ -462,7 +462,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         words: &["gif", "gifs"],
         name: "Moving pictures",
-        detail: "From KLIPY, with a key of your own",
+        detail: "From KLIPY or GIPHY, with a key of your own",
         find: Tools::gifs,
     },
     Tool {
@@ -494,6 +494,12 @@ pub const TOOLS: &[Tool] = &[
         name: "Notes",
         detail: "note buy milk keeps it; what was kept is found again",
         find: Tools::notes,
+    },
+    Tool {
+        words: &["news"],
+        name: "What is new in gevrek",
+        detail: "What came with this version, and with those before",
+        find: Tools::news,
     },
     Tool {
         words: &["sums"],
@@ -2911,6 +2917,30 @@ impl Tools {
             .collect()
     }
 
+    fn news(&mut self, typed: &str) -> Vec<Found> {
+        let typed = gevrek_letters::plain(typed);
+        let all = gevrek_model::news::all();
+        let each = all
+            .iter()
+            .flat_map(|release| release.news.iter().map(move |news| (release, news)));
+        each.filter(|(release, news)| {
+            let text = format!("{} {} {}", release.title, news.title, news.text);
+            let text = gevrek_letters::plain(&text);
+            typed.split_whitespace().all(|word| text.contains(word))
+        })
+        .take(LISTED)
+        .map(|(release, news)| {
+            let text = format!("{}. {}", news.title, news.text);
+            Found::new(
+                news.title.clone(),
+                format!("{}  \u{b7}  {}", release.title, news.text),
+                Sign::Text,
+                Act::Copy(text.trim().to_string()),
+            )
+        })
+        .collect()
+    }
+
     fn notes(&mut self, typed: &str) -> Vec<Found> {
         let lower = typed.to_lowercase();
         let mut found: Vec<Found> = self
@@ -4109,6 +4139,14 @@ mod tests {
         assert_eq!(lasted(Duration::from_millis(4_260)), "4.2 s");
         assert_eq!(lasted(Duration::from_millis(64_200)), "1:04.2");
         assert_eq!(lasted(Duration::from_secs(3_725)), "1:02:05");
+    }
+
+    #[test]
+    fn what_is_new_is_found_by_a_word() {
+        let mut tools = Tools::default();
+        assert!(!tools.asked("news ").unwrap().is_empty());
+        let found = tools.asked("news 0.8.5 finger").unwrap();
+        assert!(found[0].title.contains("finger"), "{found:?}");
     }
 
     #[test]

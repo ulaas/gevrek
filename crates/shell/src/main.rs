@@ -7170,7 +7170,7 @@ mod linux {
         // The icons this surface has as pictures of its own, by name.
         let mut icons_seen: std::collections::HashMap<String, egui::TextureHandle> =
             Default::default();
-        let id = control.open(place, move |ui, _| {
+        let id = control.open(place, move |ui, control| {
             let context = ui.ctx().clone();
             let mut state = shared.borrow_mut();
             let state = &mut *state;
@@ -7240,6 +7240,17 @@ mod linux {
             } else {
                 Flow::Continue
             };
+            // A file dragged out of it: it stays until that is over.
+            let own = state.launcher.as_ref().map(|(own, _)| *own);
+            if let Some(own) = own {
+                if let Some(file) = &asked.drag {
+                    let scale = context.pixels_per_point();
+                    control.start_drag(own, crate::launcher::drag_of(file, &palette, scale));
+                }
+                if crate::launcher::drag_ended(&control.drag_events(own)) == Some(true) {
+                    flow = Flow::Close;
+                }
+            }
             if asked.run.is_some() {
                 let setting = state.launcher.as_ref().map(|(_, open)| open.setting());
                 let setting = setting.unwrap_or_default();

@@ -36,9 +36,16 @@ pub mod tools;
 pub mod used;
 pub mod web;
 
+/// Where a file really is: one that is a link (into a repository of
+/// settings, say) stays a link when it is written.
+pub(crate) fn real(file: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
+}
+
 /// Write a file beside itself and put it in its place: it is whole, or as
 /// it was.
 pub(crate) fn write_whole(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let file = &real(file);
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -52,6 +59,7 @@ pub(crate) fn write_whole(file: &std::path::Path, text: &str) -> std::io::Result
 /// The same, for what only the person is to read.
 pub(crate) fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    let file = &real(file);
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -117,4 +125,23 @@ pub(crate) fn quiet(command: &mut std::process::Command) -> &mut std::process::C
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn a_file_that_is_a_link_stays_one() {
+        let folder = std::env::temp_dir().join(format!("gevrek-link-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (real, link) = (folder.join("real.json"), folder.join("link.json"));
+        std::fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for write in [super::write_whole, super::write_private] {
+            write(&link, "new").unwrap();
+            assert!(link.symlink_metadata().unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+            std::fs::write(&real, "old").unwrap();
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

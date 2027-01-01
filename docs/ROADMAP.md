@@ -761,18 +761,19 @@ for a pass of their own. Sizes as in 2f.
       it, not only by its file's name *(2027-01-01: `shots.rs`)*.
 - [ ] **any** (S-M) G8 GIFs move in the list; GIPHY as a second source.
       *(Built 2027-01-01. Left: asked with a real key of each.)*
-- [ ] **any** (M) G9 Files dragged out of the launcher.
+- [ ] **any** (M) G9 Files dragged out of the launcher. *(Built 2027-01-01,
+      tried on Linux. Left: by hand on Windows.)*
 - [x] **any** (S-M) G10 `.rayconfig` files read by the import *(2027-01-01:
       the snippets, `rayconfig.rs`; its quicklinks and clipboard are left)*.
 - [x] **any** (S-M) G11 Emoji put together: up to six in a row kept under a
       name, found as any emoji is and copied whole. Switchblade's:
       `src/emoji/emoji_combos.blood`. *(2027-01-01: `combos.rs`.)*
-- [ ] **any** (S) G12 A page with what is new. gevrek keeps no list of
-      changes yet: that comes first ("0.7.0 for people", section 6).
-- [ ] **any** (S) G13 A page on keeping the settings the same on several
+- [x] **any** (S) G12 A page with what is new *(2027-01-01: written in
+      `CHANGELOG.md`, shown by the studio and by `news` in the launcher)*.
+- [x] **any** (S) G13 A page on keeping the settings the same on several
       machines: which files may go into a repository, which hold something
       private and which never leave the machine. Switchblade syncs nothing
-      itself either, it has such a page (`docs/SYNC.md`).
+      itself either, it has such a page. *(2027-01-01: `SYNC.md`.)*
 
 **What works on Windows and not on Linux**
 

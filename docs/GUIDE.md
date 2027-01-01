@@ -156,7 +156,8 @@ The configuration is `config.json` in gevrek's configuration folder
 `gevrek-wl` names another (`gevrek-studio --file <file>` edits one). Saving keeps the previous
 file as a backup in gevrek's state folder. A file written by a newer gevrek
 loads in an older one: what the older one does not know is kept and written
-back, and reported as a warning.
+back, and reported as a warning. [SYNC.md](SYNC.md) says which files may go
+into a repository to have the same settings on several machines.
 
 Studio starts in **Simple** on Overview and remembers your last explicit
 mode choice. Links to specific settings and scripts open the full editor.
@@ -883,6 +884,7 @@ A tool is asked by its word, with what it is to find after it:
 | `uninstall tool` | Begins a program's own way to be taken off (Windows) |
 | `sound`, `bluetooth` | The device that is used, and those that are connected |
 | `gif happy` | Moving pictures from KLIPY and GIPHY, with a key of your own for either (`gifs_key`, `giphy_key`). They move in the list, unless less is to move |
+| `news panel` | What is new in gevrek (the studio lists it too, under Advanced) |
 | `ext` | Extensions, see below |
 | `100 usd in eur`, `weather oslo`, `define word`, `$AAPL`, `speed` | Asked of other machines, see below |
 | `translate tr good morning` | Opens Google Translate |

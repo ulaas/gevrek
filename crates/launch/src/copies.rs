@@ -96,24 +96,7 @@ pub fn keep(file: &Path, text: &str, kept: bool) -> std::io::Result<()> {
     if kept {
         all.insert(0, text.to_string());
     }
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let new = file.with_extension(format!("{}.new", std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(&new)
-        .and_then(|mut to| std::io::Write::write_all(&mut to, &serde_json::to_vec(&all)?))
-        .and_then(|()| std::fs::rename(&new, file))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&new);
-        })
+    crate::write_private(file, &serde_json::to_string(&all)?)
 }
 
 #[cfg(test)]

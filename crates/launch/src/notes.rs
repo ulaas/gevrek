@@ -63,11 +63,7 @@ pub fn forget(file: &Path, note: &Note) -> std::io::Result<()> {
             !this
         })
         .collect();
-    let new = file.with_extension(format!("{}.new", std::process::id()));
-    std::fs::write(&new, kept)?;
-    std::fs::rename(&new, file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&new);
-    })
+    crate::write_whole(file, &kept)
 }
 
 #[cfg(test)]

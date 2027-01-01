@@ -38,6 +38,7 @@ pub enum Page {
     History,
     Problems,
     Diagnostics,
+    News,
 }
 
 /// What a card shows of the object at its place.
@@ -78,7 +79,7 @@ impl Page {
         matches!(self, Page::Bindings | Page::Events | Page::Log | Page::Raw)
     }
 
-    pub const ALL: [Page; 29] = [
+    pub const ALL: [Page; 30] = [
         Page::Overview,
         Page::Displays,
         Page::Workspaces,
@@ -108,6 +109,7 @@ impl Page {
         Page::History,
         Page::Problems,
         Page::Diagnostics,
+        Page::News,
     ];
 
     /// The name in the address of the page (`--page appearance`).
@@ -142,6 +144,7 @@ impl Page {
             Page::History => "history",
             Page::Problems => "problems",
             Page::Diagnostics => "diagnostics",
+            Page::News => "news",
         }
     }
 
@@ -180,6 +183,7 @@ impl Page {
             Page::History => "History",
             Page::Problems => "Problems",
             Page::Diagnostics => "Diagnostics",
+            Page::News => "What is new",
         }
     }
 
@@ -214,6 +218,7 @@ impl Page {
             Page::History => "What is not applied yet, and the versions of the file that were kept.",
             Page::Problems => "What the configuration's own check says.",
             Page::Diagnostics => "Versions, paths, and what this window manager can do.",
+            Page::News => "What came with each version, the newest first.",
         }
     }
 
@@ -248,6 +253,7 @@ impl Page {
             Page::History => icons::CLOCK_COUNTER_CLOCKWISE,
             Page::Problems => icons::WARNING,
             Page::Diagnostics => icons::STETHOSCOPE,
+            Page::News => icons::NEWSPAPER,
         }
     }
 
@@ -274,7 +280,9 @@ impl Page {
             }
             Page::Graph | Page::Commands => "Automation",
             Page::Windows | Page::Events | Page::Log => "Inspect",
-            Page::Raw | Page::History | Page::Problems | Page::Diagnostics => "Advanced",
+            Page::Raw | Page::History | Page::Problems | Page::Diagnostics | Page::News => {
+                "Advanced"
+            }
         }
     }
     pub fn in_simple(self) -> bool {
