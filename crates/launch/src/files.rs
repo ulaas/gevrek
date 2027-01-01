@@ -3,6 +3,7 @@
 //! The folders are walked once, beside everything else, and what is found
 //! is kept as names: a search looks at these and at no disk.
 
+use gevrek_letters::plain;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -42,7 +43,7 @@ impl Place {
             folder: path.is_dir(),
             name: path
                 .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
+                .map(|name| plain(&name.to_string_lossy()))
                 .unwrap_or_default(),
             path,
         }
@@ -124,7 +125,7 @@ pub fn walk(places: &Where, stop: &AtomicBool) -> Vec<Place> {
         for entry in entries.flatten() {
             let path = entry.path();
             let shown = entry.file_name().to_string_lossy().into_owned();
-            let name = shown.to_lowercase();
+            let name = plain(&shown);
             // (A link is listed and not followed: it may lead back here.)
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -153,7 +154,7 @@ pub fn walk(places: &Where, stop: &AtomicBool) -> Vec<Place> {
 /// word may be an ending (`report .pdf`), and any word may be of the
 /// folder it is in, as long as one is of its name.
 pub fn find<'a>(places: &'a [Place], typed: &str, most: usize) -> Vec<&'a Place> {
-    let typed = typed.trim().to_lowercase();
+    let typed = plain(typed.trim());
     let words: Vec<&str> = typed.split_whitespace().collect();
     if words.is_empty() {
         return Vec::new();
@@ -183,7 +184,7 @@ pub fn find<'a>(places: &'a [Place], typed: &str, most: usize) -> Vec<&'a Place>
                 return None;
             }
             if !missing.is_empty() {
-                let folder = place.path.parent()?.to_string_lossy().to_lowercase();
+                let folder = plain(&place.path.parent()?.to_string_lossy());
                 if !missing.iter().all(|word| folder.contains(**word)) {
                     return None;
                 }
@@ -225,13 +226,13 @@ pub fn beside(typed: &str, home: &Path, most: usize) -> Vec<Place> {
     if !Path::new(folder).is_absolute() {
         return Vec::new();
     }
-    let begun = begun.to_lowercase();
+    let begun = plain(begun);
     let mut found: Vec<Place> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let name = plain(&entry.file_name().to_string_lossy());
             let hidden = name.starts_with('.') && !begun.starts_with('.');
             (name.starts_with(&begun) && !hidden).then(|| Place {
                 folder: entry.path().is_dir(),
@@ -248,6 +249,29 @@ pub fn beside(typed: &str, home: &Path, most: usize) -> Vec<Place> {
     });
     found.truncate(most);
     found
+}
+
+/// The pictures of some folders, the newest first.
+pub fn pictures(folders: &[PathBuf], endings: &[&str]) -> Vec<Place> {
+    let mut found = Vec::new();
+    for entry in folders
+        .iter()
+        .flat_map(std::fs::read_dir)
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        let ending = path.extension().unwrap_or_default().to_string_lossy();
+        if !endings.contains(&ending.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        if let Ok(at) = entry.metadata().and_then(|data| data.modified()) {
+            found.push((at, path));
+        }
+    }
+    found.sort_by(|one, other| other.cmp(one));
+    found.dedup();
+    found.into_iter().map(|(_, path)| Place::of(path)).collect()
 }
 
 /// The file that was downloaded last, once it is whole.
@@ -281,6 +305,26 @@ pub fn latest_download(folder: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_picture_is_first_and_what_is_none_is_left() {
+        let folder = std::env::temp_dir().join(format!("gevrek-shots-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, age) in [("old.PNG", 50), ("new.png", 5), ("words.txt", 1)] {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            file.set_modified(at).unwrap();
+        }
+        // (A folder that is named twice, and one that is not there.)
+        let folders = [folder.clone(), folder.clone(), folder.join("none")];
+        let found = pictures(&folders, &["png"]);
+        let names: Vec<_> = found
+            .iter()
+            .filter_map(|one| one.path.file_name())
+            .collect();
+        assert_eq!(names, ["new.png", "old.PNG"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     fn folder(name: &str, files: &[&str]) -> PathBuf {
         let folder =

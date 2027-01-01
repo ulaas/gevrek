@@ -174,14 +174,24 @@ pub fn run(script: &Script, arguments: &[String]) -> Result<String, String> {
 
 fn run_for(script: &Script, arguments: &[String], longest: Duration) -> Result<String, String> {
     let mut command = command(&script.path);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(arguments);
     if let Some(folder) = script.path.parent() {
         command.current_dir(folder);
     }
+    watched(command, &script.title, longest)
+}
+
+/// Run a program and give what it said, or why it failed; `title` is what
+/// the person knows it by.
+pub(crate) fn said_by(command: Command, title: &str) -> Result<String, String> {
+    watched(command, title, LONGEST)
+}
+
+fn watched(mut command: Command, title: &str, longest: Duration) -> Result<String, String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     crate::quiet(&mut command);
     // (A file that is still open to be written in is not started by Linux:
     // one just saved is, a moment later.)
@@ -195,7 +205,7 @@ fn run_for(script: &Script, arguments: &[String], longest: Duration) -> Result<S
             started => break started,
         }
     };
-    let mut child = started.map_err(|error| format!("{} did not start: {error}", script.title))?;
+    let mut child = started.map_err(|error| format!("{title} did not start: {error}"))?;
     // Both are read while it runs: a full pipe would hold it up.
     fn reader(from: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (tell, told) = std::sync::mpsc::channel();
@@ -219,12 +229,11 @@ fn run_for(script: &Script, arguments: &[String], longest: Duration) -> Result<S
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "{} was ended: it took longer than {} seconds",
-                    script.title,
+                    "{title} was ended: it took longer than {} seconds",
                     longest.as_secs()
                 ));
             }
-            Err(error) => return Err(format!("{}: {error}", script.title)),
+            Err(error) => return Err(format!("{title}: {error}")),
         }
     };
     // (What it started may hold the pipe open after it: not waited for.)
@@ -239,7 +248,7 @@ fn run_for(script: &Script, arguments: &[String], longest: Duration) -> Result<S
         return Ok(said);
     }
     let why = [wrong, said].into_iter().find(|text| !text.is_empty());
-    Err(why.unwrap_or_else(|| format!("{} ended with {status}", script.title)))
+    Err(why.unwrap_or_else(|| format!("{title} ended with {status}")))
 }
 
 #[cfg(test)]

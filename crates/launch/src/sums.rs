@@ -2,21 +2,13 @@
 //! a measure in another unit (`72 f to c`), a time somewhere else (`3pm
 //! pst in est`, `time in tokyo`). Everything is worked out here, on this
 //! machine: nothing that is typed is sent anywhere. (What other machines
-//! are asked, money and the weather among it, is `gevrek_launch::web`'s.)
+//! are asked, money and the weather among it, is `web`'s.)
 //!
 //! A text is only answered where all of it is understood. "7 zip" or
 //! "code 2" is no question, and the name of a program stays one.
 
+use crate::Answer;
 use jiff::{tz::TimeZone, ZonedDateTime};
-
-/// An answer to what was typed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
-    /// The answer, as it is shown and as it is copied.
-    pub text: String,
-    /// What was understood, so that a misreading can be seen.
-    pub question: String,
-}
 
 /// The longest text that is looked at.
 const LONGEST: usize = 200;

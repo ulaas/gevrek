@@ -12,5 +12,11 @@ jiff = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Names as one types them: without accents.
+gevrek-letters = { path = "../letters" }
+# Extensions are written in it.
+toml = "1.2.3"
+# What Alfred writes out is a packed file.
+miniz_oxide = "0.9.1"
 # Passwords and names made up for the person: from the system's own source.
 getrandom = "0.4.4"

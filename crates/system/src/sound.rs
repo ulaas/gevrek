@@ -747,8 +747,8 @@ pub fn mixer() -> Mixer {
 
 #[cfg(windows)]
 pub use endpoint::{
-    change, choose_input, choose_output, inputs, level, measure, outputs, set, set_stream, streams,
-    toggle_mute, toggle_stream_mute, watch,
+    change, choose_input, choose_output, inputs, level, measure, outputs, program_of, set,
+    set_stream, streams, toggle_mute, toggle_stream_mute, watch,
 };
 
 /// What a program that plays is called: the name it gave what it plays,
@@ -1148,7 +1148,7 @@ mod endpoint {
     }
 
     /// The file of a running program, by the number of its process.
-    fn program_of(process: u32) -> String {
+    pub fn program_of(process: u32) -> String {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,

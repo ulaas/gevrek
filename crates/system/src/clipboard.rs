@@ -5,8 +5,9 @@
 //! on. gevrek's shell keeps the texts itself, so that its launcher can list
 //! them like everything else it lists: it is told each time the clipboard
 //! changes, reads the text, and remembers the last thirty. What a password
-//! manager marks as not to be kept is not kept. Kept while the shell runs,
-//! not written down.
+//! manager marks as not to be kept is not kept. The texts are known after a
+//! restart too (unless `copies_saved` says no): in a file only the person's
+//! own account can read, on Windows encrypted with it.
 //!
 //! On macOS the pasteboard's count of changes is looked at twice a second
 //! (macOS tells no program when the pasteboard changes); what a password
@@ -30,6 +31,11 @@ pub struct Rules {
     pub not: Vec<String>,
     /// What looks like a key or a token is remembered as well.
     pub secrets: bool,
+    /// Nothing is remembered that was copied in one of these programs (the
+    /// names of their files, without the ending). Windows only.
+    pub not_from: Vec<String>,
+    /// The texts are known after a restart too.
+    pub saved: bool,
 }
 
 impl Default for Rules {
@@ -38,6 +44,8 @@ impl Default for Rules {
             remembered: REMEMBERED,
             not: Vec::new(),
             secrets: false,
+            not_from: Vec::new(),
+            saved: true,
         }
     }
 }
@@ -46,6 +54,10 @@ static RULES: Mutex<Option<Rules>> = Mutex::new(None);
 
 /// By these from now on.
 pub fn set_rules(rules: Rules) {
+    if !rules.saved {
+        // (What was saved before that was wanted no longer goes as well.)
+        let _ = std::fs::remove_file(saved_file());
+    }
     *RULES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(rules);
@@ -58,7 +70,88 @@ pub fn rules() -> Rules {
     rules.clone().unwrap_or_default()
 }
 
+/// Where the texts are kept over a restart.
+fn saved_file() -> std::path::PathBuf {
+    gevrek_model::paths::state_dir().join("copied-texts")
+}
+
+/// Keep the texts for the next start, where that is wanted.
+#[cfg(any(windows, target_os = "macos"))]
+fn save(texts: &[String]) {
+    if !rules().saved {
+        return;
+    }
+    let file = saved_file();
+    let written = serde_json::to_vec(texts)
+        .map_err(std::io::Error::other)
+        .and_then(|text| crate::remote_secret::lock(&text))
+        .and_then(|locked| {
+            if let Some(folder) = file.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            // (Beside it and then in its place: whole, or as it was.)
+            let new = file.with_extension("new");
+            crate::remote_secret::write_own(&new, &locked)?;
+            std::fs::rename(&new, &file)
+        });
+    if let Err(error) = written {
+        log::warn!("what was copied is not kept for the next start: {error}");
+    }
+}
+
+/// The texts of the last time, those that would be remembered today.
+#[cfg(any(windows, target_os = "macos"))]
+fn saved() -> Vec<String> {
+    let known: Vec<String> = std::fs::read(saved_file())
+        .and_then(|locked| crate::remote_secret::unlock(&locked))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default();
+    let mut texts = Vec::new();
+    for text in known.iter().rev() {
+        remember(&mut texts, text);
+    }
+    texts
+}
+
+/// How some texts look (Windows' `HTML Format`), by the texts: put back
+/// with them. The newest first.
+static LOOKS: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
+
+/// How a text looked where it was copied, where that is known.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn look_of(text: &str) -> Option<Vec<u8>> {
+    let looks = LOOKS.lock().unwrap_or_else(|error| error.into_inner());
+    let found = looks.iter().find(|(known, _)| known == text);
+    found.map(|(_, look)| look.clone())
+}
+
+pub fn has_look(text: &str) -> bool {
+    let looks = LOOKS.lock().unwrap_or_else(|error| error.into_inner());
+    looks.iter().any(|(known, _)| known == text)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn know_look(text: &str, look: Option<Vec<u8>>) {
+    let mut looks = LOOKS.lock().unwrap_or_else(|error| error.into_inner());
+    looks.retain(|(known, _)| known != text);
+    // (Larger than this, it is a whole page with its pictures.)
+    if let Some(look) = look.filter(|look| look.len() <= 1 << 20) {
+        looks.insert(0, (text.to_string(), look));
+        looks.truncate(REMEMBERED);
+    }
+}
+
 impl Rules {
+    /// Whether what is copied in a program may be remembered.
+    pub fn allow_from(&self, program: &str) -> bool {
+        let program = program.to_lowercase();
+        !self.not_from.iter().any(|name| {
+            let name = name.trim().to_lowercase();
+            !name.is_empty() && name.trim_end_matches(".exe") == program
+        })
+    }
+
     /// Whether a text may be remembered.
     pub fn allow(&self, text: &str) -> bool {
         let lower = text.to_lowercase();
@@ -108,12 +201,31 @@ pub fn looks_secret(text: &str) -> bool {
 /// only if it is worth it (something other than blanks, not enormous).
 pub fn remember(texts: &mut Vec<String>, text: &str) {
     let rules = rules();
-    if text.trim().is_empty() || text.len() > LONGEST || !rules.allow(text) {
+    let wanted = !text.trim().is_empty() && text.len() <= LONGEST && rules.allow(text);
+    set_newest(if wanted { text } else { "" });
+    if !wanted {
         return;
     }
     texts.retain(|known| known != text);
     texts.insert(0, text.to_string());
     texts.truncate(rules.remembered);
+}
+
+static NEWEST: Mutex<String> = Mutex::new(String::new());
+
+/// This text was copied last; empty: one that is not remembered.
+pub fn set_newest(text: &str) {
+    let mut newest = NEWEST.lock().unwrap_or_else(|error| error.into_inner());
+    newest.clear();
+    newest.push_str(text);
+}
+
+/// The text that was copied last; empty where that is not remembered.
+pub fn newest() -> String {
+    NEWEST
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 /// The keeper, as the shell holds it.
@@ -127,8 +239,8 @@ pub struct Keeper {
 #[cfg(target_os = "macos")]
 mod mac_keeper {
     use super::{remember, Keeper};
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-    use objc2_foundation::NSString;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString};
+    use objc2_foundation::{NSData, NSString};
     use std::sync::{Arc, Mutex};
 
     /// What password managers put on the pasteboard to say: not to be kept.
@@ -141,7 +253,7 @@ mod mac_keeper {
     const LOOK: std::time::Duration = std::time::Duration::from_millis(500);
 
     pub fn start() -> Option<Keeper> {
-        let texts = Arc::new(Mutex::new(Vec::new()));
+        let texts = Arc::new(Mutex::new(super::saved()));
         let kept = Arc::clone(&texts);
         std::thread::Builder::new()
             .name("gevrek-clipboard".to_string())
@@ -165,14 +277,30 @@ mod mac_keeper {
                     }
                     // SAFETY: the system's constant.
                     let Some(text) = board.stringForType(unsafe { NSPasteboardTypeString }) else {
+                        // SAFETY: the system's constant.
+                        let png = board.dataForType(unsafe { NSPasteboardTypePNG });
+                        if let Some(png) = png {
+                            crate::copied_pictures::remember(png.to_vec());
+                        }
                         continue;
                     };
                     let mut texts = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     remember(&mut texts, &text.to_string());
+                    super::save(&texts);
                 }
             })
             .ok()?;
         Some(Keeper { texts })
+    }
+
+    /// Make a picture what is on the pasteboard.
+    pub fn put_picture(png: &[u8]) {
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        // SAFETY: the system's constant.
+        board.setData_forType(Some(&NSData::with_bytes(png)), unsafe {
+            NSPasteboardTypePNG
+        });
     }
 
     /// Make `text` what is on the pasteboard.
@@ -199,12 +327,42 @@ impl Keeper {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(|known| text.is_some_and(|text| text != known));
+        match text {
+            Some(text) => know_look(text, None),
+            None => LOOKS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear(),
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        save(&self.copied());
     }
 
-    /// Make `text` what is on the clipboard.
+    /// Make a picture (a PNG file's bytes) what is on the clipboard.
+    pub fn put_picture(&self, png: Arc<Vec<u8>>) {
+        #[cfg(windows)]
+        self.put.put(windows_keeper::ToPut::Picture(png));
+        #[cfg(target_os = "macos")]
+        mac_keeper::put_picture(&png);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = png;
+    }
+
+    /// Make `text` what is on the clipboard, without how it looked.
+    pub fn put_plain(&self, text: &str) {
+        #[cfg(windows)]
+        self.put
+            .put(windows_keeper::ToPut::Text(text.to_string(), None));
+        #[cfg(not(windows))]
+        self.put(text);
+    }
+
+    /// Make `text` what is on the clipboard, as it looked where it was
+    /// copied.
     pub fn put(&self, text: &str) {
         #[cfg(windows)]
-        self.put.put(text);
+        self.put
+            .put(windows_keeper::ToPut::Text(text.to_string(), look_of(text)));
         #[cfg(target_os = "macos")]
         mac_keeper::put(text);
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -237,32 +395,45 @@ mod windows_keeper {
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::DataExchange::{
         AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-        IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+        GetClipboardOwner, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+        SetClipboardData,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
-        RegisterClassExW, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSEXW,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
+        GetWindowThreadProcessId, PostMessageW, RegisterClassExW, HWND_MESSAGE, MSG,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSEXW,
     };
 
     /// Text, in the system's wide letters (`CF_UNICODETEXT`).
     const TEXT: u32 = 13;
+    /// A picture as Windows' programs have them (`CF_DIB`).
+    const BITMAP: u32 = 8;
+    /// More than this is not taken in at once.
+    const MOST: usize = 128 << 20;
     const WM_CLIPBOARDUPDATE: u32 = 0x031D;
     /// "There is a text to put on the clipboard."
     const PUT: u32 = WM_APP + 1;
 
     /// How the shell asks for a text to be put on the clipboard.
     pub struct Put {
-        texts: mpsc::Sender<String>,
+        things: mpsc::Sender<ToPut>,
         window: isize,
     }
 
+    pub enum ToPut {
+        /// A text, and how it looks where that is known.
+        Text(String, Option<Vec<u8>>),
+        /// A PNG file's bytes.
+        Picture(Arc<Vec<u8>>),
+    }
+
     impl Put {
-        pub fn put(&self, text: &str) {
-            if self.texts.send(text.to_string()).is_ok() {
+        pub fn put(&self, thing: ToPut) {
+            if self.things.send(thing).is_ok() {
                 // SAFETY: a message to the keeper's own window.
                 let _ = unsafe {
                     PostMessageW(Some(HWND(self.window as *mut _)), PUT, WPARAM(0), LPARAM(0))
@@ -284,9 +455,9 @@ mod windows_keeper {
     }
 
     pub fn start() -> Option<Keeper> {
-        let texts = Arc::new(Mutex::new(Vec::new()));
+        let texts = Arc::new(Mutex::new(super::saved()));
         let kept = Arc::clone(&texts);
-        let (put, to_put) = mpsc::channel::<String>();
+        let (put, to_put) = mpsc::channel::<ToPut>();
         let (ready, is_ready) = mpsc::channel::<isize>();
         std::thread::Builder::new()
             .name("gevrek-clipboard".to_string())
@@ -331,6 +502,8 @@ mod windows_keeper {
                     let secret = RegisterClipboardFormatW(w!(
                         "ExcludeClipboardContentFromMonitorProcessing"
                     ));
+                    let html = RegisterClipboardFormatW(w!("HTML Format"));
+                    let png = RegisterClipboardFormatW(w!("PNG"));
                     // What this thread put there itself is known already.
                     let mut own: Option<String> = None;
                     let mut message = MSG::default();
@@ -340,22 +513,51 @@ mod windows_keeper {
                                 if secret != 0 && IsClipboardFormatAvailable(secret).is_ok() {
                                     continue;
                                 }
+                                if !super::rules().allow_from(&copied_in()) {
+                                    continue;
+                                }
                                 if let Some(text) = read(window) {
-                                    if own.as_deref() == Some(text.as_str()) {
-                                        own = None;
+                                    // (Put there by this thread: its look
+                                    // is known, or was not wanted.)
+                                    if own.take().as_deref() != Some(text.as_str()) {
+                                        super::know_look(&text, bytes(window, html));
                                     }
-                                    remember(
-                                        &mut kept
-                                            .lock()
-                                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-                                        &text,
-                                    );
+                                    let mut texts = kept
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    let before = texts.first().cloned();
+                                    remember(&mut texts, &text);
+                                    if texts.first() != before.as_ref() {
+                                        super::save(&texts);
+                                    }
+                                } else {
+                                    let picture = bytes(window, png).or_else(|| {
+                                        bytes(window, BITMAP).and_then(|bitmap| {
+                                            crate::copied_pictures::png_of_bitmap(&bitmap)
+                                        })
+                                    });
+                                    if let Some(picture) = picture {
+                                        crate::copied_pictures::remember(picture);
+                                    }
                                 }
                             }
                             PUT => {
-                                while let Ok(text) = to_put.try_recv() {
-                                    if write(window, &text) {
-                                        own = Some(text);
+                                while let Ok(thing) = to_put.try_recv() {
+                                    match thing {
+                                        ToPut::Text(text, look) => {
+                                            let mut things = vec![(TEXT, wide(&text))];
+                                            things.extend(look.map(|look| (html, look)));
+                                            if write(window, &things) {
+                                                own = Some(text);
+                                            }
+                                        }
+                                        ToPut::Picture(picture) => {
+                                            let mut things = vec![(png, picture.to_vec())];
+                                            let bitmap =
+                                                crate::copied_pictures::bitmap_of_png(&picture);
+                                            things.extend(bitmap.map(|bitmap| (BITMAP, bitmap)));
+                                            write(window, &things);
+                                        }
                                     }
                                 }
                             }
@@ -370,7 +572,10 @@ mod windows_keeper {
         let window = is_ready.recv().ok().filter(|window| *window != 0)?;
         Some(Keeper {
             texts,
-            put: Put { texts: put, window },
+            put: Put {
+                things: put,
+                window,
+            },
         })
     }
 
@@ -404,36 +609,89 @@ mod windows_keeper {
         text
     }
 
-    /// Put a text on the clipboard. Whether the system took it.
+    /// What lies on the clipboard in one format, as it is.
+    ///
+    /// # Safety
+    /// As with [`read`].
+    unsafe fn bytes(window: HWND, format: u32) -> Option<Vec<u8>> {
+        if format == 0 {
+            return None;
+        }
+        IsClipboardFormatAvailable(format).ok()?;
+        OpenClipboard(Some(window)).ok()?;
+        let found = (|| {
+            let data = GetClipboardData(format).ok()?;
+            let memory = HGLOBAL(data.0);
+            let length = GlobalSize(memory);
+            if length > MOST {
+                return None;
+            }
+            let from = GlobalLock(memory) as *const u8;
+            if from.is_null() {
+                return None;
+            }
+            let copy = std::slice::from_raw_parts(from, length).to_vec();
+            let _ = GlobalUnlock(memory);
+            Some(copy)
+        })();
+        let _ = CloseClipboard();
+        found
+    }
+
+    /// The program that put something on the clipboard, by its file's name
+    /// without the ending; the one in front, where nobody says so.
+    fn copied_in() -> String {
+        let mut process = 0u32;
+        // SAFETY: plain questions; the number is ours.
+        unsafe {
+            let window = GetClipboardOwner().unwrap_or_else(|_| GetForegroundWindow());
+            GetWindowThreadProcessId(window, Some(&mut process));
+        }
+        let path = crate::sound::program_of(process);
+        let name = std::path::Path::new(&path).file_stem();
+        name.map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// A text as the clipboard has it: wide letters, and a nought.
+    fn wide(text: &str) -> Vec<u8> {
+        let letters = text.encode_utf16().chain(std::iter::once(0));
+        letters.flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// Put something on the clipboard, in each of these formats. Whether
+    /// the system took the first.
     ///
     /// # Safety
     /// `window` is a window of this thread, for which the clipboard is
     /// opened; it is closed again here. The memory made here is the system's
     /// once the clipboard took it, and freed here where it did not.
-    unsafe fn write(window: HWND, text: &str) -> bool {
-        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe fn write(window: HWND, things: &[(u32, Vec<u8>)]) -> bool {
         if OpenClipboard(Some(window)).is_err() {
             return false;
         }
-        let taken = (|| {
-            EmptyClipboard().ok()?;
-            let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).ok()?;
-            let to = GlobalLock(memory) as *mut u16;
+        let one = |format: u32, bytes: &[u8]| {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)).ok()?;
+            let to = GlobalLock(memory) as *mut u8;
             if to.is_null() {
                 let _ = GlobalFree(Some(memory));
                 return None;
             }
-            std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
             let _ = GlobalUnlock(memory);
-            // (The system's once it took it; ours to free where it did
-            // not.)
-            if SetClipboardData(TEXT, Some(HANDLE(memory.0))).is_err() {
+            if SetClipboardData(format, Some(HANDLE(memory.0))).is_err() {
                 let _ = GlobalFree(Some(memory));
                 return None;
             }
             Some(())
-        })()
-        .is_some();
+        };
+        let mut taken = false;
+        if EmptyClipboard().is_ok() {
+            for (at, (format, bytes)) in things.iter().enumerate() {
+                let took = *format != 0 && one(*format, bytes).is_some();
+                taken |= took && at == 0;
+            }
+        }
         let _ = CloseClipboard();
         taken
     }
@@ -460,6 +718,26 @@ mod tests {
         assert!(own.allow(&token));
         assert!(!own.allow("the payroll of May"));
         assert!(own.allow("anything else"));
+    }
+
+    #[test]
+    fn what_is_copied_in_a_named_program_is_not_remembered() {
+        let rules = Rules {
+            not_from: vec![" KeePass.exe".to_string(), String::new()],
+            ..Default::default()
+        };
+        assert!(!rules.allow_from("keepass"));
+        assert!(rules.allow_from("notepad"));
+        assert!(rules.allow_from(""));
+    }
+
+    #[test]
+    fn how_a_text_looked_is_known_until_it_is_copied_without() {
+        know_look("a text of this test", Some(b"<b>".to_vec()));
+        assert!(has_look("a text of this test"));
+        assert_eq!(look_of("a text of this test"), Some(b"<b>".to_vec()));
+        know_look("a text of this test", None);
+        assert!(!has_look("a text of this test"));
     }
 
     #[test]

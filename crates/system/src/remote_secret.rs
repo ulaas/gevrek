@@ -140,7 +140,7 @@ pub fn password_set_at() -> Option<std::time::SystemTime> {
 }
 
 #[cfg(unix)]
-fn write_own(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_own(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
@@ -153,27 +153,27 @@ fn write_own(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn write_own(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_own(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::write(path, bytes)
 }
 
 #[cfg(not(windows))]
-fn lock(secret: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn lock(secret: &[u8]) -> io::Result<Vec<u8>> {
     Ok(secret.to_vec())
 }
 
 #[cfg(not(windows))]
-fn unlock(locked: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn unlock(locked: &[u8]) -> io::Result<Vec<u8>> {
     Ok(locked.to_vec())
 }
 
 #[cfg(windows)]
-fn lock(secret: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn lock(secret: &[u8]) -> io::Result<Vec<u8>> {
     dpapi::run(secret, true)
 }
 
 #[cfg(windows)]
-fn unlock(locked: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn unlock(locked: &[u8]) -> io::Result<Vec<u8>> {
     dpapi::run(locked, false)
 }
 

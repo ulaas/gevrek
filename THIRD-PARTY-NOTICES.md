@@ -37,17 +37,17 @@ are gevrek's own and are published with it under the MIT licence.
 
 ## Every crate
 
-682 crates, as Cargo.lock has them. Not every one is in every program: some are
+691 crates, as Cargo.lock has them. Not every one is in every program: some are
 for one system only, some only build or test gevrek.
 
 | Licence | Crates |
 |---|---|
-| MIT OR Apache-2.0 | 313 |
-| MIT | 177 |
+| MIT OR Apache-2.0 | 314 |
+| MIT | 179 |
 | Apache-2.0 OR MIT | 56 |
 | Apache-2.0 | 26 |
-| MIT/Apache-2.0 | 18 |
-| Zlib OR Apache-2.0 OR MIT | 12 |
+| MIT/Apache-2.0 | 21 |
+| Zlib OR Apache-2.0 OR MIT | 13 |
 | Unlicense OR MIT | 11 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 9 |
 | MIT OR Apache-2.0 OR Zlib | 7 |
@@ -56,13 +56,13 @@ for one system only, some only build or test gevrek.
 | Zlib | 4 |
 | Unicode-3.0 | 4 |
 | BSL-1.0 | 3 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | 3 |
 | Apache-2.0/MIT | 2 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
 | BSD-3-Clause OR Apache-2.0 | 2 |
 | BSD-3-Clause OR MIT OR Apache-2.0 | 2 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | Unlicense/MIT | 2 |
-| (MIT OR Apache-2.0) AND Unicode-3.0 | 2 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | BSD-2-Clause | 1 |
@@ -77,6 +77,7 @@ for one system only, some only build or test gevrek.
 | CC0-1.0 | 1 |
 | MPL-2.0 | 1 |
 | Apache-2.0 AND ISC | 1 |
+| (MIT OR Apache-2.0) AND ISC | 1 |
 | Apache-2.0 OR ISC OR MIT | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 WITH LLVM-exception | 1 |
@@ -273,6 +274,9 @@ for one system only, some only build or test gevrek.
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
+| g2gen | 1.2.3 | MIT/Apache-2.0 | <https://github.com/WanzenBug/g2p> |
+| g2p | 1.2.3 | MIT/Apache-2.0 | <https://github.com/WanzenBug/g2p> |
+| g2poly | 1.2.3 | MIT/Apache-2.0 | <https://github.com/WanzenBug/g2p> |
 | gbm | 0.18.0 | MIT | <https://github.com/Smithay/gbm.rs> |
 | gbm-sys | 0.4.0 | MIT | <https://github.com/Drakulix/gbm.rs/tree/master/gbm-sys> |
 | generic-array | 0.14.7 | MIT | <https://github.com/fizyk20/generic-array.git> |
@@ -363,6 +367,7 @@ for one system only, some only build or test gevrek.
 | litrs | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/LukasKalbertodt/litrs> |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
+| lru | 0.18.5 | MIT | <https://github.com/jeromefroe/lru-rs.git> |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | <https://github.com/ibraheemdev/matchit> |
 | material-colors | 0.5.0 | MIT OR Apache-2.0 | <https://github.com/Aiving/material-colors.git> |
 | memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
@@ -448,6 +453,7 @@ for one system only, some only build or test gevrek.
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project> |
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project> |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | <https://github.com/taiki-e/pin-project-lite> |
+| pinyin | 0.11.0 | MIT | <https://github.com/mozillazg/rust-pinyin> |
 | piper | 0.2.5 | MIT OR Apache-2.0 | <https://github.com/smol-rs/piper> |
 | pipewire | 0.10.1 | MIT | <https://gitlab.freedesktop.org/pipewire/pipewire-rs> |
 | pipewire-sys | 0.10.1 | MIT | <https://gitlab.freedesktop.org/pipewire/pipewire-rs> |
@@ -487,6 +493,7 @@ for one system only, some only build or test gevrek.
 | pulldown-cmark-to-cmark | 22.0.3 | Apache-2.0 | <https://github.com/Byron/pulldown-cmark-to-cmark> |
 | pulseaudio | 0.3.2 | MIT | <https://github.com/colinmarc/pulseaudio-rs> |
 | pxfm | 0.2.2 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/pxfm> |
+| qrcode | 0.14.1 | MIT OR Apache-2.0 | <https://github.com/kennytm/qrcode-rust> |
 | quick-error | 2.0.1 | MIT/Apache-2.0 | <http://github.com/tailhook/quick-error> |
 | quick-xml | 0.41.0 | MIT | <https://github.com/tafia/quick-xml> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
@@ -517,6 +524,7 @@ for one system only, some only build or test gevrek.
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
 | roxmltree | 0.21.3 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rpassword | 8.0.0 | Apache-2.0 | <https://github.com/conradkleinespel/rpassword> |
+| rqrr | 0.12.0 | (MIT OR Apache-2.0) AND ISC | <https://github.com/WanzenBug/rqrr> |
 | rtoolbox | 0.0.8 | Apache-2.0 | <https://github.com/conradkleinespel/rtoolbox> |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT | <https://github.com/rust-lang-nursery/rustc-hash> |
 | rustc-hash | 2.1.5 | Apache-2.0 OR MIT | <https://github.com/rust-lang/rustc-hash> |
@@ -591,6 +599,7 @@ for one system only, some only build or test gevrek.
 | tiny-skia | 0.12.0 | BSD-3-Clause | <https://github.com/linebender/tiny-skia> |
 | tiny-skia-path | 0.12.0 | BSD-3-Clause | <https://github.com/linebender/tiny-skia/tree/master/path> |
 | tiny-xlib | 0.2.5 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/tiny-xlib> |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/tinyvec> |
 | tokio | 1.55.0 | MIT | <https://github.com/tokio-rs/tokio> |
 | tokio-macros | 2.7.2 | MIT | <https://github.com/tokio-rs/tokio> |
 | tokio-stream | 0.1.19 | MIT | <https://github.com/tokio-rs/tokio> |
@@ -621,6 +630,7 @@ for one system only, some only build or test gevrek.
 | unicase | 2.10.0 | MIT OR Apache-2.0 | <https://github.com/seanmonstar/unicase> |
 | unicode-general-category | 1.1.0 | Apache-2.0 | <https://github.com/yeslogic/unicode-general-category> |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/unicode-rs/unicode-normalization> |
 | unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/unicode-rs/unicode-properties> |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-segmentation> |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-width> |

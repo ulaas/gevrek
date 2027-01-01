@@ -67,7 +67,7 @@ pub fn asked(typed: &str) -> (Option<&'static str>, &str) {
     let kind = KINDS
         .iter()
         .map(|(name, _)| *name)
-        .chain(["kept"])
+        .chain(["kept", "pictures"])
         .find(|name| name.eq_ignore_ascii_case(word));
     match kind {
         Some(kind) => (Some(kind), rest.trim()),

@@ -193,6 +193,7 @@ pub trait Commands: WmHost {
             // What the shell shows for someone else: told as its keys are.
             command @ (DispatchCommand::Notify { .. }
             | DispatchCommand::Osd { .. }
+            | DispatchCommand::Launcher { .. }
             | DispatchCommand::AppShortcut { .. }
             | DispatchCommand::Zones { .. }
             | DispatchCommand::Pins { .. }) => {

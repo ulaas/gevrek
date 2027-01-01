@@ -21,7 +21,8 @@ gevrek-system = { path = "../system" }
 gevrek-launch = { path = "../launch" }
 # The picture of what is playing, and on Linux the wallpaper for the
 # frosted surfaces: whatever kind it is.
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+# (GIF and BMP: small ones of pictures, in the launcher.)
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 gevrek-tutorial = { path = "../tutorial" }
 gevrek-schema = { path = "../schema" }
 gevrek-model = { path = "../model" }

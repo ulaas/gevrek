@@ -247,6 +247,19 @@ impl Default for ShellConfig {
     }
 }
 
+/// A key that does something when it is pressed twice.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DoubleTap {
+    #[default]
+    None,
+    Ctrl,
+    Alt,
+    Shift,
+}
+
 /// What the launcher finds besides programs, windows and commands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -258,7 +271,8 @@ pub struct LauncherProfile {
     /// searches GitHub for "smithay".
     pub links: Vec<LauncherLink>,
     /// The `keyword` of the link that is offered, last, for whatever else
-    /// is typed. Empty: none is.
+    /// is typed; several with blanks between them (`g wiki`) are offered in
+    /// that order. Empty: none is.
     pub search_with: String,
     /// Short names of your own for programs and gevrek's commands.
     pub aliases: Vec<LauncherAlias>,
@@ -274,6 +288,16 @@ pub struct LauncherProfile {
     pub copies_not: Vec<String>,
     /// What looks like a key or a token is remembered as well.
     pub copies_secrets: bool,
+    /// Nothing is remembered that was copied in one of these programs, by
+    /// the names of their files (`keepass`; Windows).
+    pub copies_not_from: Vec<String>,
+    /// The texts are known after a restart too, in a file only you can
+    /// read; on Windows it is encrypted with your account.
+    pub copies_saved: bool,
+    /// The word of a snippet is replaced by its text while you type it, in
+    /// any program (Windows). gevrek hears every key for it; what was typed
+    /// is neither kept nor written anywhere.
+    pub expand: bool,
     /// Folders whose files are found besides those of your home (`~` is
     /// your home).
     pub folders: Vec<String>,
@@ -288,6 +312,21 @@ pub struct LauncherProfile {
     /// (`weather oslo`), and for the calendars above. Nothing else that is
     /// typed is sent anywhere.
     pub online: bool,
+    /// Your own key for KLIPY (klipy.com/developers), whose moving pictures
+    /// `gif` finds. Empty: none are asked for.
+    pub gifs_key: String,
+    /// Only the field is there until something is typed.
+    pub compact: bool,
+    /// The launcher is missing in pictures of the screen, and where it is
+    /// shared (Windows, macOS; in gevrek's own compositor a layer rule for
+    /// `gevrek-launcher` does it).
+    pub private: bool,
+    /// The launcher opens when this key is pressed twice, quickly and alone
+    /// (Windows).
+    pub double_tap: DoubleTap,
+    /// Caps Lock held is Ctrl, Alt, Shift and the Windows key together;
+    /// pressed alone it is Caps Lock still (Windows).
+    pub hyper: bool,
     /// Keys this version does not know: kept, and written back as they were.
     #[serde(flatten)]
     pub extra: crate::Extra,
@@ -328,10 +367,18 @@ impl Default for LauncherProfile {
             copies: 30,
             copies_not: Vec::new(),
             copies_secrets: false,
+            copies_not_from: Vec::new(),
+            copies_saved: true,
+            expand: false,
             folders: Vec::new(),
             ignored: Vec::new(),
             calendars: Vec::new(),
             online: true,
+            gifs_key: String::new(),
+            compact: false,
+            private: false,
+            double_tap: DoubleTap::None,
+            hyper: false,
             extra: Default::default(),
         }
     }
@@ -369,17 +416,14 @@ impl LauncherProfile {
                 ));
             }
         }
-        let search = &self.search_with;
-        if !search.is_empty()
-            && !self
-                .links
-                .iter()
-                .any(|link| link.keyword.eq_ignore_ascii_case(search))
-        {
-            issues.push(ConfigIssue::warning(
-                "desktop.shell.launcher.search_with",
-                format!("no link has the keyword {search:?}"),
-            ));
+        for search in self.search_with.split_whitespace() {
+            let known = |link: &LauncherLink| link.keyword.eq_ignore_ascii_case(search);
+            if !self.links.iter().any(known) {
+                issues.push(ConfigIssue::warning(
+                    "desktop.shell.launcher.search_with",
+                    format!("no link has the keyword {search:?}"),
+                ));
+            }
         }
         issues
     }

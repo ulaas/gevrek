@@ -354,6 +354,38 @@ enum Commands {
         text: String,
     },
 
+    /// Open the launcher with a text in it (`gevrek launcher "emoji tea"`);
+    /// with `--run` the first line it finds is carried out at once, unless
+    /// that cannot be taken back
+    Launcher {
+        /// What is typed into it
+        text: Vec<String>,
+        #[arg(long)]
+        run: bool,
+    },
+
+    /// What the launcher's tools answer to a text: `gevrek ask "20% off
+    /// 150"`, `gevrek ask files report`. Nothing is carried out
+    Ask {
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// As JSON: the title and the detail of each line
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// gevrek for an assistant (the Model Context Protocol, on the
+    /// standard input and output): its program starts `gevrek mcp`
+    Mcp,
+
+    /// Do what an address of gevrek's asks for: `gevrek://search?q=tea`,
+    /// `gevrek://tool/emoji?q=tea`, `gevrek://command/night_light`
+    Open { address: String },
+
+    /// Let the system hand addresses that begin with `gevrek://` to gevrek
+    /// (`on`), or no longer (`off`)
+    Links { state: String },
+
     /// Switch the keyboard layout: `next`, `previous`, or a number from 0
     KeyboardLayout { target: String },
 
@@ -3866,6 +3898,247 @@ fn osd_command(said: &[String]) -> Result<gevrek_model::command::DispatchCommand
     })
 }
 
+/// The displays, workspaces and windows, as `gevrek state --json` has them.
+async fn desktop_state(address: &str) -> Result<serde_json::Value> {
+    let mut client = WMClient::connect(address.to_string()).await?;
+    Ok(serde_json::to_value(client.get_overlay_data().await?)?)
+}
+
+/// The settings of the launcher, as the configuration has them.
+fn launcher_profile() -> gevrek_model::settings::LauncherProfile {
+    let (path, _) = gevrek_model::paths::resolve_config(None);
+    std::fs::read(path)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .and_then(|config| {
+            let profile = config.pointer("/desktop/shell/launcher")?.clone();
+            serde_json::from_value(profile).ok()
+        })
+        .unwrap_or_default()
+}
+
+/// What the launcher's tools answer to a text: the title and the detail of
+/// each line. (Without a window manager they have no windows to tell of.)
+async fn ask_tools(address: &str, typed: &str) -> Vec<serde_json::Value> {
+    let state = desktop_state(address).await.unwrap_or_default();
+    let typed = typed.to_string();
+    let asked = tokio::task::spawn_blocking(move || {
+        use gevrek_launch::tools;
+        let profile = launcher_profile();
+        let mut setting = tools::Setting::usual(
+            gevrek_model::paths::config_dir(),
+            gevrek_model::paths::cache_dir(),
+            &profile.folders,
+            &profile.ignored,
+        );
+        setting.online = profile.online;
+        setting.calendars = profile.calendars;
+        // (A tool's word alone lists what it has.)
+        let alone = tools::TOOLS
+            .iter()
+            .any(|tool| tool.words.contains(&typed.as_str()));
+        let typed = if alone { format!("{typed} ") } else { typed };
+        tools::ask(setting, state, &typed, std::time::Duration::from_secs(15))
+    });
+    let found = asked.await.unwrap_or_default();
+    found
+        .into_iter()
+        .map(|one| {
+            let mut line = serde_json::json!({"title": one.title, "detail": one.detail});
+            if let gevrek_launch::tools::Act::Copy(text) = one.act {
+                line["copies"] = text.into();
+            }
+            line
+        })
+        .collect()
+}
+
+/// `gevrek mcp`: one message a line, until the input ends.
+async fn mcp(address: &str) -> Result<()> {
+    use gevrek::mcp::{done, heard, Asked, Next};
+    use gevrek_launch::{snippets, tools};
+    use gevrek_model::command::DispatchCommand;
+    use std::io::Write;
+    let file = tools::snippets_file(&gevrek_model::paths::config_dir());
+    let say = |said: serde_json::Value| -> Result<()> {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{said}")?;
+        Ok(out.flush()?)
+    };
+    let send = |command: DispatchCommand| async move {
+        let mut client = WMClient::connect(address.to_string())
+            .await
+            .map_err(|error| error.to_string())?;
+        let json = serde_json::to_string(&command).map_err(|error| error.to_string())?;
+        let response = client
+            .dispatch_command(json)
+            .await
+            .map_err(|error| error.to_string())?;
+        match response.success {
+            true => Ok(command.display_name().to_string()),
+            false => Err(response.error.unwrap_or_default()),
+        }
+    };
+    for line in std::io::stdin().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (id, asked) = match heard(&line) {
+            Next::Nothing => continue,
+            Next::Say(said) => {
+                say(said)?;
+                continue;
+            }
+            Next::Do(id, asked) => (id, asked),
+        };
+        let came = match asked {
+            Asked::State => desktop_state(address)
+                .await
+                .map(|state| state.to_string())
+                .map_err(|error| error.to_string()),
+            Asked::Find(text) => {
+                serde_json::to_string(&ask_tools(address, &text).await).map_err(|e| e.to_string())
+            }
+            Asked::Launcher { typed, run } => send(DispatchCommand::Launcher { typed, run }).await,
+            Asked::Notify { title, text } => send(DispatchCommand::Notify { title, text }).await,
+            Asked::Snippets => snippets::load(&file)
+                .map_err(|error| error.to_string())
+                .and_then(|all| serde_json::to_string(&all).map_err(|error| error.to_string())),
+            Asked::KeepSnippet {
+                keyword,
+                name,
+                text,
+            } => {
+                let setting = tools::Setting {
+                    config: gevrek_model::paths::config_dir(),
+                    ..Default::default()
+                };
+                let snippet = snippets::Snippet {
+                    keyword,
+                    name,
+                    text,
+                };
+                tools::Job::KeepSnippet(snippet)
+                    .run(&setting)
+                    .map(|_| "It is kept".to_string())
+            }
+        };
+        say(done(id, came))?;
+    }
+    Ok(())
+}
+
+/// What an address of gevrek's asks for. Anybody can write one, so what
+/// is not harmless is only shown in the launcher.
+fn link_command(address: &str) -> Result<gevrek_model::command::DispatchCommand> {
+    use gevrek_launch::links::{may_run, read, Link};
+    use gevrek_model::command::{DispatchCommand, ShellAction};
+    let shown = |typed: String| DispatchCommand::Launcher { typed, run: false };
+    Ok(
+        match read(address).map_err(|why| anyhow!("{address}: {why}"))? {
+            Link::Launcher(typed) => shown(typed),
+            Link::Command(name) => {
+                let action = ShellAction::ALL
+                    .into_iter()
+                    .find(|action| action.id() == name)
+                    .ok_or_else(|| anyhow!("unknown command {name} (gevrek shell list)"))?;
+                if may_run(&name) {
+                    DispatchCommand::Shell { action }
+                } else {
+                    shown(format!("> {}", action.display_name()))
+                }
+            }
+        },
+    )
+}
+
+/// Run a program of the system's and say what it said where it failed.
+#[cfg(not(target_os = "macos"))]
+fn system_program(name: &str, arguments: &[&str]) -> Result<()> {
+    let done = std::process::Command::new(name)
+        .args(arguments)
+        .output()
+        .map_err(|error| anyhow!("{name} cannot be started: {error}"))?;
+    if !done.status.success() {
+        let said = String::from_utf8_lossy(&done.stderr);
+        return Err(anyhow!("{name} did not work: {}", said.trim()));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+const LINKS_KEY: &str = r"HKCU\Software\Classes\gevrek";
+
+/// Hand `gevrek://` addresses to this program, for this person.
+#[cfg(windows)]
+fn links_on() -> Result<()> {
+    let program = std::env::current_exe()?;
+    // (After `--` nothing in an address is taken for an option.)
+    let open = format!("\"{}\" open -- \"%1\"", program.display());
+    let command = format!(r"{LINKS_KEY}\shell\open\command");
+    let add =
+        |key: &str, rest: &[&str]| system_program("reg.exe", &[&["add", key, "/f"], rest].concat());
+    add(LINKS_KEY, &["/ve", "/d", "URL:gevrek"])?;
+    add(LINKS_KEY, &["/v", "URL Protocol", "/d", ""])?;
+    add(&command, &["/ve", "/d", &open])?;
+    println!("gevrek:// addresses are gevrek's now");
+    Ok(())
+}
+
+#[cfg(windows)]
+fn links_off() -> Result<()> {
+    system_program("reg.exe", &["delete", LINKS_KEY, "/f"])?;
+    println!("gevrek:// addresses are nobody's now");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn links_entry() -> Result<std::path::PathBuf> {
+    let data = dirs::data_dir().ok_or_else(|| anyhow!("there is no home folder"))?;
+    Ok(data.join("applications").join("gevrek-links.desktop"))
+}
+
+/// Hand `gevrek://` addresses to this program, for this person.
+#[cfg(target_os = "linux")]
+fn links_on() -> Result<()> {
+    let entry = links_entry()?;
+    std::fs::create_dir_all(entry.parent().unwrap_or(std::path::Path::new("/")))?;
+    std::fs::write(
+        &entry,
+        format!(
+            "[Desktop Entry]\nType=Application\nName=gevrek\nExec=\"{}\" open -- %u\nNoDisplay=true\nMimeType=x-scheme-handler/gevrek;\n",
+            std::env::current_exe()?.display()
+        ),
+    )?;
+    system_program(
+        "xdg-mime",
+        &["default", "gevrek-links.desktop", "x-scheme-handler/gevrek"],
+    )?;
+    println!("gevrek:// addresses are gevrek's now");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn links_off() -> Result<()> {
+    std::fs::remove_file(links_entry()?)?;
+    println!("gevrek:// addresses are nobody's now");
+    Ok(())
+}
+
+/// (macOS hands addresses only to an application in a bundle.)
+#[cfg(target_os = "macos")]
+fn links_on() -> Result<()> {
+    Err(anyhow!(
+        "macOS hands addresses only to applications in a bundle; use gevrek open"
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn links_off() -> Result<()> {
+    links_on()
+}
+
 /// `gevrek zones ...`. What is asked and what is printed is made in
 /// `gevrek::zones_cli`; this carries it to the window manager and back,
 /// and ends with the code that says how it went (`zones_cli::exit`).
@@ -4827,8 +5100,7 @@ async fn run() -> Result<()> {
         }
 
         Commands::State { json: true } => {
-            let mut client = WMClient::connect(cli.address.to_string()).await?;
-            let data = client.get_overlay_data().await?;
+            let data = desktop_state(&cli.address).await?;
             println!("{}", serde_json::to_string_pretty(&data)?);
         }
         Commands::State { json: false } => {
@@ -4950,6 +5222,38 @@ async fn run() -> Result<()> {
             )
             .await?;
         }
+        Commands::Launcher { text, run } => {
+            run_json_command(
+                &cli.address,
+                &gevrek_model::command::DispatchCommand::Launcher {
+                    typed: text.join(" "),
+                    run,
+                },
+            )
+            .await?;
+        }
+        Commands::Ask { text, json } => {
+            let found = ask_tools(&cli.address, &text.join(" ")).await;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&found)?);
+            } else {
+                for line in &found {
+                    let (title, detail) = (&line["title"], &line["detail"]);
+                    let shown =
+                        |value: &serde_json::Value| value.as_str().unwrap_or("").to_string();
+                    println!("{}\t{}", shown(title), shown(detail));
+                }
+            }
+        }
+        Commands::Mcp => mcp(&cli.address).await?,
+        Commands::Open { address } => {
+            run_json_command(&cli.address, &link_command(&address)?).await?;
+        }
+        Commands::Links { state } => match state.as_str() {
+            "on" => links_on()?,
+            "off" => links_off()?,
+            other => return Err(anyhow!("links {other}: on or off")),
+        },
         Commands::Tutorial { what } => {
             use gevrek_model::command::ShellAction;
             let action = match what.as_deref() {
@@ -7250,6 +7554,27 @@ mod tests {
         // (The bar of before the shell is gone, and its name with it.)
         assert!(parse_components("overlay", true).is_empty());
         assert!(parse_components("nothing", true).is_empty());
+    }
+
+    #[test]
+    fn an_address_does_what_is_harmless_and_only_shows_the_rest() {
+        use super::link_command;
+        use gevrek_model::command::{DispatchCommand, ShellAction};
+        assert_eq!(
+            link_command("gevrek://command/night_light").unwrap(),
+            DispatchCommand::Shell {
+                action: ShellAction::NightLight
+            }
+        );
+        assert_eq!(
+            link_command("gevrek://command/logout").unwrap(),
+            DispatchCommand::Launcher {
+                typed: "> Log out".to_string(),
+                run: false
+            }
+        );
+        assert!(link_command("gevrek://command/format_disk").is_err());
+        assert!(link_command("https://example.com").is_err());
     }
 
     #[test]

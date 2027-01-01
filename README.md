@@ -56,7 +56,8 @@ its Wayland compositor.
   clock, sound, network, battery
 - A launcher that finds programs, windows, gevrek's own commands and what you
   copied, answers sums, units and times, and searches the web; with tools
-  for files, emoji, snippets, notes, timers, window layouts and more
+  for files, emoji, snippets, notes, timers, window layouts and more, with
+  extensions, and a server for assistants (`gevrek mcp`)
 - A control centre for sound, wireless, bluetooth, brightness, the night
   light and what is playing
 - Notifications, on-screen displays for volume and brightness, a window

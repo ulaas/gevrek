@@ -156,6 +156,103 @@ pub fn bookmarks(kept: &Value, browser: &str) -> Vec<Spot> {
     found
 }
 
+/// The pages Firefox keeps, by one of the copies it makes of them each day
+/// (`bookmarkbackups`): what it works with itself is a database it holds.
+fn of_firefox(copy: &[u8]) -> Option<Vec<Spot>> {
+    fn into(node: &Value, folder: &str, found: &mut Vec<Spot>) {
+        let title = node["title"].as_str().unwrap_or("");
+        let page = node["uri"]
+            .as_str()
+            .filter(|address| address.starts_with("https://") || address.starts_with("http://"));
+        if let Some(address) = page {
+            let place = if folder.is_empty() { "Firefox" } else { folder };
+            found.push(Spot::new(
+                if title.is_empty() { address } else { title },
+                format!("{place}  \u{b7}  {address}"),
+                address,
+            ));
+        }
+        for child in node["children"].as_array().into_iter().flatten() {
+            into(child, title, found);
+        }
+    }
+    let packed = copy.strip_prefix(b"mozLz40\0")?;
+    let (length, packed) = packed.split_first_chunk::<4>()?;
+    let text = unpacked(packed, u32::from_le_bytes(*length) as usize)?;
+    let mut found = Vec::new();
+    into(&serde_json::from_slice(&text).ok()?, "", &mut found);
+    Some(found)
+}
+
+/// A block packed as LZ4 does it, which comes to `length` bytes.
+fn unpacked(packed: &[u8], length: usize) -> Option<Vec<u8>> {
+    // (Nobody has that many bookmarks.)
+    if length > 256 << 20 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut bytes = packed.iter().copied();
+    fn more(count: usize, bytes: &mut impl Iterator<Item = u8>) -> Option<usize> {
+        let mut count = count;
+        if count == 15 {
+            loop {
+                let byte = bytes.next()?;
+                count += byte as usize;
+                if byte != 255 {
+                    break;
+                }
+            }
+        }
+        Some(count)
+    }
+    while let Some(token) = bytes.next() {
+        let plain = more(token as usize >> 4, &mut bytes)?;
+        for _ in 0..plain {
+            out.push(bytes.next()?);
+        }
+        // (The last piece has nothing after its letters.)
+        let Some(low) = bytes.next() else { break };
+        let back = low as usize | (bytes.next()? as usize) << 8;
+        let again = more(token as usize & 15, &mut bytes)? + 4;
+        let from = out.len().checked_sub(back).filter(|_| back > 0)?;
+        if out.len() + again > length {
+            return None;
+        }
+        for at in from..from + again {
+            out.push(out[at]);
+        }
+    }
+    (out.len() == length).then_some(out)
+}
+
+/// The newest copy of each person's pages in Firefox.
+fn firefox_copies(home: &Path) -> Vec<PathBuf> {
+    let config = dirs::config_dir().unwrap_or_default();
+    let places = if cfg!(windows) {
+        vec![config.join("Mozilla/Firefox/Profiles")]
+    } else if cfg!(target_os = "macos") {
+        vec![config.join("Firefox/Profiles")]
+    } else {
+        vec![
+            home.join(".mozilla/firefox"),
+            config.join("mozilla/firefox"),
+        ]
+    };
+    let within = |folder: PathBuf| {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path())
+    };
+    let profiles = places.into_iter().flat_map(within);
+    profiles
+        .filter_map(|profile| {
+            // (Their names begin with the day.)
+            within(profile.join("bookmarkbackups"))
+                .filter(|path| path.extension().is_some_and(|end| end == "jsonlz4"))
+                .max()
+        })
+        .collect()
+}
+
 /// Pages of the system's own settings.
 pub const SETTINGS: &[(&str, &str)] = if cfg!(windows) {
     &[
@@ -319,6 +416,10 @@ pub fn read(home: &Path) -> Spots {
             }
         }
     }
+    for copy in firefox_copies(home) {
+        let pages = std::fs::read(&copy).ok().and_then(|copy| of_firefox(&copy));
+        spots.bookmarks.extend(pages.unwrap_or_default());
+    }
     let mut seen = std::collections::HashSet::new();
     spots
         .bookmarks
@@ -369,12 +470,12 @@ fn browsers() -> Vec<(PathBuf, &'static str)> {
 /// Those whose name or detail has every word, the ones whose name begins so
 /// before the others.
 pub fn find<'a>(spots: &'a [Spot], typed: &str) -> Vec<&'a Spot> {
-    let typed = typed.to_lowercase();
+    let typed = gevrek_letters::plain(typed);
     let mut found: Vec<(u8, &Spot)> = spots
         .iter()
         .filter_map(|spot| {
-            let name = spot.name.to_lowercase();
-            let all = format!("{name} {}", spot.detail.to_lowercase());
+            let name = gevrek_letters::plain(&spot.name);
+            let all = format!("{name} {}", gevrek_letters::plain(&spot.detail));
             if !typed.split_whitespace().all(|word| all.contains(word)) {
                 return None;
             }
@@ -469,6 +570,26 @@ mod tests {
         let app = found.iter().find(|spot| spot.name == "app").unwrap();
         assert_eq!(app.opens, "vscode://vscode-remote/ssh-remote%2Bbox/srv/app");
         assert!(projects(&json!({"a": 1}), "Code", "vscode").is_empty());
+    }
+
+    #[test]
+    fn firefoxs_pages_are_read_from_the_copy_it_makes() {
+        assert_eq!(
+            unpacked(b"\x35abc\x03\x00\x10d", 13).unwrap(),
+            b"abcabcabcabcd"
+        );
+        assert_eq!(unpacked(b"\x35abc\x09\x00", 12), None);
+        assert_eq!(unpacked(b"\x35abc\x00\x00", 12), None);
+        let text = br#"{"title":"","children":[{"title":"Work","children":[{"title":"Tickets","uri":"https://t.example/"},{"title":"q","uri":"place:x"}]}]}"#;
+        let mut copy = b"mozLz40\0".to_vec();
+        copy.extend((text.len() as u32).to_le_bytes());
+        copy.extend([0xF0, (text.len() - 15) as u8]);
+        copy.extend(text);
+        let pages = of_firefox(&copy).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].name, "Tickets");
+        assert!(pages[0].detail.starts_with("Work"));
+        assert_eq!(of_firefox(b"mozLz40\0"), None);
     }
 
     #[test]

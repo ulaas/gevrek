@@ -16,9 +16,10 @@ use crate::scripts::{Mode, Script};
 use crate::snippets::Snippet;
 use crate::spots::{self, Spot, Spots};
 use crate::timers::{self, Timer, Timers};
+use crate::used::Used;
 use crate::{
-    addresses, copies, emoji, files, imports, inspect, processes, scripts, snippets, space, text,
-    web, Answer,
+    addresses, copies, emoji, files, imports, inspect, packs, processes, scripts, snippets, space,
+    text, web, Answer,
 };
 use jiff::ZonedDateTime;
 use serde_json::{json, Value};
@@ -44,6 +45,12 @@ pub enum Sign {
     Window,
     /// A text that was copied.
     Copied,
+    /// A picture that was copied, by its number.
+    Picture(u64),
+    Sound,
+    Bluetooth,
+    /// A picture's file, shown small.
+    Image(PathBuf),
 }
 
 /// What comes of choosing a line.
@@ -65,8 +72,78 @@ pub enum Act {
     Awake,
     /// No longer known as copied: one text, or (none named) every one.
     Forget(Option<String>),
+    /// A text, without how it looked where it was copied.
+    Plain(String),
+    /// A picture that was copied goes on the clipboard again.
+    Picture(u64),
+    /// Known as copied no longer.
+    ForgetPicture(u64),
+    /// A part of the screen is chosen, and the words in it are copied.
+    ReadScreen,
+    /// A colour of the screen is picked, and copied.
+    PickColour,
+    /// The notifications that are shown go; they stay in the list.
+    PutAway,
+    Confetti,
+    /// One after the other.
+    All(Vec<Act>),
     /// Something this crate does itself, beside the drawing.
     Do(Job),
+}
+
+/// Something of the machine's to choose or to switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switch {
+    Output(u32),
+    Input(u32),
+    /// Bluetooth itself, on or off.
+    Radio(bool),
+    /// A device by its address: connected, or let go.
+    Device(String, bool),
+}
+
+/// Something that can be pressed in another program's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pressed {
+    /// What it is, as the system tells them apart.
+    pub kind: u8,
+    /// The menus on the way to it, and its name.
+    pub path: Vec<String>,
+    /// The keys that do the same.
+    pub keys: String,
+}
+
+/// One of them, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switched {
+    pub name: String,
+    pub detail: String,
+    /// It is the one that is used, or it is on.
+    pub on: bool,
+    pub by: Switch,
+}
+
+/// What of the machine is not this crate's to ask: the shell hands it in.
+#[derive(Debug, Clone, Copy)]
+pub struct System {
+    /// The devices for sound, and those of Bluetooth.
+    pub devices: fn() -> Vec<Switched>,
+    pub switch: fn(&Switch) -> Result<(), String>,
+    /// The words in a picture (a file's bytes).
+    pub words: fn(&[u8]) -> Result<String, String>,
+    /// How busy the machine is: a name and what is said of it.
+    pub load: fn() -> Vec<(String, String)>,
+    /// The programs that can be taken off: name, detail, and how.
+    pub installed: fn() -> Vec<(String, String, String)>,
+    /// Begin to take one off.
+    pub take_off: fn(&str) -> Result<(), String>,
+    /// The items of a window's menus, and the tabs of one.
+    pub menu: fn(u64) -> Vec<Pressed>,
+    pub tabs: fn(u64) -> Vec<Pressed>,
+    /// Press one of them in that window.
+    pub press: fn(u64, &Pressed) -> Result<(), String>,
+    /// The file of a program that runs.
+    pub program: fn(u32) -> Option<PathBuf>,
 }
 
 /// What [`Job::run`] does.
@@ -74,11 +151,22 @@ pub enum Act {
 pub enum Job {
     Machine(Do),
     Script(Script, Vec<String>),
+    /// A command of an extension's, what was typed for it, and what was
+    /// copied last.
+    Pack(Box<packs::Command>, String, String),
     End {
         process: u32,
         name: String,
         force: bool,
     },
+    /// Asked to end, and started again once it did.
+    Restart(u32, String),
+    /// Something in a window is pressed.
+    Press(u64, Pressed),
+    /// A program is taken off, by its own way.
+    TakeOff(String),
+    /// A file is opened with a program that is chosen then (Windows).
+    OpenWith(PathBuf),
     ToBin(PathBuf),
     Show(PathBuf),
     KeepSnippet(Snippet),
@@ -101,6 +189,11 @@ pub enum Job {
     KeepLayout(String, Option<Vec<Stood>>),
     /// How fast the connection is.
     Speed,
+    Switch(Switch),
+    /// The words in a picture's file are copied.
+    ReadFile(PathBuf),
+    /// The words in a picture (a file's bytes).
+    Read(std::sync::Arc<Vec<u8>>),
 }
 
 /// What came of a job, for the person.
@@ -225,6 +318,12 @@ pub const TOOLS: &[Tool] = &[
         find: Tools::run,
     },
     Tool {
+        words: &["ext", "extension", "extensions"],
+        name: "Extensions",
+        detail: "Commands of your own, written down in files",
+        find: Tools::extensions,
+    },
+    Tool {
         words: &["window"],
         name: "Window",
         detail: "The window in use: halves, thirds, corners",
@@ -259,6 +358,54 @@ pub const TOOLS: &[Tool] = &[
         name: "Quit a program",
         detail: "Every window of it is asked to close",
         find: Tools::quit,
+    },
+    Tool {
+        words: &["monitor"],
+        name: "How busy the machine is",
+        detail: "Processor, memory, and the programs that take the most",
+        find: Tools::monitor,
+    },
+    Tool {
+        words: &["uninstall"],
+        name: "Take a program off",
+        detail: "By its own way, which asks before it does",
+        find: Tools::uninstall,
+    },
+    Tool {
+        words: &["menu"],
+        name: "Menus of the window in use",
+        detail: "What can be chosen in them (Windows)",
+        find: Tools::menu,
+    },
+    Tool {
+        words: &["tabs", "tab"],
+        name: "Tabs in browsers",
+        detail: "And in the file manager and the terminal (Windows)",
+        find: Tools::tabs,
+    },
+    Tool {
+        words: &["shots", "screenshots"],
+        name: "Pictures of the screen",
+        detail: "The newest first",
+        find: Tools::shots,
+    },
+    Tool {
+        words: &["gif", "gifs"],
+        name: "Moving pictures",
+        detail: "From KLIPY, with a key of your own",
+        find: Tools::gifs,
+    },
+    Tool {
+        words: &["sound", "audio"],
+        name: "Sound",
+        detail: "The device to play on, and the microphone",
+        find: Tools::sound,
+    },
+    Tool {
+        words: &["bluetooth"],
+        name: "Bluetooth",
+        detail: "On and off, and its devices",
+        find: Tools::bluetooth,
     },
     Tool {
         words: &["speed"],
@@ -432,6 +579,8 @@ pub struct Setting {
     pub config: PathBuf,
     /// Where the rates are kept.
     pub cache: PathBuf,
+    /// Where what was chosen and worked out is remembered; empty: nowhere.
+    pub state: PathBuf,
     pub places: files::Where,
     /// Other machines may be asked.
     pub online: bool,
@@ -439,6 +588,12 @@ pub struct Setting {
     pub gap: i32,
     /// The addresses of calendars.
     pub calendars: Vec<String>,
+    /// The folders pictures of the screen go into.
+    pub shots: Vec<PathBuf>,
+    /// The person's key for KLIPY's moving pictures; empty: none.
+    pub gifs_key: String,
+    /// What the shell asks of the system; none in a test.
+    pub system: Option<System>,
 }
 
 /// What is to come, and the people one knows.
@@ -482,13 +637,31 @@ impl Setting {
                 .collect(),
             ignored: ignored.to_vec(),
         };
+        let pictures = dirs::picture_dir().unwrap_or_else(|| home.join("Pictures"));
+        let mut shots = vec![pictures.join("Screenshots")];
+        // (macOS puts them on the desktop.)
+        if cfg!(target_os = "macos") {
+            shots.extend(dirs::desktop_dir());
+        }
         Self {
+            shots,
             downloads: dirs::download_dir().unwrap_or_else(|| home.join("Downloads")),
             home,
             config,
             cache,
             places,
             ..Default::default()
+        }
+    }
+
+    /// Pictures of the screen are in this folder too (empty: in none).
+    pub fn shots_also(&mut self, folder: &str) {
+        let folder = match folder.trim().strip_prefix('~') {
+            Some(rest) => self.home.join(rest.trim_start_matches(['/', '\\'])),
+            None => PathBuf::from(folder.trim()),
+        };
+        if folder.is_absolute() && !self.shots.contains(&folder) {
+            self.shots.insert(0, folder);
         }
     }
 }
@@ -539,8 +712,27 @@ fn look_for_files(of: &files::Where, again: bool) {
 static WATCH: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The answers that were copied, the last first: what was asked, and what
-/// it came to. Kept while the program runs.
+/// it came to.
 static SUMS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// The file they are kept in over a restart; none in a test.
+static SUMS_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Read them, the first time they are asked for.
+fn know_sums(state: &Path) {
+    let mut file = held(&SUMS_FILE);
+    if file.is_some() || state.as_os_str().is_empty() {
+        return;
+    }
+    let path = state.join("sums.json");
+    if let Some(known) = std::fs::read(&path)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+    {
+        *held(&SUMS) = known;
+    }
+    *file = Some(path);
+}
 
 /// An answer was copied.
 pub fn remember_sum(question: &str, answer: &str) {
@@ -549,6 +741,14 @@ pub fn remember_sum(question: &str, answer: &str) {
     sums.retain(|known| *known != one);
     sums.insert(0, one);
     sums.truncate(50);
+    if let Some(file) = &*held(&SUMS_FILE) {
+        let written = serde_json::to_string(&*sums)
+            .map_err(std::io::Error::other)
+            .and_then(|text| crate::write_whole(file, &text));
+        if let Err(error) = written {
+            log::warn!("the answers cannot be kept: {error}");
+        }
+    }
 }
 
 static TIMERS: LazyLock<(Mutex<Timers>, Condvar)> = LazyLock::new(Default::default);
@@ -606,6 +806,10 @@ pub fn kept_file(config: &Path) -> PathBuf {
     config.join("kept-copies.json")
 }
 
+pub fn packs_folder(config: &Path) -> PathBuf {
+    config.join("extensions")
+}
+
 pub fn scripts_folder(config: &Path) -> PathBuf {
     config.join("scripts")
 }
@@ -629,11 +833,48 @@ impl Job {
                     }
                 });
             }
+            Job::Pack(command, given, copied) => {
+                let said = command.run(&given, &copied)?;
+                return Ok(match said.lines().last() {
+                    Some(last) => Told::Say(command.title, last.to_string()),
+                    None => Told::Nothing,
+                });
+            }
             Job::End {
                 process,
                 name,
                 force,
             } => processes::end(process, &name, force)?,
+            Job::Restart(process, name) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                let program = (system.program)(process)
+                    .ok_or_else(|| format!("It is not known where {name} is"))?;
+                processes::end(process, &name, false)?;
+                let begun = Instant::now();
+                while processes::running().iter().any(|one| one.id == process) {
+                    if begun.elapsed() > Duration::from_secs(20) {
+                        return Err(format!("{name} did not end: it may be asking something"));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                let mut command = std::process::Command::new(&program);
+                crate::quiet(&mut command)
+                    .spawn()
+                    .map_err(|error| format!("{name} could not be started again: {error}"))?;
+            }
+            Job::Press(window, what) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                (system.press)(window, &what)?;
+            }
+            Job::TakeOff(how) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                (system.take_off)(&how)?;
+            }
+            Job::OpenWith(path) => {
+                let mut command = std::process::Command::new("rundll32.exe");
+                command.arg("shell32.dll,OpenAs_RunDLL").arg(&path);
+                command.spawn().map_err(|error| error.to_string())?;
+            }
             Job::ToBin(path) => {
                 machine::to_bin(&path)?;
                 look_for_files(&setting.places, true);
@@ -705,6 +946,22 @@ impl Job {
                     None => Told::Nothing,
                 });
             }
+            Job::Switch(switch) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                (system.switch)(&switch)?;
+            }
+            Job::ReadFile(path) => {
+                let size = std::fs::metadata(&path).map_or(0, |data| data.len());
+                if size > 64 << 20 {
+                    return Err("The picture is too large to be read".to_string());
+                }
+                let picture = std::fs::read(&path).map_err(|error| error.to_string())?;
+                return Job::Read(picture.into()).run(setting);
+            }
+            Job::Read(picture) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                return Ok(Told::Copy((system.words)(&picture)?));
+            }
             Job::Speed => {
                 let (down, up) = web::speed()?;
                 return Ok(Told::Say(
@@ -727,6 +984,29 @@ impl Job {
     }
 }
 
+/// Everything the tools answer to a text, without a launcher; what is asked
+/// of the disk or the network is waited for, but not longer than `patience`.
+pub fn ask(setting: Setting, wm: Value, typed: &str, patience: Duration) -> Vec<Found> {
+    let mut tools = Tools::new(setting, String::new(), wm);
+    let begun = Instant::now();
+    loop {
+        tools.hear();
+        let found = tools.asked(typed).unwrap_or_else(|| {
+            let now = ZonedDateTime::now();
+            let sum = crate::sums::answer(typed, &now);
+            let sum = sum.map(|sum| Found::of_answer(&sum, Sign::Text));
+            let mut found: Vec<Found> = sum.into_iter().collect();
+            found.extend(tools.first(typed, &now));
+            found.extend(tools.after(typed));
+            found
+        });
+        if !tools.waits() || begun.elapsed() > patience {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 /// The tools of one launcher, while it is open.
 #[derive(Default)]
 pub struct Tools {
@@ -736,6 +1016,8 @@ pub struct Tools {
     /// What the window manager says of its displays.
     wm: Value,
     scripts: Vec<Script>,
+    packs: Vec<packs::Command>,
+    used: Used,
     snippets: Vec<Snippet>,
     running: Later<(Vec<Process>, Vec<Listener>)>,
     pages: Later<Vec<Answer>>,
@@ -745,14 +1027,25 @@ pub struct Tools {
     kept: Vec<String>,
     days: Later<Days>,
     room: Later<Vec<space::Taken>>,
+    devices: Later<Vec<Switched>>,
+    load: Later<Vec<(String, String)>>,
+    installed: Later<Vec<(String, String, String)>>,
+    gifs: Later<Vec<web::Gif>>,
+    shots: Later<Vec<files::Place>>,
+    /// What can be pressed in which window.
+    pressed: Later<Vec<(u64, Pressed)>>,
     round: u64,
 }
 
 const LISTED: usize = 200;
 
+/// The endings of pictures that are shown small, and read.
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
+
 impl Tools {
     pub fn new(setting: Setting, copied: String, wm: Value) -> Self {
         look_for_files(&setting.places, false);
+        know_sums(&setting.state);
         let snippets = snippets::load(&snippets_file(&setting.config)).unwrap_or_else(|error| {
             log::warn!("the snippets cannot be read: {error}");
             Vec::new()
@@ -764,6 +1057,12 @@ impl Tools {
                 Vec::new()
             }),
             scripts: scripts::of_folder(&scripts_folder(&setting.config)),
+            packs: packs::of_folder(&packs_folder(&setting.config)),
+            used: if setting.state.as_os_str().is_empty() {
+                Used::default()
+            } else {
+                Used::load(&setting.state.join("launcher-used.json"))
+            },
             snippets,
             copied,
             wm,
@@ -788,6 +1087,12 @@ impl Tools {
             self.spots.hear(),
             self.days.hear(),
             self.room.hear(),
+            self.devices.hear(),
+            self.load.hear(),
+            self.installed.hear(),
+            self.gifs.hear(),
+            self.shots.hear(),
+            self.pressed.hear(),
         ];
         files || heard.contains(&true)
     }
@@ -799,6 +1104,12 @@ impl Tools {
             || self.spots.waits()
             || self.days.waits()
             || self.room.waits()
+            || self.devices.waits()
+            || self.load.waits()
+            || self.installed.waits()
+            || self.gifs.waits()
+            || self.shots.waits()
+            || self.pressed.waits()
             || held(&INDEX).walking
     }
 
@@ -937,6 +1248,8 @@ impl Tools {
         if lower.chars().count() < 3 {
             return found;
         }
+        // (From here on, what is chosen often goes before the rest.)
+        let settled = found.len();
         let words: Vec<&str> = lower.split_whitespace().collect();
         let named = |text: &str| {
             let text = text.to_lowercase();
@@ -954,6 +1267,16 @@ impl Tools {
                 })
                 .take(4)
                 .map(of_script),
+        );
+        found.extend(
+            self.packs
+                .iter()
+                .filter(|command| {
+                    let word = |word: &String| word.to_lowercase() == lower;
+                    named(&command.title) || command.keywords.iter().any(word)
+                })
+                .take(4)
+                .map(|command| self.of_pack(command, "")),
         );
         found.extend(
             self.commands()
@@ -990,6 +1313,7 @@ impl Tools {
                 .into_iter()
                 .map(|place| self.of_place(place, false)),
         );
+        found[settled..].sort_by_key(|one| std::cmp::Reverse(self.used.count(&one.title)));
         found
     }
 
@@ -1025,6 +1349,45 @@ impl Tools {
             Sign::Machine,
             Act::Awake,
         ));
+        all.push(Found::new(
+            "Copy words off the screen",
+            "Choose a part of it; the words in it, or what a code says, are copied",
+            Sign::Text,
+            Act::ReadScreen,
+        ));
+        all.push(Found::new(
+            "Put the notifications away",
+            "Those on the screen go; the centre still lists them",
+            Sign::Machine,
+            Act::PutAway,
+        ));
+        all.push(Found::new(
+            "Confetti",
+            "Over the whole display",
+            Sign::Machine,
+            Act::Confetti,
+        ));
+        let camera = match () {
+            () if cfg!(windows) => "microsoft.windows.camera:",
+            () if cfg!(target_os = "macos") => "/System/Applications/Photo Booth.app",
+            () => "",
+        };
+        if !camera.is_empty() {
+            all.push(Found::new(
+                "Camera",
+                "The system's own",
+                Sign::Machine,
+                Act::Open(camera.to_string()),
+            ));
+        }
+        if !cfg!(target_os = "macos") {
+            all.push(Found::new(
+                "Pick a colour",
+                "One of the screen's, copied as #40e0d0",
+                Sign::Text,
+                Act::PickColour,
+            ));
+        }
         let bin = if cfg!(windows) {
             "shell:RecycleBinFolder".to_string()
         } else if cfg!(target_os = "macos") {
@@ -1130,8 +1493,20 @@ impl Tools {
     }
 
     /// Something was chosen: where the windows it moves stood is known, to
-    /// put them there again.
-    pub fn chosen(&self, act: &Act) {
+    /// put them there again; and what is not a text of the person's is
+    /// remembered by its name (`title`), to go first the next time.
+    pub fn chosen(&mut self, act: &Act, title: &str) {
+        let name = match act {
+            Act::Copy(text) => emoji::is_one(text).then_some(text.as_str()),
+            Act::Open(_) | Act::Dispatch(_) | Act::Awake => Some(title),
+            Act::Do(
+                Job::Machine(_) | Job::Script(..) | Job::Pack(..) | Job::Connect(_) | Job::Speed,
+            ) => Some(title),
+            _ => None,
+        };
+        if let Some(name) = name {
+            self.used.bump(name, jiff::Timestamp::now().as_second());
+        }
         let Act::Dispatch(commands) = act else {
             return;
         };
@@ -1253,6 +1628,273 @@ impl Tools {
                 Found::new(class, detail, Sign::Window, Act::Dispatch(close.collect()))
             })
             .collect()
+    }
+
+    fn monitor(&mut self, typed: &str) -> Vec<Found> {
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let lasts = Duration::from_secs(2);
+        let load = self
+            .load
+            .get("", Duration::ZERO, lasts, move || Ok((system.load)()));
+        let mut found: Vec<Found> = match load {
+            Some(Ok(load)) => load
+                .iter()
+                .map(|(name, says)| {
+                    let copy = Act::Copy(format!("{name}: {says}"));
+                    Found::new(format!("{name}   {says}"), "", Sign::Machine, copy)
+                })
+                .collect(),
+            _ => vec![asking("How busy the machine is")],
+        };
+        // (The list is by memory: the largest first.)
+        if let Some((mut running, _)) = self.what_runs() {
+            running.sort_by_key(|one| std::cmp::Reverse(one.memory));
+            let typed = typed.to_lowercase();
+            running.retain(|one| one.name.to_lowercase().contains(&typed));
+            found.extend(running.into_iter().take(15).map(|one| {
+                let detail = processes::size(one.memory);
+                of_process(one.id, &one.name, &one.name, detail)
+            }));
+        }
+        found
+    }
+
+    fn uninstall(&mut self, typed: &str) -> Vec<Found> {
+        let none = |title: &str| vec![Found::new(title, "", Sign::Program, Act::Nothing)];
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let minute = Duration::from_secs(60);
+        let known =
+            self.installed
+                .get("", Duration::ZERO, minute, move || Ok((system.installed)()));
+        let Some(Ok(known)) = known else {
+            return vec![asking("What is installed")];
+        };
+        if known.is_empty() {
+            return none("This system's own way takes programs off");
+        }
+        let typed = gevrek_letters::plain(typed);
+        known
+            .iter()
+            .filter(|(name, ..)| gevrek_letters::plain(name).contains(&typed))
+            .take(LISTED)
+            .map(|(name, detail, how)| Found {
+                sure: true,
+                ..Found::new(
+                    name.clone(),
+                    detail.clone(),
+                    Sign::Program,
+                    Act::Do(Job::TakeOff(how.clone())),
+                )
+            })
+            .collect()
+    }
+
+    /// What can be pressed in some windows, of those that `typed` names.
+    fn pressed(
+        &mut self,
+        key: &str,
+        typed: &str,
+        windows: Vec<u64>,
+        none: &str,
+        ask: fn(u64) -> Vec<Pressed>,
+    ) -> Vec<Found> {
+        let lasts = Duration::from_secs(20);
+        let found = self.pressed.get(key, Duration::ZERO, lasts, move || {
+            // (At the same time: one program that hangs is waited for once.)
+            Ok(std::thread::scope(|all| {
+                let each: Vec<_> = windows
+                    .iter()
+                    .map(|window| (*window, all.spawn(move || ask(*window))))
+                    .collect();
+                let each = each.into_iter().flat_map(|(window, asked)| {
+                    let found = asked.join().unwrap_or_default();
+                    found.into_iter().map(move |one| (window, one))
+                });
+                each.collect()
+            }))
+        });
+        let Some(Ok(found)) = found else {
+            return vec![asking("What the windows can be told")];
+        };
+        if found.is_empty() {
+            return vec![Found::new(none, "", Sign::Window, Act::Nothing)];
+        }
+        let found = found.clone();
+        let titles: HashMap<u64, String> = self
+            .named_windows()
+            .into_iter()
+            .map(|(id, _, title)| (id, title))
+            .collect();
+        let typed = gevrek_letters::plain(typed);
+        found
+            .into_iter()
+            .filter(|(_, one)| {
+                let all = gevrek_letters::plain(&one.path.join(" "));
+                typed.split_whitespace().all(|word| all.contains(word))
+            })
+            .take(LISTED)
+            .filter_map(|(window, one)| {
+                let (name, before) = one.path.split_last()?;
+                let detail = match before.is_empty() {
+                    true => titles.get(&window).cloned().unwrap_or_default(),
+                    false => before.join(" \u{203a} "),
+                };
+                let detail = match one.keys.is_empty() {
+                    true => detail,
+                    false => format!("{detail}  \u{b7}  {}", one.keys),
+                };
+                let to = json!({"command": "focus_window", "selector": handle(window)});
+                let (name, press) = (name.clone(), Act::Do(Job::Press(window, one)));
+                let act = Act::All(vec![Act::Dispatch(vec![to]), press]);
+                Some(Found::new(name, detail, Sign::Window, act))
+            })
+            .collect()
+    }
+
+    fn menu(&mut self, typed: &str) -> Vec<Found> {
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let in_use = self.windows().into_iter().find(|(.., focused)| *focused);
+        let windows: Vec<u64> = in_use.into_iter().map(|(id, ..)| id).collect();
+        let none = "The window in use has no menus that can be read";
+        self.pressed("menu", typed, windows, none, system.menu)
+    }
+
+    fn tabs(&mut self, typed: &str) -> Vec<Found> {
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        // (By the kinds of window that have tabs: looking through every
+        // program's would take long.)
+        const TABBED: &[&str] = &[
+            "chrome_widgetwin_1",
+            "mozillawindowclass",
+            "cabinetwclass",
+            "cascadia_hosting_window_class",
+        ];
+        let windows = self.named_windows().into_iter();
+        let windows = windows
+            .filter(|(_, class, _)| TABBED.contains(&class.to_lowercase().as_str()))
+            .map(|(id, ..)| id)
+            .collect();
+        self.pressed("tabs", typed, windows, "No tabs are found", system.tabs)
+    }
+
+    fn shots(&mut self, typed: &str) -> Vec<Found> {
+        let folders = self.setting.shots.clone();
+        let lasts = Duration::from_secs(5);
+        let found = self.shots.get("", Duration::ZERO, lasts, move || {
+            Ok(files::pictures(&folders, PICTURES))
+        });
+        let Some(Ok(found)) = found else {
+            return vec![asking("Pictures of the screen")];
+        };
+        let found = found.clone();
+        let typed = gevrek_letters::plain(typed);
+        found
+            .iter()
+            .filter(|place| {
+                let name = place.path.file_name().unwrap_or_default();
+                let name = gevrek_letters::plain(&name.to_string_lossy());
+                typed.split_whitespace().all(|word| name.contains(word))
+            })
+            .take(LISTED)
+            .map(|place| self.of_place(place, false))
+            .collect()
+    }
+
+    fn gifs(&mut self, typed: &str) -> Vec<Found> {
+        let key = self.setting.gifs_key.trim().to_string();
+        if key.is_empty() {
+            let page = "https://klipy.com/developers".to_string();
+            return vec![Found::new(
+                "A key of your own is needed",
+                "Get one from KLIPY, and put it into gifs_key of the launcher",
+                Sign::Web,
+                Act::Open(page),
+            )];
+        }
+        let words = match self.may_ask(if typed.is_empty() { " " } else { typed }, "gif") {
+            Ok(words) => words.trim().to_string(),
+            Err(why) => return why,
+        };
+        let folder = self.setting.cache.join("gifs");
+        let hour = Duration::from_secs(3600);
+        let asked = words.clone();
+        let found = self.gifs.get(&words, RESTS, hour, move || {
+            web::gifs(&key, &asked, &folder)
+        });
+        match found {
+            None => vec![asking("Moving pictures")],
+            Some(Err(why)) => vec![Found::new(why.clone(), "", Sign::Web, Act::Nothing)],
+            Some(Ok(gifs)) => gifs
+                .iter()
+                .map(|gif| Found {
+                    more: vec![("Open".to_string(), Act::Open(gif.address.clone()))],
+                    ..Found::new(
+                        gif.title.clone(),
+                        "Copy its address: a chat shows it",
+                        Sign::Image(gif.small.clone()),
+                        Act::Copy(gif.address.clone()),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// The devices there are, of one kind, that have what is typed.
+    fn switched(
+        &mut self,
+        typed: &str,
+        sign: Sign,
+        none: &str,
+        of: fn(&Switch) -> bool,
+    ) -> Vec<Found> {
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let known = self
+            .devices
+            .get("", Duration::ZERO, Duration::from_secs(5), move || {
+                Ok((system.devices)())
+            });
+        let Some(Ok(known)) = known else {
+            return vec![asking("The devices")];
+        };
+        let known: Vec<&Switched> = known.iter().filter(|one| of(&one.by)).collect();
+        if known.is_empty() {
+            return vec![Found::new(none, "", sign, Act::Nothing)];
+        }
+        let typed = gevrek_letters::plain(typed);
+        let named = |one: &&Switched| gevrek_letters::plain(&one.name).contains(&typed);
+        known
+            .into_iter()
+            .filter(named)
+            .map(|one| {
+                let act = Act::Do(Job::Switch(one.by.clone()));
+                let title = if one.on {
+                    format!("\u{2713} {}", one.name)
+                } else {
+                    one.name.clone()
+                };
+                Found::new(title, one.detail.clone(), sign.clone(), act)
+            })
+            .collect()
+    }
+
+    fn sound(&mut self, typed: &str) -> Vec<Found> {
+        let of = |by: &Switch| matches!(by, Switch::Output(_) | Switch::Input(_));
+        self.switched(typed, Sign::Sound, "There is no device for sound", of)
+    }
+
+    fn bluetooth(&mut self, typed: &str) -> Vec<Found> {
+        let of = |by: &Switch| matches!(by, Switch::Radio(_) | Switch::Device(..));
+        self.switched(typed, Sign::Bluetooth, "There is no Bluetooth here", of)
     }
 
     fn speed(&mut self, _: &str) -> Vec<Found> {
@@ -1502,6 +2144,34 @@ impl Tools {
             .collect();
         let on = frames::display_of(window, &rooms);
         let words = typed.to_lowercase();
+        // `beside notes`: this window left, that one right.
+        if let Some(rest) = words.strip_prefix("beside") {
+            let gap = self.setting.gap;
+            let half = |name: &str| frames::placed(name, window, &rooms, on, gap);
+            let (Some(left), Some(right)) = (half("Left half"), half("Right half")) else {
+                return Vec::new();
+            };
+            return self
+                .named_windows()
+                .into_iter()
+                .filter(|(other, ..)| *other != id)
+                .filter(|(_, class, title)| {
+                    let all = format!("{class} {title}").to_lowercase();
+                    rest.split_whitespace().all(|word| all.contains(word))
+                })
+                .map(|(other, class, title)| {
+                    let mut both = put(id, left);
+                    both.extend(put(other, right));
+                    let title = if title.is_empty() { class } else { title };
+                    Found::new(
+                        format!("Beside {title}"),
+                        "This window left, that one right",
+                        Sign::Window,
+                        Act::Dispatch(both),
+                    )
+                })
+                .collect();
+        }
         let before = held(&BEFORE).get(&id).copied();
         let before = before
             .filter(|before| *before != window && "as it was before".contains(&words))
@@ -1520,7 +2190,7 @@ impl Tools {
                     .all(|word| name.to_lowercase().contains(word))
             })
             .filter_map(|name| {
-                let to = frames::placed(name, window, &rooms, on, self.setting.gap)?;
+                let to = frames::placed_again(name, window, &rooms, on, self.setting.gap)?;
                 Some(Found::new(
                     name,
                     format!("{} \u{d7} {}", to.width, to.height),
@@ -1558,6 +2228,18 @@ impl Tools {
                 Act::Do(Job::ToBin(place.path.clone())),
             ),
         ];
+        let ending = place.path.extension().unwrap_or_default().to_string_lossy();
+        let ending = ending.to_ascii_lowercase();
+        if cfg!(windows) && !place.folder {
+            let with = Act::Do(Job::OpenWith(place.path.clone()));
+            more.insert(1, ("Open with\u{2026}".to_string(), with));
+        }
+        if PICTURES.contains(&ending.as_str()) {
+            more.push((
+                "Copy the words in it".to_string(),
+                Act::Do(Job::ReadFile(place.path.clone())),
+            ));
+        }
         // A folder on the way to something is gone into.
         let into = format!("{path}{}", std::path::MAIN_SEPARATOR);
         let act = if typed && place.folder {
@@ -1575,6 +2257,8 @@ impl Tools {
                 folder,
                 if place.folder {
                     Sign::Folder
+                } else if PICTURES.contains(&ending.as_str()) {
+                    Sign::Image(place.path.clone())
                 } else {
                     Sign::File
                 },
@@ -1595,8 +2279,12 @@ impl Tools {
     }
 
     fn emoji(&mut self, typed: &str) -> Vec<Found> {
-        emoji::find(typed)
-            .into_iter()
+        let mut all = emoji::find(typed);
+        if typed.is_empty() {
+            // (Those that are used often, first.)
+            all.sort_by_key(|one| std::cmp::Reverse(self.used.count(one.emoji)));
+        }
+        all.into_iter()
             .take(LISTED)
             .map(|one| Found {
                 more: emoji::TONES
@@ -1915,10 +2603,7 @@ impl Tools {
                             Sign::Folder,
                             Act::Type(into),
                         ))
-                    } else if ["json", "yml", "yaml", "csv"]
-                        .iter()
-                        .any(|one| kind == *one)
-                    {
+                    } else if imports::KINDS.iter().any(|one| kind == *one) {
                         let act = Act::Do(Job::Import(place.path.clone()));
                         Some(Found::new(name, "Take its snippets in", Sign::File, act))
                     } else {
@@ -1929,7 +2614,7 @@ impl Tools {
             if lines.is_empty() {
                 lines.push(Found::new(
                     "Type the file after it",
-                    "What Raycast writes out (.json), Espanso's (.yml), or a table (.csv)",
+                    "From Raycast, Alfred, TextExpander, Espanso, macOS, or a table (.csv)",
                     Sign::Text,
                     Act::Nothing,
                 ));
@@ -2074,6 +2759,62 @@ impl Tools {
                 words.iter().all(|word| all.contains(word))
             })
             .map(of_script)
+            .collect()
+    }
+
+    /// A command of an extension's with what was typed after it.
+    fn of_pack(&self, command: &packs::Command, given: &str) -> Found {
+        let asks = command
+            .argument
+            .as_ref()
+            .filter(|(_, optional)| given.is_empty() && !optional);
+        let act = match (asks, command.address(given, &self.copied)) {
+            (Some(_), _) => Act::Type(format!("ext {} ", command.title)),
+            (None, Some(address)) => Act::Open(address),
+            (None, None) => Act::Do(Job::Pack(
+                Box::new(command.clone()),
+                given.to_string(),
+                self.copied.clone(),
+            )),
+        };
+        let detail = match asks {
+            Some((name, _)) => format!("{}  \u{b7}  Then type: {name}", command.pack),
+            None if given.is_empty() => command.pack.clone(),
+            None => format!("{}  \u{b7}  {given}", command.pack),
+        };
+        Found {
+            sure: command.sure && asks.is_none(),
+            ..Found::new(command.title.clone(), detail, Sign::Script, act)
+        }
+    }
+
+    fn extensions(&mut self, typed: &str) -> Vec<Found> {
+        let lower = typed.to_lowercase();
+        for command in self.packs.iter().filter(|one| one.argument.is_some()) {
+            let rest = lower.strip_prefix(&command.title.to_lowercase());
+            if let Some(rest) = rest.filter(|rest| rest.starts_with(' ')) {
+                let rest = typed.get(typed.len() - rest.len()..).unwrap_or("");
+                return vec![self.of_pack(command, rest.trim())];
+            }
+        }
+        if self.packs.is_empty() {
+            let folder = packs_folder(&self.setting.config).display().to_string();
+            return vec![Found::new(
+                "No extensions yet",
+                format!("Put a folder with a gevrek.toml into {folder}"),
+                Sign::Script,
+                Act::Copy(folder),
+            )];
+        }
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        self.packs
+            .iter()
+            .filter(|one| {
+                let all = format!("{} {} {}", one.title, one.pack, one.keywords.join(" "));
+                let all = all.to_lowercase();
+                words.iter().all(|word| all.contains(word))
+            })
+            .map(|one| self.of_pack(one, ""))
             .collect()
     }
 
@@ -2348,6 +3089,10 @@ fn of_process(id: u32, name: &str, title: &str, detail: String) -> Found {
         more: vec![
             ("Ask it to end".to_string(), end(false)),
             ("End it at once".to_string(), end(true)),
+            (
+                "End it and start it again".to_string(),
+                Act::Do(Job::Restart(id, name.to_string())),
+            ),
             ("Copy its number".to_string(), Act::Copy(id.to_string())),
         ],
         ..Found::new(title, detail, Sign::Program, end(false))
@@ -2484,6 +3229,112 @@ mod tests {
             panic!()
         };
         assert_eq!(arguments, &["living room"]);
+    }
+
+    #[test]
+    fn a_sum_is_answered_without_a_launcher_too() {
+        let asked = |typed: &str| ask(Setting::default(), Value::Null, typed, Duration::ZERO);
+        assert_eq!(asked("20% off 150")[0].act, Act::Copy("120".to_string()));
+        assert_eq!(asked("12*12")[0].title, "144");
+    }
+
+    #[test]
+    fn two_windows_are_put_beside_each_other_and_go_back() {
+        let mut tools = tools();
+        let found = tools.asked("window beside").unwrap();
+        assert_eq!(found.len(), 1);
+        let Act::Dispatch(commands) = &found[0].act else {
+            panic!()
+        };
+        let moved = commands
+            .iter()
+            .filter(|one| one["command"] == "move_window");
+        let ids: Vec<u64> = moved
+            .filter_map(|one| one["selector"]["value"].as_u64())
+            .collect();
+        assert_eq!(ids, [7, 8]);
+        assert!(tools.asked("window beside nobody").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_devices_are_listed_by_their_kind_and_the_one_in_use_is_marked() {
+        let mut tools = tools();
+        assert!(tools.asked("sound ").unwrap().is_empty());
+        tools.setting.system = Some(System {
+            devices: || {
+                let one = |name: &str, on, by| Switched {
+                    name: name.to_string(),
+                    detail: String::new(),
+                    on,
+                    by,
+                };
+                vec![
+                    one("Speakers", true, Switch::Output(1)),
+                    one("Kopfh\u{f6}rer", false, Switch::Output(2)),
+                    one("Mouse", false, Switch::Device("00".to_string(), true)),
+                ]
+            },
+            switch: |switch| Err(format!("{switch:?}")),
+            words: |picture| Ok(picture.len().to_string()),
+            load: || vec![("Processor".to_string(), "5 %".to_string())],
+            installed: || vec![("Tool".to_string(), String::new(), "un.exe".to_string())],
+            take_off: |how| Err(how.to_string()),
+            menu: |_| {
+                vec![Pressed {
+                    kind: 0,
+                    path: vec!["File".to_string(), "Save".to_string()],
+                    keys: "Ctrl+S".to_string(),
+                }]
+            },
+            tabs: |_| Vec::new(),
+            press: |_, _| Ok(()),
+            program: |_| None,
+        });
+        let found = waited(&mut tools, "sound ");
+        assert_eq!(titles(&found), ["\u{2713} Speakers", "Kopfh\u{f6}rer"]);
+        let found = tools.asked("sound kopfho").unwrap();
+        let Act::Do(job) = found[0].act.clone() else {
+            panic!()
+        };
+        let said = job.run(&tools.setting).unwrap_err();
+        assert_eq!(said, "Output(2)");
+        assert_eq!(titles(&tools.asked("bluetooth ").unwrap()), ["Mouse"]);
+        // A menu's item is found by its way, and its window gets the
+        // keyboard before it is pressed.
+        let found = waited(&mut tools, "menu file save");
+        assert_eq!(titles(&found), ["Save"]);
+        assert!(found[0].detail.contains("Ctrl+S"));
+        let Act::All(acts) = &found[0].act else {
+            panic!()
+        };
+        assert!(matches!(&acts[0], Act::Dispatch(all) if all[0]["command"] == "focus_window"));
+        assert!(matches!(&acts[1], Act::Do(Job::Press(7, _))));
+        assert!(tools.asked("menu nothing").unwrap().is_empty());
+        let read = Job::Read(vec![0; 3].into()).run(&tools.setting);
+        assert_eq!(read, Ok(Told::Copy("3".to_string())));
+    }
+
+    #[test]
+    fn an_extension_asks_for_what_it_needs_and_what_is_used_goes_first() {
+        let mut tools = tools();
+        let pack = "schema = 1\nslug = \"a\"\ntitle = \"Work\"\n[[commands]]\nname = \"t\"\ntitle = \"Open ticket\"\nurl = \"https://t/{arg}\"\narg = \"Number\"\n[[commands]]\nname = \"b\"\ntitle = \"Open board\"\nurl = \"https://b\"\n";
+        tools.packs = packs::read(pack, Path::new("x")).unwrap();
+        let ticket = &tools.after("open")[0];
+        assert_eq!(ticket.act, Act::Type("ext Open ticket ".into()));
+        let found = tools.asked("ext open ticket 7 a").unwrap();
+        assert_eq!(found[0].act, Act::Open("https://t/7%20a".into()));
+        tools.chosen(&Act::Open("https://b".into()), "Open board");
+        assert_eq!(tools.after("open")[0].title, "Open board");
+    }
+
+    #[test]
+    fn an_emoji_that_is_used_often_goes_first_and_no_text_is_remembered() {
+        let mut tools = tools();
+        tools.chosen(&Act::Copy("\u{1f375}".into()), "Tea");
+        let found = tools.asked("emoji ").unwrap();
+        assert_eq!(found[0].act, Act::Copy("\u{1f375}".into()));
+        tools.chosen(&Act::Copy("a password".into()), "a password");
+        assert_eq!(tools.used.count("a password"), 0);
     }
 
     #[test]
@@ -2625,7 +3476,7 @@ mod tests {
         let mut tools = Tools::new(Setting::default(), String::new(), desk(10));
         let half = tools.asked("window left half").unwrap().remove(0);
         assert_ne!(half.title, "As it was before");
-        tools.chosen(&half.act);
+        tools.chosen(&half.act, "Left half");
         let mut tools = Tools::new(Setting::default(), String::new(), desk(0));
         let back = tools.asked("window ").unwrap().remove(0);
         assert_eq!(back.title, "As it was before");

@@ -116,6 +116,8 @@ gevrek-server = { path = "crates/server" }
 gevrek-update = { path = "crates/update" }
 # The zones' own JSON, which `gevrek zones` reads and prints.
 gevrek-zones = { path = "crates/zones" }
+# What an address of gevrek's asks for (`gevrek open`).
+gevrek-launch = { path = "crates/launch" }
 
 # Workspace dependencies
 tonic = { workspace = true }

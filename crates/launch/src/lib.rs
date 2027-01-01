@@ -10,23 +10,41 @@ pub mod colour;
 pub mod copies;
 pub mod dates;
 pub mod emoji;
+pub mod expand;
 pub mod files;
 pub mod frames;
 pub mod imports;
 pub mod inspect;
 pub mod layouts;
+pub mod links;
 pub mod machine;
 pub mod notes;
 pub mod numbers;
+pub mod packs;
 pub mod processes;
 pub mod scripts;
 pub mod snippets;
 pub mod space;
 pub mod spots;
+pub mod sums;
 pub mod text;
 pub mod timers;
 pub mod tools;
+pub mod used;
 pub mod web;
+
+/// Write a file beside itself and put it in its place: it is whole, or as
+/// it was.
+pub(crate) fn write_whole(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension(format!("{}.new", std::process::id()));
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, file).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
+}
 
 /// An answer to what was typed.
 #[derive(Debug, Clone, PartialEq, Eq)]

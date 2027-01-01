@@ -11,11 +11,15 @@ log = { workspace = true }
 dirs = { workspace = true }
 # Icons: pictures (PNG) and drawings (SVG).
 # (JPEG and WebP: the pictures small pictures of files are made of.)
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+# (BMP: how Windows has a picture on its clipboard.)
+rqrr = { version = "0.12.0", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 resvg = { version = "0.51.0", default-features = false }
 # The zones' backends: the trait they answer, and what passes through it.
 gevrek-zones = { path = "../zones" }
 gevrek-model = { path = "../model" }
+# Names as one types them: without accents.
+gevrek-letters = { path = "../letters" }
 # (What the window manager says of the displays, as the shell has it.)
 serde_json = { workspace = true }
 # (The programs pinned to the panels, as their file has them.)
@@ -74,6 +78,10 @@ windows = { workspace = true, features = [
     "Foundation_Collections",
     # (What is playing: the sessions players have with the system.)
     "Media_Control",
+    # (The words in a picture.)
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Globalization",
     "Storage_Streams",
     "Win32_System_IO",
     # (The names of the devices to play on.)
@@ -116,3 +124,6 @@ notify = { version = "9.0.1", default-features = false }
 # system's calls back (the sound's changes) is written with a macro that
 # names it so.
 windows-core = "0.101.0"
+
+[dev-dependencies]
+qrcode = { version = "0.14", default-features = false }

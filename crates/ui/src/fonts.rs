@@ -247,9 +247,28 @@ pub fn install(ctx: &egui::Context, settings: &Settings, area: Option<Area>) {
                 .push("symbols".to_owned());
         }
     }
+    // The newer emoji, in the launcher, which lists them all: in one colour,
+    // from Windows' own font. (The others' have pictures and no outlines.)
+    if area == Some(Area::Launcher) {
+        if let Some(bytes) = emoji_font() {
+            let name = "emoji".to_owned();
+            let data = egui::FontData::from_static(bytes);
+            fonts.font_data.insert(name.clone(), data.into());
+            let behind = fonts.families.entry(FontFamily::Proportional).or_default();
+            behind.push(name);
+        }
+    }
     // (Families of their own are added over these again, by `with_families`.)
     ctx.data_mut(|data| data.insert_temp(base_id(), Base(fonts.clone())));
     ctx.set_fonts(fonts);
+}
+
+fn emoji_font() -> Option<&'static [u8]> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let root = std::env::var_os("SystemRoot")?;
+    file(&Path::new(&root).join("Fonts").join("seguiemj.ttf"))
 }
 
 /// The fonts [`install`] put into a context, before [`with_families`]

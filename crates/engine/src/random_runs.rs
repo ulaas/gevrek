@@ -86,7 +86,7 @@ fn display_changed(core: &mut WmCore, desktop: &mut FakeDesktop, there: bool) {
 
 /// Commands that reach outside the engine (a file of the person's, a
 /// program started, the session ended): not for a run of chance.
-pub(crate) const LEFT_OUT: [&str; 20] = [
+pub(crate) const LEFT_OUT: [&str; 21] = [
     // (Every window is shown, wherever it is: for when something went
     // wrong, and not a state the desktop is kept in.)
     "restore_windows",
@@ -94,6 +94,7 @@ pub(crate) const LEFT_OUT: [&str; 20] = [
     "shell",
     "notify",
     "osd",
+    "launcher",
     "quit",
     "save_resize",
     "load_resize",

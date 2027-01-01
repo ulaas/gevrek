@@ -41,16 +41,9 @@ pub fn load(file: &Path) -> std::io::Result<Vec<Snippet>> {
     }
 }
 
-/// Written beside it and put in its place: whole, or as it was.
+/// Keep them in their file.
 pub fn save(file: &Path, snippets: &[Snippet]) -> std::io::Result<()> {
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let new = file.with_extension(format!("{}.new", std::process::id()));
-    std::fs::write(&new, serde_json::to_string_pretty(snippets)?)?;
-    std::fs::rename(&new, file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&new);
-    })
+    crate::write_whole(file, &serde_json::to_string_pretty(snippets)?)
 }
 
 /// Those that are found, the best first; every one for nothing typed.

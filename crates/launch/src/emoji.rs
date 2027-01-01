@@ -72,13 +72,17 @@ pub fn toned(emoji: &str, tone: char) -> String {
     out
 }
 
+/// Whether a text is one of them, in whatever tone.
+pub fn is_one(text: &str) -> bool {
+    let known = |one: &str| ALL.iter().any(|emoji| emoji.emoji == one);
+    let toneless = |letter: &char| !('\u{1f3fb}'..='\u{1f3ff}').contains(letter);
+    known(text) || known(&text.chars().filter(toneless).collect::<String>())
+}
+
 /// Those that `typed` finds, the best first; every one for nothing typed.
 pub fn find(typed: &str) -> Vec<Emoji> {
-    let typed = typed
-        .trim()
-        .trim_matches(':')
-        .to_lowercase()
-        .replace('_', " ");
+    let typed = typed.trim().trim_matches(':').replace('_', " ");
+    let typed = gevrek_letters::plain(&typed);
     if typed.is_empty() {
         return ALL.clone();
     }
@@ -87,7 +91,7 @@ pub fn find(typed: &str) -> Vec<Emoji> {
         .iter()
         .enumerate()
         .filter_map(|(at, emoji)| {
-            let name = emoji.name.to_lowercase();
+            let name = gevrek_letters::plain(emoji.name);
             if name == typed || emoji.emoji == typed {
                 return Some((0, at));
             }

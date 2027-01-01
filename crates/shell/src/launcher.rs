@@ -14,7 +14,7 @@
 //! every system; each system's half of the shell opens the surface it is
 //! drawn on, gives it the icons, and carries out what was chosen.
 
-use crate::answers;
+use gevrek_launch::sums as answers;
 use gevrek_launch::tools::{self, Act, Found, Sign, Tools};
 use gevrek_model::settings::LauncherProfile;
 use gevrek_system::apps::App;
@@ -62,6 +62,18 @@ pub struct Entry {
     pub glyph: String,
     /// It cannot be taken back: chosen twice.
     pub sure: bool,
+    /// A picture drawn in place of an icon.
+    pub picture: Option<Pictured>,
+    /// The file it is, whose beginning is shown beside the list.
+    pub file: Option<Pictured>,
+}
+
+/// A picture of a line's own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Pictured {
+    /// One that was copied, by its number.
+    Copied(u64),
+    File(std::path::PathBuf),
 }
 
 impl Entry {
@@ -326,7 +338,7 @@ struct Results {
     query: Option<String>,
     actions: Option<String>,
     hits: Vec<Hit>,
-    answer: Option<answers::Answer>,
+    answer: Option<gevrek_launch::Answer>,
     /// What the tools found: `Hit::Found` counts in it.
     found: Vec<Found>,
     /// How many of them stand before the programs.
@@ -372,6 +384,8 @@ pub struct Launcher {
     others_of: Option<(Found, usize)>,
     /// The line that was chosen once and wants to be chosen again.
     armed: Option<Entry>,
+    /// The list was asked for though nothing is typed (`compact`).
+    opened: bool,
     /// When the lines were made, for those that change by themselves.
     made: std::time::Instant,
 }
@@ -535,19 +549,25 @@ impl Launcher {
             tools: Tools::default(),
             others_of: None,
             armed: None,
+            opened: false,
             made: std::time::Instant::now(),
         }
     }
 
     /// With the tools, which are told what was copied last and what the
-    /// window manager says of its displays and windows.
-    pub fn with_tools(mut self, wm: Option<&Value>, gap: i32) -> Self {
+    /// window manager says of its displays and windows. `shots`: where
+    /// pictures of the screen go, where that is not the usual folder.
+    pub fn with_tools(mut self, wm: Option<&Value>, gap: i32, shots: &str) -> Self {
         let mut setting = tools::Setting::usual(
             gevrek_model::paths::config_dir(),
             gevrek_model::paths::cache_dir(),
             &self.profile.folders,
             &self.profile.ignored,
         );
+        setting.state = gevrek_model::paths::state_dir();
+        setting.system = Some(system());
+        setting.gifs_key = self.profile.gifs_key.clone();
+        setting.shots_also(shots);
         setting.online = self.profile.online;
         setting.gap = gap;
         setting.calendars = self.profile.calendars.clone();
@@ -555,6 +575,27 @@ impl Launcher {
         self.tools = Tools::new(setting, copied, wm.cloned().unwrap_or_default());
         self.invalidate();
         self
+    }
+
+    /// The first line `typed` finds, to be carried out without the launcher
+    /// being seen. `None`: there is none, or one that is to be looked at
+    /// first (it cannot be taken back, only tells something, or wants more
+    /// typed).
+    pub fn first_of(&mut self, typed: &str) -> Option<Asked> {
+        self.typed = typed.to_string();
+        let first = self.entries().first()?.clone();
+        let to_see = first.sure || first.types.is_some() || first.act == Some(Act::Nothing);
+        if to_see {
+            return None;
+        }
+        if let Some(act) = &first.act {
+            self.tools.chosen(act, &first.title);
+        }
+        Some(Asked {
+            run: Some(first),
+            typed: typed.to_string(),
+            ..Default::default()
+        })
     }
 
     /// Where the tools' things are, for what is done beside the drawing.
@@ -571,6 +612,13 @@ impl Launcher {
             .retain(|link| link.is_address() && !link.keyword.trim().is_empty());
         self.invalidate();
         self
+    }
+
+    /// Whether it is left out of pictures of the screen.
+    // (On Linux a layer rule of the compositor's does it.)
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn is_private(&self) -> bool {
+        self.profile.private
     }
 
     /// With the machines whose programs are found after their names.
@@ -938,12 +986,19 @@ impl Launcher {
             // it, after an application that is called so.
             if let Some((link, _)) = self.link_of(typed) {
                 hits.insert(if named { 1 } else { 0 }, Hit::Link(link));
-            } else if let Some(link) = self.profile.links.iter().position(|link| {
-                link.keyword
-                    .trim()
-                    .eq_ignore_ascii_case(self.profile.search_with.trim())
-            }) {
-                hits.push(Hit::Search(link));
+            } else {
+                // (Each that is named, in that order.)
+                let wanted = self.profile.search_with.split_whitespace();
+                hits.extend(
+                    wanted
+                        .filter_map(|word| {
+                            self.profile
+                                .links
+                                .iter()
+                                .position(|link| link.keyword.trim().eq_ignore_ascii_case(word))
+                        })
+                        .map(Hit::Search),
+                );
             }
             // (After what is here: Tab takes it wherever it stands.)
             let at = hits.len().min(1);
@@ -984,7 +1039,7 @@ impl Launcher {
             return Default::default();
         }
         if let Some(words) = typed.strip_prefix(':') {
-            return (self.tools.copies(&self.copied, words), 0, false);
+            return (self.copies(words), 0, false);
         }
         if let Some(words) = typed.strip_prefix('>') {
             let words = words.trim().to_lowercase();
@@ -1011,6 +1066,38 @@ impl Launcher {
         (found, first, false)
     }
 
+    /// What was copied: the texts, and the pictures where they came among
+    /// them (`: pictures`: those alone).
+    fn copies(&self, words: &str) -> Vec<Found> {
+        use gevrek_system::{clipboard, copied_pictures};
+        let mut found = self.tools.copies(&self.copied, words);
+        for one in &mut found {
+            let look = match &one.act {
+                Act::Copy(text) if clipboard::has_look(text) => text.clone(),
+                _ => continue,
+            };
+            let plain = ("Copy it without its look".to_string(), Act::Plain(look));
+            one.more.insert(0, plain);
+        }
+        let (kind, rest) = gevrek_launch::copies::asked(words);
+        if !rest.is_empty() || !matches!(kind, None | Some("pictures")) {
+            return found;
+        }
+        // (From the last to the first: of two before the same text the
+        // newer one ends up first.)
+        for picture in copied_pictures::all().into_iter().rev() {
+            let before =
+                |one: &Found| matches!(&one.act, Act::Copy(text) if *text == picture.before);
+            let at = found.iter().position(before).unwrap_or(0);
+            let at = found[..at]
+                .iter()
+                .rposition(|one| !matches!(one.sign, Sign::Picture(_)))
+                .map_or(0, |last| last + 1);
+            found.insert(at, found_of_picture(&picture));
+        }
+        found
+    }
+
     fn entry_of_found(&self, found: &Found) -> Entry {
         use theme::icons;
         let mut entry = Entry {
@@ -1029,11 +1116,24 @@ impl Launcher {
                 Sign::Machine => icons::DESKTOP,
                 Sign::Window => icons::APP_WINDOW,
                 Sign::Copied => icons::CLIPBOARD_TEXT,
+                Sign::Picture(_) | Sign::Image(_) => icons::IMAGE,
+                Sign::Sound => icons::SPEAKER_HIGH,
+                Sign::Bluetooth => icons::BLUETOOTH,
             }),
             ..Default::default()
         };
         if let Sign::Emoji(emoji) = &found.sign {
             entry.glyph.clone_from(emoji);
+        }
+        match &found.sign {
+            Sign::Picture(id) => entry.picture = Some(Pictured::Copied(*id)),
+            Sign::Image(file) => entry.picture = Some(Pictured::File(file.clone())),
+            Sign::File => {
+                if let Act::Open(path) = &found.act {
+                    entry.file = Some(Pictured::File(path.into()));
+                }
+            }
+            _ => {}
         }
         entry.does(found.act.clone());
         entry
@@ -1083,7 +1183,7 @@ impl Launcher {
             }
             Hit::Answer => {
                 let answer = self.results.answer.clone();
-                let answer = answer.unwrap_or(answers::Answer {
+                let answer = answer.unwrap_or(gevrek_launch::Answer {
                     text: String::new(),
                     question: String::new(),
                 });
@@ -1358,6 +1458,391 @@ pub enum News {
     },
     /// A text for the clipboard.
     Copy(String),
+    /// The notifications on the screen go.
+    PutAway,
+    Confetti,
+    /// The launcher itself opens, or goes (a key pressed twice).
+    #[cfg(windows)]
+    Toggle,
+}
+
+fn found_of_picture(picture: &gevrek_system::copied_pictures::Picture) -> Found {
+    let size = picture.png.len();
+    let size = match size >> 10 {
+        0 => format!("{size} B"),
+        kilo if kilo < 1024 => format!("{kilo} KB"),
+        kilo => format!("{:.1} MB", kilo as f32 / 1024.0),
+    };
+    Found {
+        title: format!("Picture, {} \u{d7} {}", picture.width, picture.height),
+        detail: format!("Put back on the clipboard  \u{b7}  {size}"),
+        sign: Sign::Picture(picture.id),
+        act: Act::Picture(picture.id),
+        more: vec![
+            (
+                "Copy the words in it".to_string(),
+                Act::Do(tools::Job::Read(picture.png.clone())),
+            ),
+            ("Forget it".to_string(), Act::ForgetPicture(picture.id)),
+        ],
+        ..Default::default()
+    }
+}
+
+/// What is shown of a line beside the list, or in place of its icon.
+#[derive(Clone)]
+enum Shown {
+    Picture(egui::TextureHandle),
+    Text(String),
+}
+
+/// The side of a small picture, and the most of a large one, in dots.
+const SMALL: u32 = 60;
+const LARGE: u32 = 560;
+
+/// How much of a file's text is shown, in bytes.
+const SHOWN_TEXT: u64 = 3000;
+
+/// A line's picture, small or large, or the beginning of its file's text;
+/// kept with the surface it is drawn on. Made beside the drawing; until it
+/// is there, there is none.
+fn shown_of(context: &egui::Context, of: &Pictured, large: bool) -> Option<Shown> {
+    use std::sync::{Arc, Mutex};
+    enum Read {
+        Picture(egui::ColorImage),
+        Text(String),
+    }
+    type Made = Arc<Mutex<Option<Read>>>;
+    let key = egui::Id::unique(("a line's picture", of, large));
+    if let Some(known) = context.data(|data| data.get_temp::<Shown>(key)) {
+        return Some(known);
+    }
+    let asked = context.data(|data| data.get_temp::<Made>(key));
+    let Some(asked) = asked else {
+        let made = Made::default();
+        context.data_mut(|data| data.insert_temp(key, made.clone()));
+        let (context, of) = (context.clone(), of.clone());
+        std::thread::spawn(move || {
+            let read = match picture_in(&of, large) {
+                Some(picture) => Some(Read::Picture(picture)),
+                None if large => text_in(&of).map(Read::Text),
+                None => None,
+            };
+            *made.lock().unwrap_or_else(|error| error.into_inner()) = read;
+            context.request_repaint();
+        });
+        return None;
+    };
+    let read = asked
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()?;
+    let shown = match read {
+        Read::Picture(picture) => Shown::Picture(context.load_texture(
+            "a line's picture",
+            picture,
+            egui::TextureOptions::LINEAR,
+        )),
+        Read::Text(text) => Shown::Text(text),
+    };
+    context.data_mut(|data| data.insert_temp(key, shown.clone()));
+    Some(shown)
+}
+
+fn small_picture(context: &egui::Context, of: &Pictured) -> Option<egui::TextureHandle> {
+    match shown_of(context, of, false)? {
+        Shown::Picture(picture) => Some(picture),
+        Shown::Text(_) => None,
+    }
+}
+
+/// A whole picture, or the middle of it where it is small. (All of a wide
+/// one would be a thin line.)
+fn picture_in(of: &Pictured, large: bool) -> Option<egui::ColorImage> {
+    let bytes = match of {
+        Pictured::Copied(id) => gevrek_system::copied_pictures::of(*id)?.png,
+        Pictured::File(file) => {
+            // (A photograph, and not a whole map; what is no picture by
+            // its name is not read whole.)
+            image::ImageFormat::from_path(file).ok()?;
+            if std::fs::metadata(file).ok()?.len() > 40 << 20 {
+                return None;
+            }
+            std::fs::read(file).ok()?.into()
+        }
+    };
+    let whole = image::load_from_memory(&bytes).ok()?;
+    let made = if large {
+        if whole.width() > LARGE || whole.height() > LARGE {
+            whole.thumbnail(LARGE, LARGE)
+        } else {
+            whole
+        }
+    } else {
+        let small = whole.thumbnail(4 * SMALL, 4 * SMALL);
+        small.resize_to_fill(SMALL, SMALL, image::imageops::FilterType::Triangle)
+    };
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [made.width() as usize, made.height() as usize],
+        &made.to_rgba8(),
+    ))
+}
+
+/// The beginning of a file, where it is a text.
+fn text_in(of: &Pictured) -> Option<String> {
+    use std::io::Read;
+    let Pictured::File(file) = of else {
+        return None;
+    };
+    // (Not a pipe or a device, which may never end.)
+    if !std::fs::metadata(file).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(file).ok()?;
+    file.take(SHOWN_TEXT).read_to_end(&mut bytes).ok()?;
+    // (The last letter may be cut.)
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(error) if bytes.len() - error.valid_up_to() < 4 => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    let is_text = !text.contains('\0') && !text.trim().is_empty();
+    is_text.then(|| text.replace('\t', "    "))
+}
+
+/// What a line has to show beside the list: its picture, its file, or a
+/// copied text that is longer than a line.
+fn beside(context: &egui::Context, entry: &Entry) -> Option<Shown> {
+    if let Some(of) = entry.picture.as_ref().or(entry.file.as_ref()) {
+        return shown_of(context, of, true);
+    }
+    let text = entry.copy.as_ref().filter(|_| entry.glyph.is_empty())?;
+    let is_long = text.trim().contains('\n') || text.chars().nth(70).is_some();
+    is_long.then(|| Shown::Text(text.chars().take(SHOWN_TEXT as usize).collect()))
+}
+
+/// The rest of the chosen line's name, where what is typed is its
+/// beginning: shown after it, and taken with Tab.
+fn rest_of(typed: &str, entry: &Entry) -> Option<String> {
+    if typed.trim().is_empty() || entry.app.is_none() {
+        return None;
+    }
+    let mut name = entry.title.chars();
+    for letter in typed.chars() {
+        if !name.next()?.to_lowercase().eq(letter.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(name.collect()).filter(|rest: &String| !rest.is_empty())
+}
+
+/// What the tools ask of the system.
+fn system() -> tools::System {
+    use gevrek_system::{bluetooth, sound};
+    use tools::{Switch, Switched};
+    fn devices() -> Vec<Switched> {
+        let mixer = sound::mixer();
+        let of = |all: Vec<sound::Output>, detail: &str, by: fn(u32) -> Switch| {
+            let detail = detail.to_string();
+            all.into_iter().map(move |one| Switched {
+                name: one.name,
+                detail: detail.clone(),
+                on: one.chosen,
+                by: by(one.id),
+            })
+        };
+        let mut found: Vec<Switched> = of(mixer.outputs, "To play on", Switch::Output).collect();
+        found.extend(of(mixer.inputs, "To record from", Switch::Input));
+        if let Some(bluetooth) = bluetooth::read() {
+            found.push(Switched {
+                name: "Bluetooth".to_string(),
+                detail: if bluetooth.powered {
+                    "Switch it off"
+                } else {
+                    "Switch it on"
+                }
+                .to_string(),
+                on: bluetooth.powered,
+                by: Switch::Radio(!bluetooth.powered),
+            });
+            if bluetooth.powered && bluetooth::can_connect() {
+                found.extend(bluetooth.devices.into_iter().map(|one| {
+                    Switched {
+                        detail: if one.connected {
+                            "Let it go"
+                        } else {
+                            "Connect it"
+                        }
+                        .to_string(),
+                        on: one.connected,
+                        by: Switch::Device(one.address, !one.connected),
+                        name: one.name,
+                    }
+                }));
+            }
+        }
+        found
+    }
+    fn switch(what: &Switch) -> Result<(), String> {
+        let done = match what {
+            Switch::Output(id) => sound::choose_output(*id),
+            Switch::Input(id) => sound::choose_input(*id),
+            Switch::Radio(on) => {
+                bluetooth::set_power(*on);
+                true
+            }
+            Switch::Device(address, on) => {
+                bluetooth::connect(address, *on);
+                true
+            }
+        };
+        done.then_some(())
+            .ok_or_else(|| "The system did not take it".to_string())
+    }
+    fn load() -> Vec<(String, String)> {
+        use gevrek_system::status;
+        // (The processor is told by what it did in between.)
+        let mut before = None;
+        status::load(&mut before);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut found = Vec::new();
+        if let Some(load) = status::load(&mut before) {
+            found.push(("Processor".to_string(), format!("{} %", load.processor)));
+            found.push(("Memory".to_string(), format!("{} %", load.memory)));
+        }
+        if let Some(battery) = status::battery() {
+            found.push(("Battery".to_string(), format!("{} %", battery.percent)));
+        }
+        found
+    }
+    fn installed() -> Vec<(String, String, String)> {
+        #[cfg(windows)]
+        {
+            let all = gevrek_system::installed::all().into_iter();
+            all.map(|one| (one.name, one.detail, one.remove)).collect()
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
+        }
+    }
+    fn take_off(how: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            gevrek_system::installed::remove(how)
+        }
+        #[cfg(not(windows))]
+        {
+            Err(format!("{how} is not known here"))
+        }
+    }
+    #[cfg(windows)]
+    fn pressed(all: Vec<gevrek_system::controls::Control>) -> Vec<tools::Pressed> {
+        let all = all.into_iter().map(|one| tools::Pressed {
+            kind: one.kind as u8,
+            path: one.path,
+            keys: one.keys,
+        });
+        all.collect()
+    }
+    #[cfg(windows)]
+    fn menu(window: u64) -> Vec<tools::Pressed> {
+        pressed(gevrek_system::controls::menu(window))
+    }
+    #[cfg(windows)]
+    fn tabs(window: u64) -> Vec<tools::Pressed> {
+        pressed(gevrek_system::controls::tabs(window))
+    }
+    #[cfg(windows)]
+    fn press(window: u64, what: &tools::Pressed) -> Result<(), String> {
+        use gevrek_system::controls::{Control, Kind};
+        let kinds = [Kind::Menu, Kind::Drawn, Kind::Tab];
+        let kind = kinds.into_iter().find(|kind| *kind as u8 == what.kind);
+        let control = Control {
+            kind: kind.ok_or("It is not known what that is")?,
+            path: what.path.clone(),
+            keys: what.keys.clone(),
+        };
+        gevrek_system::controls::press(window, &control)
+    }
+    // (Other systems' windows are not asked.)
+    #[cfg(not(windows))]
+    fn menu(_: u64) -> Vec<tools::Pressed> {
+        Vec::new()
+    }
+    #[cfg(not(windows))]
+    use menu as tabs;
+    #[cfg(not(windows))]
+    fn press(_: u64, _: &tools::Pressed) -> Result<(), String> {
+        Err("Other programs' windows are not pressed here".to_string())
+    }
+    fn program(process: u32) -> Option<std::path::PathBuf> {
+        #[cfg(windows)]
+        {
+            let path = gevrek_system::sound::program_of(process);
+            (!path.is_empty()).then(|| path.into())
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::read_link(format!("/proc/{process}/exe")).ok()
+        }
+    }
+    tools::System {
+        devices,
+        switch,
+        words: gevrek_system::read_picture::words,
+        load,
+        installed,
+        take_off,
+        menu,
+        tabs,
+        press,
+        program,
+    }
+}
+
+/// Copy the words in the next picture that is copied: a part of the screen
+/// is being chosen.
+pub fn read_next_picture(setting: tools::Setting, tell: impl FnOnce(News) + Send + 'static) {
+    use gevrek_system::copied_pictures::all;
+    use std::time::{Duration, Instant};
+    let newest = || {
+        all()
+            .first()
+            .map(|picture| (picture.id, picture.before.clone()))
+    };
+    let known = newest();
+    std::thread::spawn(move || {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(100));
+            if newest() != known {
+                if let Some(picture) = all().into_iter().next() {
+                    work(tools::Job::Read(picture.png), setting, tell);
+                }
+                return;
+            }
+        }
+    });
+}
+
+/// Copy the colour under the pointer once Ctrl is pressed.
+#[cfg(windows)]
+pub fn pick_colour(tell: impl Fn(News) + Send + 'static) {
+    std::thread::spawn(move || {
+        tell(News::Say {
+            title: "Pick a colour".to_string(),
+            text: "Point at it and press Ctrl; Escape leaves".to_string(),
+            stays: false,
+        });
+        match gevrek_system::read_picture::colour_at_pointer() {
+            Ok(colour) => tell(News::Copy(colour)),
+            Err(why) => log::debug!("{why}"),
+        }
+    });
 }
 
 /// Remember what is copied by what the settings say.
@@ -1366,6 +1851,110 @@ pub fn remember_by(profile: &LauncherProfile) {
         remembered: profile.copies.clamp(1, 1000) as usize,
         not: profile.copies_not.clone(),
         secrets: profile.copies_secrets,
+        not_from: profile.copies_not_from.clone(),
+        saved: profile.copies_saved,
+    });
+    #[cfg(windows)]
+    expand_by(profile.expand);
+}
+
+/// Hear a key that is pressed twice and make Caps Lock four keys, or no
+/// longer.
+#[cfg(windows)]
+pub fn keys_by(profile: &LauncherProfile, twice: impl FnMut() + Send + 'static) {
+    use gevrek_model::settings::DoubleTap;
+    use gevrek_system::hyper::{self, Listening, Wanted};
+    use std::sync::Mutex;
+    static KEPT: Mutex<(Wanted, Option<Listening>)> = Mutex::new((
+        Wanted {
+            twice: None,
+            hyper: false,
+        },
+        None,
+    ));
+    let wanted = Wanted {
+        twice: match profile.double_tap {
+            DoubleTap::None => None,
+            DoubleTap::Shift => Some(0x10),
+            DoubleTap::Ctrl => Some(0x11),
+            DoubleTap::Alt => Some(0x12),
+        },
+        hyper: profile.hyper,
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|error| error.into_inner());
+    if kept.0 == wanted {
+        return;
+    }
+    // (The one before is let go of first: two would press the keys twice.)
+    *kept = (wanted, None);
+    if wanted != Wanted::default() {
+        kept.1 = hyper::listen(wanted, twice);
+    }
+}
+
+/// Replace the words of snippets while they are typed, or no longer.
+#[cfg(windows)]
+fn expand_by(wanted: bool) {
+    use gevrek_launch::{expand::Expander, snippets};
+    use gevrek_system::typing::{self, Typed, Typing};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant, SystemTime};
+
+    static KEPT: Mutex<Option<Typing>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|error| error.into_inner());
+    if !wanted || kept.is_some() {
+        if !wanted {
+            *kept = None;
+        }
+        return;
+    }
+    let file = tools::snippets_file(&gevrek_model::paths::config_dir());
+    let mut known: Vec<snippets::Snippet> = Vec::new();
+    let mut expander = Expander::default();
+    let mut read: Option<SystemTime> = None;
+    let mut looked: Option<Instant> = None;
+    *kept = typing::listen(move |typed| {
+        // (The file is looked at now and then: a snippet may be new.)
+        if looked.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
+            looked = Some(Instant::now());
+            let changed = std::fs::metadata(&file)
+                .and_then(|data| data.modified())
+                .ok();
+            if changed != read {
+                read = changed;
+                known = snippets::load(&file).unwrap_or_default();
+                expander = Expander::new(&known);
+            }
+        }
+        let found = match typed {
+            Typed::Letter(letter) => expander.letter(letter),
+            Typed::Back => {
+                expander.back();
+                None
+            }
+            Typed::Else => {
+                expander.forget();
+                None
+            }
+        };
+        let Some(found) = found else {
+            return;
+        };
+        let (text, back) = snippets::filled(
+            &known[found.snippet].text,
+            &snippets::Fill {
+                now: &jiff::ZonedDateTime::now(),
+                clipboard: &gevrek_system::clipboard::newest(),
+                selection: "",
+                arguments: &[],
+            },
+        );
+        let back = if back == 0 {
+            0
+        } else {
+            back + found.after.len()
+        };
+        typing::put(found.erase, &format!("{text}{}", found.after), back);
     });
 }
 
@@ -1498,6 +2087,10 @@ pub fn draw(
     let context = ui.ctx().clone();
     let mut asked = Asked::default();
     let tint = launcher.tint;
+    let icon = &mut |context: &egui::Context, entry: &Entry| match &entry.picture {
+        Some(of) => small_picture(context, of),
+        None => icon(context, entry),
+    };
 
     let pressed =
         |key: egui::Key| context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
@@ -1516,6 +2109,10 @@ pub fn draw(
         completed = launcher
             .remote
             .completed(&launcher.typed)
+            .or_else(|| {
+                let entry = launcher.entries().get(launcher.chosen).cloned()?;
+                rest_of(&launcher.typed, &entry).map(|_| entry.title)
+            })
             .filter(|_| launcher.on_row.is_none() && launcher.actions_of.is_none());
         if completed.is_none() {
             launcher.on_row = tabbed(launcher.on_row, row_len, false);
@@ -1574,15 +2171,20 @@ pub fn draw(
     let ctrl_enter =
         context.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
     let enter = pressed(egui::Key::Enter);
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .stroke(egui::Stroke::new(1.0, palette.border_strong()))
-                .corner_radius(14)
-                .inner_margin(14),
-        )
-        .show(ui, |ui| {
+    // Only the field and its row, until something is typed or the arrows
+    // ask for the list. (The surface keeps its size: a field that jumps
+    // while one types is worse than an empty room under it.)
+    launcher.opened |= down || next || !launcher.typed.is_empty();
+    let small = launcher.profile.compact && !launcher.opened;
+    let frame = egui::Frame::new()
+        .fill(palette.surface)
+        .stroke(egui::Stroke::new(1.0, palette.border_strong()))
+        .corner_radius(14)
+        .inner_margin(14);
+    let mut asked_elsewhere = false;
+    let around = if small { egui::Frame::NONE } else { frame };
+    egui::CentralPanel::default().frame(around).show(ui, |ui| {
+        let inside = |ui: &mut egui::Ui| {
             // The field has the keyboard from the first key on:
             // asked for before it is drawn, not after.
             let field_id = egui::Id::unique("gevrek launcher field");
@@ -1612,6 +2214,7 @@ pub fn draw(
                 })
                 .inner;
             if field.changed() {
+                context.request_repaint();
                 launcher.actions_of = None;
                 launcher.others_of = None;
                 launcher.armed = None;
@@ -1733,7 +2336,7 @@ pub fn draw(
                     }
                     let offset = launcher.results.offset;
                     ui.add_space(8.0);
-                    if count > SHOWN {
+                    if count > SHOWN && !small {
                         if ui
                             .add_enabled(
                                 offset + SHOWN < count,
@@ -1770,10 +2373,40 @@ pub fn draw(
             }
             let entries = launcher.entries();
             let listed = launcher.actions_of.is_none() && launcher.others_of.is_none();
+            let now = entries
+                .get(launcher.chosen)
+                .filter(|_| launcher.on_row.is_none());
+            // What is typed goes on as the chosen line's name (Tab).
+            if let Some(rest) = now
+                .filter(|_| listed)
+                .and_then(|entry| rest_of(&launcher.typed, entry))
+            {
+                let font = egui::FontId::proportional(17.0);
+                let wide = ui.painter().layout_no_wrap(
+                    launcher.typed.clone(),
+                    font.clone(),
+                    palette.faint,
+                );
+                let at = field.rect.left_center() + egui::vec2(wide.size().x, 0.0);
+                if at.x + 40.0 < field.rect.right() {
+                    ui.painter().with_clip_rect(field.rect).text(
+                        at,
+                        egui::Align2::LEFT_CENTER,
+                        rest,
+                        font,
+                        palette.faint,
+                    );
+                }
+            }
+            let shown = now
+                .filter(|_| !small)
+                .and_then(|entry| beside(&context, entry));
             if (enter || gamescope || ctrl_enter) && !asked.close && asked.run.is_none() {
                 asked.run = match launcher.on_row {
                     Some(at) if at < recent.len() => Some(recent[at].clone()),
                     Some(at) => Some(fixed[at - recent.len()].1.clone()),
+                    // (A line that is not shown is not chosen.)
+                    None if small => None,
                     None => entries.get(launcher.chosen).cloned(),
                 };
                 asked.in_gamescope = gamescope;
@@ -1787,12 +2420,25 @@ pub fn draw(
             if over.is_some() {
                 asked.run = over;
             }
-            ui.separator();
-            for (index, entry) in entries.iter().enumerate() {
-                let (rect, response) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 42.0),
-                    egui::Sense::click(),
-                );
+            if !small {
+                ui.separator();
+            }
+            let room = ui.available_rect_before_wrap();
+            let wide = match &shown {
+                Some(shown) => {
+                    let right = egui::Rect::from_min_max(
+                        egui::pos2(room.left() + room.width() * 0.56, room.top()),
+                        room.max,
+                    );
+                    draw_beside(ui, palette, shown, right);
+                    room.width() * 0.56 - 10.0
+                }
+                None => room.width(),
+            };
+            let lines = if small { &[][..] } else { &entries[..] };
+            for (index, entry) in lines.iter().enumerate() {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(wide, 42.0), egui::Sense::click());
                 // (While Tab is on the row, the list's choice is not the
                 // one Enter takes: it is shown fainter.)
                 let chosen = index == launcher.chosen;
@@ -1827,7 +2473,8 @@ pub fn draw(
                             texture.id(),
                             icon_place,
                             whole,
-                            tint.unwrap_or(egui::Color32::WHITE),
+                            tint.filter(|_| entry.picture.is_none())
+                                .unwrap_or(egui::Color32::WHITE),
                         );
                     }
                     None => fallback_icon(ui, icon_place, entry, palette, tint),
@@ -1924,7 +2571,7 @@ pub fn draw(
                     asked.elevated = true;
                 }
             }
-            if entries.is_empty() {
+            if entries.is_empty() && !small {
                 ui.add_space(64.0);
                 ui.vertical_centered(|ui| {
                     let remote = launcher.remote.named(&launcher.typed);
@@ -1958,7 +2605,7 @@ pub fn draw(
             // window stood.
             if let Some(entry) = &asked.run {
                 if let Some(act) = &entry.act {
-                    launcher.tools.chosen(act);
+                    launcher.tools.chosen(act, &entry.title);
                 }
                 let answers = answers_of(launcher);
                 if let Some((question, text)) = answers
@@ -1995,8 +2642,50 @@ pub fn draw(
                 launcher.typed = types;
                 context.request_repaint();
             }
-        });
+        };
+        if small {
+            let drawn = frame.show(ui, inside).response.rect;
+            // (A press under it is a press elsewhere.)
+            let elsewhere = context.input(|input| {
+                let at = input.pointer.interact_pos();
+                input.pointer.any_pressed() && at.is_some_and(|at| !drawn.contains(at))
+            });
+            asked_elsewhere = elsewhere;
+        } else {
+            inside(ui);
+        }
+    });
+    asked.close |= asked_elsewhere;
     asked
+}
+
+/// What the chosen line has to show, in the room beside the list.
+fn draw_beside(ui: &egui::Ui, palette: &theme::Palette, shown: &Shown, room: egui::Rect) {
+    ui.painter().rect_filled(room, 9.0, palette.control);
+    let inner = room.shrink(10.0);
+    match shown {
+        Shown::Picture(picture) => {
+            let size = picture.resolution_vec2();
+            let scale = (inner.width() / size.x)
+                .min(inner.height() / size.y)
+                .min(1.0);
+            let place = egui::Rect::from_center_size(inner.center(), size * scale);
+            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter()
+                .image(picture.id(), place, whole, egui::Color32::WHITE);
+        }
+        Shown::Text(text) => {
+            let text = ui.painter().layout(
+                text.clone(),
+                egui::FontId::proportional(12.5),
+                palette.muted,
+                inner.width(),
+            );
+            ui.painter()
+                .with_clip_rect(inner)
+                .galley(inner.min, text, palette.muted);
+        }
+    }
 }
 
 /// The command that starts an application: its program and arguments, in
@@ -2411,6 +3100,47 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_goes_on_as_the_programs_name() {
+        let named = |title: &str, app: bool| Entry {
+            title: title.to_string(),
+            app: app.then(String::new),
+            ..Default::default()
+        };
+        let rest = |typed: &str, title: &str| rest_of(typed, &named(title, true));
+        assert_eq!(rest("fire", "Firefox").as_deref(), Some("fox"));
+        assert_eq!(
+            rest("\u{fc}b", "\u{dc}bersicht").as_deref(),
+            Some("ersicht")
+        );
+        for (typed, title) in [("", "Firefox"), ("fox", "Firefox"), ("firefox", "Firefox")] {
+            assert_eq!(rest(typed, title), None, "{typed}");
+        }
+        assert_eq!(rest_of("so", &named("Something", false)), None);
+    }
+
+    #[test]
+    fn a_files_beginning_is_shown_where_it_is_a_text() {
+        let folder = std::env::temp_dir().join(format!("gevrek-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let shown = |name: &str, bytes: &[u8]| {
+            let file = folder.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            text_in(&Pictured::File(file))
+        };
+        assert_eq!(
+            shown("a.txt", b"one\n\ttwo").as_deref(),
+            Some("one\n    two")
+        );
+        // (Cut within a letter.)
+        let long = "x".to_string() + &"\u{e9}".repeat(3000);
+        assert!(shown("b.txt", long.as_bytes()).is_some());
+        assert_eq!(shown("c.bin", b"a\0b"), None);
+        assert_eq!(shown("d.bin", &[0xff, 0xfe, 0x41, 0x41, 0x41, 0x41]), None);
+        assert_eq!(text_in(&Pictured::File(folder.clone())), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn a_question_is_answered_first_and_the_answer_is_copied() {
         let mut launcher = configured(vec![app("Files", &["files"], false)]);
         launcher.typed = "20% off 150".to_string();
@@ -2635,6 +3365,24 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_carried_out_unseen_but_not_one_to_be_looked_at() {
+        let mut launcher = configured(vec![app("Firefox", &["firefox"], false)]);
+        let asked = launcher.first_of("firef").expect("a program");
+        assert_eq!(asked.run.unwrap().title, "Firefox");
+        assert_eq!(asked.typed, "firef");
+        assert!(launcher.first_of("timer 5m tea").is_some());
+        for typed in [
+            "> empty the bin",
+            "> shut down",
+            "weather ",
+            "/emoji",
+            "@ nothing",
+        ] {
+            assert!(launcher.first_of(typed).is_none(), "{typed}");
+        }
+    }
+
+    #[test]
     fn what_cannot_be_taken_back_is_chosen_twice() {
         let mut launcher = Launcher::new(Vec::new(), "");
         launcher.typed = "> empty the bin".to_string();
@@ -2670,6 +3418,43 @@ mod tests {
         assert_eq!(titles(&mut launcher, "fierfox")[0], "Firefox");
         // A slip is only looked for where nothing is called so.
         assert_eq!(titles(&mut launcher, "zulu")[0], "Zulu");
+    }
+
+    #[test]
+    fn copied_pictures_are_listed_where_they_came_among_the_texts() {
+        use gevrek_system::{clipboard, copied_pictures};
+        let png = |shade: u8| {
+            let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, 0, 0, 255]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        clipboard::set_newest("older");
+        copied_pictures::remember(png(1));
+        copied_pictures::remember(png(2));
+        clipboard::set_newest("newer");
+        copied_pictures::remember(png(3));
+        let copied = ["newer", "older"].map(str::to_string).to_vec();
+        let launcher = Launcher::new(Vec::new(), "foot").with_copied(copied);
+        let ids: Vec<u64> = copied_pictures::all().iter().map(|one| one.id).collect();
+        let listed: Vec<Sign> = launcher
+            .copies("")
+            .into_iter()
+            .map(|one| one.sign)
+            .collect();
+        let picture = |at: usize| Sign::Picture(ids[at]);
+        assert_eq!(
+            listed[..5],
+            [
+                picture(0),
+                Sign::Copied,
+                picture(1),
+                picture(2),
+                Sign::Copied
+            ]
+        );
+        assert_eq!(launcher.copies("pictures").len(), 3);
+        copied_pictures::forget(None);
     }
 
     #[test]
@@ -2743,7 +3528,8 @@ mod tests {
     ///     GEVREK_LOOK_OUT=launcher.png cargo test -p gevrek-shell \
     ///         launcher_is_drawn_to_be_looked_at -- --ignored
     ///
-    /// `GEVREK_LOOK_TABS=4` presses Tab so many times before the picture.
+    /// `GEVREK_LOOK_TABS=4` presses Tab so many times before the picture,
+    /// `GEVREK_LOOK_COMPACT=1` draws it as `compact` has it.
     #[test]
     #[ignore = "draws a picture to look at: GEVREK_LOOK_OUT=<file>"]
     fn the_launcher_is_drawn_to_be_looked_at() {
@@ -2776,14 +3562,23 @@ mod tests {
         }
         let mut launcher = Launcher::new(apps, "foot")
             .with(Vec::new(), usage)
-            .configured(Default::default())
+            .configured(LauncherProfile {
+                compact: said("GEVREK_LOOK_COMPACT").is_some(),
+                ..Default::default()
+            })
+            .with_copied(vec![
+                "A line".to_string(),
+                "The first of several lines\n\nand what comes after it, which is longer than the \
+                 room beside the list is wide.\n- one\n- two"
+                    .to_string(),
+            ])
             .with_machines(crate::remote_windows::Programs::of_known_machines());
         launcher.typed = said("GEVREK_LOOK_QUERY").unwrap_or_default();
         let mut painter = gevrek_ui::picture::Painter::sized((SIZE.0, SIZE.1))
             .expect("a graphics device that computes on the processor");
         let context = egui::Context::default();
         let settings = gevrek_ui::Settings::default();
-        theme::install_fonts(&context, false);
+        theme::install_fonts_for(&context, &settings, gevrek_ui::fonts::Area::Launcher);
         let palette = settings.resolve(egui::Theme::Dark, egui::Color32::from_rgb(64, 224, 208));
         theme::apply(&context, &palette, &settings);
         let mut pixels = Vec::new();

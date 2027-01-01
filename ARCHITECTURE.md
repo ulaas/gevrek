@@ -198,6 +198,8 @@ gevrek/
 │   ├── launch/                # What the launcher finds and does besides
 │   │                          # starting programs (files, emoji, snippets,
 │   │                          # timers, calendars ...), without drawing
+│   ├── letters/               # Names as they are typed: without accents,
+│   │                          # and Chinese ones as they sound
 │   ├── shell/                 # gevrek-shell: panel, launcher, control
 │   │                          # centre, notifications, zones, the
 │   │                          # tutorial's card

@@ -1,0 +1,11 @@
+[package]
+name = "gevrek-letters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Letters as one types them: without their accents, and Chinese by its sound. For finding things by their names."
+
+[dependencies]
+unicode-normalization = "0.1.26"
+pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }

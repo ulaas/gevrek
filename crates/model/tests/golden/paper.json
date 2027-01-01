@@ -3444,10 +3444,18 @@
         "copies": 30,
         "copies_not": [],
         "copies_secrets": false,
+        "copies_not_from": [],
+        "copies_saved": true,
+        "expand": false,
         "folders": [],
         "ignored": [],
         "calendars": [],
-        "online": true
+        "online": true,
+        "gifs_key": "",
+        "compact": false,
+        "private": false,
+        "double_tap": "none",
+        "hyper": false
       }
     },
     "input": {

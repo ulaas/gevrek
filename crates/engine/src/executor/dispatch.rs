@@ -473,6 +473,7 @@ impl Executor {
             | DispatchCommand::Pins { .. }
             | DispatchCommand::Panel { .. }
             | DispatchCommand::Osd { .. }
+            | DispatchCommand::Launcher { .. }
             | DispatchCommand::Exec { .. }
             | DispatchCommand::LaunchStartup { .. }
             | DispatchCommand::StopStartup { .. }

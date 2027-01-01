@@ -549,8 +549,8 @@ pub fn quick_links_in_order(mut groups: Vec<(String, Vec<QuickLink>)>) -> Vec<Ve
 
 #[cfg(windows)]
 pub use shell::{
-    installed, open, programs_folders, quick_links, read_one_shortcut, read_packaged,
-    read_shortcuts, start, start_as,
+    installed, open, open_as_written, programs_folders, quick_links, read_one_shortcut,
+    read_packaged, read_shortcuts, start, start_as,
 };
 
 /// The menu of the other button on the Start button is Windows' own: no
@@ -949,6 +949,11 @@ mod shell {
         directory: Option<&str>,
     ) -> std::io::Result<Option<u32>> {
         run(file, &super::joined_arguments(arguments), directory, false)
+    }
+
+    /// Start a program with its arguments as they stand in a command line.
+    pub fn open_as_written(file: &str, arguments: &str) -> std::io::Result<Option<u32>> {
+        run(file, arguments, None, false)
     }
 
     /// What the shell is given to open, with what goes with it.

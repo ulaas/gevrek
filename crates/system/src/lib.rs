@@ -25,13 +25,17 @@ pub mod badges;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
+pub mod controls;
+pub mod copied_pictures;
 pub mod default_apps;
 #[cfg(windows)]
 pub mod display_ids;
 pub mod every_key;
 pub mod gpu;
+pub mod hyper;
 pub mod icons;
 pub mod idle;
+pub mod installed;
 pub mod look;
 #[cfg(target_os = "macos")]
 mod macos_cf;
@@ -41,6 +45,7 @@ pub mod playing;
 pub mod power_profile;
 pub mod priority;
 pub mod privacy;
+pub mod read_picture;
 pub mod recent;
 pub mod remote_clients;
 pub mod remote_secret;
@@ -52,6 +57,7 @@ pub mod sound_server;
 pub mod start_menu;
 pub mod status;
 pub mod tray_host;
+pub mod typing;
 pub mod wifi;
 pub mod zones;
 

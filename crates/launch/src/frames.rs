@@ -95,6 +95,10 @@ fn within(mut frame: Frame, room: Frame) -> Frame {
 /// on. None: no such place, or no such display.
 pub fn placed(name: &str, window: Frame, rooms: &[Frame], on: usize, gap: i32) -> Option<Frame> {
     let (_, spot) = SPOTS.iter().find(|(known, _)| *known == name)?;
+    put_in(*spot, window, rooms, on, gap)
+}
+
+fn put_in(spot: Spot, window: Frame, rooms: &[Frame], on: usize, gap: i32) -> Option<Frame> {
     let room = *rooms
         .get(on)
         .filter(|room| room.width > 0 && room.height > 0)?;
@@ -110,7 +114,7 @@ pub fn placed(name: &str, window: Frame, rooms: &[Frame], on: usize, gap: i32) -
         width,
         height,
     };
-    Some(match *spot {
+    Some(match spot {
         Spot::Cells(from, to, of, top, bottom, rows) => {
             let (x, width) = cells(from, to, of, room.x, room.width, gap);
             let (y, height) = cells(top, bottom, rows, room.y, room.height, gap);
@@ -196,6 +200,64 @@ pub fn placed(name: &str, window: Frame, rooms: &[Frame], on: usize, gap: i32) -
     })
 }
 
+/// The halves, each with what it becomes when it is asked for again: two
+/// thirds, then a third, then the half.
+const AGAIN: &[(&str, [Spot; 2])] = &[
+    (
+        "Left half",
+        [Spot::Cells(0, 2, 3, 0, 1, 1), Spot::Cells(0, 1, 3, 0, 1, 1)],
+    ),
+    (
+        "Right half",
+        [Spot::Cells(1, 3, 3, 0, 1, 1), Spot::Cells(2, 3, 3, 0, 1, 1)],
+    ),
+    (
+        "Top half",
+        [Spot::Cells(0, 1, 1, 0, 2, 3), Spot::Cells(0, 1, 1, 0, 1, 3)],
+    ),
+    (
+        "Bottom half",
+        [Spot::Cells(0, 1, 1, 1, 3, 3), Spot::Cells(0, 1, 1, 2, 3, 3)],
+    ),
+];
+
+/// How far a side may be off for a window to stand in a place (terminals
+/// are as wide as their letters).
+const NEAR: i32 = 12;
+
+/// Where the window goes when a place is asked for: a half it is in
+/// already becomes two thirds, then a third.
+pub fn placed_again(
+    name: &str,
+    window: Frame,
+    rooms: &[Frame],
+    on: usize,
+    gap: i32,
+) -> Option<Frame> {
+    let usual = placed(name, window, rooms, on, gap)?;
+    let Some((_, again)) = AGAIN.iter().find(|(known, _)| *known == name) else {
+        return Some(usual);
+    };
+    let mut all = vec![usual];
+    all.extend(
+        again
+            .iter()
+            .filter_map(|spot| put_in(*spot, window, rooms, on, gap)),
+    );
+    let near = |one: &Frame| {
+        [
+            one.x - window.x,
+            one.y - window.y,
+            one.width - window.width,
+            one.height - window.height,
+        ]
+        .iter()
+        .all(|off| off.abs() <= NEAR)
+    };
+    let at = all.iter().position(near).map_or(0, |at| at + 1);
+    Some(all[at % all.len()])
+}
+
 /// The display a window is on: the one with the most of it, else the
 /// nearest.
 pub fn display_of(window: Frame, rooms: &[Frame]) -> usize {
@@ -217,6 +279,32 @@ pub fn display_of(window: Frame, rooms: &[Frame]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_asked_for_again_becomes_two_thirds_and_then_a_third() {
+        let room = Frame {
+            x: 0,
+            y: 0,
+            width: 1200,
+            height: 600,
+        };
+        for name in AGAIN.iter().map(|(name, _)| *name) {
+            let mut window = Frame {
+                x: 50,
+                y: 50,
+                width: 100,
+                height: 100,
+            };
+            let mut parts = Vec::new();
+            for _ in 0..4 {
+                window = placed_again(name, window, &[room], 0, 0).unwrap();
+                parts.push(6 * window.width / 1200 * window.height / 600);
+            }
+            assert_eq!(parts, [3, 4, 2, 3], "{name}");
+        }
+        let corner = placed("Centre", room, &[room], 0, 0);
+        assert_eq!(placed_again("Centre", room, &[room], 0, 0), corner);
+    }
 
     const ROOM: Frame = Frame {
         x: 0,

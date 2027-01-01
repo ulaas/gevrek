@@ -878,13 +878,22 @@ pub struct Query(String);
 
 impl Query {
     pub fn new(typed: &str) -> Self {
-        Self(typed.trim().to_lowercase())
+        Self(gevrek_letters::plain(typed.trim()))
     }
 
     /// Return the score and the case-insensitive name used for tie breaking.
     pub fn rank(&self, app: &App) -> Option<(u32, String)> {
-        let name = app.name.to_lowercase();
-        let score = score_for(app, &name, &self.0)?;
+        let name = gevrek_letters::plain(&app.name);
+        let score = score_for(app, &name, &self.0).or_else(|| {
+            // (A Chinese name, typed as it sounds or by its first letters.)
+            let (whole, first) = gevrek_letters::sounds(&app.name)?;
+            let typed = self.0.replace(' ', "");
+            let sounds = [(whole, 850), (first, 650)];
+            sounds
+                .iter()
+                .find(|(sound, _)| !typed.is_empty() && sound.starts_with(&typed))
+                .map(|(_, score)| *score)
+        })?;
         Some((score, name))
     }
 }
@@ -900,7 +909,7 @@ impl Query {
             5..=7 => 1,
             _ => 2,
         };
-        let name = app.name.to_lowercase();
+        let name = gevrek_letters::plain(&app.name);
         let words = name.split(|letter: char| !letter.is_alphanumeric());
         let found = words.chain([name.as_str()]).any(|word| {
             let word: Vec<char> = word.chars().collect();
@@ -960,20 +969,20 @@ fn score_for(app: &App, name: &str, typed: &str) -> Option<u32> {
     {
         return Some(550);
     }
-    if app.generic_name.to_lowercase().contains(typed) {
+    if gevrek_letters::plain(&app.generic_name).contains(typed) {
         return Some(450);
     }
     if app
         .keywords
         .iter()
-        .any(|keyword| keyword.to_lowercase().starts_with(typed))
+        .any(|keyword| gevrek_letters::plain(keyword).starts_with(typed))
     {
         return Some(400);
     }
     if in_order(name, typed) {
         return Some(300);
     }
-    if app.comment.to_lowercase().contains(typed) {
+    if gevrek_letters::plain(&app.comment).contains(typed) {
         return Some(200);
     }
     None
@@ -1016,6 +1025,21 @@ pub fn search<'a>(apps: &'a [App], typed: &str) -> Vec<&'a App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_found_without_its_accents_and_by_its_sound() {
+        let app = |name: &str| {
+            let entry = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n");
+            parse(&entry, "x", Path::new("/x/x.desktop"), &[]).expect("an application")
+        };
+        let finds = |typed: &str, name: &str| score(&app(name), typed).is_some();
+        assert!(finds("gorev", "Görev Yöneticisi"));
+        assert!(finds("görev", "Gorev"));
+        assert!(finds("wangyi", "网易云音乐"));
+        assert!(finds("wang yi", "网易云音乐"));
+        assert!(finds("wyy", "网易云音乐"));
+        assert!(!finds("qq", "网易云音乐"));
+    }
 
     #[test]
     fn a_slip_of_the_finger_still_finds_the_application() {

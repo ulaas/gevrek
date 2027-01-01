@@ -784,6 +784,17 @@ pub enum DispatchCommand {
         #[serde(default)]
         level: Option<u8>,
     },
+    /// Open the launcher with a text in it, or carry out at once the line
+    /// that text finds first (`gevrek launcher`): with a key bound to it,
+    /// whatever the launcher does has a key of its own. A line that cannot
+    /// be taken back is shown and not carried out. Told and carried out as
+    /// [`DispatchCommand::Notify`] is, with the action `launch`.
+    Launcher {
+        #[serde(default)]
+        typed: String,
+        #[serde(default)]
+        run: bool,
+    },
     /// Show the displays at a colour temperature for a few seconds, and
     /// then as they were (the night light as the configuration has it, or
     /// their own colours): to look at a temperature before it is chosen.
@@ -1031,6 +1042,8 @@ impl DispatchCommand {
             Self::Shell { action } => action.display_name(),
             Self::Notify { .. } => "Show a notification",
             Self::Osd { .. } => "Show a value on the screen",
+            Self::Launcher { run: false, .. } => "The launcher, with a text in it",
+            Self::Launcher { run: true, .. } => "A line of the launcher, at once",
             Self::NightLightPreview { .. } => "Show a colour temperature for a moment",
             Self::AppShortcut { .. } => "An application's own shortcut",
             Self::Zones { .. } => "Ask something of the zones",
@@ -1765,6 +1778,11 @@ impl DispatchCommand {
                 }
                 Some(fields)
             }
+            Self::Launcher { typed, run } => Some(vec![
+                pair("action", "launch"),
+                pair("text", typed),
+                pair("run", if *run { "true" } else { "false" }),
+            ]),
             Self::AppShortcut { app, id, released } => Some(vec![
                 pair("action", "app_shortcut"),
                 pair("app", app),
@@ -2003,6 +2021,12 @@ mod command_line_tests {
             .iter()
             .any(|(name, _)| name == "level"));
         assert!(DispatchCommand::Quit.shell_fields().is_none());
+        let launch: DispatchCommand =
+            serde_json::from_str(r#"{"command":"launcher","typed":"timer 5m","run":true}"#)
+                .unwrap();
+        let fields = launch.shell_fields().expect("told to the shell");
+        assert_eq!(fields[1], ("text".to_string(), "timer 5m".to_string()));
+        assert_eq!(fields[2], ("run".to_string(), "true".to_string()));
     }
 
     #[test]

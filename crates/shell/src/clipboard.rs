@@ -5,8 +5,8 @@
 //! each text that is copied, puts the last one back when its owner goes,
 //! and remembers the last few to choose from again (the launcher lists
 //! them after a `:`). A picture that is copied is kept the same way while
-//! this program runs (it is not remembered among the texts, nor for the
-//! next run), and so is the text that is only selected (the primary
+//! this program runs (the last few are listed with the texts; none is kept
+//! for the next run), and so is the text that is only selected (the primary
 //! selection, pasted with the middle button).
 //!
 //! It listens through the clipboard-manager protocol (data-control) on a
@@ -59,6 +59,7 @@ impl History {
         }
         self.0.retain(|known| known != text);
         self.0.insert(0, text.to_string());
+        gevrek_system::clipboard::set_newest(text);
         self.0.truncate(rules.remembered);
     }
 
@@ -104,7 +105,11 @@ impl History {
     /// Keep the texts for the next run: a file only its owner may read
     /// (what was copied is nobody else's to see).
     pub fn save(&self) {
-        self.write(&Self::file());
+        if gevrek_system::clipboard::rules().saved {
+            self.write(&Self::file());
+        } else {
+            let _ = std::fs::remove_file(Self::file());
+        }
     }
 
     fn write(&self, path: &std::path::Path) {
@@ -287,6 +292,7 @@ pub fn start() -> anyhow::Result<Clipboard> {
                 .handle()
                 .insert_source(picture_puts, move |event, _, keeper| {
                     if let calloop::channel::Event::Msg(png) = event {
+                        gevrek_system::copied_pictures::remember(png.clone());
                         keeper.offer(Held::Picture(Arc::new(png)), &offering);
                     }
                 });
@@ -298,6 +304,7 @@ pub fn start() -> anyhow::Result<Clipboard> {
                         keeper.last = Some(Held::Text(text));
                     }
                     calloop::channel::Event::Msg(Arrived::Picture(png)) => {
+                        gevrek_system::copied_pictures::remember(png.clone());
                         keeper.last = Some(Held::Picture(Arc::new(png)));
                     }
                     calloop::channel::Event::Msg(Arrived::Selected(text)) => {

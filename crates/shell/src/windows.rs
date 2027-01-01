@@ -707,6 +707,28 @@ pub fn run() -> anyhow::Result<()> {
                 clipboard.put(&text);
             }
         }
+        Message::Tool(launcher::News::Confetti) => {
+            let (accent, still) = {
+                let state = state.borrow();
+                (state.accent, state.settings.reduce_motion)
+            };
+            if !still {
+                let display = state.borrow().display_on(On::Keyboard);
+                let begun = Instant::now();
+                open_on(control, display, crate::confetti::place(), move |ui, _| {
+                    match crate::confetti::draw(ui, begun, accent) {
+                        true => Flow::Continue,
+                        false => Flow::Close,
+                    }
+                });
+            }
+        }
+        #[cfg(windows)]
+        Message::Tool(launcher::News::Toggle) => toggle_launcher(&state, On::Keyboard, control),
+        Message::Tool(launcher::News::PutAway) => {
+            state.borrow_mut().notes.put_away();
+            show_notes(&state, control);
+        }
         Message::Extra(news) => {
             let mut state = state.borrow_mut();
             match news {
@@ -1480,6 +1502,7 @@ fn apply_configuration(state: &mut State, changed: Box<gevrek_model::Config>) {
         client_id: "gevrek-shell".to_string(),
     });
     launcher::remember_by(&changed.desktop.shell.launcher);
+    keys_by(state, &changed.desktop.shell.launcher);
     state.config = Some(changed);
 }
 
@@ -2184,6 +2207,13 @@ fn shell_action(
             field("title").unwrap_or_default(),
             field("text").unwrap_or_default(),
             -1,
+            control,
+        ),
+        "launch" => launch(
+            state,
+            field("text").unwrap_or_default(),
+            field("run") == Some("true"),
+            on,
             control,
         ),
         "osd" => show_osd(
@@ -3154,7 +3184,48 @@ fn carry_out_act(
         Some(Act::Forget(text)) => {
             if let Some(clipboard) = &state.clipboard {
                 clipboard.forget(text.as_deref());
+                if text.is_none() {
+                    gevrek_system::copied_pictures::forget(None);
+                }
             }
+        }
+        Some(Act::Plain(text)) => {
+            if let Some(clipboard) = &state.clipboard {
+                clipboard.put_plain(&text);
+            }
+        }
+        Some(Act::Picture(id)) => {
+            let picture = gevrek_system::copied_pictures::of(id);
+            if let (Some(clipboard), Some(picture)) = (&state.clipboard, picture) {
+                clipboard.put_picture(picture.png);
+            }
+        }
+        Some(Act::ForgetPicture(id)) => gevrek_system::copied_pictures::forget(Some(id)),
+        Some(Act::ReadScreen) => {
+            let sender = state.sender.clone();
+            launcher::read_next_picture(setting, move |news| {
+                sender.send(Message::Tool(news));
+            });
+            let region = serde_json::json!({"command": "shell", "action": "screenshot_region"});
+            state.link.send(Request::Dispatch(region.to_string()));
+        }
+        Some(Act::All(acts)) => {
+            for act in acts {
+                carry_out_act(state, Some(act), setting.clone());
+            }
+        }
+        Some(Act::Confetti) => {
+            state.sender.send(Message::Tool(launcher::News::Confetti));
+        }
+        Some(Act::PutAway) => {
+            state.sender.send(Message::Tool(launcher::News::PutAway));
+        }
+        #[cfg(windows)]
+        Some(Act::PickColour) => {
+            let sender = state.sender.clone();
+            launcher::pick_colour(move |news| {
+                sender.send(Message::Tool(news));
+            });
         }
         Some(Act::Do(job)) => {
             let sender = state.sender.clone();
@@ -3166,6 +3237,170 @@ fn carry_out_act(
         _ => {}
     }
 }
+
+/// Carry out the line of the launcher that was chosen. `expect` tells the
+/// window manager where a window that comes of it is to open.
+fn run_line(
+    state: &mut State,
+    asked: launcher::Asked,
+    setting: gevrek_launch::tools::Setting,
+    expect: Option<&str>,
+) {
+    let Some(entry) = asked.run else {
+        return;
+    };
+    let app = entry.app.as_deref();
+    let app = app.and_then(|id| state.apps.iter().find(|app| app.id == id).cloned());
+    let app = app.as_ref();
+    let elevated = asked.elevated;
+    // (A program started here opens its window on the display
+    // the launcher is on.)
+    if let (None, Some(_), Some(expect)) = (&entry.copy, app, expect) {
+        state.link.send(Request::Dispatch(expect.to_string()));
+    }
+    match (&entry.copy, app) {
+        // What one of the tools does.
+        (None, None) if entry.act.is_some() => carry_out_act(state, entry.act.clone(), setting),
+        // With an administrator's rights: Windows asks first.
+        // (Started beside the shell: Windows takes its time to
+        // find what a shortcut means, and waits for its question
+        // to be answered, and the panel and everything else the
+        // shell draws stood still for as long.)
+        (None, Some(app)) if elevated => {
+            let (app, sender) = (app.clone(), state.sender.clone());
+            std::thread::spawn(move || {
+                match gevrek_system::apps::start_elevated(&app) {
+                    Ok(_) => log::info!("started {} as administrator", app.name),
+                    // (1223: the person said no to Windows' question.)
+                    Err(error) if error.raw_os_error() == Some(1223) => {
+                        log::info!(
+                            "{} was not started: the question was answered with no",
+                            app.name
+                        )
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "{} could not be started as administrator: {error}",
+                            app.name
+                        );
+                        sender.send(Message::NotStarted(format!(
+                            "{} could not be started as administrator. An application from the Store cannot be.",
+                            app.name
+                        )));
+                    }
+                }
+            });
+        }
+        // A text that was copied before: on the clipboard again.
+        (Some(text), _) => {
+            if let Some(clipboard) = &state.clipboard {
+                clipboard.put(text);
+            }
+        }
+        (None, Some(app)) => {
+            let app = app.clone();
+            std::thread::spawn(move || match gevrek_system::apps::start(&app) {
+                Ok(Some(process)) => {
+                    log::info!("started {} as process {process}", app.name)
+                }
+                Ok(None) => log::info!("started {}", app.name),
+                Err(error) => log::warn!("{} could not be started: {error}", app.name),
+            });
+        }
+        // A program of another machine: its window comes here.
+        (None, None) if entry.remote.is_some() => {
+            let sender = state.sender.clone();
+            if let Some((machine, program)) = entry.remote.clone() {
+                crate::remote_windows::start(machine, program, move |why| {
+                    log::warn!("{why}");
+                    sender.send(Message::NotStarted(why));
+                });
+            }
+        }
+        (None, None) => match &entry.open {
+            // A link, in the browser.
+            Some(address) => start_pinned(crate::pins::Start::Open(address.clone())),
+            None => state
+                .link
+                .send(Request::Dispatch(entry.command.to_string())),
+        },
+    }
+    if asked.paste {
+        let sender = state.sender.clone();
+        launcher::paste_soon(move |news| {
+            sender.send(Message::Tool(news));
+        });
+    }
+    if let Some(app) = &entry.app {
+        let path = launcher::usage_file();
+        launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
+    }
+}
+
+/// The launcher as it opens: with the programs, the windows, what was
+/// copied, and the tools.
+fn make_launcher(state: &State) -> Launcher {
+    let profile = state
+        .config
+        .as_ref()
+        .map(|config| config.desktop.shell.launcher.clone())
+        .unwrap_or_default();
+    let gap = state
+        .config
+        .as_ref()
+        .map_or(0, |config| config.desktop.layouts.gaps_in);
+    // Applications are started here, none in a terminal: no word for one.
+    Launcher::new(state.apps.clone(), "")
+        .configured(profile)
+        .with_machines(crate::remote_windows::Programs::of_known_machines())
+        .with(
+            state.open.clone(),
+            launcher::Usage::load(&launcher::usage_file()),
+        )
+        // What was copied lately, after a `:`.
+        .with_copied(
+            state
+                .clipboard
+                .as_ref()
+                .map(|clipboard| clipboard.copied())
+                .unwrap_or_default(),
+        )
+        .with_tools(state.wm.as_ref(), gap, "")
+}
+
+/// The launcher with a text in it; `run`: the line that text finds first
+/// is carried out at once, and the launcher is not seen.
+fn launch(state: &Rc<RefCell<State>>, typed: &str, run: bool, on: On, control: &mut Control) {
+    if run {
+        let mut held = state.borrow_mut();
+        let mut launcher = make_launcher(&held);
+        if let Some(asked) = launcher.first_of(typed) {
+            let expect = held.expecting(on);
+            let setting = launcher.setting();
+            run_line(&mut held, asked, setting, expect.as_deref());
+            return;
+        }
+    }
+    // (One that is open is another: it is put away first.)
+    let open = state.borrow_mut().launcher.take();
+    if let Some((id, _)) = open {
+        if control.is_open(id) {
+            control.close(id);
+        }
+    }
+    open_launcher(state, typed.to_string(), on, control);
+}
+
+/// What the keyboard does besides its keys, as the launcher's settings say.
+#[cfg(windows)]
+fn keys_by(state: &State, profile: &gevrek_model::settings::LauncherProfile) {
+    let sender = state.sender.clone();
+    launcher::keys_by(profile, move || {
+        sender.send(Message::Tool(launcher::News::Toggle));
+    });
+}
+#[cfg(not(windows))]
+fn keys_by(_: &State, _: &gevrek_model::settings::LauncherProfile) {}
 
 /// Open the launcher, or close it when it is open.
 fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
@@ -3179,6 +3414,10 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
             return;
         }
     }
+    open_launcher(state, String::new(), on, control);
+}
+
+fn open_launcher(state: &Rc<RefCell<State>>, typed: String, on: On, control: &mut Control) {
     log::debug!("the launcher is opened");
     // On the display it was asked for on (`panel::On`).
     let display = state.borrow().display_on(on);
@@ -3289,94 +3528,9 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
         let has_keyboard = context.input(|input| input.focused);
         had_keyboard |= has_keyboard;
         let mut close = asked.close || (had_keyboard && !has_keyboard);
-        if let Some(entry) = asked.run {
-            let app = entry.app.as_deref().and_then(|id| launcher.app(id));
-            let elevated = asked.elevated;
-            // (A program started here opens its window on the display
-            // the launcher is on.)
-            if let (None, Some(_), Some(expect)) = (&entry.copy, app, &expect) {
-                state.link.send(Request::Dispatch(expect.clone()));
-            }
+        if asked.run.is_some() {
             let setting = launcher.setting();
-            match (&entry.copy, app) {
-                // What one of the tools does.
-                (None, None) if entry.act.is_some() => {
-                    carry_out_act(state, entry.act.clone(), setting)
-                }
-                // With an administrator's rights: Windows asks first.
-                // (Started beside the shell: Windows takes its time to
-                // find what a shortcut means, and waits for its question
-                // to be answered, and the panel and everything else the
-                // shell draws stood still for as long.)
-                (None, Some(app)) if elevated => {
-                    let (app, sender) = (app.clone(), state.sender.clone());
-                    std::thread::spawn(move || {
-                        match gevrek_system::apps::start_elevated(&app) {
-                            Ok(_) => log::info!("started {} as administrator", app.name),
-                            // (1223: the person said no to Windows' question.)
-                            Err(error) if error.raw_os_error() == Some(1223) => {
-                                log::info!(
-                                    "{} was not started: the question was answered with no",
-                                    app.name
-                                )
-                            }
-                            Err(error) => {
-                                log::warn!(
-                                    "{} could not be started as administrator: {error}",
-                                    app.name
-                                );
-                                sender.send(Message::NotStarted(format!(
-                                    "{} could not be started as administrator. An application from the Store cannot be.",
-                                    app.name
-                                )));
-                            }
-                        }
-                    });
-                }
-                // A text that was copied before: on the clipboard again.
-                (Some(text), _) => {
-                    if let Some(clipboard) = &state.clipboard {
-                        clipboard.put(text);
-                    }
-                }
-                (None, Some(app)) => {
-                    let app = app.clone();
-                    std::thread::spawn(move || match gevrek_system::apps::start(&app) {
-                        Ok(Some(process)) => {
-                            log::info!("started {} as process {process}", app.name)
-                        }
-                        Ok(None) => log::info!("started {}", app.name),
-                        Err(error) => log::warn!("{} could not be started: {error}", app.name),
-                    });
-                }
-                // A program of another machine: its window comes here.
-                (None, None) if entry.remote.is_some() => {
-                    let sender = state.sender.clone();
-                    if let Some((machine, program)) = entry.remote.clone() {
-                        crate::remote_windows::start(machine, program, move |why| {
-                            log::warn!("{why}");
-                            sender.send(Message::NotStarted(why));
-                        });
-                    }
-                }
-                (None, None) => match &entry.open {
-                    // A link, in the browser.
-                    Some(address) => start_pinned(crate::pins::Start::Open(address.clone())),
-                    None => state
-                        .link
-                        .send(Request::Dispatch(entry.command.to_string())),
-                },
-            }
-            if asked.paste {
-                let sender = state.sender.clone();
-                launcher::paste_soon(move |news| {
-                    sender.send(Message::Tool(news));
-                });
-            }
-            if let Some(app) = &entry.app {
-                let path = launcher::usage_file();
-                launcher::Usage::load(&path).bump_for(app, &asked.typed, &path);
-            }
+            run_line(state, asked, setting, expect.as_deref());
             close = true;
         }
         if close {
@@ -3388,32 +3542,11 @@ fn toggle_launcher(state: &Rc<RefCell<State>>, on: On, control: &mut Control) {
     });
     {
         let mut state = state.borrow_mut();
-        let profile = state
-            .config
-            .as_ref()
-            .map(|config| config.desktop.shell.launcher.clone())
-            .unwrap_or_default();
-        let gap = state
-            .config
-            .as_ref()
-            .map_or(0, |config| config.desktop.layouts.gaps_in);
-        // Applications are started here, none in a terminal: no word for one.
-        let launcher = Launcher::new(state.apps.clone(), "")
-            .configured(profile)
-            .with_machines(crate::remote_windows::Programs::of_known_machines())
-            .with(
-                state.open.clone(),
-                launcher::Usage::load(&launcher::usage_file()),
-            )
-            // What was copied lately, after a `:`.
-            .with_copied(
-                state
-                    .clipboard
-                    .as_ref()
-                    .map(|clipboard| clipboard.copied())
-                    .unwrap_or_default(),
-            )
-            .with_tools(state.wm.as_ref(), gap);
+        let mut launcher = make_launcher(&state);
+        launcher.typed = typed;
+        if launcher.is_private() {
+            control.exclude_from_capture(id, true);
+        }
         state.launcher = Some((id, launcher));
     }
     // What was installed since is there the next time, or in a moment.
@@ -3546,6 +3679,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     watch_extras(&mut state);
                     state.keys = Some(gevrek_model::shortcuts::shortcuts_of(&config));
                     launcher::remember_by(&config.desktop.shell.launcher);
+                    keys_by(&state, &config.desktop.shell.launcher);
                     state.config = Some(config.clone());
                     give_colours(&mut state);
                     state.night_light = config.desktop.night_light.enabled;

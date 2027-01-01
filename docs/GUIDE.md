@@ -789,7 +789,7 @@ under an application's icon says that it has a window open.
 | `/` | Everything that can be typed first; Enter puts it into the field |
 | `@ budget` | Open windows |
 | `> overview` | gevrek's commands. Most are found without the `>` too, from three letters on; those that quit gevrek or close something need it |
-| `: address` | What was copied lately; `: links`, `: colours`, `: mail`, `: numbers`, `: files`, `: code` and `: kept` list one kind |
+| `: address` | What was copied lately; `: links`, `: colours`, `: mail`, `: numbers`, `: files`, `: code`, `: pictures` and `: kept` list one kind |
 | `2*(3+4)`, `20% off 150` | The answer; Enter copies it |
 | `72 f to c`, `5 km in miles` | The same in another unit |
 | `3pm pst in est`, `time in tokyo` | The time there |
@@ -811,19 +811,39 @@ A tool is asked by its word, with what it is to find after it:
 | `space ~/Downloads` | What takes the room in a folder, the largest first |
 | `emoji party` | Emoji by name; Right has the skin tones |
 | `text hello world` | The text in another case, style or code; alone, of what was copied last |
-| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`), Espanso (`.yml`) or a table (`.csv`) |
+| `snip sig` | Snippets. `snip add ;sig My signature` keeps what was copied last, `snip import` takes in those of Raycast (`.json`), Alfred (`.alfredsnippets`), TextExpander, Espanso (`.yml`), macOS' text replacements or a table (`.csv`) |
 | `note buy milk`, `notes` | Keeps a note, finds them again (`notes.md` in gevrek's configuration folder) |
 | `run` | Scripts of your own, from `scripts` in the same folder |
 | `timer 12m tea`, `alarm 7:30`, `remind me to call at 3pm` | Told when it is due; `timers` lists them, `stopwatch` measures |
 | `agenda` | What is to come, with the meeting to join: the `.ics` files in `calendars`, and the addresses in the settings |
 | `contact ada` | People from the `.vcf` files in `contacts`; their birthdays are in the agenda |
-| `window left half` | Puts the window in use there. `window save work` keeps where all windows stand, `window layout work` puts them there again |
+| `window left half` | Puts the window in use there. Asked for again, a half becomes two thirds, then a third. `window beside notes` puts another window beside it. `window save work` keeps where all windows stand, `window layout work` puts them there again |
 | `quit mail` | Asks every window of a program to close |
 | `kill`, `port 8080` | Programs that run and what listens on a port, to end one |
-| `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser, pages of the system's settings |
+| `ssh box`, `project site`, `bookmark rust`, `settings sound` | Machines of `~/.ssh/config`, folders a Visual Studio Code had open, pages of a Chromium browser or Firefox, pages of the system's settings |
 | `sums` | Answers that were copied lately |
+| `menu save` | What the menus of the window in use have (Windows); menus a program draws itself are found by their titles only |
+| `tabs budget` | Tabs of browsers, the file manager and the terminal, to go to (Windows) |
+| `shots` | Pictures of the screen, the newest first |
+| `monitor` | How busy the machine is, and the programs that take the most memory |
+| `uninstall tool` | Begins a program's own way to be taken off (Windows) |
+| `sound`, `bluetooth` | The device that is used, and those that are connected |
+| `gif happy` | Moving pictures from KLIPY, with a key of your own (`gifs_key`) |
+| `ext` | Extensions, see below |
 | `100 usd in eur`, `weather oslo`, `define word`, `$AAPL`, `speed` | Asked of other machines, see below |
 | `translate tr good morning` | Opens Google Translate |
+
+Among the commands are "Copy words off the screen" (a part of it is chosen;
+what a QR code in it says goes before the words), "Pick a colour" (not on
+macOS), "Put the notifications away", "Camera" and "Confetti". Windows reads
+pictures itself; on Linux and macOS `tesseract` has to be installed for the
+words in them, and for codes nothing.
+
+Names are found without their accents (`uber` finds "Über"), and Chinese ones
+as they sound (`yinyue`, or `yy`, finds "音乐"). Where what is typed begins the
+chosen application's name, the rest of it stands there faintly, and Tab takes
+it. A picture, the beginning of a text file and a long copied text are shown
+beside the list.
 
 Many are found by name without the word, after the programs. A line that
 cannot be taken back (emptying the bin, shutting down) wants Enter twice.
@@ -833,13 +853,77 @@ else can be done with a line: show a file in its folder, keep or forget a
 copied text, copy several together.
 
 What looks like a key or a token is not remembered when it is copied, nor
-what a password manager marks.
+what a password manager marks, nor what is copied in a program `copies_not_from`
+names (Windows). Copied texts are known after a restart too: they are kept in
+gevrek's state folder, in files only you can read, on Windows encrypted with
+your account. `"copies_saved": false` keeps none. Pictures are never written:
+the twelve newest are known until the shell ends. On Windows a text that is
+put back has the look it was copied with; Right offers it without.
+
+**Snippets while you type.** With `"expand": true` the word of a snippet
+(`;sig`) is replaced by its text in any program. Windows only, and off at
+first: gevrek hears every key for it. What was typed is neither kept nor
+written anywhere, and passwords' fields are not told apart from others.
+
+**Keys.** `"double_tap": "ctrl"` (`alt`, `shift`) opens the launcher when that
+key is pressed twice, quickly and alone. `"hyper": true` makes Caps Lock, held,
+Ctrl, Alt, Shift and the Windows key together; pressed alone it is Caps Lock
+still. Both on Windows; on Linux `caps:hyper` among the keyboard's options does
+the second. The Copilot key of newer keyboards is Win+Shift+F23, and can be
+bound as that. Any line of the launcher can have a key of its own: bind it to
+the command `{"command": "launcher", "typed": "window left half", "run": true}`.
+It is not carried out where it could not be taken back: the launcher then opens
+with it.
+
+**Extensions.** A folder in `extensions`, in gevrek's configuration folder,
+with a `gevrek.toml` (a `switchblade.toml` with `schema = 1` is read as well):
+
+```toml
+schema = 1
+slug = "work"
+title = "Work"
+
+[[commands]]
+name = "ticket"
+title = "Open ticket"
+url = "https://tickets.example.org/{arg}"
+arg = "Number"
+
+[[commands]]
+name = "tidy"
+title = "Tidy the downloads"
+argv = ["python", "tidy.py"]
+confirm = true
+```
+
+An extension runs with your rights, as any program does: read what it starts
+before you put it there. `{selection}` is what was copied last.
+
+**From elsewhere.** `gevrek launcher files report` opens the launcher with a
+text in it, with `--run` its first line is carried out. `gevrek ask "20% off
+150"` prints what the tools answer. `gevrek links on` has the system open
+`gevrek://search?q=…`, `gevrek://tool/<word>?q=…` and `gevrek://command/<name>`
+with gevrek (`off` undoes it; not on macOS). Any page can hold such an address,
+so one only opens the launcher or carries out a command that is harmless.
+
+`gevrek mcp` is a server for assistants (the Model Context Protocol, on the
+standard input and output). An assistant's program is told of it so:
+
+```json
+{ "mcpServers": { "gevrek": { "command": "gevrek", "args": ["mcp"] } } }
+```
+
+It can then see your windows' titles, use the launcher and its tools (files'
+names and bookmarks among them), show notifications, and read and keep
+snippets. What the assistant learns goes wherever that assistant sends it. What
+cannot be taken back is only shown in the launcher, for you to choose.
 
 **What is asked of other machines.** Money (`100 usd in eur`: only the rates
 are fetched, from Coinbase or open.er-api.com, not what was typed), the
 weather (open-meteo.com), words (en.wiktionary.org) and shares (Yahoo) are
 asked for what was typed after their word; `speed` moves up to 35 MB to and
-from Cloudflare; calendars are fetched from the addresses you give. With
+from Cloudflare; calendars are fetched from the addresses you give; `gif` asks
+KLIPY for what was typed after it, once you put a key in. With
 `"online": false` none of it is asked.
 
 The launcher learns: what is chosen for the same letters again and again
@@ -862,21 +946,31 @@ state folder.
   "copies": 30,
   "copies_not": ["payroll"],
   "copies_secrets": false,
+  "copies_not_from": ["keepass"],
+  "copies_saved": true,
+  "expand": false,
   "folders": ["D:/work"],
   "ignored": ["*.tmp"],
   "calendars": [],
-  "online": true
+  "online": true,
+  "gifs_key": "",
+  "compact": false,
+  "private": false,
+  "double_tap": "none",
+  "hyper": false
 }
 ```
 
 `links` takes the place of the ones there at first (`g`, `gh`, `yt`, `wiki`,
 `map`). An address needs its scheme (`https://`, or a program's own such as
 `obsidian://`). `search_with` is the keyword of the link on the last line;
-empty, there is none. An alias opens an installed program by its name, or one
+empty, there is none, and several (`"mdn wiki"`) are offered in that order. An alias opens an installed program by its name, or one
 of gevrek's commands by the name it has after a `>`. `favourites` stand first
 while nothing is typed, and what is `hidden` is not listed. `copies` is how
 many copied texts are remembered; one with a word of `copies_not` in it is
-not. `folders` are looked through for files besides your home, but for what
+not. `compact` shows only the field until something is typed. `private` leaves
+the launcher out of pictures of the screen and of what is shared of it (on
+Linux a layer rule for `gevrek-launcher` does that). `folders` are looked through for files besides your home, but for what
 is `ignored`.
 
 Use `@` to browse open windows alone. For example, `@ budget` finds
@@ -901,7 +995,7 @@ Left or Escape returns to that application.
   a shortcut's "run as administrator" or working folder counts. It has the
   rights gevrek-shell runs with. Windows lets no window keep the keyboard:
   a click on another window takes it, and the launcher then closes, as a
-  menu does. After a `:` it lists what was copied since gevrek-shell began.
+  menu does.
 
 **Window switcher.** Type words from the app, window title or workspace
 to narrow the list. Move with Tab, Shift+Tab, the arrows or the mouse wheel.
