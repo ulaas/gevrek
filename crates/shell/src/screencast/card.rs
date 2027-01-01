@@ -16,7 +16,10 @@
 //! cannot gets no pictures, which is why this is not the way unless
 //! asked for.
 
-use super::{pump, wayland, Cast, Following, Frame, ToStream, What, MOST_A_SECOND, PATIENCE};
+use super::{
+    is_to_change, pump, taken, wayland, Cast, Following, Frame, Instead, ToStream, Told, Wayland,
+    What, MOST_A_SECOND, PATIENCE,
+};
 use anyhow::Context as _;
 use pipewire as pw;
 use pw::spa;
@@ -27,7 +30,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use wayland_client::protocol::wl_buffer;
+use wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::ExtImageCaptureSourceV1;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::Options;
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1;
 
 /// `XRGB8888`, as the graphics card's buffers name it.
@@ -63,7 +68,7 @@ pub(super) fn start(
     what: &What,
     with_pointer: bool,
     beside: bool,
-    ended: impl FnOnce() + Send + 'static,
+    tell: impl Fn(Told) + Send + 'static,
 ) -> anyhow::Result<Cast> {
     anyhow::ensure!(
         matches!(what, What::Output(_)),
@@ -73,6 +78,7 @@ pub(super) fn start(
     // Sharing this way began: only then is its end told of (what does
     // not begin is shared the ordinary way, and has not ended).
     let began = Arc::new(AtomicBool::new(false));
+    let instead = Instead::default();
     let frame = Arc::new(Mutex::new(Frame::default()));
     let (to_stream, from_capture) = pw::channel::channel::<ToStream>();
     let (to_capture, from_stream) = mpsc::channel::<FromStream>();
@@ -80,9 +86,10 @@ pub(super) fn start(
     // card's buffers may be like, or why it cannot be done.
     let (described, description) = mpsc::channel::<Described>();
     {
-        let (what, stop, began, frame, to_stream) = (
+        let (what, stop, instead, began, frame, to_stream) = (
             what.clone(),
             Arc::clone(&stop),
+            Arc::clone(&instead),
             Arc::clone(&began),
             Arc::clone(&frame),
             to_stream.clone(),
@@ -96,18 +103,23 @@ pub(super) fn start(
                     with_pointer,
                     beside,
                     &stop,
+                    &instead,
                     &frame,
                     &to_stream,
                     from_stream,
                     told,
+                    &tell,
                 );
                 if let Err(error) = done {
+                    if began.load(Ordering::Relaxed) {
+                        log::info!("the sharing of the screen ends: {error:#}");
+                    }
                     let _ = described.send(Err(format!("{error:#}")));
                 }
                 let by_itself = !stop.swap(true, Ordering::Relaxed);
                 let _ = to_stream.send(ToStream::Stop);
                 if by_itself && began.load(Ordering::Relaxed) {
-                    ended();
+                    tell(Told::Ended);
                 }
             })
             .context("no thread for the pictures")?;
@@ -170,30 +182,26 @@ pub(super) fn start(
     Ok(Cast {
         node,
         size,
+        what: what.clone(),
+        displays_only: true,
+        instead,
         stop,
         to_stream,
     })
 }
 
-/// The pictures' thread: the display drawn into whichever buffer the
-/// stream says is free.
-#[allow(clippy::too_many_arguments)]
-fn capture(
+/// Ask for the pictures of a display: what they are of, the session they
+/// come in, and how large they are.
+fn open(
+    wayland: &mut Wayland,
     what: &What,
     with_pointer: bool,
-    beside: bool,
-    stop: &AtomicBool,
-    frame: &Mutex<Frame>,
-    to_stream: &pw::channel::Sender<ToStream>,
-    from_stream: mpsc::Receiver<FromStream>,
-    described: mpsc::Sender<Described>,
-) -> anyhow::Result<()> {
-    let mut wayland = wayland()?;
+) -> anyhow::Result<(
+    ExtImageCaptureSourceV1,
+    ExtImageCopyCaptureSessionV1,
+    (u32, u32),
+)> {
     let handle = wayland.queue.handle();
-    let buffers = wayland
-        .buffers
-        .clone()
-        .context("the compositor takes no buffers of the graphics card")?;
     let What::Output(name) = what else {
         anyhow::bail!("only displays are shared this way");
     };
@@ -210,6 +218,9 @@ fn capture(
     } else {
         Options::empty()
     };
+    wayland.taking.described = false;
+    wayland.taking.stopped = false;
+    wayland.taking.size = None;
     let session = wayland
         .manager
         .create_session(&source, options, &handle, ());
@@ -219,13 +230,38 @@ fn capture(
             began.elapsed() < PATIENCE,
             "the compositor did not say how large the picture is"
         );
-        pump(&mut wayland, Duration::from_millis(100))?;
+        pump(wayland, Duration::from_millis(100))?;
     }
-    let mut size = wayland
+    let size = wayland
         .taking
         .size
         .filter(|(width, height)| *width > 0 && *height > 0)
         .context("the picture has no size")?;
+    Ok((source, session, size))
+}
+
+/// The pictures' thread: the display drawn into whichever buffer the
+/// stream says is free.
+#[allow(clippy::too_many_arguments)]
+fn capture(
+    what: &What,
+    with_pointer: bool,
+    beside: bool,
+    stop: &AtomicBool,
+    instead: &Instead,
+    frame: &Mutex<Frame>,
+    to_stream: &pw::channel::Sender<ToStream>,
+    from_stream: mpsc::Receiver<FromStream>,
+    described: mpsc::Sender<Described>,
+    tell: &dyn Fn(Told),
+) -> anyhow::Result<()> {
+    let mut wayland = wayland()?;
+    let handle = wayland.queue.handle();
+    let buffers = wayland
+        .buffers
+        .clone()
+        .context("the compositor takes no buffers of the graphics card")?;
+    let (mut source, mut session, mut size) = open(&mut wayland, what, with_pointer)?;
     let device = wayland
         .taking
         .card
@@ -285,10 +321,34 @@ fn capture(
         };
     let mut last = Instant::now() - Duration::from_secs(1);
     while !stop.load(Ordering::Relaxed) && !wayland.taking.stopped {
+        // Another display from now on, in the same buffers where it is as
+        // large.
+        if let Some(next) = taken(instead) {
+            log::debug!("a sharing of the screen shows {next:?} from now on");
+            if let Some(following) = following.take() {
+                following.end();
+            }
+            session.destroy();
+            source.destroy();
+            // (What was still said of the one before is read first.)
+            wayland.queue.roundtrip(&mut wayland.taking)?;
+            wayland.taking.pointer = Default::default();
+            let now;
+            (source, session, now) = open(&mut wayland, &next, with_pointer)?;
+            following = beside
+                .then(|| Following::begin(&wayland, &source))
+                .flatten();
+            if now != size {
+                size = now;
+                let _ = to_stream.send(ToStream::Size(size.0, size.1));
+            }
+            tell(Told::Size(size.0, size.1));
+        }
         // Another size from now on: the stream makes its buffers anew.
         if let Some(now) = wayland.taking.size.filter(|now| *now != size && now.0 > 0) {
             size = now;
             let _ = to_stream.send(ToStream::Size(size.0, size.1));
+            tell(Told::Size(size.0, size.1));
         }
         let rest = super::pause(last.elapsed(), MOST_A_SECOND);
         if !rest.is_zero() {
@@ -327,6 +387,7 @@ fn capture(
         while wayland.taking.frame.is_none()
             && !wayland.taking.stopped
             && !stop.load(Ordering::Relaxed)
+            && !is_to_change(instead)
         {
             pump(&mut wayland, Duration::from_millis(100))?;
             if let Some(following) = following.as_mut() {

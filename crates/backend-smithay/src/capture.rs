@@ -104,6 +104,10 @@ pub(crate) static PICTURE: crate::failing::Failing =
     crate::failing::Failing::at("drawing a picture for a program", log::Level::Warn);
 
 impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for State {
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::sandbox::is_free(&client)
+    }
+
     fn bind(
         _state: &mut Self,
         _display: &DisplayHandle,

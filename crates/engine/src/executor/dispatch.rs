@@ -464,6 +464,7 @@ impl Executor {
             | DispatchCommand::ResetBindingSubmap
             | DispatchCommand::Quit
             | DispatchCommand::KeyboardLayout { .. }
+            | DispatchCommand::VirtualDisplay { .. }
             | DispatchCommand::ExpectWindow { .. }
             | DispatchCommand::WorkspaceOverview
             | DispatchCommand::PickWindow

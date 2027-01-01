@@ -1997,14 +1997,19 @@ impl State {
     /// Where no display says when a frame reached it (a window in another
     /// session, outputs in memory): the frame counts as shown now.
     pub fn presented_now(&self) {
+        for (id, _) in &self.outputs {
+            self.presented_on(*id);
+        }
+    }
+
+    /// The same for one output (one in memory beside real displays).
+    pub(crate) fn presented_on(&self, output: MonitorHandle) {
         use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
         use smithay::utils::{Clock, Monotonic};
         use smithay::wayland::presentation::Refresh;
         let now = Clock::<Monotonic>::new().now();
-        for (id, _) in &self.outputs {
-            if let Some(mut feedback) = self.presentation_feedback(*id) {
-                feedback.presented::<_, Monotonic>(now, Refresh::Unknown, 0, Kind::empty());
-            }
+        if let Some(mut feedback) = self.presentation_feedback(output) {
+            feedback.presented::<_, Monotonic>(now, Refresh::Unknown, 0, Kind::empty());
         }
     }
 

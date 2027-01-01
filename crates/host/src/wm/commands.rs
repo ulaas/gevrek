@@ -163,6 +163,12 @@ pub trait Commands: WmHost {
             DispatchCommand::PickWindow => self.pick_window(),
             DispatchCommand::WorkspaceOverview => self.workspace_overview(),
             DispatchCommand::KeyboardLayout { target } => self.keyboard_layout(target),
+            DispatchCommand::VirtualDisplay { change } => {
+                if let Some(problem) = change.problem() {
+                    anyhow::bail!(problem);
+                }
+                self.virtual_display(change)
+            }
             DispatchCommand::ShortcutsInhibit => self.shortcuts_inhibit(),
             DispatchCommand::OutputTrial { answer } => {
                 if self.answer_output_trial(answer) {

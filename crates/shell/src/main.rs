@@ -246,6 +246,11 @@ mod linux {
         Sounding(Vec<crate::panel::Sound>),
         /// What a program said of its button on the bus.
         LauncherEntry(crate::lively::EntryNews),
+        /// Something else is to be chosen for a sharing to show.
+        ShareOther,
+        /// A stream of a session (which of them) has pictures of this size
+        /// from now on.
+        ShareSize(String, usize, (u32, u32)),
         /// A picture of a window was taken for the hint of its button on
         /// the taskbar.
         Preview(u64, crate::thumbs::Thumb),
@@ -293,8 +298,28 @@ mod linux {
         Colour(async_channel::Sender<Option<(f64, f64, f64)>>),
     }
 
+    /// What is shared for a session of the portal.
+    struct Sharing {
+        /// What its application asked for.
+        ask: crate::portal::ShareAsk,
+        casts: Vec<crate::screencast::Cast>,
+    }
+
+    /// The chooser is open to change what a sharing shows.
+    struct ShareChange {
+        /// Every stream there is: its session, and which of it.
+        streams: Vec<(String, usize)>,
+        /// The one that is changed.
+        at: usize,
+        /// Everything there is to show, whatever this stream may show.
+        all: Vec<crate::screencast::Source>,
+    }
+
     struct Share {
         surface: SurfaceId,
+        /// Something that is shared already is changed; else an
+        /// application waits for the answer.
+        change: Option<ShareChange>,
         ask: crate::portal::ShareAsk,
         sources: Vec<crate::screencast::Source>,
         /// The previews, given to the drawing once each.
@@ -517,7 +542,7 @@ mod linux {
         /// The film of a display that is being taken.
         recording: Option<crate::record::Recording>,
         /// What is shared with applications, by the portal's session.
-        casts: std::collections::HashMap<String, Vec<crate::screencast::Cast>>,
+        casts: std::collections::BTreeMap<String, Sharing>,
         /// The chooser of what to share, while it is shown.
         share: Option<Share>,
         /// An application asks to control the desktop, and the user has
@@ -754,7 +779,7 @@ mod linux {
             recording: None,
             region_for: RegionFor::Keep,
             region_output: None,
-            casts: std::collections::HashMap::new(),
+            casts: Default::default(),
             share: None,
             control_ask: None,
             shortcut_ask: None,
@@ -969,6 +994,25 @@ mod linux {
                     Message::Bus(message) => from_bus(&listening, message, control),
                     Message::Agent(message) => from_agent(&listening, message, control),
                     Message::Portal(asked) => from_portal(&listening, asked, control),
+                    Message::ShareOther => open_share_other(&listening, control),
+                    Message::ShareSize(session, which, size) => {
+                        let mut state = listening.borrow_mut();
+                        let state = &mut *state;
+                        let cast = state
+                            .casts
+                            .get_mut(&session)
+                            .and_then(|sharing| sharing.casts.get_mut(which));
+                        if let Some(cast) = cast {
+                            cast.size = size;
+                            if let Some(portal) = &state.portal {
+                                let output = match &cast.what {
+                                    crate::screencast::What::Output(name) => Some(name.clone()),
+                                    crate::screencast::What::Window(_) => None,
+                                };
+                                portal.share_shows(&session, cast.node, output, size);
+                            }
+                        }
+                    }
                     Message::ShareEnded(session) => {
                         let mut state = listening.borrow_mut();
                         if state.casts.remove(&session).is_some() {
@@ -1375,6 +1419,7 @@ mod linux {
                     let on = asked_output(&state.borrow());
                     match action {
                         Some("launcher") => toggle_launcher(state, on.clone(), control),
+                        Some("share_other") => open_share_other(state, control),
                         Some("welcome") => {
                             crate::tutoring::open_welcome(state.borrow().link.teller())
                         }
@@ -2510,6 +2555,7 @@ mod linux {
         // The recording's mark: the recording ends (as its key ends it).
         let end_recording = asked.end_recording;
         let end_sharing = asked.end_sharing;
+        let share_other = asked.share_other;
         // What presses and the wheel were set to do (`presses`).
         // (What of it is the shell's comes back to it, and opens on this
         // panel's display.)
@@ -2712,6 +2758,9 @@ mod linux {
         }
         if end_sharing {
             end_sharing_all(shared);
+        }
+        if share_other {
+            open_share_other(shared, control);
         }
         if let Some((place, name, label)) = rename {
             ask_workspace_name(shared, control, output, place, &name, &label);
@@ -3080,6 +3129,12 @@ mod linux {
                 .unwrap_or_default()
         }
 
+        fn share_other(&mut self) {
+            if let Some(sender) = &self.verdicts {
+                sender.send(Message::ShareOther);
+            }
+        }
+
         fn end_sharing(&mut self) {
             let sessions: Vec<String> = self.casts.keys().cloned().collect();
             self.casts.clear();
@@ -3239,12 +3294,18 @@ mod linux {
     ) -> Result<(Vec<crate::portal::Shared>, Vec<crate::screencast::Cast>), String> {
         let mut told = Vec::new();
         let mut casts = Vec::new();
-        for source in sources {
-            let (ended, sender) = (session.to_string(), sender.clone());
+        for (which, source) in sources.iter().enumerate() {
+            use crate::screencast::Told;
+            let (session, sender) = (session.to_string(), sender.clone());
             let cast =
-                crate::screencast::start(&source.what, pointer, beside, in_card, move || {
-                    if let Some(sender) = sender {
-                        sender.send(Message::ShareEnded(ended));
+                crate::screencast::start(&source.what, pointer, beside, in_card, move |told| {
+                    if let Some(sender) = &sender {
+                        sender.send(match told {
+                            Told::Size(width, height) => {
+                                Message::ShareSize(session.clone(), which, (width, height))
+                            }
+                            Told::Ended => Message::ShareEnded(session.clone()),
+                        });
                     }
                 })
                 .map_err(|error| format!("{error:#}"))?;
@@ -3285,17 +3346,8 @@ mod linux {
             return;
         }
         // (With a picture of each, taken now: the chooser is in none.)
-        let sources: Vec<crate::screencast::Source> = match crate::screencast::sources() {
-            Ok(all) => all
-                .into_iter()
-                .filter(|source| match source.what {
-                    What::Output(_) => ask.displays,
-                    What::Window(_) => ask.windows,
-                })
-                // (The shell's own surfaces are no windows; a window
-                // without a title has nothing to be known by.)
-                .filter(|source| !source.label.is_empty())
-                .collect(),
+        let sources = match crate::screencast::sources() {
+            Ok(all) => share_offered(&all, ask.displays, ask.windows),
             Err(error) => {
                 log::warn!("nothing can be shared: {error:#}");
                 Vec::new()
@@ -3346,7 +3398,10 @@ mod linux {
                     streams,
                     remember: Some(ask.remembered.clone()),
                 }));
-                state.borrow_mut().casts.insert(ask.session.clone(), casts);
+                state
+                    .borrow_mut()
+                    .casts
+                    .insert(ask.session.clone(), Sharing { ask, casts });
                 // (The mark on the panel says that it is shared.)
                 let state = state.borrow();
                 for id in state.panels.values() {
@@ -3355,6 +3410,108 @@ mod linux {
                 return;
             }
         }
+        show_share(state, ask, sources, 0, None, control);
+    }
+
+    /// What of all there is can be chosen: displays, windows, or both.
+    /// (The shell's own surfaces are no windows; a window without a title
+    /// has nothing to be known by.)
+    fn share_offered(
+        all: &[crate::screencast::Source],
+        displays: bool,
+        windows: bool,
+    ) -> Vec<crate::screencast::Source> {
+        use crate::screencast::What;
+        all.iter()
+            .filter(|source| match source.what {
+                What::Output(_) => displays,
+                What::Window(_) => windows,
+            })
+            .filter(|source| !source.label.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    /// What one stream that is shared now can show instead, and the card
+    /// of what it shows; with what its application asked for.
+    fn share_others(
+        state: &State,
+        change: &ShareChange,
+    ) -> Option<(
+        crate::portal::ShareAsk,
+        Vec<crate::screencast::Source>,
+        usize,
+    )> {
+        let (session, which) = change.streams.get(change.at)?;
+        let sharing = state.casts.get(session)?;
+        let cast = sharing.casts.get(*which)?;
+        let ask = crate::portal::ShareAsk {
+            several: false,
+            may_remember: false,
+            ..sharing.ask.clone()
+        };
+        let sources = share_offered(
+            &change.all,
+            ask.displays,
+            ask.windows && !cast.displays_only,
+        );
+        let now = sources
+            .iter()
+            .position(|source| source.what == cast.what)
+            .unwrap_or(0);
+        Some((ask, sources, now))
+    }
+
+    /// Something else is to be shown in a sharing that runs: show what
+    /// there is, as when it was asked for.
+    fn open_share_other(state: &Rc<RefCell<State>>, control: &mut Control) {
+        if state.borrow().share.is_some() {
+            return;
+        }
+        let streams: Vec<(String, usize)> = state
+            .borrow()
+            .casts
+            .iter()
+            .flat_map(|(session, sharing)| {
+                (0..sharing.casts.len()).map(move |which| (session.clone(), which))
+            })
+            .collect();
+        if streams.is_empty() {
+            tell(
+                state,
+                "Nothing is shared",
+                "No application is shown the screen now.",
+                control,
+            );
+            return;
+        }
+        let all = match crate::screencast::sources() {
+            Ok(all) => all,
+            Err(error) => {
+                log::warn!("nothing else can be shared: {error:#}");
+                return;
+            }
+        };
+        let change = ShareChange {
+            streams,
+            at: 0,
+            all,
+        };
+        let found = share_others(&state.borrow(), &change);
+        if let Some((ask, sources, now)) = found {
+            show_share(state, ask, sources, now, Some(change), control);
+        }
+    }
+
+    /// Open the chooser.
+    fn show_share(
+        state: &Rc<RefCell<State>>,
+        ask: crate::portal::ShareAsk,
+        sources: Vec<crate::screencast::Source>,
+        chosen: usize,
+        change: Option<ShareChange>,
+        control: &mut Control,
+    ) {
         let (width, height) = share_size(sources.len());
         let place = Place {
             name: "gevrek-share".to_string(),
@@ -3373,12 +3530,13 @@ mod linux {
         let surface = control.open(place, move |ui, _| draw_share(&drawn, ui, &mut fonts));
         state.borrow_mut().share = Some(Share {
             surface,
+            change,
             ask,
             marked: std::collections::BTreeSet::new(),
             remember: false,
             pictures: vec![None; sources.len()],
             sources,
-            chosen: 0,
+            chosen,
             problem: String::new(),
         });
     }
@@ -3395,6 +3553,26 @@ mod linux {
         theme::apply(&context, &palette, &state.settings);
         let sender = state.verdicts.clone();
         let in_card = share_in_card(&state);
+        // The next of the streams that run, with what it can show.
+        let on =
+            context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+        if let Some(mut share) = on.then(|| state.share.take()).flatten() {
+            if let Some(change) = share
+                .change
+                .as_mut()
+                .filter(|change| change.streams.len() > 1)
+            {
+                change.at = (change.at + 1) % change.streams.len();
+                if let Some((ask, sources, now)) = share_others(&state, change) {
+                    share.ask = ask;
+                    share.pictures = vec![None; sources.len()];
+                    share.sources = sources;
+                    share.chosen = now;
+                }
+            }
+            state.share = Some(share);
+        }
+        let state = &mut *state;
         let Some(share) = state.share.as_mut() else {
             return Flow::Close;
         };
@@ -3438,10 +3616,14 @@ mod linux {
                             .color(palette.accent_fg()),
                     );
                     ui.label(
-                        egui::RichText::new("Share the screen")
-                            .size(17.0)
-                            .strong()
-                            .color(palette.text),
+                        egui::RichText::new(if share.change.is_some() {
+                            "Share something else"
+                        } else {
+                            "Share the screen"
+                        })
+                        .size(17.0)
+                        .strong()
+                        .color(palette.text),
                     );
                 });
                 ui.add_space(4.0);
@@ -3450,10 +3632,16 @@ mod linux {
                 } else {
                     share.ask.app.clone()
                 };
-                ui.label(
-                    egui::RichText::new(format!("{who} asks to see what is on the screen."))
-                        .color(palette.text),
-                );
+                let words = match &share.change {
+                    None => format!("{who} asks to see what is on the screen."),
+                    Some(change) if change.streams.len() > 1 => format!(
+                        "{who} sees what you choose from now on ({} of {}: Tab for the next).",
+                        change.at + 1,
+                        change.streams.len()
+                    ),
+                    Some(_) => format!("{who} sees what you choose from now on."),
+                };
+                ui.label(egui::RichText::new(words).color(palette.text));
                 ui.add_space(8.0);
                 let room = (ui.available_height() - 46.0).max(SHARE_CARD.1);
                 egui::ScrollArea::vertical()
@@ -3620,7 +3808,12 @@ mod linux {
                         if ui.button("Share").clicked() {
                             accept = true;
                         }
-                        if ui.button("Refuse").clicked() {
+                        let no = if share.change.is_some() {
+                            "Leave it"
+                        } else {
+                            "Refuse"
+                        };
+                        if ui.button(no).clicked() {
                             refuse = true;
                         }
                     });
@@ -3628,9 +3821,31 @@ mod linux {
             });
         if refuse {
             if let Some(share) = state.share.take() {
-                log::debug!("the screen is not shared with {}: refused", share.ask.app);
-                let _ = share.ask.answer.send_blocking(None);
+                if share.change.is_none() {
+                    log::debug!("the screen is not shared with {}: refused", share.ask.app);
+                    let _ = share.ask.answer.send_blocking(None);
+                }
             }
+            return Flow::Close;
+        }
+        if let (true, Some(change)) = (accept, &share.change) {
+            let what = share
+                .sources
+                .get(share.chosen)
+                .map(|source| source.what.clone());
+            let cast = change.streams.get(change.at).and_then(|(session, which)| {
+                state
+                    .casts
+                    .get_mut(session)
+                    .and_then(|sharing| sharing.casts.get_mut(*which))
+            });
+            // (It may have ended while it was chosen.)
+            if let (Some(what), Some(cast)) = (what, cast) {
+                if cast.what != what {
+                    cast.show(what);
+                }
+            }
+            state.share = None;
             return Flow::Close;
         }
         if accept {
@@ -3658,13 +3873,12 @@ mod linux {
             ) {
                 Ok((streams, casts)) => {
                     let remember = share.remember.then(|| share_remembered(&chosen)).flatten();
-                    if let Some(share) = state.share.take() {
-                        let _ = share
-                            .ask
+                    if let Some(Share { ask, .. }) = state.share.take() {
+                        let _ = ask
                             .answer
                             .send_blocking(Some(crate::portal::Answer { streams, remember }));
+                        state.casts.insert(session, Sharing { ask, casts });
                     }
-                    state.casts.insert(session, casts);
                     return Flow::Close;
                 }
                 Err(why) => {

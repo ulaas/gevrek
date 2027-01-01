@@ -37,6 +37,7 @@ use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
+use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
@@ -50,7 +51,7 @@ use smithay::reexports::drm::control::{
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::DeviceFd;
+use smithay::utils::{DeviceFd, Transform};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -103,6 +104,10 @@ struct Hardware {
     night_fade: Option<(u32, u32, std::time::Instant)>,
     /// The image outputs are drawn into for programs that ask for pictures.
     capture: crate::capture::CaptureTarget<smithay::backend::renderer::gles::GlesTexture>,
+    /// What was on each display in memory when it was last looked at
+    /// (`gevrek virtual-display`): a picture of it is taken for a program
+    /// only when something on it is another.
+    in_memory: Vec<(MonitorHandle, (i32, i32), OutputDamageTracker)>,
 }
 
 /// How often gevrek looks whether something is to be drawn on an output
@@ -267,6 +272,7 @@ pub fn run(
         night_now: gevrek_model::night_light::NEUTRAL,
         night_fade: None,
         capture: Default::default(),
+        in_memory: Vec::new(),
     }));
     // Clients may draw with the graphics card; each buffer they make is
     // tried in the renderer first.
@@ -1230,6 +1236,7 @@ fn apply_output_changes(hardware: &mut Hardware, state: &mut State) {
         match_outputs(hardware, state, &resources, connected);
     }
     state.apply_output_config();
+    state.apply_virtual_modes();
     state.desktop.needs_redraw = true;
 }
 
@@ -1313,6 +1320,7 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
         renderer,
         surfaces,
         capture,
+        in_memory,
         ..
     } = hardware;
     let mut drew = false;
@@ -1370,6 +1378,40 @@ fn draw_once(hardware: &mut Hardware, state: &mut State, from_timer: bool) -> (b
                 }
             }
             Err(error) => RENDER.failed(error),
+        }
+    }
+    // The displays in memory: nobody sees them but through a picture, which
+    // is drawn below for whoever asks for one.
+    in_memory.retain(|(id, ..)| state.virtual_sizes.iter().any(|(known, _)| known == id));
+    for (id, _) in state.virtual_sizes.clone() {
+        let Some((width, height, _)) = state.device_size(id) else {
+            continue;
+        };
+        let size = (width, height);
+        let elements = state.scaled_elements(renderer, id);
+        let index = match in_memory.iter().position(|(known, ..)| *known == id) {
+            Some(index) => index,
+            None => {
+                in_memory.push((
+                    id,
+                    (0, 0),
+                    OutputDamageTracker::new((0, 0), 1.0, Transform::Normal),
+                ));
+                in_memory.len() - 1
+            }
+        };
+        let (_, known, tracker) = &mut in_memory[index];
+        let first = *known != size;
+        if first {
+            *known = size;
+            *tracker = OutputDamageTracker::new(size, 1.0, Transform::Normal);
+        }
+        let other = tracker
+            .damage_output(usize::from(!first), &elements)
+            .is_ok_and(|(damage, _)| damage.is_some_and(|damage| !damage.is_empty()));
+        if other || first {
+            changed.push(id);
+            state.presented_on(id);
         }
     }
     // Pictures for other programs (screenshots, recorders).

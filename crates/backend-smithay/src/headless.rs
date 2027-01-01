@@ -286,6 +286,83 @@ impl State {
     pub fn add_virtual_output(&mut self, width: i32, height: i32) -> MonitorHandle {
         self.virtual_outputs += 1;
         let name = format!("HEADLESS-{}", self.virtual_outputs);
+        self.add_named_virtual_output(name, width, height)
+    }
+
+    /// Displays in memory beside the ones there are (or where there are
+    /// none): `gevrek virtual-display`.
+    pub(crate) fn change_virtual_display(
+        &mut self,
+        change: gevrek_model::command::VirtualDisplay,
+    ) -> anyhow::Result<()> {
+        use gevrek_model::command::VirtualDisplay;
+        let there = |state: &State, name: &str| {
+            state
+                .desktop
+                .outputs
+                .iter()
+                .find(|record| record.name.eq_ignore_ascii_case(name))
+                .map(|record| record.id)
+        };
+        match change {
+            VirtualDisplay::Add {
+                width,
+                height,
+                name,
+            } => {
+                let name = if name.is_empty() {
+                    (1..)
+                        .map(|number| format!("VIRTUAL-{number}"))
+                        .find(|name| there(self, name).is_none())
+                        .unwrap_or_default()
+                } else {
+                    name
+                };
+                anyhow::ensure!(
+                    there(self, &name).is_none(),
+                    "There is a display {name} already"
+                );
+                log::info!("The virtual display {name} is added, {width}x{height}");
+                let id = self.add_named_virtual_output(name, width as i32, height as i32);
+                self.pack_outputs();
+                self.publish_outputs();
+                self.output_added(id);
+            }
+            VirtualDisplay::Remove { name } => {
+                let virtual_ones: Vec<(MonitorHandle, String)> = self
+                    .virtual_sizes
+                    .iter()
+                    .filter_map(|(id, _)| {
+                        let record = self.desktop.outputs.iter().find(|one| one.id == *id)?;
+                        Some((*id, record.name.clone()))
+                    })
+                    .collect();
+                let found = virtual_ones
+                    .iter()
+                    .rev()
+                    .find(|(_, known)| name.is_empty() || known.eq_ignore_ascii_case(&name));
+                let Some((id, name)) = found else {
+                    let names: Vec<&str> =
+                        virtual_ones.iter().map(|(_, name)| name.as_str()).collect();
+                    anyhow::bail!(if names.is_empty() {
+                        "There is no virtual display".to_string()
+                    } else {
+                        format!("{name} is no virtual display: {}", names.join(", "))
+                    });
+                };
+                // (Nowhere would be left for the windows.)
+                anyhow::ensure!(
+                    self.desktop.outputs.len() > 1,
+                    "{name} is the only display there is"
+                );
+                log::info!("The virtual display {name} is taken away");
+                self.remove_output(*id);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_named_virtual_output(&mut self, name: String, width: i32, height: i32) -> MonitorHandle {
         let scale = self.configured_scale(&name);
         let x = self
             .desktop
@@ -346,7 +423,10 @@ impl State {
 
     /// An output in memory has the mode `desktop.outputs` gives it, else
     /// the size it was made with.
-    fn apply_virtual_modes(&mut self) {
+    pub(crate) fn apply_virtual_modes(&mut self) {
+        if self.virtual_sizes.is_empty() {
+            return;
+        }
         for (id, made) in self.virtual_sizes.clone() {
             let Some(record) = self.desktop.outputs.iter().find(|record| record.id == id) else {
                 continue;

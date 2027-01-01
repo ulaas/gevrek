@@ -175,6 +175,9 @@ pub struct State {
     pub input_method_state: smithay::wayland::input_method::InputMethodManagerState,
     // lock.rs
     pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
+    /// Where a sandbox says whose programs come through its socket
+    /// (`sandbox.rs`).
+    pub sandbox_state: smithay::wayland::security_context::SecurityContextState,
     /// The session is locked: only lock surfaces are drawn and reachable.
     pub locked: bool,
     pub(crate) lock_surfaces: Vec<(MonitorHandle, smithay::wayland::session_lock::LockSurface)>,
@@ -527,6 +530,8 @@ pub struct ClientState {
     /// Who it is, for the log: `pid 1234 (gevrek-shell)`; empty where it
     /// is not known.
     pub who: String,
+    /// The sandbox it is in, where it came through one's own socket.
+    pub sandbox: Option<crate::sandbox::Sandbox>,
 }
 
 impl ClientState {
@@ -676,6 +681,8 @@ impl State {
         // (The environment's, until the session puts on what the
         // configuration says: `cursor::put_on`.)
         let cursors = crate::cursor::Cursors::new("", 0);
+        // (Who is offered what reaches beyond a program's own windows.)
+        let free = crate::sandbox::is_free;
         let primary_selection_state =
             smithay::wayland::selection::primary_selection::PrimarySelectionState::new::<Self>(
                 &display,
@@ -742,13 +749,13 @@ impl State {
                 smithay::wayland::selection::wlr_data_control::DataControlState::new::<Self, _>(
                     &display,
                     Some(&primary_selection_state),
-                    |_| true,
+                    free,
                 ),
             ext_data_control_state:
                 smithay::wayland::selection::ext_data_control::DataControlState::new::<Self, _>(
                     &display,
                     Some(&primary_selection_state),
-                    |_| true,
+                    free,
                 ),
             single_pixel_buffer_state:
                 smithay::wayland::single_pixel_buffer::SinglePixelBufferState::new::<Self>(&display),
@@ -757,8 +764,7 @@ impl State {
             ),
             virtual_keyboard_state:
                 smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<Self, _>(
-                    &display,
-                    |_| true,
+                    &display, free,
                 ),
             text_input_state: smithay::wayland::text_input::TextInputManagerState::new::<Self>(
                 &display,
@@ -766,11 +772,12 @@ impl State {
             input_method_state: smithay::wayland::input_method::InputMethodManagerState::new::<
                 Self,
                 _,
-            >(&display, |_| true),
+            >(&display, free),
             session_lock_state: smithay::wayland::session_lock::SessionLockManagerState::new::<
                 Self,
                 _,
-            >(&display, |_| true),
+            >(&display, free),
+            sandbox_state: crate::sandbox::init(&display),
             locked: false,
             lock_surfaces: Vec::new(),
             locker: None,
@@ -826,16 +833,17 @@ impl State {
             last_activity: std::time::Instant::now(),
             idle_sleep: crate::idle::IdleSleep::new(std::time::Instant::now()),
             foreign_toplevels:
-                smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<Self>(
-                    &display,
-                ),
+                smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new_with_filter::<
+                    Self,
+                >(&display, free),
             foreign_handles: Default::default(),
             activation_state: smithay::wayland::xdg_activation::XdgActivationState::new::<Self>(
                 &display,
             ),
-            layer_shell_state: smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<Self>(
-                &display,
-            ),
+            layer_shell_state:
+                smithay::wayland::shell::wlr_layer::WlrLayerShellState::new_with_filter::<Self, _>(
+                    &display, free,
+                ),
             layer_focus: None,
             xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(
                 &display,
@@ -1198,6 +1206,7 @@ impl State {
             ),
             None => log::debug!("the output {} is removed, and was not known", id.0),
         }
+        self.virtual_sizes.retain(|(known, _)| *known != id);
         self.wallpapers.borrow_mut().forget(id);
         self.core.monitor_manager.forget_detail(id);
         if let Some(index) = self.outputs.iter().position(|(other, _)| *other == id) {

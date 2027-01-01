@@ -217,6 +217,42 @@ it is left empty.
 commands. `center` promotes a tiled window to floating before centering it in
 the monitor work area; `raise` and `lower` adjust its Windows Z-order.
 
+### Sharing the screen on Linux
+
+A program asks for the screen through the portal, and you choose a display or a
+window. What it is shown can be changed while it runs, without asking in that
+program again: **Show something else** in the privacy mark's menu (or the other
+button on the mark *sharing*), **Share something else** in the launcher, or
+`gevrek shell share_other`, which a key can have as well. Where several things
+are shared, Tab goes from one to the next. With `share_card_buffers` a display
+can only be changed for another display.
+
+`gevrek virtual-display add 1280x720 --name TV` makes a display that is only in
+memory: it has workspaces, a panel and a place beside the others like any
+display, and nobody sees it but whoever it is shared with. Put the windows there
+that others may see, and share that one. `gevrek virtual-display remove TV` takes
+it away, and its windows come back; without a name it is the one that was added
+last. In `desktop.outputs` it can have a mode, a place and a scale under its
+name. The pointer can go there too. In a binding it is
+`{ "command": "virtual_display", "change": { "do": "add", "name": "TV" } }`.
+
+### Programs in a sandbox on Linux
+
+A program in a sandbox (Flatpak) has its windows, its keyboard and the clipboard
+like any other. It is not offered what reaches beyond its own windows: pictures
+of the screen, made-up keys and pointers, what others copied while it was not in
+use, the windows of others, panels, the lock screen and the set-up of the
+displays. What it needs of that it can ask the portal for, which asks you. An
+application that is to have it all the same is named in the configuration, and
+has it from its next start:
+
+```json
+"platform": { "wayland": { "trusted_sandboxes": ["org.example.ClipboardManager"] } }
+```
+
+This holds for programs that speak Wayland. One that uses X11 sees what every X11
+program sees.
+
 ## Configuration workflow
 
 When no `config.json` exists, the WM starts with the built-in example Aurora

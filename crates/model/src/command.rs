@@ -785,6 +785,12 @@ pub enum DispatchCommand {
     OutputTrial {
         answer: TrialAnswer,
     },
+    /// A display that is only in memory, made or taken away again (Linux):
+    /// windows are put on it as on any other, and it is there to be shared
+    /// or looked at from another machine.
+    VirtualDisplay {
+        change: VirtualDisplay,
+    },
     /// Something the shell does (the launcher, the lock screen, the
     /// volume): subscribers are told (`shell.command`), and the shell that
     /// is running carries it out. Without a shell nothing happens.
@@ -1114,6 +1120,12 @@ impl DispatchCommand {
             Self::ToggleScratchpad { .. } => "Toggle scratchpad",
             Self::Quit => "Quit the session",
             Self::KeyboardLayout { .. } => "Switch keyboard layout",
+            Self::VirtualDisplay {
+                change: VirtualDisplay::Add { .. },
+            } => "Add a virtual display",
+            Self::VirtualDisplay {
+                change: VirtualDisplay::Remove { .. },
+            } => "Take a virtual display away",
             Self::ExpectWindow { .. } => "The next window opens on a display",
             Self::ScrollView { .. } => "Scroll along the strip",
             Self::ShortcutsInhibit => "Take the keys back / hand them over",
@@ -1396,6 +1408,18 @@ mod tests {
             DispatchCommand::ToggleLayoutLock,
             DispatchCommand::TidySpace,
             DispatchCommand::TileOnce { layout: None },
+            DispatchCommand::VirtualDisplay {
+                change: VirtualDisplay::Add {
+                    width: 1280,
+                    height: 720,
+                    name: "TV".to_string(),
+                },
+            },
+            DispatchCommand::VirtualDisplay {
+                change: VirtualDisplay::Remove {
+                    name: String::new(),
+                },
+            },
             DispatchCommand::TileOnce {
                 layout: Some(LayoutType::Columns),
             },
@@ -1836,6 +1860,62 @@ impl std::str::FromStr for ProgramState {
     }
 }
 
+/// What is done with the displays that are only in memory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum VirtualDisplay {
+    Add {
+        /// In pixels, as the display of a device has them.
+        #[serde(default = "virtual_width")]
+        width: u32,
+        #[serde(default = "virtual_height")]
+        height: u32,
+        /// What it is called among the displays; nothing: `VIRTUAL-1` and
+        /// so on.
+        #[serde(default)]
+        name: String,
+    },
+    Remove {
+        /// Nothing: the one that was added last.
+        #[serde(default)]
+        name: String,
+    },
+}
+
+fn virtual_width() -> u32 {
+    1920
+}
+
+fn virtual_height() -> u32 {
+    1080
+}
+
+impl VirtualDisplay {
+    /// Why it cannot be as it is asked for.
+    pub fn problem(&self) -> Option<String> {
+        let (name, size) = match self {
+            Self::Add {
+                width,
+                height,
+                name,
+            } => (name, Some((*width, *height))),
+            Self::Remove { name } => (name, None),
+        };
+        if let Some((width, height)) = size {
+            // (More than graphics cards draw into at once is of no use.)
+            if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
+                return Some(format!(
+                    "{width}x{height}: a virtual display has between 64 and 16384 pixels each way"
+                ));
+            }
+        }
+        let plain = |letter: char| letter.is_ascii_alphanumeric() || "-_.".contains(letter);
+        (!name.chars().all(plain) || name.len() > 64).then(|| {
+            format!("{name:?}: the name of a display has letters, digits, `-`, `_` and `.`")
+        })
+    }
+}
+
 /// What to do with display settings that are on trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1912,6 +1992,10 @@ pub enum ShellAction {
     TutorialLeave,
     /// The welcome: the window of the first launch, opened again.
     Welcome,
+    /// What a screen share shows, changed while it runs: the program that
+    /// takes it sees the other window or display, and need not ask again
+    /// (Linux). Nothing while nothing is shared.
+    ShareOther,
 }
 
 /// The action `shell.command` names for the list of shortcuts, where the
@@ -1988,7 +2072,7 @@ impl DispatchCommand {
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Launcher,
         Self::ControlCenter,
         Self::NotificationCenter,
@@ -2022,6 +2106,7 @@ impl ShellAction {
         Self::TutorialBack,
         Self::TutorialLeave,
         Self::Welcome,
+        Self::ShareOther,
     ];
 
     /// The word the action has in the configuration and in events.
@@ -2067,6 +2152,7 @@ impl ShellAction {
             Self::TutorialBack => "Tutorial: back",
             Self::TutorialLeave => "Tutorial: leave",
             Self::Welcome => "The welcome",
+            Self::ShareOther => "Share something else",
         }
     }
 }

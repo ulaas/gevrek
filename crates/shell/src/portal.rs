@@ -1765,6 +1765,23 @@ impl Portal {
         }
     }
 
+    /// A stream of a session shows another thing, or the same in another
+    /// size: what a program that controls the desktop says of places in it
+    /// is meant there from now on (`output`: none for a window).
+    pub fn share_shows(&self, session: &str, node: u32, output: Option<String>, size: (u32, u32)) {
+        if let Some(wanted) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(session)
+        {
+            wanted.outputs.retain(|(known, ..)| *known != node);
+            wanted
+                .outputs
+                .extend(output.map(|output| (node, output, size)));
+        }
+    }
+
     /// The sharing of a session ended by itself (the window was closed,
     /// the display taken away): the portal is told that the session is
     /// closed, and it is no longer on the bus.

@@ -543,6 +543,13 @@ impl gevrek_host::wm::WmHost for State {
         self.switch_keyboard_layout(target)
     }
 
+    fn virtual_display(
+        &mut self,
+        change: gevrek_model::command::VirtualDisplay,
+    ) -> anyhow::Result<()> {
+        self.change_virtual_display(change)
+    }
+
     fn shortcuts_inhibit(&mut self) -> anyhow::Result<()> {
         if self.toggle_shortcuts_inhibit() {
             Ok(())

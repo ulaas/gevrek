@@ -3294,7 +3294,7 @@ fn shell_actions() -> impl Iterator<Item = Entry> {
                     | ShellAction::TutorialNext
                     | ShellAction::TutorialBack
                     | ShellAction::TutorialLeave
-            )
+            ) && (cfg!(target_os = "linux") || *action != ShellAction::ShareOther)
         })
         .map(|action| {
             let (title, detail) = match action {
@@ -3305,6 +3305,10 @@ fn shell_actions() -> impl Iterator<Item = Entry> {
                 ShellAction::Welcome => (
                     "Welcome",
                     "The window of the first start: the setup and the tour",
+                ),
+                ShellAction::ShareOther => (
+                    action.display_name(),
+                    "Another window or display in a screen share that runs",
                 ),
                 _ => (action.display_name(), ""),
             };

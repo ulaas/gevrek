@@ -991,6 +991,144 @@ fn an_activation_request_follows_the_focus_rules_and_the_steal_policy() {
 }
 
 #[test]
+fn a_virtual_display_is_one_more_display_until_it_is_taken_away() {
+    use gevrek_model::command::{MonitorTarget, VirtualDisplay};
+    let mut harness = Harness::new(Config::new());
+    let add = |harness: &mut Harness, name: &str, width: u32| {
+        let change = VirtualDisplay::Add {
+            width,
+            height: 720,
+            name: name.to_string(),
+        };
+        let done = harness
+            .state
+            .run_command(DispatchCommand::VirtualDisplay { change });
+        harness.pump();
+        done.map_err(|error| error.to_string())
+    };
+    let remove = |harness: &mut Harness, name: &str| {
+        let change = VirtualDisplay::Remove {
+            name: name.to_string(),
+        };
+        let done = harness
+            .state
+            .run_command(DispatchCommand::VirtualDisplay { change });
+        harness.pump();
+        done.map_err(|error| error.to_string())
+    };
+    let names = |harness: &Harness| -> Vec<String> {
+        let outputs = &harness.state.desktop.outputs;
+        outputs.iter().map(|one| one.name.clone()).collect()
+    };
+    let real = names(&harness);
+    assert!(remove(&mut harness, "").unwrap_err().contains("no virtual"));
+    add(&mut harness, "TV", 1280).unwrap();
+    add(&mut harness, "", 800).unwrap();
+    assert_eq!(names(&harness)[1..], ["TV", "VIRTUAL-1"]);
+    let outputs = &harness.state.desktop.outputs;
+    assert_eq!(
+        (outputs[1].rect.x, outputs[2].rect.x),
+        (SCREEN.width, SCREEN.width + 1280)
+    );
+    // No two of a name, none too small, none by a strange name, and a real
+    // display is not taken away.
+    assert!(add(&mut harness, "tv", 1280).is_err());
+    assert!(add(&mut harness, "", 10).is_err());
+    assert!(add(&mut harness, "a b", 1280).is_err());
+    let refused = remove(&mut harness, &real[0]).unwrap_err();
+    assert!(refused.contains("TV, VIRTUAL-1"), "{refused}");
+
+    // A window goes there as to any display, and comes back from it.
+    let client = harness.connect();
+    let (_, window) = harness.open(client, "editor", "org.test.editor");
+    harness
+        .state
+        .run_command(DispatchCommand::MoveWindowToMonitor {
+            window: gevrek_model::command::WindowSelector::Active,
+            target: MonitorTarget::Next,
+        })
+        .unwrap();
+    harness.pump();
+    harness.finish_transitions();
+    assert!(harness.rect(window).x >= SCREEN.width);
+    remove(&mut harness, "").unwrap();
+    assert_eq!(names(&harness)[1..], ["TV"]);
+    remove(&mut harness, "tv").unwrap();
+    harness.finish_transitions();
+    assert_eq!(names(&harness), real);
+    assert!(harness.rect(window).x < SCREEN.width);
+}
+
+#[test]
+fn a_program_in_a_sandbox_is_not_offered_what_reaches_beyond_its_windows() {
+    use smithay::reexports::calloop::EventLoop;
+    use std::os::fd::AsFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    const KEPT: [&str; 15] = [
+        "zwlr_screencopy_manager_v1",
+        "ext_output_image_capture_source_manager_v1",
+        "ext_foreign_toplevel_image_capture_source_manager_v1",
+        "ext_image_copy_capture_manager_v1",
+        "zwlr_data_control_manager_v1",
+        "ext_data_control_manager_v1",
+        "zwp_virtual_keyboard_manager_v1",
+        "zwlr_virtual_pointer_manager_v1",
+        "zwp_input_method_manager_v2",
+        "ext_session_lock_manager_v1",
+        "ext_foreign_toplevel_list_v1",
+        "zwlr_foreign_toplevel_manager_v1",
+        "zwlr_output_manager_v1",
+        "ext_workspace_manager_v1",
+        "zwlr_layer_shell_v1",
+    ];
+    let mut config = Config::new();
+    config.desktop.platform.wayland.trusted_sandboxes = vec!["org.test.Trusted".to_string()];
+    let mut harness = Harness::new(config);
+    let mut events: EventLoop<gevrek_smithay::state::State> = EventLoop::try_new().unwrap();
+    harness.state.loop_handle = Some(events.handle());
+    let outside = harness.connect();
+
+    // What starts a sandbox opens a socket for it, and says whose it is.
+    let place = std::env::temp_dir().join(format!("gevrek-sandbox-{}", std::process::id()));
+    let mut through = |harness: &mut Harness, app: &str| {
+        let _ = std::fs::remove_file(&place);
+        let listener = UnixListener::bind(&place).unwrap();
+        let (_until, close) = UnixStream::pair().unwrap();
+        let handle = harness.clients[outside].queue.handle();
+        let sandboxes = harness.clients[outside].app.sandboxes.clone().unwrap();
+        let context = sandboxes.create_listener(listener.as_fd(), close.as_fd(), &handle, ());
+        context.set_sandbox_engine("org.flatpak".to_string());
+        context.set_app_id(app.to_string());
+        context.commit();
+        harness.pump();
+        let client = UnixStream::connect(&place).unwrap();
+        events
+            .dispatch(Some(std::time::Duration::ZERO), &mut harness.state)
+            .unwrap();
+        let client = harness.connected(client);
+        let _ = std::fs::remove_file(&place);
+        (client, _until)
+    };
+    let (inside, _one) = through(&mut harness, "org.test.Editor");
+    let (trusted, _two) = through(&mut harness, "org.test.Trusted");
+    let offered = |client: usize| harness.clients[client].app.globals.clone();
+    let (all, few, most) = (offered(outside), offered(inside), offered(trusted));
+    for kept in KEPT {
+        assert!(all.iter().any(|one| one == kept), "{kept} is offered");
+        assert!(!few.iter().any(|one| one == kept), "{kept} is kept");
+        assert!(most.iter().any(|one| one == kept), "{kept} is trusted");
+    }
+    // Nobody in a sandbox opens one: it would be a way out.
+    let sandboxes = "wp_security_context_manager_v1".to_string();
+    assert!(!few.contains(&sandboxes) && !most.contains(&sandboxes));
+    assert_eq!(all.len() - few.len(), KEPT.len() + 1);
+
+    // It has windows like any other.
+    let (_, window) = harness.open(inside, "editor", "org.test.Editor");
+    assert!(harness.shown(window));
+}
+
+#[test]
 fn a_window_is_told_the_output_it_is_on_and_its_scale() {
     use gevrek_model::command::MonitorTarget;
     let mut config = Config::new();

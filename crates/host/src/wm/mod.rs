@@ -383,6 +383,14 @@ pub trait WmHost {
     ) -> anyhow::Result<()> {
         not_here("Switching the keyboard layout")
     }
+    /// A display that is only in memory, made or taken away (what is asked
+    /// for was looked at: [`gevrek_model::command::VirtualDisplay::problem`]).
+    fn virtual_display(
+        &mut self,
+        _change: gevrek_model::command::VirtualDisplay,
+    ) -> anyhow::Result<()> {
+        not_here("A virtual display")
+    }
     /// Give every key back to gevrek from a program that asked for all of
     /// them, or hand them over again.
     fn shortcuts_inhibit(&mut self) -> anyhow::Result<()> {

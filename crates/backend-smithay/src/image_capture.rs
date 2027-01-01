@@ -524,6 +524,10 @@ impl State {
 }
 
 impl GlobalDispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::sandbox::is_free(&client)
+    }
+
     fn bind(
         _: &mut Self,
         _: &DisplayHandle,
@@ -564,6 +568,10 @@ impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
 }
 
 impl GlobalDispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for State {
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::sandbox::is_free(&client)
+    }
+
     fn bind(
         _: &mut Self,
         _: &DisplayHandle,
@@ -619,6 +627,10 @@ impl Dispatch<ExtImageCaptureSourceV1, Option<Source>> for State {
 }
 
 impl GlobalDispatch<ExtImageCopyCaptureManagerV1, ()> for State {
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::sandbox::is_free(&client)
+    }
+
     fn bind(
         _: &mut Self,
         _: &DisplayHandle,

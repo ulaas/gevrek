@@ -31,6 +31,12 @@ pub struct WaylandPlatformConfig {
     /// nothing copied on the way. Off unless asked for: a program that
     /// cannot take such buffers gets no pictures then.
     pub share_card_buffers: bool,
+    /// Programs in a sandbox (Flatpak) are not offered what reaches beyond
+    /// their own windows: pictures of the screen without asking, made-up
+    /// keys, what others copied, the windows of others, panels. The
+    /// applications named here (`org.example.App`) are offered it all the
+    /// same, from their next start.
+    pub trusted_sandboxes: Vec<String>,
     /// Keys this version does not know: kept, and written back as they
     /// were, so a file from a newer gevrek survives being edited here.
     #[serde(flatten)]
@@ -65,6 +71,7 @@ impl Default for WaylandPlatformConfig {
             output_scales: Default::default(),
             blur_behind_windows: true,
             share_card_buffers: false,
+            trusted_sandboxes: Vec::new(),
         }
     }
 }

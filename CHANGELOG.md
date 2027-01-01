@@ -47,6 +47,12 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   screen; `IsShared` matches a window that is being shared.
 - **A font's weight, or its file, for a panel.** `font` of a panel or a module
   takes `Inter SemiBold` or the path of a font file.
+- **Something else in a screen share on Linux.** While a program is shown a
+  window or a display, you can change which one, and it need not ask again.
+- **Virtual displays on Linux.** `gevrek virtual-display add` makes a display
+  that is only in memory, for the windows others may see.
+- **Programs in a sandbox on Linux.** A Flatpak is no longer offered pictures of
+  the screen, made-up keys or the windows of others; it asks through the portal.
 - **The remote desktop on Windows no longer ends by itself.** It could when two
   of its threads looked at the clipboard at once.
 - **Side by side, once.** `gevrek tile-once` arranges the floating windows and

@@ -629,13 +629,60 @@ enum ToStream {
     Unused(u64),
 }
 
+/// What a sharing tells of itself, on another thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// Its pictures have this size from now on (and are of what it was
+    /// told to show last).
+    Size(u32, u32),
+    /// It ended by itself: the window was closed, the display taken away.
+    Ended,
+}
+
+/// What a sharing is to show instead, until its thread takes it up.
+type Instead = Arc<Mutex<Option<What>>>;
+
 /// Something that is being shared. Dropped, it ends.
 pub struct Cast {
     /// The stream's node in PipeWire.
     pub node: u32,
     pub size: (u32, u32),
+    /// What it shows.
+    pub what: What,
+    /// Only displays can be shown with it (`card`).
+    pub displays_only: bool,
+    instead: Instead,
     stop: Arc<AtomicBool>,
     to_stream: pw::channel::Sender<ToStream>,
+}
+
+impl Cast {
+    /// Show this instead from now on, in the same stream: whoever takes it
+    /// sees the other thing, and need not ask again. Where it cannot be
+    /// had any more, the sharing ends, as it does where it goes away later
+    /// (and does not go back to what it was told to leave).
+    pub fn show(&mut self, what: What) {
+        self.what = what.clone();
+        *self
+            .instead
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(what);
+    }
+}
+
+/// There is something else to show.
+fn is_to_change(instead: &Instead) -> bool {
+    instead
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+}
+
+fn taken(instead: &Instead) -> Option<What> {
+    instead
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
 }
 
 impl Drop for Cast {
@@ -645,8 +692,8 @@ impl Drop for Cast {
     }
 }
 
-/// Begin to share. `ended` is called (on another thread) when the
-/// sharing ends by itself: the window was closed, the display taken away.
+/// Begin to share. `tell` is called (on another thread) when the pictures
+/// have another size, and when the sharing ends by itself.
 ///
 /// `in_card`: in buffers of the graphics card, with nothing copied on
 /// the way, where that can be had (a display, a compositor that offers
@@ -656,22 +703,10 @@ pub fn start(
     with_pointer: bool,
     beside: bool,
     in_card: bool,
-    ended: impl FnOnce() + Send + 'static,
+    tell: impl Fn(Told) + Send + Clone + 'static,
 ) -> anyhow::Result<Cast> {
-    // (What is called at the end is kept for the ordinary way, should
-    // the card's way not begin.)
-    let ended = Arc::new(Mutex::new(Some(ended)));
-    let ended = move || {
-        let call = ended
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(call) = call {
-            call();
-        }
-    };
     if in_card && matches!(what, What::Output(_)) {
-        match card::start(what, with_pointer, beside, ended.clone()) {
+        match card::start(what, with_pointer, beside, tell.clone()) {
             Ok(cast) => return Ok(cast),
             Err(error) => {
                 log::info!("Sharing in buffers of the graphics card is not to be had ({error:#}): shared the ordinary way");
@@ -679,30 +714,70 @@ pub fn start(
         }
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let instead = Instead::default();
     let frame = Arc::new(Mutex::new(Frame::default()));
     let (to_stream, from_capture) = pw::channel::channel::<ToStream>();
     // The pictures: the thread says how large they are, or why none come.
     let (described, size) = mpsc::channel::<Result<(u32, u32), String>>();
     {
-        let (what, stop, frame, to_stream) = (
+        let (what, stop, instead, frame, to_stream) = (
             what.clone(),
             Arc::clone(&stop),
+            Arc::clone(&instead),
             Arc::clone(&frame),
             to_stream.clone(),
         );
         std::thread::Builder::new()
             .name("gevrek-share-pictures".to_string())
             .spawn(move || {
-                let told = described.clone();
-                if let Err(error) =
-                    capture(&what, with_pointer, beside, &stop, &frame, &to_stream, told)
-                {
-                    let _ = described.send(Err(format!("{error:#}")));
+                let mut shows = what;
+                // (The size that was told last; none before the first.)
+                let mut size = None;
+                let sized = |now: (u32, u32), first: bool| {
+                    if first {
+                        let _ = described.send(Ok(now));
+                    } else {
+                        tell(Told::Size(now.0, now.1));
+                    }
+                };
+                // One thing after the other, for as long as there is
+                // another to show.
+                loop {
+                    let done = capture(
+                        &shows,
+                        with_pointer,
+                        beside,
+                        &stop,
+                        &instead,
+                        &frame,
+                        &to_stream,
+                        &mut size,
+                        &sized,
+                    );
+                    if let Err(error) = done {
+                        if size.is_some() {
+                            log::info!("the sharing of the screen ends: {error:#}");
+                        }
+                        let _ = described.send(Err(format!("{error:#}")));
+                        break;
+                    }
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Some(next) = taken(&instead) else {
+                        break;
+                    };
+                    log::debug!("a sharing of the screen shows {next:?} from now on");
+                    shows = next;
+                    // (Nothing of the other thing is handed on again.)
+                    *frame
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Frame::default();
                 }
                 let by_itself = !stop.swap(true, Ordering::Relaxed);
                 let _ = to_stream.send(ToStream::Stop);
                 if by_itself {
-                    ended();
+                    tell(Told::Ended);
                 }
             })
             .context("no thread for the pictures")?;
@@ -749,6 +824,9 @@ pub fn start(
     Ok(Cast {
         node,
         size,
+        what: what.clone(),
+        displays_only: false,
+        instead,
         stop,
         to_stream,
     })
@@ -777,17 +855,21 @@ fn pump(wayland: &mut Wayland, patience: Duration) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The pictures' thread: one after another into `frame`, until `stop`
-/// or until the compositor ends the session.
+/// The pictures of one thing: one after another into `frame`, until `stop`,
+/// until the compositor ends the session, or until something else is to be
+/// shown. `size` is what the stream knows, and `sized` is told each size
+/// (`true`: the very first).
 #[allow(clippy::too_many_arguments)]
 fn capture(
     what: &What,
     with_pointer: bool,
     beside: bool,
     stop: &AtomicBool,
+    instead: &Instead,
     frame: &Mutex<Frame>,
     to_stream: &pw::channel::Sender<ToStream>,
-    described: mpsc::Sender<Result<(u32, u32), String>>,
+    known: &mut Option<(u32, u32)>,
+    sized: &dyn Fn((u32, u32), bool),
 ) -> anyhow::Result<()> {
     let mut wayland = wayland()?;
     let handle = wayland.queue.handle();
@@ -829,7 +911,7 @@ fn capture(
     let mut told = false;
     let mut last = Instant::now() - Duration::from_secs(1);
     let began = Instant::now();
-    while !stop.load(Ordering::Relaxed) && !wayland.taking.stopped {
+    while !stop.load(Ordering::Relaxed) && !wayland.taking.stopped && !is_to_change(instead) {
         let size = wayland
             .taking
             .size
@@ -860,12 +942,12 @@ fn capture(
                 &handle,
             );
             memory = Some((pool, buffer, size));
-            if told {
+            told = true;
+            let first = known.is_none();
+            if known.replace(size) != Some(size) && !first {
                 let _ = to_stream.send(ToStream::Size(size.0, size.1));
-            } else {
-                let _ = described.send(Ok(size));
-                told = true;
             }
+            sized(size, first);
         }
         let Some((_, buffer, _)) = memory.as_ref() else {
             continue;
@@ -883,6 +965,7 @@ fn capture(
         while wayland.taking.frame.is_none()
             && !wayland.taking.stopped
             && !stop.load(Ordering::Relaxed)
+            && !is_to_change(instead)
         {
             pump(&mut wayland, Duration::from_millis(100))?;
             if let Some(following) = following.as_mut() {
@@ -1485,6 +1568,30 @@ impl Dispatch<ExtImageCopyCaptureCursorSessionV1, ()> for Taking {
     }
 }
 
+/// A display that is plugged in while something is shared can be shown too.
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Taking {
+    fn event(
+        taking: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            if interface == "wl_output" {
+                let bound: wl_output::WlOutput = registry.bind(name, version.min(4), handle, ());
+                taking.outputs.push((bound, None));
+            }
+        }
+    }
+}
+
 macro_rules! quiet {
     ($interface:ty, $data:ty) => {
         impl Dispatch<$interface, $data> for Taking {
@@ -1509,7 +1616,6 @@ quiet!(ZwpLinuxDmabufV1, ());
 quiet!(ZwpLinuxBufferParamsV1, ());
 quiet!(wl_seat::WlSeat, ());
 quiet!(wl_pointer::WlPointer, ());
-quiet!(wl_registry::WlRegistry, GlobalListContents);
 
 smithay_client_toolkit::delegate_dispatch2!(Taking);
 

@@ -469,8 +469,13 @@ and becomes a test item in section 1 until it is seen.
 - [x] **any** Rules for the window shared, and a window kept out of
       pictures of the screen *(2027-01-01: `IsShared`, `HideFromCapture`;
       on Linux, where gevrek draws the pictures)*.
-- [ ] **L** What a screen share shows, changed while it runs.
-- [ ] **L** Virtual displays (for sharing one, or a headless session).
+- [x] **L** What a screen share shows, changed while it runs *(2027-01-01:
+      `share_other`; tried with a real PipeWire stream, but not in the
+      card's buffers)*.
+- [x] **L** Virtual displays (for sharing one, or a headless session)
+      *(2027-01-01: `gevrek virtual-display`; tried in a session in memory)*.
+- [ ] **person** A virtual display beside real ones, on the graphics card:
+      that one is shared, and the real ones run as before.
 - [x] **any** Hidden tabs kept at full size *(they were: held by a test
       since 2027-01-01)*.
 - [x] **any** A one-off "tile these now" *(2027-01-01: `gevrek
@@ -479,7 +484,10 @@ and becomes a test item in section 1 until it is seen.
       saved *(2027-01-01: `gevrek set`, `gevrek unsaved`)*.
 - [x] **any** A configuration's fault shown on the screen while the last
       good one holds *(2027-01-01: the notice `configuration-fault`)*.
-- [ ] **L** Sandboxed programs kept from what they need not have.
+- [x] **L** Sandboxed programs kept from what they need not have
+      *(2027-01-01: `sandbox.rs`, `trusted_sandboxes`)*.
+- [ ] **person** The same with a real Flatpak: it opens, and the log says
+      whose sandbox it is.
 
 ### 2c. Smaller things (from Noctalia)
 

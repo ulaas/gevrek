@@ -57,6 +57,8 @@ pub trait PanelShell: 'static {
     fn privacy_mark(&self) -> gevrek_model::settings::PrivacyMark;
     /// End gevrek's own sharing of the screen (where it shares it).
     fn end_sharing(&mut self) {}
+    /// Choose something else for it to show.
+    fn share_other(&mut self) {}
 }
 
 /// A menu of a panel, with what it shows.
@@ -273,6 +275,10 @@ pub fn open<S: PanelShell>(
                     }
                     Some(panel::PrivacyAsk::EndSharing) => {
                         state.borrow_mut().end_sharing();
+                        Flow::Close
+                    }
+                    Some(panel::PrivacyAsk::ShareOther) => {
+                        state.borrow_mut().share_other();
                         Flow::Close
                     }
                 }

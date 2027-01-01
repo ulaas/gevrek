@@ -2350,6 +2350,8 @@ fn shell_action(
     };
     match action {
         "launcher" => toggle_launcher(state, on, control),
+        // (Programs share the screen here without the shell.)
+        "share_other" => log::info!("what is shared is changed in the program that shares it"),
         "welcome" => crate::tutoring::open_welcome(state.borrow().link.teller()),
         "tutorial" => {
             let lesson = fields

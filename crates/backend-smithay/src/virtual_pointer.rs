@@ -165,6 +165,10 @@ impl State {
 }
 
 impl GlobalDispatch<ZwlrVirtualPointerManagerV1, ()> for State {
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::sandbox::is_free(&client)
+    }
+
     fn bind(
         _: &mut Self,
         _display: &DisplayHandle,

@@ -157,7 +157,8 @@
         "output_scale": 1.0,
         "output_scales": {},
         "blur_behind_windows": true,
-        "share_card_buffers": false
+        "share_card_buffers": false,
+        "trusted_sandboxes": []
       }
     },
     "animations": {

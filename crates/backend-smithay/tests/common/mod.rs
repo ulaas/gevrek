@@ -21,6 +21,9 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1, ext_workspace_handle_v1, ext_workspace_manager_v1,
 };
+use wayland_protocols::wp::security_context::v1::client::{
+    wp_security_context_manager_v1, wp_security_context_v1,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_input_method_v2::client::{
     zwp_input_method_manager_v2, zwp_input_method_v2,
@@ -65,11 +68,16 @@ impl Harness {
     /// Connect a client and wait until it has bound the globals.
     pub fn connect(&mut self) -> usize {
         let (server, client) = UnixStream::pair().expect("socket pair");
-        client.set_nonblocking(true).expect("nonblocking");
         self.display
             .handle()
             .insert_client(server, Arc::new(ClientState::default()))
             .expect("client inserted");
+        self.connected(client)
+    }
+
+    /// The same for a client whose other end the compositor has already.
+    pub fn connected(&mut self, client: UnixStream) -> usize {
+        client.set_nonblocking(true).expect("nonblocking");
         let connection = Connection::from_socket(client).expect("connection");
         let queue: EventQueue<ClientApp> = connection.new_event_queue();
         let handle = queue.handle();
@@ -304,6 +312,7 @@ pub struct ClientApp {
     pub lock_told: Option<bool>,
     /// Every global the compositor announced, by interface name.
     pub globals: Vec<String>,
+    pub sandboxes: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
     /// The bars this client put up: surface, layer surface, height, and
     /// the size of the last configure.
     pub bars: Vec<ClientBar>,
@@ -514,6 +523,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientApp {
             match interface.as_str() {
                 "zwlr_layer_shell_v1" => {
                     state.layer_shell = Some(registry.bind(name, version.min(4), handle, ()));
+                }
+                "wp_security_context_manager_v1" => {
+                    state.sandboxes = Some(registry.bind(name, 1, handle, ()));
                 }
                 "ext_session_lock_manager_v1" => {
                     state.lock_manager = Some(registry.bind(name, 1, handle, ()));
@@ -780,5 +792,7 @@ ignore_events!(
     zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
     zwp_input_method_v2::ZwpInputMethodV2,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    wp_security_context_manager_v1::WpSecurityContextManagerV1,
+    wp_security_context_v1::WpSecurityContextV1,
     ext_workspace_group_handle_v1::ExtWorkspaceGroupHandleV1,
 );

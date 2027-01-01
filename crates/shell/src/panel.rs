@@ -2457,6 +2457,8 @@ pub struct Asked {
     pub privacy_menu: Option<egui::Rect>,
     /// The sharing's mark was pressed: end the sharing.
     pub end_sharing: bool,
+    /// The same with the other button: show something else.
+    pub share_other: bool,
     /// The sound's module was pressed with the other button: open, or
     /// put away, the menu of devices next to this rectangle.
     pub sound_menu: Option<egui::Rect>,
@@ -4059,12 +4061,15 @@ fn draw_marks(ui: &mut egui::Ui, shown: &Shown, ink: &Ink, asked: &mut Asked) {
             .size(12.5)
             .color(theme::readable(egui::Color32::WHITE, red, 4.5));
         let button = egui::Button::new(label).fill(red).corner_radius(10);
-        if ui
-            .add(button)
-            .hint("The screen is being shared with an application. A press ends it.")
-            .clicked()
-        {
+        let response = ui.add(button).hint(
+            "The screen is being shared with an application. A press ends it, \
+             one with the other button shows something else.",
+        );
+        if response.clicked() {
             asked.end_sharing = true;
+        }
+        if response.secondary_clicked() {
+            asked.share_other = true;
         }
     }
     if shown.notices > 0 {
@@ -9720,6 +9725,8 @@ pub enum PrivacyAsk {
     ToggleMicrophone,
     /// End gevrek's own sharing of the screen.
     EndSharing,
+    /// Show something else in gevrek's own sharing.
+    ShareOther,
 }
 
 /// How large the privacy menu is for who uses what.
@@ -9728,7 +9735,7 @@ pub fn privacy_menu_size(in_use: &gevrek_system::privacy::InUse) -> egui::Vec2 {
     let lines: usize = kinds.iter().map(|names| names.len()).sum();
     let headings = kinds.iter().filter(|names| !names.is_empty()).count();
     let buttons = usize::from(!in_use.microphone.is_empty())
-        + usize::from(in_use.screen.iter().any(|name| name == SHARED_BY_GEVREK));
+        + 2 * usize::from(in_use.screen.iter().any(|name| name == SHARED_BY_GEVREK));
     egui::vec2(
         300.0,
         (24.0 + 24.0 * headings as f32 + 20.0 * lines as f32 + 34.0 * buttons as f32)
@@ -9800,11 +9807,13 @@ pub fn privacy_menu(
                         asked = Some(PrivacyAsk::ToggleMicrophone);
                     }
                 }
-                if what == "Screen"
-                    && names.iter().any(|name| name == SHARED_BY_GEVREK)
-                    && ui.button("End the sharing").clicked()
-                {
-                    asked = Some(PrivacyAsk::EndSharing);
+                if what == "Screen" && names.iter().any(|name| name == SHARED_BY_GEVREK) {
+                    if ui.button("Show something else").clicked() {
+                        asked = Some(PrivacyAsk::ShareOther);
+                    }
+                    if ui.button("End the sharing").clicked() {
+                        asked = Some(PrivacyAsk::EndSharing);
+                    }
                 }
                 ui.add_space(6.0);
             }

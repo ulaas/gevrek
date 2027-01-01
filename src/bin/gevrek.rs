@@ -21,6 +21,23 @@ const DEFAULT_ADDRESS: &str = DEFAULT_WM_ENDPOINT;
 
 /// PID file directory for tracking running components
 #[derive(Subcommand, Debug)]
+enum VirtualDisplayAction {
+    /// Add one, 1920x1080 unless another size is given
+    Add {
+        /// In pixels: 1280x720
+        size: Option<String>,
+        /// What it is called among the displays (else VIRTUAL-1 and so on)
+        #[arg(long, default_value = "")]
+        name: String,
+    },
+    /// Take one away: the one of this name, else the one added last
+    Remove {
+        #[arg(default_value = "")]
+        name: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum InputStep {
     /// Press and release a chord: `gevrek input key Super+T`
     Key { chord: String },
@@ -451,6 +468,12 @@ enum Commands {
 
     /// Switch the keyboard layout: `next`, `previous`, or a number from 0
     KeyboardLayout { target: String },
+
+    /// A display that is only in memory, to share or to look at from another machine: `add 1280x720 --name TV`, `remove` (Linux)
+    VirtualDisplay {
+        #[command(subcommand)]
+        change: VirtualDisplayAction,
+    },
 
     /// For automated checks: send made-up input to a window manager started
     /// with --test-input. It goes through the WM's own input path, so
@@ -5700,6 +5723,31 @@ async fn run() -> Result<()> {
             run_json_command(
                 &cli.address,
                 &gevrek_model::command::DispatchCommand::KeyboardLayout { target },
+            )
+            .await?;
+        }
+        Commands::VirtualDisplay { change } => {
+            use gevrek_model::command::VirtualDisplay;
+            let change = match change {
+                VirtualDisplayAction::Add { size, name } => {
+                    let size = size.as_deref().unwrap_or("1920x1080");
+                    let (width, height) = size
+                        .split_once('x')
+                        .and_then(|(width, height)| {
+                            Some((width.parse().ok()?, height.parse().ok()?))
+                        })
+                        .ok_or_else(|| anyhow!("{size}: a size is written 1280x720"))?;
+                    VirtualDisplay::Add {
+                        width,
+                        height,
+                        name,
+                    }
+                }
+                VirtualDisplayAction::Remove { name } => VirtualDisplay::Remove { name },
+            };
+            run_json_command(
+                &cli.address,
+                &gevrek_model::command::DispatchCommand::VirtualDisplay { change },
             )
             .await?;
         }

@@ -37,6 +37,7 @@ pub mod overview;
 pub mod pick;
 pub mod protocols;
 pub mod render;
+pub mod sandbox;
 mod session;
 pub mod session_env;
 pub mod sharing;

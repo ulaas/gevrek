@@ -29,6 +29,7 @@ pub fn dispatch_command_to_proto(
         // are sent as JSON (`WMClient::dispatch_command`).
         DispatchCommand::Quit
         | DispatchCommand::KeyboardLayout { .. }
+        | DispatchCommand::VirtualDisplay { .. }
         | DispatchCommand::ScrollView { .. }
         | DispatchCommand::ExpectWindow { .. }
         | DispatchCommand::WorkspaceOverview
