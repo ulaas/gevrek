@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, ShowWindowAsync, SW_SHOWNA,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, ShowWindowAsync, SW_SHOWNA,
 };
 
 const DWMWA_CLOAK: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(13);
@@ -186,14 +186,11 @@ pub fn default_path() -> Option<PathBuf> {
 
 fn identity(hwnd: HWND) -> (u32, String) {
     let mut pid = 0u32;
-    let mut class = [0u16; 256];
     // SAFETY: both calls only write into the local buffers passed in.
-    let len = unsafe {
+    unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        GetClassNameW(hwnd, &mut class)
     };
-    let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
-    (pid, class)
+    (pid, crate::window_kind::class_of(hwnd))
 }
 
 /// Make a window visible again: uncloak it if we cloaked it, and show it

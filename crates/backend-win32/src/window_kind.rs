@@ -247,15 +247,11 @@ impl Read {
 /// not gevrek's own number for the window: `WindowHandle::to_hwnd`).
 fn read(window: isize) -> Read {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetWindowLongW, GWL_EXSTYLE, GWL_STYLE,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_EXSTYLE, GWL_STYLE};
     let hwnd = HWND(window as *mut _);
     // SAFETY: plain questions about a window; one that is gone has no
     // styles, no class and no owner.
     unsafe {
-        let mut name = [0u16; 64];
-        let length = GetClassNameW(hwnd, &mut name).max(0) as usize;
         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
         // A window with neither a title bar nor a frame that belongs to
         // another is that other's (a menu, a list that drops down), also
@@ -272,7 +268,7 @@ fn read(window: isize) -> Read {
         Read {
             style,
             extended: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
-            class: String::from_utf16_lossy(&name[..length.min(name.len())]),
+            class: class_of(hwnd),
             owned,
         }
     }
@@ -317,6 +313,34 @@ pub fn of_window(window: isize) -> Kind {
 /// its handle as Windows has it.
 pub fn window_floats(window: isize) -> bool {
     floats(&read(window).facts())
+}
+
+/// What a window's class is called, read now; empty for one that is gone.
+pub fn class_of(window: windows::Win32::Foundation::HWND) -> String {
+    // (The longest name a class can have, and its end.)
+    let mut name = [0u16; 257];
+    // SAFETY: a plain question; what is written stays in the buffer, whose
+    // length goes with it.
+    let length =
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(window, &mut name) };
+    String::from_utf16_lossy(&name[..length.max(0) as usize])
+}
+
+/// Whether a class is one of gevrek's own implementation windows. Matched
+/// from the start, never anywhere inside: that would catch windows of other
+/// programs.
+pub fn is_own_class(class: &str) -> bool {
+    [
+        "Gevrek_Border",
+        "Gevrek_Stackbar",
+        "Gevrek_Window",
+        "Gevrek_Overlay",
+        // The shell's surfaces and their popups (crates/shellkit).
+        "Gevrek_Shell",
+    ]
+    .iter()
+    .any(|own| class.starts_with(own))
+        || class == "GevrekHotkeyWindow"
 }
 
 #[cfg(test)]

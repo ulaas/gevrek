@@ -31,6 +31,8 @@
 
 pub mod dnd;
 pub mod frames;
+#[cfg(any(windows, target_os = "linux"))]
+mod gpu;
 #[cfg(target_os = "linux")]
 pub mod layer;
 pub mod look;

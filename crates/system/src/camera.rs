@@ -59,9 +59,11 @@ pub struct Camera {
 }
 
 /// So wide is a picture at the most, where the camera has a choice.
+#[cfg(any(windows, target_os = "linux", test))]
 const WIDEST: u32 = 1280;
 
 /// So long a camera may take until its first picture, and between two.
+#[cfg(any(windows, target_os = "linux", test))]
 const PATIENCE: Duration = Duration::from_secs(8);
 
 /// So long it stays on while nobody looks: a window can go without its

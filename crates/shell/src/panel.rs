@@ -2146,19 +2146,6 @@ impl Sound {
     }
 }
 
-/// A program's file as the buttons and the sounds are matched by: its
-/// name, in small letters, without `.exe`.
-pub fn program_file(path: &str) -> String {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
-    name.strip_suffix(".exe")
-        .map(str::to_string)
-        .unwrap_or(name)
-}
-
 /// A program's desktop entry as its launcher entry names it (no
 /// `.desktop`, small letters).
 fn entry_key(id: &str) -> String {
@@ -2197,13 +2184,13 @@ impl Extra {
         let badge = gevrek_system::badges::Badge::joined(badges);
         let files: Vec<String> = windows
             .iter()
-            .map(|task| program_file(&task.facts.exe))
+            .map(|task| gevrek_system::recent::file_name(&task.facts.exe))
             .filter(|file| !file.is_empty())
             .collect();
         let playing: Vec<&Sound> = lively
             .sounds
             .iter()
-            .filter(|sound| files.contains(&program_file(&sound.program)))
+            .filter(|sound| files.contains(&gevrek_system::recent::file_name(&sound.program)))
             .collect();
         Extra {
             urgent: badge.urgent || windows.iter().any(|task| task.urgent),
@@ -8773,7 +8760,7 @@ pub fn plays_for(player: &str, name: &str, exe: &str) -> bool {
     if player.is_empty() {
         return false;
     }
-    let file = program_file(exe);
+    let file = gevrek_system::recent::file_name(exe);
     let name = name.trim().to_lowercase();
     // (A player names itself with what stands after its program's name:
     // `firefox.instance_1_23`, `chromium.instance4`.)
@@ -14640,7 +14627,7 @@ mod tests {
         assert_eq!((pinned.badge.count, pinned.sounds.len()), (Some(3), 0));
         assert_eq!(Extra::of(&Lively::default(), None, &[&editor]).words(), "");
         assert_eq!(
-            program_file(r"C:\Program Files\Mozilla\FIREFOX.EXE"),
+            gevrek_system::recent::file_name(r"C:\Program Files\Mozilla\FIREFOX.EXE"),
             "firefox"
         );
     }

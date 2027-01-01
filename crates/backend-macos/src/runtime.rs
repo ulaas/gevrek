@@ -817,15 +817,9 @@ impl WmHost for MacRuntime {
     }
 
     fn apply_appearance(&mut self) {
-        self.core
-            .apply_workspace_appearance(&self.config.desktop.appearance);
         let ids: Vec<WindowHandle> = self.desktop.windows.keys().copied().collect();
-        for id in ids {
-            self.core
-                .apply_appearance_to_window(&mut self.desktop, &self.config.desktop, id);
-        }
         self.core
-            .apply_focus_effects(&mut self.desktop, &self.config.desktop);
+            .apply_appearance_to_all(&mut self.desktop, &self.config.desktop, ids);
     }
 
     fn reload_system(&mut self, old: &Config) {

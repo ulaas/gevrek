@@ -42,17 +42,13 @@ pub fn pressed(at: (i32, i32)) -> bool {
         return false;
     }
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, WindowFromPoint, GA_ROOT,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
     // SAFETY: these only read which window is where and what its class
     // is called, into a buffer of our own; a null window is answered
     // for none.
     let (window, class) = unsafe {
         let window = GetAncestor(WindowFromPoint(POINT { x: at.0, y: at.1 }), GA_ROOT);
-        let mut name = [0u16; 256];
-        let length = (GetClassNameW(window, &mut name).max(0) as usize).min(name.len());
-        (window, String::from_utf16_lossy(&name[..length]))
+        (window, crate::window_kind::class_of(window))
     };
     done((!window.0.is_null()).then_some((window.0 as isize, class)));
     RELEASE_KEPT.store(true, Ordering::SeqCst);

@@ -2,6 +2,7 @@
 //! windows. On Wayland the compositor paints it itself, into a small
 //! picture that the renderer shows like any other surface.
 
+pub use gevrek_engine::stackbar_tabs::{tab_at, tab_spans};
 use gevrek_model::settings::StackbarProfile;
 
 /// Each glyph of the built-in 8x8 font is drawn this many times larger
@@ -14,32 +15,6 @@ const TEXT_HEIGHT: f32 = 0.4;
 const PADDING: i32 = 10;
 /// Height of the line that marks the focused tab.
 const ACCENT: i32 = 3;
-
-/// Where each tab starts and how wide it is: the bar divided evenly, the
-/// first tabs one pixel wider when it does not divide (as on Windows).
-pub fn tab_spans(bar_width: i32, tab_count: usize) -> Vec<(i32, i32)> {
-    if tab_count == 0 || bar_width <= 0 {
-        return Vec::new();
-    }
-    let count = tab_count as i32;
-    let base = bar_width / count;
-    let remainder = bar_width % count;
-    let mut tabs = Vec::with_capacity(tab_count);
-    let mut offset = 0;
-    for index in 0..count {
-        let width = base + i32::from(index < remainder);
-        tabs.push((offset, width));
-        offset += width;
-    }
-    tabs
-}
-
-/// The tab at a horizontal position of the bar.
-pub fn tab_at(bar_width: i32, tab_count: usize, x: i32) -> Option<usize> {
-    tab_spans(bar_width, tab_count)
-        .iter()
-        .position(|(start, width)| x >= *start && x < start + width)
-}
 
 /// The 8 rows of a character in the built-in font; bit 0 is the leftmost
 /// pixel. Letters the font does not have are shown without their mark

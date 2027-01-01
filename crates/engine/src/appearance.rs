@@ -50,6 +50,21 @@ fn try_effect(desktop: &mut dyn Desktop, what: &str, id: WindowHandle, effect: E
 }
 
 impl WmCore {
+    /// The appearance of the configuration, on every workspace and on
+    /// these windows.
+    pub fn apply_appearance_to_all(
+        &mut self,
+        desktop: &mut dyn Desktop,
+        config: &gevrek_model::settings::DesktopConfig,
+        windows: impl IntoIterator<Item = WindowHandle>,
+    ) {
+        self.apply_workspace_appearance(&config.appearance);
+        for id in windows {
+            self.apply_appearance_to_window(desktop, config, id);
+        }
+        self.apply_focus_effects(desktop, config);
+    }
+
     /// Give a window the configured look when it appears.
     pub fn apply_appearance_to_window(
         &mut self,

@@ -385,27 +385,9 @@ fn classify_geometry_change(
     }
 }
 
-/// Whether a window is one of gevrek's own implementation windows, by its
-/// class. The names are matched from their start, never anywhere inside:
-/// that would catch windows of other programs.
-///
-/// # Safety
-/// Nothing is asked of who calls: plain calls about a window that may be
-/// gone.
-unsafe fn is_own_window(hwnd: HWND) -> bool {
-    let mut class_name: [u16; 256] = [0; 256];
-    let class_len = GetClassNameW(hwnd, &mut class_name);
-    if class_len <= 0 {
-        return false;
-    }
-    let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
-    class_str.starts_with("Gevrek_Border")
-        || class_str.starts_with("Gevrek_Stackbar")
-        || class_str.starts_with("Gevrek_Window")
-        || class_str.starts_with("Gevrek_Overlay")
-        // The shell's surfaces and their popups (crates/shellkit).
-        || class_str.starts_with("Gevrek_Shell")
-        || class_str == "GevrekHotkeyWindow"
+/// Whether a window is one of gevrek's own implementation windows.
+fn is_own_window(hwnd: HWND) -> bool {
+    crate::window_kind::is_own_class(&crate::window_kind::class_of(hwnd))
 }
 
 /// Whether something is made of an event of this kind at all.

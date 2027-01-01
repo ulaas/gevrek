@@ -103,6 +103,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   the shell asks Windows for what plays and no longer for every sound device,
   and on Linux the window manager sleeps until something is due. What both
   cost is written into their logs every five minutes.
+- **Tab in the launcher.** Two machines whose names begin with nearly the same
+  letter no longer end the shell.
 - **A log that says what matters.** A fault names its window and what was
   asked, a key at the edge of the desktop is no error any more, and the warning
   that Windows took gevrek's keys away comes only where somebody is typing.

@@ -20,7 +20,7 @@ static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
 /// Ask the system again. Returns whether either answer is another than
 /// the last time (what follows them is then to be applied again).
 pub fn refresh() -> bool {
-    let (reduce_motion, high_contrast) = read();
+    let (reduce_motion, high_contrast) = gevrek_system::look::read();
     let was_reduce = REDUCE_MOTION.swap(reduce_motion, Ordering::Relaxed);
     let was_contrast = HIGH_CONTRAST.swap(high_contrast, Ordering::Relaxed);
     was_reduce != reduce_motion || was_contrast != high_contrast
@@ -46,44 +46,6 @@ fn appearance_with(profile: &AppearanceProfile, system_contrast: bool) -> Appear
     let mut carried_out = profile.clone();
     carried_out.high_contrast |= system_contrast;
     carried_out
-}
-
-/// The system's two settings now: movement is to be kept down, and a
-/// contrast theme is in use. Where the system does not answer, neither.
-fn read() -> (bool, bool) {
-    use windows::core::BOOL;
-    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    };
-    // SAFETY: each call fills in the value it is given a pointer to, of
-    // the size the call is documented to write.
-    unsafe {
-        let mut animated = BOOL(1);
-        let reduce_motion = SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some(std::ptr::from_mut(&mut animated).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-            && !animated.as_bool();
-        let size = std::mem::size_of::<HIGHCONTRASTW>() as u32;
-        let mut contrast = HIGHCONTRASTW {
-            cbSize: size,
-            ..Default::default()
-        };
-        let high_contrast = SystemParametersInfoW(
-            SPI_GETHIGHCONTRAST,
-            size,
-            Some(std::ptr::from_mut(&mut contrast).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-            && contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
-        (reduce_motion, high_contrast)
-    }
 }
 
 #[cfg(test)]

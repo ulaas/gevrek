@@ -7,7 +7,11 @@ use crate::node_editor::BorderStyle;
 use crate::settings::{
     AnimationProfile, RuleColor, ShadowPolicy, StackbarProfile, WindowTransitionStyle,
 };
+use crate::window_kind::class_of;
 use anyhow::Result;
+use gevrek_engine::stackbar_tabs::{
+    tab_at as stackbar_tab_index_at, tab_spans as stackbar_tab_rects,
+};
 pub use gevrek_model::platform::windows::{SystemBackdrop, WindowCorner};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -335,12 +339,7 @@ pub fn desktop_no_longer_kept() {
 fn is_desktop_band(hwnd: HWND) -> bool {
     // SAFETY: plain queries of a window; the buffer outlives the call.
     unsafe {
-        let mut class = [0u16; 256];
-        let length = GetClassNameW(hwnd, &mut class);
-        if length <= 0 {
-            return false;
-        }
-        let class = String::from_utf16_lossy(&class[..length as usize]);
+        let class = class_of(hwnd);
         desktop_band_class(&class)
             && GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 == 0
             && IsWindowVisible(hwnd).as_bool()
@@ -452,35 +451,6 @@ fn border_rect_for_window(
 }
 
 pub use gevrek_engine::decoration::{invisible_border_content_rect, stackbar_content_rect};
-
-/// Tab `(x_offset, width)` pairs dividing a stackbar of `bar_width` pixels
-/// into `tab_count` equal tabs; the first `bar_width % tab_count` tabs absorb
-/// the remainder pixels so the tabs exactly cover the bar.
-fn stackbar_tab_rects(bar_width: i32, tab_count: usize) -> Vec<(i32, i32)> {
-    if tab_count == 0 || bar_width <= 0 {
-        return Vec::new();
-    }
-    let count = tab_count as i32;
-    let base = bar_width / count;
-    let remainder = bar_width % count;
-    let mut tabs = Vec::with_capacity(tab_count);
-    let mut offset = 0;
-    for index in 0..count {
-        let width = base + i32::from(index < remainder);
-        tabs.push((offset, width));
-        offset += width;
-    }
-    tabs
-}
-
-/// Hit-test a client x-coordinate against the tabs produced by
-/// [`stackbar_tab_rects`]; returns the tab index, or `None` when the point is
-/// outside the tab strip.
-fn stackbar_tab_index_at(bar_width: i32, tab_count: usize, x: i32) -> Option<usize> {
-    stackbar_tab_rects(bar_width, tab_count)
-        .iter()
-        .position(|(offset, width)| x >= *offset && x < offset + width)
-}
 
 /// Give a window its shape; whether it took it. A region is the system's
 /// once a window has taken it; one that was not taken (the window is
@@ -1572,30 +1542,13 @@ impl WindowManager {
     /// again (for each event of a window): nothing is said here; the
     /// runtime says it once, when the window opens.
     pub fn ignore_reason(&self, handle: WindowHandle) -> Option<IgnoreReason> {
-        use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
         gevrek_engine::counts::count(gevrek_engine::counts::Counted::IgnoreAsked);
 
         // CRITICAL: Always check for Gevrek internal windows FIRST, before any other logic
         // This ensures our own windows are NEVER managed, even if rules haven't been set up yet
-        // SAFETY: the buffer is ours and the call is told how long it is; a
-        // window that is gone has no class.
-        unsafe {
-            let hwnd = handle.to_hwnd();
-            let mut class_name: [u16; 256] = [0; 256];
-            let class_len = GetClassNameW(hwnd, &mut class_name);
-            if class_len > 0 {
-                let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
-                // Check ALL Gevrek internal window classes (fast path before rule engine)
-                if class_str.starts_with("Gevrek_Border")
-                    || class_str.starts_with("Gevrek_Stackbar")
-                    || class_str.starts_with("Gevrek_Window")
-                    || class_str.starts_with("Gevrek_Overlay")
-                    || class_str.starts_with("Gevrek_Shell")
-                    || class_str == "GevrekHotkeyWindow"
-                {
-                    return Some(IgnoreReason::Own(class_str));
-                }
-            }
+        let class = class_of(handle.to_hwnd());
+        if crate::window_kind::is_own_class(&class) {
+            return Some(IgnoreReason::Own(class));
         }
 
         // A window on a display the configuration switches off is not ours.
@@ -1704,7 +1657,7 @@ impl WindowManager {
                 return identity.clone();
             }
         }
-        let class = read_window_class(hwnd);
+        let class = class_of(hwnd);
         // A UWP frame belongs to ApplicationFrameHost.exe; the app itself is
         // the process of its CoreWindow child. Rules match the app. Until the
         // child exists (app still starting) the identity is not cached, so it
@@ -3021,7 +2974,7 @@ impl WindowManager {
         if !in_sight {
             return None;
         }
-        let class = read_window_class(hwnd);
+        let class = class_of(hwnd);
         let owners: Vec<(WindowHandle, bool)> = owners_of(hwnd)
             .into_iter()
             .map(|owner| {
@@ -6492,18 +6445,12 @@ impl WindowManager {
         }
 
         // Also check by class name in case border_hwnd_set isn't populated yet
-        // SAFETY: the buffer is ours; a window that is gone has no class.
-        unsafe {
-            let hwnd = handle.to_hwnd();
-            let mut class_name: [u16; 256] = [0; 256];
-            let class_len = GetClassNameW(hwnd, &mut class_name);
-            if class_len > 0 {
-                let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
-                if class_str.starts_with("Gevrek_") {
-                    log::warn!("Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
-                    return Ok(());
-                }
-            }
+        let class = class_of(handle.to_hwnd());
+        if class.starts_with("Gevrek_") {
+            log::warn!(
+                "gevrek's own window {handle:?} ({class}) was to have a border: it has none"
+            );
+            return Ok(());
         }
 
         // SAFETY: the class's name ends with a zero and outlives the calls
@@ -6756,18 +6703,12 @@ impl WindowManager {
         }
 
         // Also check by class name in case border_hwnd_set isn't populated yet
-        // SAFETY: the buffer is ours; a window that is gone has no class.
-        unsafe {
-            let hwnd = handle.to_hwnd();
-            let mut class_name: [u16; 256] = [0; 256];
-            let class_len = GetClassNameW(hwnd, &mut class_name);
-            if class_len > 0 {
-                let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
-                if class_str.starts_with("Gevrek_") {
-                    log::warn!("Attempted to create border for Gevrek internal window (class={})! Rejected.", class_str);
-                    return Ok(());
-                }
-            }
+        let class = class_of(handle.to_hwnd());
+        if class.starts_with("Gevrek_") {
+            log::warn!(
+                "gevrek's own window {handle:?} ({class}) was to have a border: it has none"
+            );
+            return Ok(());
         }
 
         // SAFETY: the class's name ends with a zero and outlives the calls
@@ -8884,7 +8825,7 @@ fn owned_windows_on_screen(owner: HWND) -> Vec<HWND> {
         }
         for _ in 0..OWNER_DEPTH {
             if above == search.owner {
-                if goes_with_its_owner(&read_window_class(hwnd)) {
+                if goes_with_its_owner(&class_of(hwnd)) {
                     search.found.push(hwnd);
                 }
                 break;
@@ -9242,7 +9183,7 @@ fn companions_on_screen(window: HWND, in_sight: impl Fn(HWND) -> bool) -> Vec<HW
                         && rect.bottom > rect.top,
                 )
             };
-            let class = read_window_class(*hwnd);
+            let class = class_of(*hwnd);
             // (What belongs to a window goes with that window.)
             !owned
                 && sized
@@ -9314,14 +9255,6 @@ fn uwp_app_pid(frame: HWND) -> Option<u32> {
         GetWindowThreadProcessId(core, Some(&mut app_pid));
     }
     (app_pid != 0 && app_pid != frame_pid).then_some(app_pid)
-}
-
-/// Window class name, read live.
-fn read_window_class(hwnd: HWND) -> String {
-    let mut buf: [u16; 256] = [0; 256];
-    // SAFETY: plain calls on a window this test made.
-    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
-    String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
 
 /// Window title, read live. For another process's window this reads the
@@ -9461,13 +9394,8 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 unsafe fn eligible_window_info(hwnd: HWND) -> Option<WindowInfo> {
     // CRITICAL: Skip our own border windows FIRST (before any other checks)
     {
-        let mut class_name: [u16; 256] = [0; 256];
-        let class_len = GetClassNameW(hwnd, &mut class_name);
-        if class_len > 0 {
-            let class_str = String::from_utf16_lossy(&class_name[0..class_len as usize]);
-            if class_str.starts_with("Gevrek_") {
-                return None; // Skip all Gevrek windows
-            }
+        if class_of(hwnd).starts_with("Gevrek_") {
+            return None; // Skip all Gevrek windows
         }
     }
 
@@ -9650,7 +9578,7 @@ fn stackbar_data_of(hwnd: HWND) -> Option<*mut StackbarWndData> {
     unsafe {
         let own_thread = GetWindowThreadProcessId(hwnd, None)
             == windows::Win32::System::Threading::GetCurrentThreadId();
-        if !own_thread || read_window_class(hwnd) != "Gevrek_Stackbar" {
+        if !own_thread || class_of(hwnd) != "Gevrek_Stackbar" {
             return None;
         }
         let data = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut StackbarWndData;

@@ -2403,7 +2403,7 @@ fn shell_action(
                 .as_mut()
                 .map(|(_, tutoring, _)| tutoring.pressed(input, Instant::now()))
                 .unwrap_or_default();
-            tutorial_do(state, todo);
+            crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
         }
         "window_switcher" => toggle_switcher(state, on, control),
         gevrek_model::command::SHELL_WORKSPACE_OVERVIEW => toggle_overview(state, on, control),
@@ -2864,7 +2864,8 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
             (Some((_, tutoring, _)), Some(lesson)) => tutoring.take_instead(lesson, Instant::now()),
             _ => Vec::new(),
         };
-        tutorial_do(&mut state, todo);
+        let state = &mut *state;
+        crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
         return;
     }
     let now = Instant::now();
@@ -2997,7 +2998,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
         for input in pressed {
             todo.extend(tutoring.pressed(input, now));
         }
-        tutorial_do(state, todo);
+        crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
         if state.tutorial.is_none() {
             put_ring(&mut state.ring, None, accent, control);
             return Flow::Close;
@@ -3010,7 +3011,7 @@ fn tutorial_start(state: &Rc<RefCell<State>>, lesson: Option<&str>, control: &mu
     let mut state = state.borrow_mut();
     let state = &mut *state;
     state.tutorial = Some((id, tutoring, Vec::new()));
-    tutorial_do(state, todo);
+    crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
 }
 
 /// The ring is around `around` (none: there is no ring): its four sides
@@ -3064,39 +3065,6 @@ fn put_ring(
                 })
             });
             *ring = Some((sides, around));
-        }
-    }
-}
-
-/// Carry out what the tutorial asks for: commands for the window
-/// manager, practice windows, its end.
-fn tutorial_do(state: &mut State, todo: Vec<crate::tutoring::Do>) {
-    use crate::tutoring::Do;
-    for one in todo {
-        match one {
-            Do::Dispatch(command) => state.link.send(Request::Dispatch(command)),
-            Do::OpenCalled(name) => {
-                if let Some((_, _, windows)) = state.tutorial.as_mut() {
-                    crate::tutoring::open_called(windows, name);
-                }
-            }
-            Do::OpenPractice(count) => {
-                if let Some((_, _, windows)) = state.tutorial.as_mut() {
-                    crate::tutoring::open_practice(windows, count);
-                }
-            }
-            Do::End => {
-                if let Some((_, tutoring, windows)) = state.tutorial.take() {
-                    log::info!("the tutorial ends");
-                    crate::tutoring::tidy(
-                        tutoring.before.clone(),
-                        windows,
-                        tutoring.own_windows(),
-                        tutoring.beside_there(),
-                        state.link.teller(),
-                    );
-                }
-            }
         }
     }
 }
@@ -3873,7 +3841,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                         .as_mut()
                         .map(|(_, tutoring, _)| tutoring.carried_out(&name, Instant::now()))
                         .unwrap_or_default();
-                    tutorial_do(state, todo);
+                    crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
                 }
             }
         }

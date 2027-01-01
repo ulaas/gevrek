@@ -407,19 +407,7 @@ pub(crate) fn path_of_file_url(url: &str) -> Option<String> {
     if !rest.starts_with('/') {
         return None;
     }
-    let mut bytes = Vec::new();
-    let mut letters = rest.bytes();
-    while let Some(byte) = letters.next() {
-        if byte == b'%' {
-            let high = letters.next()?;
-            let low = letters.next()?;
-            let hex = |digit: u8| (digit as char).to_digit(16);
-            bytes.push((hex(high)? * 16 + hex(low)?) as u8);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    let path = String::from_utf8(bytes).ok()?;
+    let path = gevrek_model::percent::decoded_text(rest)?;
     let drive = path.as_bytes();
     if drive.len() > 2 && drive[2] == b':' && drive[1].is_ascii_alphabetic() {
         return Some(path[1..].replace('/', "\\"));

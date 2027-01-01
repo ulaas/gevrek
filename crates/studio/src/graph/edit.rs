@@ -37,18 +37,6 @@ pub fn oriented(a: PinRef, b: PinRef) -> Option<(PinRef, PinRef)> {
     }
 }
 
-fn pin_type(graph: &NodeGraph, pin: PinRef) -> Option<&PinType> {
-    let node = graph.nodes.get(&pin.node)?;
-    let pins = if pin.output {
-        &node.outputs
-    } else {
-        &node.inputs
-    };
-    pins.iter()
-        .find(|other| other.id == pin.pin)
-        .map(|pin| &pin.pin_type)
-}
-
 pub fn verdict(graph: &NodeGraph, a: PinRef, b: PinRef) -> Verdict {
     if a == b {
         return Verdict::Refuse("This is the pin the wire starts at.");
@@ -60,7 +48,9 @@ pub fn verdict(graph: &NodeGraph, a: PinRef, b: PinRef) -> Verdict {
             "An input takes an output, not another input."
         });
     };
-    let (Some(from_type), Some(to_type)) = (pin_type(graph, from), pin_type(graph, to)) else {
+    let (Some(from_type), Some(to_type)) =
+        (super::pin_kind(graph, from), super::pin_kind(graph, to))
+    else {
         return Verdict::Refuse("The pin is gone.");
     };
     let already = graph.connections.iter().any(|connection| {

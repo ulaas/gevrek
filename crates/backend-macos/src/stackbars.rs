@@ -12,6 +12,7 @@
 //! font, cut short with an ellipsis where a tab is too narrow.
 
 use crate::space;
+pub use gevrek_engine::stackbar_tabs::{tab_at, tab_spans};
 use gevrek_engine::{Rect, WindowHandle};
 use gevrek_model::settings::StackbarProfile;
 use objc2::rc::Retained;
@@ -32,33 +33,6 @@ const PADDING: f64 = 10.0;
 const TEXT_HEIGHT: f64 = 0.4;
 /// Height of the line that marks the shown tab.
 const ACCENT: f64 = 3.0;
-
-/// Where each tab starts and how wide it is: the bar divided evenly, the
-/// first tabs one point wider where it does not divide (as on the other
-/// systems).
-pub fn tab_spans(bar_width: i32, tab_count: usize) -> Vec<(i32, i32)> {
-    if tab_count == 0 || bar_width <= 0 {
-        return Vec::new();
-    }
-    let count = tab_count as i32;
-    let (base, remainder) = (bar_width / count, bar_width % count);
-    let mut offset = 0;
-    (0..count)
-        .map(|index| {
-            let width = base + i32::from(index < remainder);
-            let span = (offset, width);
-            offset += width;
-            span
-        })
-        .collect()
-}
-
-/// The tab at a distance from the bar's left edge.
-pub fn tab_at(bar_width: i32, tab_count: usize, x: i32) -> Option<usize> {
-    tab_spans(bar_width, tab_count)
-        .iter()
-        .position(|(start, width)| x >= *start && x < start + width)
-}
 
 /// A stackbar as the desktop wants it.
 #[derive(Debug, Clone, PartialEq)]

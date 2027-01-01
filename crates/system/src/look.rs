@@ -24,7 +24,7 @@ pub fn high_contrast() -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn read() -> (bool, bool) {
+pub fn read() -> (bool, bool) {
     (false, false)
 }
 
@@ -35,7 +35,7 @@ fn read() -> (bool, bool) {
 /// is that desktop's. Asked in the background and kept for ten seconds:
 /// whoever asks gets the last answer at once (the first time: "no").
 #[cfg(target_os = "linux")]
-fn read() -> (bool, bool) {
+pub fn read() -> (bool, bool) {
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -115,7 +115,7 @@ fn portal_number(answer: &str) -> Option<u32> {
 }
 
 #[cfg(windows)]
-fn read() -> (bool, bool) {
+pub fn read() -> (bool, bool) {
     use windows::core::BOOL;
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::WindowsAndMessaging::{

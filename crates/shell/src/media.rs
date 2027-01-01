@@ -143,17 +143,7 @@ pub fn playing() -> Option<Playing> {
 /// read as what they stand for); nothing of any other address.
 fn file_of(address: &str) -> Option<std::path::PathBuf> {
     let path = address.strip_prefix("file://")?;
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut rest = path.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let pair = [rest.next()?, rest.next()?];
-            bytes.push(u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    let path = String::from_utf8(bytes).ok()?;
+    let path = gevrek_model::percent::decoded_text(path)?;
     path.starts_with('/').then(|| path.into())
 }
 

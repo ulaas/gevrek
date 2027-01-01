@@ -43,6 +43,7 @@ pub mod rule_state;
 pub mod rules;
 pub mod scratchpads;
 pub mod shell_room;
+pub mod stackbar_tabs;
 pub mod tile_swap;
 pub mod workspace;
 pub mod workspace_profile;

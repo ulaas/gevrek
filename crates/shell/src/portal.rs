@@ -1374,17 +1374,7 @@ pub fn file_of(uri: &str) -> Option<std::path::PathBuf> {
     if !path.starts_with('/') {
         return None;
     }
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut letters = path.bytes();
-    while let Some(letter) = letters.next() {
-        if letter != b'%' {
-            bytes.push(letter);
-            continue;
-        }
-        let pair = [letters.next()?, letters.next()?];
-        bytes.push(u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?);
-    }
-    String::from_utf8(bytes).ok().map(Into::into)
+    gevrek_model::percent::decoded_text(path).map(Into::into)
 }
 
 /// The picture a notification of the portal comes with: an icon by its

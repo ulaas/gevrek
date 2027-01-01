@@ -273,8 +273,8 @@ mod system {
         VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible,
-        IsZoomed, SetWindowPos, ShowWindowAsync, WindowFromPoint, GA_ROOT, SWP_ASYNCWINDOWPOS,
+        GetAncestor, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
+        SetWindowPos, ShowWindowAsync, WindowFromPoint, GA_ROOT, SWP_ASYNCWINDOWPOS,
         SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WINDOWPLACEMENT,
     };
 
@@ -321,9 +321,7 @@ mod system {
         // SAFETY: plain questions about the window at the point.
         unsafe {
             let window = GetAncestor(WindowFromPoint(POINT { x: at.0, y: at.1 }), GA_ROOT);
-            let mut name = [0u16; 64];
-            let length = GetClassNameW(window, &mut name) as usize;
-            let class = String::from_utf16_lossy(&name[..length.min(name.len())]);
+            let class = crate::window_kind::class_of(window);
             if !is_the_desktop(&class) {
                 return None;
             }
@@ -375,9 +373,7 @@ mod system {
             if zoomed && !left_button {
                 return false;
             }
-            let mut name = [0u16; 96];
-            let length = GetClassNameW(window, &mut name) as usize;
-            if !may_be_dragged(&String::from_utf16_lossy(&name[..length.min(name.len())])) {
+            if !may_be_dragged(&crate::window_kind::class_of(window)) {
                 return false;
             }
             let mut rect = RECT::default();

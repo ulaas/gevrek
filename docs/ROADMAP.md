@@ -617,14 +617,23 @@ Either system:
       (an event, an answer, a time limit), or says why it cannot. *(Done
       2027-01-01: 110 by then, most of them a pause that is meant. Those
       that could be told are told; 30 say now why they look.)*
-- [ ] **any** An index (`list[i]`) and a poisoned lock on the paths that
-      run while the desktop does, gone through as `unwrap` was.
+- [x] **any** An index (`list[i]`) and a poisoned lock on the paths that
+      run while the desktop does, gone through as `unwrap` was. *(Done
+      2027-01-01: no lock is unwrapped; of some 1200 indexes one could fall
+      over, Tab on two machines' names that begin alike up to half a
+      letter. What is typed in the launcher and read from other programs'
+      files is now held against nonsense by a test.)*
 - [ ] **any** The large files have their behaviour held by tests, then are
       split, each part moved as it is with its tests, nothing changed in
       the same commit (`window_manager.rs`, `settings.rs`, the Linux
       shell's `main.rs`, `server/src/lib.rs`, `panel.rs`).
-- [ ] **any** One way to do a thing where there are two (listed here as
-      they are found).
+- [x] **any** One way to do a thing where there are two (listed here as
+      they are found). *(Found by looking for functions with the same body,
+      2027-01-01, and made one: the tabs of a stackbar, a window's class,
+      gevrek's own classes, `%41` in an address, the two settings of
+      Windows' look, the graphics device made ahead, the appearance put on
+      every window, what the tutorial asks for, a program's file name, a
+      pin's kind.)*
 - [x] **any** The log read through at each level: a fault says what was
       being done and to which window; nothing is said a hundred times a
       second (the server's line for every state request is one). *(Done

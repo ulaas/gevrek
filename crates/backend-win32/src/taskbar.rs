@@ -21,8 +21,7 @@
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowRect, IsWindowVisible, ShowWindowAsync, SW_HIDE,
-    SW_SHOWNOACTIVATE,
+    EnumWindows, GetWindowRect, IsWindowVisible, ShowWindowAsync, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
 /// The classes of the taskbar's windows: the main display's, and one for
@@ -35,9 +34,7 @@ const CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 /// call and is reached through nothing else meanwhile.
 unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
     let found = &mut *(found.0 as *mut Vec<isize>);
-    let mut name = [0u16; 64];
-    let length = GetClassNameW(window, &mut name) as usize;
-    let class = String::from_utf16_lossy(&name[..length.min(name.len())]);
+    let class = crate::window_kind::class_of(window);
     // (Not a window that only bears the name: gevrek's shell has one of
     // no size, to hear what programs tell the taskbar of their icons.)
     let mut rect = RECT::default();

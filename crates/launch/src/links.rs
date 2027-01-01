@@ -94,19 +94,7 @@ fn is_name(text: &str) -> bool {
 
 /// A value with its `%20`s read. (A `+` stays one: `2+2` is a sum.)
 fn plain(value: &str) -> Result<String, String> {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut rest = value.bytes();
-    while let Some(byte) = rest.next() {
-        if byte != b'%' {
-            bytes.push(byte);
-            continue;
-        }
-        let mut digit = || rest.next().and_then(|c| (c as char).to_digit(16));
-        let (Some(high), Some(low)) = (digit(), digit()) else {
-            return Err("a % is not followed by two digits".to_string());
-        };
-        bytes.push((high * 16 + low) as u8);
-    }
+    let bytes = gevrek_model::percent::decoded(value).ok_or("a % is not followed by two digits")?;
     let text = String::from_utf8(bytes).map_err(|_| "the text is no UTF-8".to_string())?;
     if text.len() > LONGEST_TEXT {
         return Err("the text is too long".to_string());

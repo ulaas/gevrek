@@ -549,8 +549,10 @@ impl Programs {
         let found = self.beginning(typed);
         let first = &self.machines[*found.first()?];
         let common = found.iter().fold(first.len(), |common, at| {
-            let same = first.bytes().zip(self.machines[*at].bytes());
-            common.min(same.take_while(|(one, other)| one == other).count())
+            // (By whole letters: `büro` and `bär` have half a one in common.)
+            let same = first.chars().zip(self.machines[*at].chars());
+            let same = same.take_while(|(one, other)| one == other);
+            common.min(same.map(|(one, _)| one.len_utf8()).sum())
         });
         if found.len() > 1 && common > typed.len() {
             return Some(first[..common].to_string());
@@ -690,6 +692,8 @@ mod tests {
         assert_eq!(some.completed("la").as_deref(), Some("laptop-"));
         assert_eq!(some.completed("laptop-").as_deref(), Some("laptop-anna "));
         assert_eq!(some.completed("laptop-b").as_deref(), Some("laptop-ben "));
+        let alike = programs(&["büro", "bäro"], &[]);
+        assert_eq!(alike.completed("b").as_deref(), Some("büro "));
         for typed in ["", " ", "x", "desk f", "desk "] {
             assert_eq!(some.completed(typed), None, "{typed:?}");
         }

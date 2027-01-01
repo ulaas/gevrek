@@ -186,3 +186,40 @@ pub fn open_welcome(tell: impl Fn(gevrek_link::Request) + Send + 'static) {
         }
     });
 }
+
+/// Carry out what the tutorial asks for: commands for the window manager,
+/// practice windows, its end. `tutorial`: what is played, with its own
+/// windows.
+pub fn carry_out<T>(
+    tutorial: &mut Option<(T, Tutoring, Vec<std::process::Child>)>,
+    link: &gevrek_link::Link,
+    todo: Vec<Do>,
+) {
+    for one in todo {
+        match one {
+            Do::Dispatch(command) => link.send(gevrek_link::Request::Dispatch(command)),
+            Do::OpenCalled(name) => {
+                if let Some((_, _, windows)) = tutorial.as_mut() {
+                    open_called(windows, name);
+                }
+            }
+            Do::OpenPractice(count) => {
+                if let Some((_, _, windows)) = tutorial.as_mut() {
+                    open_practice(windows, count);
+                }
+            }
+            Do::End => {
+                if let Some((_, tutoring, windows)) = tutorial.take() {
+                    log::info!("the tutorial ends");
+                    tidy(
+                        tutoring.before.clone(),
+                        windows,
+                        tutoring.own_windows(),
+                        tutoring.beside_there(),
+                        link.teller(),
+                    );
+                }
+            }
+        }
+    }
+}

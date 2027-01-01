@@ -29,6 +29,8 @@ pub const TEXT: &str = "text/plain;charset=utf-8";
 /// The kinds of data a drag out of a zone offers, the best first.
 pub const OFFERED: [&str; 3] = [URI_LIST, GNOME_COPIED_FILES, TEXT];
 
+pub use gevrek_model::percent::decoded as unescape;
+
 /// Whether a byte stands for itself in the path of an address.
 fn plain(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&byte)
@@ -36,38 +38,7 @@ fn plain(byte: u8) -> bool {
 
 /// Bytes with everything that does not stand for itself written as `%XX`.
 pub fn escape(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for &byte in bytes {
-        if plain(byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-/// The bytes an escaped text stands for. `None` where a `%` is not
-/// followed by two hexadecimal digits: such a text is not an address,
-/// and guessing at it could name another file.
-pub fn unescape(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%' {
-            let digits = text.get(at + 1..at + 3)?;
-            if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-                return None;
-            }
-            out.push(u8::from_str_radix(digits, 16).ok()?);
-            at += 3;
-        } else {
-            out.push(bytes[at]);
-            at += 1;
-        }
-    }
-    Some(out)
+    gevrek_model::percent::encoded(bytes, plain)
 }
 
 /// The address of a file. The path has to be absolute.

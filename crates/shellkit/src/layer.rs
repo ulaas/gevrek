@@ -26,6 +26,7 @@
 mod dnd;
 
 use crate::dnd::{DragEvent, DragStart, DropAnswer};
+use crate::gpu::{gpu_ahead, Gpu};
 use crate::look::BlurRegion;
 use crate::{Edge, Flow, Keyboard, Level, Place, Timings};
 use anyhow::Context as _;
@@ -707,51 +708,6 @@ fn instance_descriptor() -> wgpu::InstanceDescriptor {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
     descriptor.with_env()
-}
-
-/// The graphics device every surface draws with.
-/// Make the graphics device beside the shell, from its start on: the
-/// first surface that opens takes it. (It was made when the first surface
-/// opened, on the thread that draws, after the shell had waited for the
-/// window manager with nothing to do.) Nothing is sent where no adapter
-/// or no device is to be had: the first surface then asks itself, for
-/// the surface it has, and says what is wrong.
-fn gpu_ahead(instance: wgpu::Instance) -> std::sync::mpsc::Receiver<Gpu> {
-    let (made, coming) = std::sync::mpsc::channel();
-    let started = std::thread::Builder::new()
-        .name("gevrek-shell-gpu".to_string())
-        .spawn(move || {
-            let Ok(adapter) = pollster::block_on(
-                instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
-            ) else {
-                return;
-            };
-            // (A panel draws little, and is there all day: memory is set
-            // aside in small pieces.)
-            let Ok((device, queue)) =
-                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
-                    ..Default::default()
-                }))
-            else {
-                return;
-            };
-            let _ = made.send(Gpu {
-                device,
-                queue,
-                adapter,
-            });
-        });
-    if let Err(error) = started {
-        log::debug!("the graphics device is made when the first surface opens: {error}");
-    }
-    coming
-}
-
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    adapter: wgpu::Adapter,
 }
 
 /// The least a surface that keeps clear of the panels is left between

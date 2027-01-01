@@ -4,6 +4,7 @@
 fn main() {
     // An application as the shell is (one that is never in front): the
     // system asks its questions of an application.
+    // SAFETY: the main thread, before anything else of the application runs.
     #[cfg(target_os = "macos")]
     unsafe {
         use objc2::runtime::AnyObject;

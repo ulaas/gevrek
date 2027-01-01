@@ -1372,7 +1372,7 @@ mod linux {
                             .as_mut()
                             .map(|(_, tutoring, _)| tutoring.carried_out(&name, Instant::now()))
                             .unwrap_or_default();
-                        tutorial_do(state, todo);
+                        crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
                     }
                 }
             }
@@ -1466,7 +1466,7 @@ mod linux {
                                 .as_mut()
                                 .map(|(_, tutoring, _)| tutoring.pressed(input, Instant::now()))
                                 .unwrap_or_default();
-                            tutorial_do(state, todo);
+                            crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
                         }
                         Some("ask") => ask(state, &fields, control),
                         Some("next_waiting") => ask_next_waiting(state, control),
@@ -6989,7 +6989,8 @@ mod linux {
                 }
                 _ => Vec::new(),
             };
-            tutorial_do(&mut state, todo);
+            let state = &mut *state;
+            crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
             return;
         }
         let now = Instant::now();
@@ -7129,7 +7130,7 @@ mod linux {
             for input in pressed {
                 todo.extend(tutoring.pressed(input, now));
             }
-            tutorial_do(state, todo);
+            crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
             if state.tutorial.is_none() {
                 put_ring(&mut state.ring, None, display, accent, control);
                 return Flow::Close;
@@ -7143,40 +7144,7 @@ mod linux {
         let mut state = state.borrow_mut();
         let state = &mut *state;
         state.tutorial = Some((id, tutoring, Vec::new()));
-        tutorial_do(state, todo);
-    }
-
-    /// Carry out what the tutorial asks for: commands for the window
-    /// manager, practice windows, its end.
-    fn tutorial_do(state: &mut State, todo: Vec<crate::tutoring::Do>) {
-        use crate::tutoring::Do;
-        for one in todo {
-            match one {
-                Do::Dispatch(command) => state.link.send(Request::Dispatch(command)),
-                Do::OpenCalled(name) => {
-                    if let Some((_, _, windows)) = state.tutorial.as_mut() {
-                        crate::tutoring::open_called(windows, name);
-                    }
-                }
-                Do::OpenPractice(count) => {
-                    if let Some((_, _, windows)) = state.tutorial.as_mut() {
-                        crate::tutoring::open_practice(windows, count);
-                    }
-                }
-                Do::End => {
-                    if let Some((_, tutoring, windows)) = state.tutorial.take() {
-                        log::info!("the tutorial ends");
-                        crate::tutoring::tidy(
-                            tutoring.before.clone(),
-                            windows,
-                            tutoring.own_windows(),
-                            tutoring.beside_there(),
-                            state.link.teller(),
-                        );
-                    }
-                }
-            }
-        }
+        crate::tutoring::carry_out(&mut state.tutorial, &state.link, todo);
     }
 
     /// Do what one of the launcher's tools said.

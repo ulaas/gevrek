@@ -36,7 +36,7 @@ pub struct Program {
 }
 
 /// The file name of a path, in small letters, without `.exe`.
-fn file_name(path: &str) -> String {
+pub fn file_name(path: &str) -> String {
     let name = path
         .rsplit(['/', '\\'])
         .next()
