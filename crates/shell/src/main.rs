@@ -1576,7 +1576,7 @@ mod linux {
                         };
                         // Notifications: where, how many, how long.
                         let notes = &config.desktop.shell.notifications;
-                        state.notes.configure(notes.shown_at_once(), notes.stay());
+                        state.notes.configure(notes);
                         state.notes_corner = notes.corner;
                         state.notes_sound = notes.sound;
                         state.night_light = config.desktop.night_light.enabled;
@@ -1708,6 +1708,11 @@ mod linux {
                             .filter(|key| {
                                 let display = crate::panel::key_display(key);
                                 let id = crate::panel::key_panel(key);
+                                let hide = state
+                                    .running
+                                    .as_ref()
+                                    .and_then(|(config, _)| config.desktop.shell.panel_of(id))
+                                    .map_or_else(Default::default, |panel| panel.hide);
                                 crate::panel::monitor_of(&wm, display).is_some_and(
                                     |(_, monitor)| {
                                         crate::panel::places(&serde_json::json!({
@@ -1717,7 +1722,9 @@ mod linux {
                                         .any(
                                             |(place, at)| {
                                                 crate::panel::key_panel(&place) == id
-                                                    && crate::panel::covered(&wm, display, at)
+                                                    && crate::panel::in_the_way(
+                                                        &wm, display, at, hide,
+                                                    )
                                             },
                                         )
                                     },
@@ -6123,6 +6130,7 @@ mod linux {
                         picture,
                         silent: false,
                         sound: None,
+                        entry: None,
                         answer,
                     },
                     control,
@@ -6227,13 +6235,17 @@ mod linux {
                     picture,
                     silent,
                     sound,
+                    entry,
                     answer,
                 } => {
+                    let names = [app.as_str(), entry.as_deref().unwrap_or_default()];
+                    let rule = state.notes.rule_for(&names);
                     if crate::notifications::is_heard(
                         state.notes_sound,
                         silent,
                         state.notes.quiet,
                         urgency,
+                        &rule,
                     ) {
                         gevrek_system::sound::play_event(sound.as_deref());
                     }
@@ -6246,6 +6258,7 @@ mod linux {
                         urgency,
                         expire_ms,
                         Instant::now(),
+                        &rule,
                     );
                     let _ = answer.send(id);
                     let plain = crate::notifications::plain(&body);

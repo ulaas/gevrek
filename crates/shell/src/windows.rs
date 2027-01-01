@@ -1012,11 +1012,13 @@ fn note(
         let mut state = state.borrow_mut();
         // Heard, where that is set and the user is not to be left
         // undisturbed. (The setting was read on Linux alone.)
+        let rule = state.notes.rule_for(&[from]);
         if notifications::is_heard(
             state.notes_sound,
             false,
             state.notes.quiet,
             notifications::Urgency::Normal,
+            &rule,
         ) {
             gevrek_system::sound::play_event(None);
         }
@@ -3892,7 +3894,7 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     state.show_volume = config.desktop.shell.osd.volume;
                     // Notifications: where, how many at once, how long.
                     let notes = &config.desktop.shell.notifications;
-                    state.notes.configure(notes.shown_at_once(), notes.stay());
+                    state.notes.configure(notes);
                     state.notes_corner = notes.corner;
                     state.notes_sound = notes.sound;
                     // (The displays' corners as rounded as it says now.)
@@ -3934,7 +3936,13 @@ fn take_in(state: &Rc<RefCell<State>>, control: &mut Control) {
                     let covered: HashSet<String> = state
                         .places
                         .iter()
-                        .filter(|(key, at)| panel::covered(&wm, panel::key_display(key), *at))
+                        .filter(|(key, at)| {
+                            let shell = state.config.as_ref().map(|config| &config.desktop.shell);
+                            let hide = shell
+                                .and_then(|shell| shell.panel_of(panel::key_panel(key)))
+                                .map_or_else(Default::default, |panel| panel.hide);
+                            panel::in_the_way(&wm, panel::key_display(key), *at, hide)
+                        })
                         .map(|(key, _)| key.clone())
                         .collect();
                     if covered != state.covered {

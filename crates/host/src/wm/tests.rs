@@ -412,6 +412,27 @@ fn an_apply_based_on_a_revision_that_no_longer_runs_is_refused() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_is_told_until_it_can() {
+    let mut host = TestHost::new(with_submap());
+    let path = std::env::temp_dir().join(format!("gevrek-fault-{}.json", std::process::id()));
+    std::fs::write(&path, "{ \"desktop\": ").unwrap();
+    host.host.watch_configuration_file(path.clone(), true);
+    let notice = host.host.config_notice().expect("a notice");
+    assert_eq!(notice.id, "configuration-fault");
+    assert!(notice.text.contains(&path.display().to_string()));
+    // Put right by hand: read, and the notice is gone.
+    host.config.save(&path).unwrap();
+    let begun = std::time::Instant::now();
+    while host.host.config_fault.is_some() {
+        host.apply_configuration_changes();
+        assert!(begun.elapsed().as_secs() < 20, "it is told for ever");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(host.host.config_notice().is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn reloading_the_running_configuration_changes_nothing_and_says_so() {
     let mut host = TestHost::new(with_submap());
     let running = host.config.clone();

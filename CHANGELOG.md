@@ -35,6 +35,15 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **Rules for notifications.** For each program you can say whether its
+  notifications are shown, kept and heard, and whether they come through do
+  not disturb.
+- **A panel for empty workspaces.** A panel with `hide` set to `occupied` goes
+  once its workspace has a window.
+- **Why a window is not to be seen.** `gevrek why firefox` says whether it is on
+  another workspace, minimized, under another window or changed by a rule.
+- **A mistake in the configuration file is shown.** The panel says what is wrong
+  with it while what was read last goes on running.
 - **The camera in the launcher.** `camera` shows your camera's picture on
   Windows and Linux, takes a photo and reads a QR code held up to it.
 - **Cards in the launcher.** Under the empty field stand the next event, the

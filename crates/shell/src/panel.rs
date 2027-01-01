@@ -1424,14 +1424,14 @@ impl Hiding {
     }
 
     /// One look: whether the panel is in sight (also while it slides),
-    /// and when to look again where that depends on the clock. `covered`:
-    /// a window lies where it stands. `held`: the pointer is over it, or
+    /// and when to look again where that depends on the clock.
+    /// `in_the_way`: what it hides for is there ([`in_the_way`]). `held`: the pointer is over it, or
     /// a menu of its is open. `still`: nothing is to move (the person
     /// asked for less motion): it is there or not.
     pub fn step(
         &mut self,
         hide: gevrek_model::settings::PanelHide,
-        covered: bool,
+        in_the_way: bool,
         held: bool,
         still: bool,
         now: std::time::Instant,
@@ -1440,7 +1440,7 @@ impl Hiding {
         let to_hide = match hide {
             PanelHide::Never => false,
             PanelHide::Always => true,
-            PanelHide::Covered => covered,
+            PanelHide::Covered | PanelHide::Occupied => in_the_way,
         };
         if !to_hide || held {
             self.away_since = None;
@@ -1553,6 +1553,23 @@ pub fn hidden_place(at: Rect, edge: PanelEdge, strip: i32) -> Rect {
         PanelEdge::Bottom => (x, y + (height - strip).max(0), width, strip.min(height)),
         PanelEdge::Left => (x, y, strip.min(width), height),
         PanelEdge::Right => (x + (width - strip).max(0), y, strip.min(width), height),
+    }
+}
+
+/// Whether what a panel hides for is there: a window where it stands
+/// (`covered`), or any on the workspace (`occupied`).
+pub fn in_the_way(
+    state: &Value,
+    display: &str,
+    at: Rect,
+    hide: gevrek_model::settings::PanelHide,
+) -> bool {
+    use gevrek_model::settings::PanelHide;
+    let everywhere = (i32::MIN / 4, i32::MIN / 4, i32::MAX / 2, i32::MAX / 2);
+    match hide {
+        PanelHide::Never | PanelHide::Always => false,
+        PanelHide::Covered => covered(state, display, at),
+        PanelHide::Occupied => covered(state, display, everywhere),
     }
 }
 
@@ -12581,6 +12598,18 @@ mod tests {
         let state = |windows: Vec<Value>| json!({"monitors": [{"name": "Monitor A", "workspace": {"detailed_windows": windows}}]});
         let bar = (0, 0, 1920, 36);
         assert!(!covered(&state(vec![]), "Monitor A", bar));
+        // One that hides for any window regards where it is as little as
+        // one that never hides.
+        let hides = |windows, hide| in_the_way(&state(windows), "Monitor A", bar, hide);
+        use gevrek_model::settings::PanelHide;
+        let away = || {
+            vec![serde_json::json!({"position": {"x": 500, "y": 500},
+                "size": {"width": 90, "height": 90}})]
+        };
+        assert!(!hides(vec![], PanelHide::Occupied));
+        assert!(hides(away(), PanelHide::Occupied));
+        assert!(!hides(away(), PanelHide::Covered));
+        assert!(!hides(away(), PanelHide::Always));
         assert!(!covered(
             &state(vec![window(100.0, 40.0, false, false)]),
             "Monitor A",

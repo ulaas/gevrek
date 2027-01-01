@@ -73,6 +73,9 @@ pub struct HostState {
     pub config_publisher: Option<ConfigPublisher>,
     /// The configuration file, watched for edits made by hand.
     pub watcher: Option<ConfigFileWatcher>,
+    /// Why the configuration file cannot be read, while it cannot: what was
+    /// read last goes on running.
+    pub config_fault: Option<String>,
     /// Where the state is published for the server to hand out.
     pub overlay: Option<StateSlot>,
     pub pause_flag: Option<Arc<Mutex<bool>>>,
@@ -111,6 +114,7 @@ impl Default for HostState {
             config_receiver: None,
             command_receiver: None,
             config_publisher: None,
+            config_fault: None,
             watcher: None,
             overlay: None,
             pause_flag: None,
@@ -166,11 +170,27 @@ impl HostState {
     /// Watch the configuration file at `path`, as `desktop.watch_configuration`
     /// says.
     pub fn watch_configuration_file(&mut self, path: std::path::PathBuf, enabled: bool) {
+        self.config_fault = fault_of(&path);
         self.watcher = Some(ConfigFileWatcher::new(path, enabled));
         log::info!(
             "Configuration file watch {}",
             if enabled { "enabled" } else { "disabled" }
         );
+    }
+
+    /// What there is to tell of the configuration file.
+    pub fn config_notice(&self) -> Option<gevrek_engine::overlay_data::Notice> {
+        let fault = self.config_fault.as_ref()?;
+        let file = self.watcher.as_ref().map(|watcher| watcher.path());
+        let file = file.map_or_else(String::new, |path| path.display().to_string());
+        Some(gevrek_engine::overlay_data::Notice {
+            id: "configuration-fault".to_string(),
+            title: "The configuration file cannot be read".to_string(),
+            text: format!(
+                "{fault}. What was read last goes on running, and nothing is written to \
+                 {file} until it is put right."
+            ),
+        })
     }
 
     /// Hand the running configuration to its readers from now on, at once.
@@ -213,6 +233,14 @@ impl HostState {
     }
 }
 
+/// What is wrong with the configuration file as gevrek starts. (Read once
+/// more for it: who reads it first runs the configuration of a new gevrek
+/// then.)
+fn fault_of(path: &std::path::Path) -> Option<String> {
+    let error = path.exists().then(|| Config::load(path).err())??;
+    Some(format!("{error:#}"))
+}
+
 /// What connects the WM loop to the IPC server, handed over at once.
 pub struct HostLinks {
     pub config_receiver: Receiver<ConfigRequest>,
@@ -230,6 +258,7 @@ impl HostState {
     /// Connect to the IPC server. The file is watched as
     /// `desktop.watch_configuration` says (`watch`).
     pub fn attach(&mut self, links: HostLinks, watch: bool) {
+        self.config_fault = links.config_path.as_deref().and_then(fault_of);
         self.watcher = links
             .config_path
             .map(|path| ConfigFileWatcher::new(path, watch));

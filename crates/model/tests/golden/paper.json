@@ -3384,7 +3384,8 @@
         "corner": "top_right",
         "shown": 5,
         "stay_seconds": 6,
-        "sound": false
+        "sound": false,
+        "rules": []
       },
       "screenshots": {
         "folder": "",

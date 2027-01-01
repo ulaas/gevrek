@@ -449,8 +449,9 @@ many more as you add. Each panel has:
   or the first line a program of yours writes: the panel's `custom`),
   `spacer` and `separator`; a module more than once as a copy (below);
 - `hide`: `never`, `always` (out of sight until the pointer comes to its
-  edge of the display) or `covered` (out of sight while a window lies
-  where it stands). A panel that hides stands at the display's very edge
+  edge of the display), `covered` (out of sight while a window lies
+  where it stands) or `occupied` (in sight on an empty workspace, out of
+  sight once it has a window). A panel that hides stands at the display's very edge
   and keeps no room;
 - `apple_notch` (on unless it is switched off): on a display with a
   camera housing at its top (the notch of Apple's laptops, on Linux) the
@@ -533,7 +534,7 @@ add, remove. From the command line:
   gevrek panel list
   gevrek panel add rail
   gevrek panel move main bottom
-  gevrek panel hide dock on        # or: covered, off
+  gevrek panel hide dock on        # or: covered, occupied, off
   gevrek panel remove rail
   ```
 
@@ -1087,6 +1088,29 @@ hold Shift and press Left or Right for a finer adjustment.
 **Notification history.** Search across senders, titles and messages.
 The cross on a row removes that entry from history. An active search
 replaces **Clear all** with **Clear search**, keeping hidden entries safe.
+
+**Notifications by program.** `desktop.shell.notifications.rules` says what is
+done with those of one program; the first rule that is for the sender counts:
+
+```json
+"rules": [
+  { "app": "Slack*", "popup": false, "sound": "never" },
+  { "app": "gevrek", "history": false },
+  { "app": "PagerDuty", "through": true, "sound": "always" }
+]
+```
+
+`app` is the sender as the notification centre names it, or on Linux its
+desktop entry; a `*` stands for any letters. `popup` and `history` (both on
+unless they are switched off) are the card and the centre, `sound` is `usual`,
+`always` or `never`, and with `through` it comes through do not disturb. A
+question (`gevrek confirm`) is shown whatever a rule says. On Windows this is
+for what gevrek itself shows: other programs' notifications are Windows' own.
+
+**Why a window is not to be seen.** `gevrek why firefox` (or a window's number)
+says it: its workspace is not the one in view, it is minimized, it lies under
+another window or beside every display, it is a scratchpad that is put away;
+and which rules are for it.
 
 **What a program is doing.** `gevrek status working "Compiling" --progress
 37` says so, from any terminal or script; the states are `working`,

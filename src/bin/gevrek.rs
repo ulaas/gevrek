@@ -387,6 +387,14 @@ enum Commands {
         run: bool,
     },
 
+    /// Why a window is not to be seen (its workspace, a rule, another window
+    /// over it, a scratchpad that is put away), or where it is: `gevrek why
+    /// firefox`, or the window's number
+    Why {
+        #[arg(required = true)]
+        window: Vec<String>,
+    },
+
     /// What the launcher's tools answer to a text: `gevrek ask "20% off
     /// 150"`, `gevrek ask files report`. Nothing is carried out
     Ask {
@@ -3549,7 +3557,8 @@ enum PanelAction {
     /// `left` or `right`
     Move { id: String, edge: String },
     /// The panel of this id out of sight until the pointer comes to its
-    /// edge (`on`), while a window lies on it (`covered`), or always
+    /// edge (`on`), while a window lies on it (`covered`), while its
+    /// workspace has a window (`occupied`), or always
     /// there (`off`)
     Hide { id: String, when: String },
     /// For now, until the configuration is read again (its file is
@@ -3640,8 +3649,9 @@ fn change_panels(config: &mut gevrek_model::Config, action: &PanelAction) -> Res
             let hide = match when.trim().to_lowercase().as_str() {
                 "on" | "always" => PanelHide::Always,
                 "covered" => PanelHide::Covered,
+                "occupied" => PanelHide::Occupied,
                 "off" | "never" => PanelHide::Never,
-                other => return Err(anyhow!("panel hide {other}: on, covered or off")),
+                other => return Err(anyhow!("panel hide {other}: on, covered, occupied or off")),
             };
             match shell.panel_of_mut(id) {
                 Some(panel) => {
@@ -3656,6 +3666,10 @@ fn change_panels(config: &mut gevrek_model::Config, action: &PanelAction) -> Res
                         PanelHide::Covered => {
                             format!("The panel {:?} hides while a window lies on it", panel.id)
                         }
+                        PanelHide::Occupied => format!(
+                            "The panel {:?} hides while its workspace has a window",
+                            panel.id
+                        ),
                         PanelHide::Never => format!("The panel {:?} is always there", panel.id),
                     })
                 }
@@ -3686,6 +3700,7 @@ fn panel_line(panel: &gevrek_model::settings::PanelProfile) -> String {
         PanelHide::Never => {}
         PanelHide::Always => line.push_str(" · hides"),
         PanelHide::Covered => line.push_str(" · hides while covered"),
+        PanelHide::Occupied => line.push_str(" · hides while there are windows"),
     }
     line
 }
@@ -5481,6 +5496,19 @@ async fn run() -> Result<()> {
                 },
             )
             .await?;
+        }
+        Commands::Why { window } => {
+            let asked = window.join(" ");
+            let found = gevrek::why::of(&desktop_state(&cli.address).await?, &asked);
+            if found.is_empty() {
+                return Err(anyhow!("No window gevrek knows has {asked:?} in its name"));
+            }
+            for one in found {
+                println!("{}", one.window);
+                for line in one.lines {
+                    println!("  {line}");
+                }
+            }
         }
         Commands::Ask { text, json } => {
             let found = ask_tools(&cli.address, &text.join(" ")).await;

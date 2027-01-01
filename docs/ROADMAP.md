@@ -445,14 +445,16 @@ and becomes a test item in section 1 until it is seen.
       each with its format; two `custom`s): a module named with a suffix
       (`clock#2`) whose `looks` and settings are its own (2026-12-10;
       seeing it is in 1f).
-- [ ] **any** Several modules in one pill: a group named in the panel
-      whose modules share one capsule.
-- [ ] **any** Rules for notifications by program: popup or not, kept in
-      the history or not, a sound, through Do Not Disturb or not; a
-      notification its program takes back is no longer unread.
-- [ ] **any** Smart hiding for panels and docks: in sight on an empty
-      workspace, out of sight once it has windows (beside `hide: covered`).
-- [ ] **L** A privacy module: the microphone, the camera and the screen
+- [x] **any** Several modules in one pill: a group named in the panel
+      whose modules share one capsule (`groups` of a panel; `capsule`).
+- [x] **any** Rules for notifications by program: popup or not, kept in
+      the history or not, a sound, through Do Not Disturb or not
+      *(2027-01-01: `desktop.shell.notifications.rules`)*. (gevrek counts
+      none as unread, so one that is taken back has nothing to change.)
+- [x] **any** Smart hiding for panels and docks: in sight on an empty
+      workspace, out of sight once it has windows *(2027-01-01:
+      `hide: occupied`)*.
+- [x] **L** A privacy module (`desktop.shell.privacy`, on Windows too): the microphone, the camera and the screen
       shared, and by which program (PipeWire's nodes and the portal's
       sessions on Linux; the Windows half after).
 - [ ] **any** A module's own font file, and with it its weight (its own
@@ -460,8 +462,9 @@ and becomes a test item in section 1 until it is seen.
 
 ### 2b. For the window manager (from Noctalia)
 
-- [ ] **any** Why a window is not shown directly (a rule, a workspace, a
-      scratchpad), asked from the command line or the studio.
+- [x] **any** Why a window is not shown directly (a rule, a workspace, a
+      scratchpad), asked from the command line *(2027-01-01: `gevrek
+      why`)*.
 - [ ] **any** Rules for the window shared, and a window kept out of
       pictures of the screen.
 - [ ] **L** What a screen share shows, changed while it runs.
@@ -470,8 +473,8 @@ and becomes a test item in section 1 until it is seen.
 - [ ] **any** A one-off "tile these now".
 - [ ] **any** Settings changed while running kept in memory only, until
       saved (the `panel` command does this for panels already).
-- [ ] **any** A configuration's fault shown on the screen while the last
-      good one holds.
+- [x] **any** A configuration's fault shown on the screen while the last
+      good one holds *(2027-01-01: the notice `configuration-fault`)*.
 - [ ] **L** Sandboxed programs kept from what they need not have.
 
 ### 2c. Smaller things (from Noctalia)

@@ -53,6 +53,8 @@ pub trait Configuration: WmHost {
             }
         }
         let from_request = request.is_some();
+        // (None: nothing was read.)
+        let mut fault = None;
         let new_config = {
             let parts = self.parts();
             match request {
@@ -62,6 +64,7 @@ pub trait Configuration: WmHost {
                     if let Some(watcher) = &mut parts.host.watcher {
                         watcher.acknowledge();
                     }
+                    fault = Some(None);
                     Some(request.resolve(parts.config))
                 }
                 None => parts.host.watcher.as_mut().and_then(|watcher| {
@@ -70,6 +73,7 @@ pub trait Configuration: WmHost {
                     }
                     match Config::load(watcher.path()) {
                         Ok(config) => {
+                            fault = Some(None);
                             log::info!(
                                 "Configuration file changed on disk; reloading {}",
                                 watcher.path().display()
@@ -80,12 +84,20 @@ pub trait Configuration: WmHost {
                             log::warn!(
                                 "Configuration file changed but could not be loaded: {error}"
                             );
+                            fault = Some(Some(format!("{error:#}")));
                             None
                         }
                     }
                 }),
             }
         };
+        let host = self.parts().host;
+        if let Some(fault) = fault.filter(|fault| *fault != host.config_fault) {
+            host.config_fault = fault;
+            if new_config.is_none() {
+                self.publish_state(Some("configuration".to_string()));
+            }
+        }
         let Some(new_config) = new_config else {
             return;
         };

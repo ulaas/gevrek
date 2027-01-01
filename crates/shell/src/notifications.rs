@@ -13,6 +13,7 @@
 //! [`draw_cards`] and [`draw_centre`] draw it, the same on every system;
 //! the surfaces they are drawn on are each system's own.
 
+use gevrek_model::settings::{NotificationRule, NotificationsProfile, RuleSound};
 use std::time::{Duration, Instant};
 
 /// How long a notification stays that does not say itself.
@@ -62,9 +63,21 @@ impl Notification {
 
 /// Whether a notification that arrives is heard: the setting is on, its
 /// sender does not ask for silence, and the user is not to be left
-/// undisturbed (unless it cannot wait).
-pub fn is_heard(sound_on: bool, silent: bool, quiet: bool, urgency: Urgency) -> bool {
-    sound_on && !silent && (!quiet || urgency == Urgency::Critical)
+/// undisturbed (unless it cannot wait); all of it as the rule for its
+/// sender says.
+pub fn is_heard(
+    sound_on: bool,
+    silent: bool,
+    quiet: bool,
+    urgency: Urgency,
+    rule: &NotificationRule,
+) -> bool {
+    let wanted = match rule.sound {
+        RuleSound::Usual => sound_on,
+        RuleSound::Always => true,
+        RuleSound::Never => false,
+    };
+    wanted && !silent && (!quiet || rule.through || urgency == Urgency::Critical)
 }
 
 /// A picture as it is drawn: red, green, blue and how solid, row by row.
@@ -214,6 +227,8 @@ pub struct Stack {
     /// until the configuration is known).
     at_once: usize,
     stay: Duration,
+    /// The settings, for the rules by sender.
+    profile: NotificationsProfile,
 }
 
 impl Default for Stack {
@@ -225,15 +240,23 @@ impl Default for Stack {
             history: Vec::new(),
             at_once: SHOWN,
             stay: STAY,
+            profile: Default::default(),
         }
     }
 }
 
 impl Stack {
-    /// How many are shown at once, and how long one stays, from now on.
-    pub fn configure(&mut self, at_once: usize, stay: Duration) {
-        self.at_once = at_once.max(1);
-        self.stay = stay;
+    /// How many are shown at once, how long one stays, and what is done
+    /// with whose, from now on.
+    pub fn configure(&mut self, profile: &NotificationsProfile) {
+        self.at_once = profile.shown_at_once();
+        self.stay = profile.stay();
+        self.profile = profile.clone();
+    }
+
+    /// What is done with what one of these names sends.
+    pub fn rule_for(&self, names: &[&str]) -> NotificationRule {
+        self.profile.rule_for(names)
     }
 
     /// Take a notification in; it gets a number, or keeps the number of
@@ -249,9 +272,10 @@ impl Stack {
         urgency: Urgency,
         expire_ms: i32,
         now: Instant,
+        rule: &NotificationRule,
     ) -> u32 {
         self.take(
-            app, replaces, summary, body, actions, urgency, expire_ms, now, true,
+            app, replaces, summary, body, actions, urgency, expire_ms, now, true, rule,
         )
     }
 
@@ -266,6 +290,7 @@ impl Stack {
         stay_ms: i32,
         now: Instant,
     ) -> u32 {
+        let rule = self.rule_for(&[app]);
         self.take(
             app,
             0,
@@ -276,6 +301,7 @@ impl Stack {
             stay_ms,
             now,
             false,
+            &rule,
         )
     }
 
@@ -300,7 +326,11 @@ impl Stack {
         };
         let actions = ["yes", yes, "no", no].map(str::to_string);
         let urgency = Urgency::Critical;
-        let id = self.take("gevrek", 0, title, body, &actions, urgency, 0, now, false);
+        // (No rule is for it: who asked waits.)
+        let rule = NotificationRule::default();
+        let id = self.take(
+            "gevrek", 0, title, body, &actions, urgency, 0, now, false, &rule,
+        );
         self.forget_one(id);
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.question = true;
@@ -320,6 +350,7 @@ impl Stack {
         expire_ms: i32,
         now: Instant,
         markup: bool,
+        rule: &NotificationRule,
     ) -> u32 {
         let stay = match (urgency, expire_ms) {
             // The sender says how long.
@@ -365,13 +396,17 @@ impl Stack {
             question: false,
         };
         self.history.retain(|past| past.id != id);
-        self.history.insert(0, notification.clone());
-        self.history.truncate(REMEMBERED);
+        if rule.history {
+            self.history.insert(0, notification.clone());
+            self.history.truncate(REMEMBERED);
+        }
         match replaced {
             Some(index) => self.items[index] = notification,
             // Not shown while the user does not want to be disturbed,
-            // unless the sender says it cannot wait.
-            None if self.quiet && urgency != Urgency::Critical => {}
+            // unless the sender says it cannot wait, or the person says
+            // so of the sender.
+            None if !rule.popup => {}
+            None if self.quiet && !rule.through && urgency != Urgency::Critical => {}
             None => self.items.push(notification),
         }
         // A program that sends without end does not fill the memory:
@@ -631,6 +666,8 @@ pub enum FromBus {
         /// The sender asks for no sound, or names the one it wants.
         silent: bool,
         sound: Option<String>,
+        /// The name of its desktop entry, where it says it.
+        entry: Option<String>,
         /// The number is decided by the shell and sent back here.
         answer: std::sync::mpsc::Sender<u32>,
     },
@@ -708,6 +745,7 @@ impl<F: Fn(FromBus) + Send + Sync + 'static> Service<F> {
             picture,
             silent,
             sound: text("sound-name"),
+            entry: text("desktop-entry"),
             app: app_name.to_string(),
             replaces: replaces_id,
             summary: summary.to_string(),
@@ -1588,12 +1626,88 @@ mod tests {
 
     #[test]
     fn a_notification_is_heard_when_the_setting_the_sender_and_the_user_allow() {
-        assert!(is_heard(true, false, false, Urgency::Normal));
-        assert!(!is_heard(false, false, false, Urgency::Critical));
-        assert!(!is_heard(true, true, false, Urgency::Critical));
+        assert!(is_heard(
+            true,
+            false,
+            false,
+            Urgency::Normal,
+            &NotificationRule::default()
+        ));
+        assert!(!is_heard(
+            false,
+            false,
+            false,
+            Urgency::Critical,
+            &NotificationRule::default()
+        ));
+        assert!(!is_heard(
+            true,
+            true,
+            false,
+            Urgency::Critical,
+            &NotificationRule::default()
+        ));
         // Do not disturb: only what cannot wait.
-        assert!(!is_heard(true, false, true, Urgency::Normal));
-        assert!(is_heard(true, false, true, Urgency::Critical));
+        assert!(!is_heard(
+            true,
+            false,
+            true,
+            Urgency::Normal,
+            &NotificationRule::default()
+        ));
+        assert!(is_heard(
+            true,
+            false,
+            true,
+            Urgency::Critical,
+            &NotificationRule::default()
+        ));
+    }
+
+    #[test]
+    fn a_rule_says_what_is_done_with_a_programs_notifications() {
+        let rule = |app: &str| NotificationRule {
+            app: app.to_string(),
+            ..Default::default()
+        };
+        let mut stack = Stack::default();
+        stack.configure(&NotificationsProfile {
+            rules: vec![
+                NotificationRule {
+                    popup: false,
+                    sound: RuleSound::Never,
+                    ..rule("chat*")
+                },
+                NotificationRule {
+                    history: false,
+                    through: true,
+                    sound: RuleSound::Always,
+                    ..rule("org.build")
+                },
+                rule(""),
+            ],
+            ..Default::default()
+        });
+        stack.quiet = true;
+        let now = Instant::now();
+        let mut send = |names: &[&str], urgency| {
+            let rule = stack.rule_for(names);
+            stack.push(names[0], 0, "a", "", &[], urgency, -1, now, &rule)
+        };
+        // (Even what cannot wait: the person has said so.)
+        let chat = send(&["Chatter"], Urgency::Critical);
+        let build = send(&["Build", "org.build"], Urgency::Normal);
+        let other = send(&["Other", ""], Urgency::Normal);
+        let shown: Vec<u32> = stack.shown().iter().map(|note| note.id).collect();
+        assert_eq!(shown, [build]);
+        let kept: Vec<u32> = stack.history().iter().map(|note| note.id).collect();
+        assert_eq!(kept, [other, chat]);
+        let heard = |on, quiet, names: &[&str]| {
+            is_heard(on, false, quiet, Urgency::Normal, &stack.rule_for(names))
+        };
+        assert!(heard(false, true, &["org.build"]));
+        assert!(!heard(true, false, &["chat"]));
+        assert!(!heard(true, true, &["Other"]));
     }
 
     #[test]
@@ -1661,7 +1775,17 @@ mod tests {
         replaces: u32,
         now: Instant,
     ) -> u32 {
-        stack.push("test", replaces, summary, "", &[], urgency, expire_ms, now)
+        stack.push(
+            "test",
+            replaces,
+            summary,
+            "",
+            &[],
+            urgency,
+            expire_ms,
+            now,
+            &stack.rule_for(&["test"]),
+        )
     }
 
     #[test]
@@ -1671,7 +1795,10 @@ mod tests {
             return;
         };
         let mut stack = Stack::default();
-        stack.configure(1, STAY);
+        stack.configure(&NotificationsProfile {
+            shown: 1,
+            ..Default::default()
+        });
         let first = push(&mut stack, "first", Urgency::Normal, 1000, 0, then);
         let second = push(&mut stack, "second", Urgency::Normal, 1000, 0, then);
         let shown = stack.shown().first().map(|note| note.id);
@@ -2036,6 +2163,7 @@ mod tests {
             Urgency::Normal,
             0,
             Instant::now(),
+            &NotificationRule::default(),
         );
         // Its button is under the title, at the left.
         let context = egui::Context::default();
@@ -2075,6 +2203,7 @@ mod tests {
             Urgency::Normal,
             -1,
             Instant::now(),
+            &NotificationRule::default(),
         );
         assert_eq!(
             stack.shown()[0].actions,
@@ -2088,7 +2217,11 @@ mod tests {
     #[test]
     fn how_many_are_shown_and_how_long_follows_the_configuration() {
         let mut stack = Stack::default();
-        stack.configure(2, Duration::from_secs(20));
+        stack.configure(&NotificationsProfile {
+            shown: 2,
+            stay_seconds: 20,
+            ..Default::default()
+        });
         let start = Instant::now();
         for index in 0..4 {
             push(

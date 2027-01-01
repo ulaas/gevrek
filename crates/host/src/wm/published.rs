@@ -179,6 +179,7 @@ pub trait Published: WmHost {
             statuses: parts.host.statuses.list(),
         };
         data.notices.extend(parts.host.remote.notice());
+        data.notices.extend(parts.host.config_notice());
         // (The whole of each: a notice whose text changes is news too.)
         let notices = data.notices.clone();
         if let Some(overlay) = &parts.host.overlay {
