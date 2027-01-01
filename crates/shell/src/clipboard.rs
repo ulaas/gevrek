@@ -41,6 +41,10 @@ const TEXT: [&str; 4] = [
 ];
 /// The kind of content a picture is offered as.
 const PICTURE: &str = "image/png";
+/// How a text looks where it was copied.
+const LOOK: &str = "text/html";
+/// The most of that that is read: more is a whole page with its pictures.
+const LARGEST_LOOK: usize = 1 << 20;
 /// A kind only this program's own offers have: how it knows them again.
 const OWN: &str = "application/x-gevrek-clipboard-keeper";
 /// What password managers put on a copy that is not to be kept.
@@ -67,6 +71,7 @@ impl History {
     pub fn forget(&mut self, text: Option<&str>) {
         self.0
             .retain(|known| text.is_some_and(|text| text != known));
+        gevrek_system::clipboard::forget_look(text);
         self.save();
     }
 
@@ -153,15 +158,16 @@ impl History {
 /// What this program holds on the clipboard.
 #[derive(Clone)]
 enum Held {
-    Text(String),
+    /// A text, and how it looks where that is known.
+    Text(String, Option<Arc<Vec<u8>>>),
     /// A picture, as a PNG file's bytes.
     Picture(Arc<Vec<u8>>),
 }
 
 /// What was read from another program's offer.
 enum Arrived {
-    /// A text that was copied.
-    Text(String),
+    /// A text that was copied, and how it looks.
+    Text(String, Option<Vec<u8>>),
     /// A picture that was copied (a PNG file's bytes).
     Picture(Vec<u8>),
     /// A text that was selected.
@@ -184,14 +190,22 @@ fn kind_to_read(kinds: &[String]) -> Option<&'static str> {
 /// The keeper, as the shell holds it.
 pub struct Clipboard {
     pub history: Arc<Mutex<History>>,
-    put: calloop::channel::Sender<String>,
+    /// A text, and how it is to look.
+    put: calloop::channel::Sender<(String, Option<Vec<u8>>)>,
     pictures: calloop::channel::Sender<Vec<u8>>,
 }
 
 impl Clipboard {
-    /// Make `text` what is on the clipboard.
+    /// Make `text` what is on the clipboard, as it looked where it was
+    /// copied.
     pub fn put(&self, text: &str) {
-        let _ = self.put.send(text.to_string());
+        let look = gevrek_system::clipboard::look_of(text);
+        let _ = self.put.send((text.to_string(), look));
+    }
+
+    /// The same without how it looked.
+    pub fn put_plain(&self, text: &str) {
+        let _ = self.put.send((text.to_string(), None));
     }
 
     /// Make a picture (a PNG file's bytes) what is on the clipboard.
@@ -245,7 +259,7 @@ pub fn start() -> anyhow::Result<Clipboard> {
     let device = manager.get_data_device(&seat, &handle, ());
     // (What was copied in the last run is there to choose from again.)
     let history = Arc::new(Mutex::new(History::load()));
-    let (put, puts) = calloop::channel::channel::<String>();
+    let (put, puts) = calloop::channel::channel::<(String, Option<Vec<u8>>)>();
     let (pictures, picture_puts) = calloop::channel::channel::<Vec<u8>>();
     let (read, reads) = calloop::channel::channel::<Arrived>();
     let shared = Arc::clone(&history);
@@ -282,9 +296,9 @@ pub fn start() -> anyhow::Result<Clipboard> {
             let _ = event_loop
                 .handle()
                 .insert_source(puts, move |event, _, keeper| {
-                    if let calloop::channel::Event::Msg(text) = event {
+                    if let calloop::channel::Event::Msg((text, look)) = event {
                         keeper.remember(&text);
-                        keeper.offer(Held::Text(text), &offering);
+                        keeper.offer(Held::Text(text, look.map(Arc::new)), &offering);
                     }
                 });
             let offering = handle.clone();
@@ -299,9 +313,14 @@ pub fn start() -> anyhow::Result<Clipboard> {
             let _ = event_loop
                 .handle()
                 .insert_source(reads, |event, _, keeper| match event {
-                    calloop::channel::Event::Msg(Arrived::Text(text)) => {
+                    calloop::channel::Event::Msg(Arrived::Text(text, look)) => {
                         keeper.remember(&text);
-                        keeper.last = Some(Held::Text(text));
+                        // (Of a text that is not remembered neither is its
+                        // look.)
+                        let known = gevrek_system::clipboard::newest() == text;
+                        let kept = look.clone().filter(|_| known);
+                        gevrek_system::clipboard::know_look(&text, kept);
+                        keeper.last = Some(Held::Text(text, look.map(Arc::new)));
                     }
                     calloop::channel::Event::Msg(Arrived::Picture(png)) => {
                         gevrek_system::copied_pictures::remember(png.clone());
@@ -342,9 +361,12 @@ impl Keeper {
     fn offer(&mut self, held: Held, handle: &QueueHandle<Self>) {
         let source = self.manager.create_data_source(handle, ());
         match &held {
-            Held::Text(_) => {
+            Held::Text(_, look) => {
                 for kind in TEXT {
                     source.offer(kind.to_string());
+                }
+                if look.is_some() {
+                    source.offer(LOOK.to_string());
                 }
             }
             Held::Picture(_) => source.offer(PICTURE.to_string()),
@@ -382,14 +404,24 @@ impl Keeper {
         &self,
         offer: &ZwlrDataControlOfferV1,
         kind: &'static str,
+        look: bool,
         selected: bool,
         connection: &Connection,
     ) {
-        let Ok((mut reader, writer)) = std::io::pipe() else {
+        let Ok((reader, writer)) = std::io::pipe() else {
             return;
         };
         offer.receive(kind.to_string(), writer.as_fd());
         drop(writer);
+        // (Asked for after the text and read after it: a program that
+        // writes one after the other is not kept waiting.)
+        let look = look
+            .then(std::io::pipe)
+            .and_then(Result::ok)
+            .map(|(reader, writer)| {
+                offer.receive(LOOK.to_string(), writer.as_fd());
+                reader
+            });
         let _ = connection.flush();
         let read = self.read.clone();
         let _ = std::thread::Builder::new()
@@ -400,17 +432,14 @@ impl Keeper {
                 } else {
                     LONGEST
                 };
-                let mut bytes = Vec::new();
-                if reader
-                    .by_ref()
-                    .take(most as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .is_err()
-                    || bytes.len() > most
-                    || bytes.is_empty()
-                {
+                let read_whole = |reader: std::io::PipeReader, most: usize| {
+                    let mut bytes = Vec::new();
+                    let all = reader.take(most as u64 + 1).read_to_end(&mut bytes);
+                    (all.is_ok() && bytes.len() <= most && !bytes.is_empty()).then_some(bytes)
+                };
+                let Some(bytes) = read_whole(reader, most) else {
                     return;
-                }
+                };
                 let arrived = if kind == PICTURE {
                     Some(Arrived::Picture(bytes))
                 } else {
@@ -418,7 +447,8 @@ impl Keeper {
                         if selected {
                             Arrived::Selected(text)
                         } else {
-                            Arrived::Text(text)
+                            let look = look.and_then(|look| read_whole(look, LARGEST_LOOK));
+                            Arrived::Text(text, look)
                         }
                     })
                 };
@@ -459,10 +489,14 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Keeper {
                 if let Some((source, _)) = keeper.own.take() {
                     source.destroy();
                 }
-                match kind_to_read(&kinds) {
+                // (Nor is what was copied in a program the person named.)
+                let allowed = gevrek_system::clipboard::rules()
+                    .allow_from(&gevrek_system::clipboard::in_use());
+                match kind_to_read(&kinds).filter(|_| allowed) {
                     Some(kind) => {
                         keeper.kept_back = false;
-                        keeper.read_offer(&offer, kind, false, connection)
+                        let look = kind != PICTURE && kinds.iter().any(|kind| kind == LOOK);
+                        keeper.read_offer(&offer, kind, look, false, connection)
                     }
                     // Nothing that is kept (a secret, a kind this program
                     // does not know): what was copied before is not put
@@ -495,7 +529,10 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Keeper {
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                                 .newest()
-                                .map(|text| Held::Text(text.to_string()))
+                                .map(|text| {
+                                    let look = gevrek_system::clipboard::look_of(text);
+                                    Held::Text(text.to_string(), look.map(Arc::new))
+                                })
                         });
                         if let Some(held) = last {
                             let handle = keeper.handle.clone();
@@ -517,7 +554,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Keeper {
                 }
                 // (Only a text: a selection is one.)
                 match kind_to_read(&kinds).filter(|kind| *kind != PICTURE) {
-                    Some(kind) => keeper.read_offer(&offer, kind, true, connection),
+                    Some(kind) => keeper.read_offer(&offer, kind, false, true, connection),
                     None => keeper.last_selected = None,
                 }
                 offer.destroy();
@@ -575,10 +612,11 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for Keeper {
     ) {
         match event {
             // A program pastes: it is given the text.
-            zwlr_data_control_source_v1::Event::Send { fd, .. } => {
+            zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
                 let copied = keeper.own.as_ref().filter(|(own, _)| own == source).map(
                     |(_, held)| match held {
-                        Held::Text(text) => Arc::new(text.clone().into_bytes()),
+                        Held::Text(_, Some(look)) if mime_type == LOOK => Arc::clone(look),
+                        Held::Text(text, _) => Arc::new(text.clone().into_bytes()),
                         Held::Picture(png) => Arc::clone(png),
                     },
                 );

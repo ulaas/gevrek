@@ -378,7 +378,9 @@ pub struct LauncherProfile {
     /// What looks like a key or a token is remembered as well.
     pub copies_secrets: bool,
     /// Nothing is remembered that was copied in one of these programs, by
-    /// the names of their files (`keepass`; Windows).
+    /// the names of their files (`keepass`), on Linux by what they call
+    /// themselves (`org.keepassxc.KeePassXC`, or the last part of it). Not
+    /// on macOS.
     pub copies_not_from: Vec<String>,
     /// The texts are known after a restart too, in a file only you can
     /// read; on Windows it is encrypted with your account.

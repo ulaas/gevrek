@@ -32,7 +32,8 @@ pub struct Rules {
     /// What looks like a key or a token is remembered as well.
     pub secrets: bool,
     /// Nothing is remembered that was copied in one of these programs (the
-    /// names of their files, without the ending). Windows only.
+    /// names of their files, without the ending; on Linux what the program
+    /// calls itself). Not on macOS.
     pub not_from: Vec<String>,
     /// The texts are known after a restart too.
     pub saved: bool,
@@ -48,6 +49,24 @@ impl Default for Rules {
             saved: true,
         }
     }
+}
+
+/// The program in use, where the shell is told of it (on Linux, where what
+/// is copied does not say by whom).
+static IN_USE: Mutex<String> = Mutex::new(String::new());
+
+/// This program is in use now: what it calls itself.
+pub fn set_in_use(program: &str) {
+    let mut known = IN_USE.lock().unwrap_or_else(|error| error.into_inner());
+    if *known != program {
+        known.clear();
+        known.push_str(program);
+    }
+}
+
+pub fn in_use() -> String {
+    let known = IN_USE.lock().unwrap_or_else(|error| error.into_inner());
+    known.clone()
 }
 
 static RULES: Mutex<Option<Rules>> = Mutex::new(None);
@@ -114,13 +133,12 @@ fn saved() -> Vec<String> {
     texts
 }
 
-/// How some texts look (Windows' `HTML Format`), by the texts: put back
-/// with them. The newest first.
+/// How some texts look (Windows' `HTML Format`, `text/html` on Linux), by
+/// the texts: put back with them. The newest first.
 static LOOKS: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
 
 /// How a text looked where it was copied, where that is known.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn look_of(text: &str) -> Option<Vec<u8>> {
+pub fn look_of(text: &str) -> Option<Vec<u8>> {
     let looks = LOOKS.lock().unwrap_or_else(|error| error.into_inner());
     let found = looks.iter().find(|(known, _)| known == text);
     found.map(|(_, look)| look.clone())
@@ -131,8 +149,8 @@ pub fn has_look(text: &str) -> bool {
     looks.iter().any(|(known, _)| known == text)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn know_look(text: &str, look: Option<Vec<u8>>) {
+/// Remember how a text looks, or (nothing given) no longer.
+pub fn know_look(text: &str, look: Option<Vec<u8>>) {
     let mut looks = LOOKS.lock().unwrap_or_else(|error| error.into_inner());
     looks.retain(|(known, _)| known != text);
     // (Larger than this, it is a whole page with its pictures.)
@@ -142,13 +160,27 @@ fn know_look(text: &str, look: Option<Vec<u8>>) {
     }
 }
 
+/// How one text looks is known no longer, or (none named) any.
+pub fn forget_look(text: Option<&str>) {
+    match text {
+        Some(text) => know_look(text, None),
+        None => LOOKS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear(),
+    }
+}
+
 impl Rules {
     /// Whether what is copied in a program may be remembered.
     pub fn allow_from(&self, program: &str) -> bool {
         let program = program.to_lowercase();
+        // (`org.keepassxc.KeePassXC` is found by its last part as well.)
+        let last = program.rsplit('.').next().unwrap_or(&program);
         !self.not_from.iter().any(|name| {
             let name = name.trim().to_lowercase();
-            !name.is_empty() && name.trim_end_matches(".exe") == program
+            let name = name.trim_end_matches(".exe");
+            !name.is_empty() && (name == program || name == last)
         })
     }
 
@@ -327,13 +359,7 @@ impl Keeper {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(|known| text.is_some_and(|text| text != known));
-        match text {
-            Some(text) => know_look(text, None),
-            None => LOOKS
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .clear(),
-        }
+        forget_look(text);
         #[cfg(any(windows, target_os = "macos"))]
         save(&self.copied());
     }
@@ -727,6 +753,8 @@ mod tests {
             ..Default::default()
         };
         assert!(!rules.allow_from("keepass"));
+        assert!(!rules.allow_from("org.example.KeePass"));
+        assert!(rules.allow_from("org.keepass.notes"));
         assert!(rules.allow_from("notepad"));
         assert!(rules.allow_from(""));
     }

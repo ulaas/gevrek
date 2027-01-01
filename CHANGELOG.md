@@ -35,6 +35,8 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   window.
 - **Programs hidden and shown again.** `hide` and `show` minimize the windows
   of a program and bring them back.
+- **Copied texts on Linux.** They are put back with the look they were copied
+  with, and programs can be named whose texts are not remembered.
 - **Smoother motion.** What moves is drawn at the display's own rate, on every
   system.
 - **No flicker on Windows.** A window that comes in is seen once, and only

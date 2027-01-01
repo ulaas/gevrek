@@ -781,8 +781,8 @@ for a pass of their own. Sizes as in 2f.
 - [ ] **L** (M) G15 Snippets while one types, and a modifier pressed twice:
       both need the compositor to tell (`typing.rs`, `hyper.rs`). Four keys
       on Caps Lock are there by `caps:hyper`.
-- [ ] **L** (S-M) G16 Formatted text put back on the clipboard, and
-      `copies_not_from`.
+- [x] **L** (S-M) G16 Formatted text put back on the clipboard, and
+      `copies_not_from` *(2027-01-01)*.
 - [ ] **L** (M) G17 `uninstall`, and "Open with…".
 - [ ] **L** (S) G18 Newer emoji drawn: the system's font of them has no
       outlines. (The same on macOS.)

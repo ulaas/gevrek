@@ -1725,6 +1725,10 @@ mod linux {
                                 control.redraw(*id);
                             }
                         }
+                        // (What is copied does not say by whom.)
+                        gevrek_system::clipboard::set_in_use(
+                            &focused_window(&wm).unwrap_or_default().1,
+                        );
                         state.wm = Some(wm);
                         arisen
                     };
@@ -6912,10 +6916,9 @@ mod linux {
                     gevrek_system::copied_pictures::forget(None);
                 }
             }
-            // (Linux remembers a text without its look.)
             Act::Plain(text) => {
                 if let Some(clipboard) = &state.clipboard {
-                    clipboard.put(&text);
+                    clipboard.put_plain(&text);
                 }
             }
             Act::Picture(id) => {

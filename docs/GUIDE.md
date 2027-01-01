@@ -910,11 +910,12 @@ copied text, copy several together.
 
 What looks like a key or a token is not remembered when it is copied, nor
 what a password manager marks, nor what is copied in a program `copies_not_from`
-names (Windows). Copied texts are known after a restart too: they are kept in
+names (by its file on Windows, by its application id or the last part of that
+on Linux; not on macOS). Copied texts are known after a restart too: they are kept in
 gevrek's state folder, in files only you can read, on Windows encrypted with
 your account. `"copies_saved": false` keeps none. Pictures are never written:
-the twelve newest are known until the shell ends. On Windows a text that is
-put back has the look it was copied with; Right offers it without.
+the twelve newest are known until the shell ends. On Windows and Linux a
+text that is put back has the look it was copied with; Right offers it without.
 
 **Snippets while you type.** With `"expand": true` the word of a snippet
 (`;sig`) is replaced by its text in any program. Windows only, and off at
