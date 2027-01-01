@@ -35,11 +35,16 @@ const MOST: usize = 4000;
 const MENU: u32 = 33;
 const ITEMS: [u32; 3] = [35, 8, 45];
 const PAGE_TAB: u32 = 37;
+const PASSWORD: u32 = 40;
 /// What is in a window and has neither: tables, trees, lists, texts,
 /// terminals, documents and pages.
 const CONTENT: [u32; 8] = [55, 66, 65, 61, 60, 82, 95, 31];
 /// The bit of the state of a thing that can be used.
 const SENSITIVE: u32 = 24;
+/// The bit of the one that has the keyboard.
+const FOCUSED: u32 = 12;
+/// So long the field that is typed into may take to be found.
+const FIELD: Duration = Duration::from_millis(250);
 
 async fn call<B, A>(
     bus: &Connection,
@@ -349,6 +354,45 @@ pub fn press(window: &Window, what: &Pressed) -> Result<(), String> {
         true => Ok(()),
         false => Err("It is not there any more, or cannot be pressed".to_string()),
     })
+}
+
+/// Whether what is typed into a window goes into a password's field, as far
+/// as its program says so: a terminal does not, for one. What does not
+/// answer soon counts as no.
+pub fn in_password(window: &Window) -> bool {
+    let (tell, told) = std::sync::mpsc::channel();
+    let window = window.clone();
+    std::thread::spawn(move || {
+        let _ = tell.send(zbus::block_on(password_has_keys(&window)));
+    });
+    told.recv_timeout(FIELD) == Ok(true)
+}
+
+async fn password_has_keys(window: &Window) -> bool {
+    let Ok(bus) = connect().await else {
+        return false;
+    };
+    let begun = Instant::now();
+    let mut level = frames(&bus, window).await;
+    while !level.is_empty() && begun.elapsed() < FIELD {
+        let asked = level.iter().map(|thing| async {
+            let role: u32 = call(&bus, thing, ACCESSIBLE, "GetRole", &())
+                .await
+                .unwrap_or_default();
+            if role == PASSWORD {
+                let states: Option<Vec<u32>> = call(&bus, thing, ACCESSIBLE, "GetState", &()).await;
+                let first = states.and_then(|all| all.first().copied());
+                return (first.unwrap_or_default() & (1 << FOCUSED) != 0, Vec::new());
+            }
+            (false, children(&bus, thing).await)
+        });
+        let all = join_all(asked).await;
+        if all.iter().any(|(is, _)| *is) {
+            return true;
+        }
+        level = all.into_iter().flat_map(|(_, within)| within).collect();
+    }
+    false
 }
 
 /// A tab is chosen among the others of its row.

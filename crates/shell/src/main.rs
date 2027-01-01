@@ -1397,6 +1397,10 @@ mod linux {
                         Some("ask") => ask(state, &fields, control),
                         Some("next_waiting") => ask_next_waiting(state, control),
                         Some("dictate") => dictate(state),
+                        Some("typed_word") => {
+                            let window = state.borrow().wm.as_ref().and_then(told_window);
+                            crate::launcher::expand(&fields, window);
+                        }
                         Some("window_switcher") => toggle_switcher(state, on.clone(), control),
                         Some("power_menu") | Some("logout") => {
                             toggle_power(state, on.clone(), control)
@@ -4743,16 +4747,29 @@ mod linux {
 
     /// The title and the program of the window that has the keyboard.
     fn focused_window(wm: &serde_json::Value) -> Option<(String, String)> {
+        window_in_use(wm).map(|window| {
+            let said = |key: &str| window[key].as_str().unwrap_or_default().to_string();
+            (said("title"), said("app_id"))
+        })
+    }
+
+    fn window_in_use(wm: &serde_json::Value) -> Option<&serde_json::Value> {
         wm["monitors"]
             .as_array()?
             .iter()
             .flat_map(|monitor| monitor["workspace"]["detailed_windows"].as_array())
             .flatten()
             .find(|window| window["is_focused"].as_bool().unwrap_or(false))
-            .map(|window| {
-                let said = |key: &str| window[key].as_str().unwrap_or_default().to_string();
-                (said("title"), said("app_id"))
-            })
+    }
+
+    /// The same window, as its program is asked of it.
+    fn told_window(wm: &serde_json::Value) -> Option<gevrek_launch::tools::Window> {
+        let window = window_in_use(wm)?;
+        Some(gevrek_launch::tools::Window {
+            id: window["window_id"].as_u64()?,
+            process: window["pid"].as_u64().unwrap_or_default() as u32,
+            title: window["title"].as_str().unwrap_or_default().to_string(),
+        })
     }
 
     /// Begin a film of something, and say so.

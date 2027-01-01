@@ -905,7 +905,7 @@ beside the list.
 Many are found by name without the word, after the programs. A line that
 cannot be taken back (emptying the bin, shutting down) wants Enter twice.
 Ctrl+Enter on a line that copies pastes it at once into the window that was
-in use (on Linux with `wtype`, where that is installed). Right shows what
+in use. Right shows what
 else can be done with a line: show a file in its folder, keep or forget a
 copied text, copy several together.
 
@@ -919,9 +919,10 @@ the twelve newest are known until the shell ends. On Windows and Linux a
 text that is put back has the look it was copied with; Right offers it without.
 
 **Snippets while you type.** With `"expand": true` the word of a snippet
-(`;sig`) is replaced by its text in any program. Windows only, and off at
+(`;sig`) is replaced by its text in any program. Windows and Linux, and off at
 first: gevrek hears every key for it. What was typed is neither kept nor
-written anywhere. Nothing is put in where a password is typed, as far as the
+written anywhere; on Linux the compositor hears it and tells no program, and
+what you type while the text comes waits for it. Nothing is put in where a password is typed, as far as the
 program says that it is one: a terminal that asks for one does not.
 
 **Keys.** `"double_tap": "ctrl"` (`alt`, `shift`) opens the launcher when that
@@ -930,8 +931,8 @@ Ctrl, Alt, Shift and the Windows key together; pressed alone it is Caps Lock
 still, or Escape or nothing with `"hyper_alone": "escape"` or `"nothing"`.
 `hyper_key` has another key do it (`right_ctrl`, `right_alt`, `right_shift`,
 `right_win`, `scroll_lock`, `insert`), and `"hyper_shift": false` leaves Shift
-out of it. Both on Windows; on Linux `caps:hyper` among the keyboard's options does
-the second. The Copilot key of newer keyboards is Win+Shift+F23, and can be
+out of it. The first on Windows and Linux, the second on Windows: on Linux
+`caps:hyper` among the keyboard's options does it. The Copilot key of newer keyboards is Win+Shift+F23, and can be
 bound as that. Any line of the launcher can have a key of its own: bind it to
 the command `{"command": "launcher", "typed": "window left half", "run": true}`.
 It is not carried out where it could not be taken back: the launcher then opens
@@ -1129,8 +1130,7 @@ recording is a file only you can read, deleted once the program has read it.
 
 Any other program does as well: `command` in the same place is its command
 line, with `{file}` for the recording, and it has to write the words and
-nothing else. On Linux `wtype` types them; where it is not installed they are
-put on the clipboard. A recording ends by itself after five minutes. macOS
+nothing else. Where they cannot be typed they are put on the clipboard. A recording ends by itself after five minutes. macOS
 has dictation of its own, and Windows a second one under Win+H where no
 binding of gevrek's has that key.
 

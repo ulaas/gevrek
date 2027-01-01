@@ -2569,6 +2569,8 @@ dependencies = [
  "rqrr",
  "serde",
  "serde_json",
+ "wayland-client",
+ "wayland-protocols-misc",
  "windows 0.101.0",
  "windows-core 0.101.0",
 ]

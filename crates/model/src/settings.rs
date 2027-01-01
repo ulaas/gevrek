@@ -386,7 +386,7 @@ pub struct LauncherProfile {
     /// read; on Windows it is encrypted with your account.
     pub copies_saved: bool,
     /// The word of a snippet is replaced by its text while you type it, in
-    /// any program (Windows). gevrek hears every key for it; what was typed
+    /// any program (Windows, Linux). gevrek hears every key for it; what was typed
     /// is neither kept nor written anywhere.
     pub expand: bool,
     /// Folders whose files are found besides those of your home (`~` is
@@ -416,7 +416,7 @@ pub struct LauncherProfile {
     /// `gevrek-launcher` does it).
     pub private: bool,
     /// The launcher opens when this key is pressed twice, quickly and alone
-    /// (Windows).
+    /// (Windows, Linux).
     pub double_tap: DoubleTap,
     /// Caps Lock (or `hyper_key`) held is Ctrl, Alt, Shift and the Windows
     /// key together (Windows).

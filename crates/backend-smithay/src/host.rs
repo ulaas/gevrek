@@ -31,7 +31,7 @@ impl State {
     /// are timed here), a wallpaper coming in, a border gradient that
     /// turns, a program still to be started.
     pub(crate) fn host_busy(&self) -> bool {
-        if !self.held.is_empty() && !self.paused {
+        if !self.held.is_empty() && !self.paused || self.typing.waits() {
             return true;
         }
         // (The pointer rests in a hot corner: its moment is over by time
@@ -161,6 +161,7 @@ impl State {
             }
         }
         self.tick_held(std::time::Instant::now());
+        self.tick_typing(std::time::Instant::now());
         self.tick_hot_corners(std::time::Instant::now());
         self.sync_window_overview();
         self.tick_lock_change();

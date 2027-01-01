@@ -779,9 +779,10 @@ for a pass of their own. Sizes as in 2f.
 
 - [x] **L** (M) G14 Menu items and tabs (`accessible.rs`)
       *(2027-01-01)*. GTK 4 does not say what is in a closed menu.
-- [ ] **L** (M) G15 Snippets while one types, and a modifier pressed twice:
-      both need the compositor to tell (`typing.rs`, `hyper.rs`). Four keys
-      on Caps Lock are there by `caps:hyper`.
+- [x] **L** (M) G15 Snippets while one types, and a modifier pressed twice
+      *(2027-01-01)*: the compositor hears them (`typed.rs`) and tells no
+      program what is typed. Texts are typed without `wtype` now. Four keys on
+      Caps Lock are there by `caps:hyper`.
 - [x] **L** (S-M) G16 Formatted text put back on the clipboard, and
       `copies_not_from` *(2027-01-01)*.
 - [x] **L** (M) G17 `uninstall`, and "Open with…" *(2027-01-01)*.

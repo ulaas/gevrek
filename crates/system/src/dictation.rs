@@ -327,12 +327,7 @@ fn typed(text: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn typed(text: &str) -> bool {
-    Command::new("wtype")
-        .args(["--", text])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    crate::typing::put(0, text, 0)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

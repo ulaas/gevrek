@@ -47,6 +47,7 @@ pub mod state;
 pub mod surface;
 pub mod toplevel_icon;
 mod toplevel_management;
+pub(crate) mod typed;
 pub mod udev;
 mod virtual_keyboard;
 mod virtual_pointer;

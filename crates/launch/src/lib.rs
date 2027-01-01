@@ -11,7 +11,6 @@ pub mod combos;
 pub mod copies;
 pub mod dates;
 pub mod emoji;
-pub mod expand;
 pub mod files;
 pub mod frames;
 pub mod imports;

@@ -56,6 +56,7 @@ pub mod settings;
 pub mod shortcuts;
 pub mod theme;
 pub mod tile_swap;
+pub mod typed;
 pub mod wallpaper;
 pub mod window;
 pub mod workflow;

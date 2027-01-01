@@ -2084,7 +2084,8 @@ pub fn keys_by(profile: &LauncherProfile, twice: impl FnMut() + Send + 'static) 
 /// Replace the words of snippets while they are typed, or no longer.
 #[cfg(windows)]
 fn expand_by(wanted: bool) {
-    use gevrek_launch::{expand::Expander, snippets};
+    use gevrek_launch::snippets;
+    use gevrek_model::typed::Expander;
     use gevrek_system::typing::{self, Typed, Typing};
     use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime};
@@ -2112,7 +2113,7 @@ fn expand_by(wanted: bool) {
             if changed != read {
                 read = changed;
                 known = snippets::load(&file).unwrap_or_default();
-                expander = Expander::new(&known);
+                expander = Expander::new(known.iter().map(|one| one.keyword.as_str()));
             }
         }
         let found = match typed {
@@ -2132,21 +2133,57 @@ fn expand_by(wanted: bool) {
         if typing::in_password() {
             return;
         }
-        let (text, back) = snippets::filled(
-            &known[found.snippet].text,
-            &snippets::Fill {
-                now: &jiff::ZonedDateTime::now(),
-                clipboard: &gevrek_system::clipboard::newest(),
-                selection: "",
-                arguments: &[],
-            },
-        );
-        let back = if back == 0 {
-            0
-        } else {
-            back + found.after.len()
+        let (text, back) = filled(&known[found.snippet].text, found.after);
+        typing::put(found.erase, &text, back);
+    });
+}
+
+/// A snippet's text as it is typed, with what was typed after its word, and
+/// how far back the cursor goes then.
+#[cfg(any(windows, target_os = "linux"))]
+fn filled(text: &str, after: &str) -> (String, usize) {
+    use gevrek_launch::snippets;
+    let (text, back) = snippets::filled(
+        text,
+        &snippets::Fill {
+            now: &jiff::ZonedDateTime::now(),
+            clipboard: &gevrek_system::clipboard::newest(),
+            selection: "",
+            arguments: &[],
+        },
+    );
+    let back = match back {
+        0 => 0,
+        back => back + after.len(),
+    };
+    (format!("{text}{after}"), back)
+}
+
+/// The word of a snippet was typed into a window, as the compositor told:
+/// its text comes in its place, unless that is a password's field.
+#[cfg(target_os = "linux")]
+pub fn expand(fields: &[(String, String)], window: Option<tools::Window>) {
+    let field = |wanted: &str| {
+        let found = fields.iter().find(|(name, _)| name == wanted);
+        found.map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let (word, after) = (field("word"), field("after"));
+    let Ok(erase) = field("erase").parse() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let file = tools::snippets_file(&gevrek_model::paths::config_dir());
+        let known = gevrek_launch::snippets::load(&file).unwrap_or_default();
+        let snippet = known.iter().find(|one| one.keyword == word);
+        let secret = || window.is_some_and(|window| crate::accessible::in_password(&window));
+        let Some(snippet) = snippet.filter(|_| !secret()) else {
+            // (Nothing is typed: by that the compositor, which has the keys
+            // wait for a text, knows that none comes.)
+            gevrek_system::typing::put(0, "", 0);
+            return;
         };
-        typing::put(found.erase, &format!("{text}{}", found.after), back);
+        let (text, back) = filled(&snippet.text, &after);
+        gevrek_system::typing::put(erase, &text, back);
     });
 }
 
@@ -2292,13 +2329,10 @@ pub fn paste_soon(tell: impl FnOnce(News) + Send + 'static) {
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
-            let done = std::process::Command::new("wtype")
-                .args(["-M", "ctrl", "v", "-m", "ctrl"])
-                .status();
-            if !done.is_ok_and(|status| status.success()) {
+            if !gevrek_system::typing::paste() {
                 tell(News::Say {
                     title: "It is on the clipboard".to_string(),
-                    text: "To paste it at once, wtype has to be installed".to_string(),
+                    text: "It could not be pasted at once".to_string(),
                     stays: false,
                 });
             }

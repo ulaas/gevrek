@@ -385,6 +385,7 @@ impl State {
     /// resizes it; otherwise a press focuses what is under the pointer and
     /// the button goes to the client.
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
+        self.typing.forget();
         self.pointer_was_used(std::time::Instant::now());
         // The end of a move or resize: the button that started it is not
         // the client's.
@@ -1017,6 +1018,9 @@ impl State {
     /// A key went down or up: bindings see it first, then the focused
     /// client. `code` is the xkb keycode (the evdev code plus 8).
     pub fn key_event(&mut self, code: Keycode, key_state: KeyState, time: u32) {
+        if self.typing.keeps((code, key_state, time)) {
+            return;
+        }
         let serial = SERIAL_COUNTER.next_serial();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
@@ -1027,6 +1031,7 @@ impl State {
         self.refresh_keyboard_layout();
         // Asked before the keyboard is used below.
         let rest = self.bindings_rest();
+        let mut heard = None;
         let hit = keyboard.input(
             self,
             code,
@@ -1045,10 +1050,16 @@ impl State {
                     .raw_latin_sym_or_raw_current_sym()
                     .or_else(|| keysym.raw_syms().first().copied())
                     .and_then(|keysym| crate::keys::key_name(keysym.raw()));
-                state.key_decided(code.raw(), pressed, switch, name, modifiers, rest)
+                let decided = state.key_decided(code.raw(), pressed, switch, name, modifiers, rest);
+                let reached = matches!(decided, FilterResult::Forward);
+                heard = Some((keysym.modified_sym(), *modifiers, reached));
+                decided
             },
         );
         self.key_followed(hit);
+        if let Some((sym, held, reached)) = heard {
+            self.key_heard(sym, pressed, &held, reached);
+        }
     }
 
     /// Whether bindings rest because a program that asked for every key (a

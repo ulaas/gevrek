@@ -33,6 +33,9 @@ getrandom = "0.4.4"
 # A rename that never writes over what is there (zones/linux/files.rs).
 libc = "0.2.192"
 pulseaudio = "0.3.2"
+# A keyboard made up to type for the person (`typing/linux.rs`).
+wayland-client = "0.31.15"
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 # (Its recording is asked for in futures: waited for on the thread that asks.)
 pollster = "1.0.3"
 # What changes in the folders zones show: the kernel tells (inotify),

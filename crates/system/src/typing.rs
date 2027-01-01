@@ -5,8 +5,9 @@
 //! it is kept or written here. Nothing is heard of this program's own
 //! windows, nor of what gevrek itself typed.
 //!
-//! Windows only: a compositor on Wayland does not tell one program what is
-//! typed in another, and macOS wants a permission gevrek does not ask for.
+//! What is typed is heard on Windows only: on Linux the compositor hears it
+//! itself (`typed.rs`) and hands none of it on, and macOS wants a permission
+//! gevrek does not ask for. Typing for the person is there on Linux too.
 
 /// What was typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,11 @@ pub enum Typed {
 
 #[cfg(windows)]
 pub use self::windows::{in_password, listen, put, Typing};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use self::linux::{paste, put};
 
 #[cfg(windows)]
 mod windows {

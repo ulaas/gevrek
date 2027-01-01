@@ -257,6 +257,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, Data> for State {
                 key, state: down, ..
             } => {
                 state.activity();
+                state.typing.goes_on();
                 if !seen_already {
                     if let FilterResult::Intercept(kept) =
                         state.virtual_key(&keyboard.id(), *key, *down == 1)
@@ -283,5 +284,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, Data> for State {
         <VirtualKeyboardManagerState as Dispatch<ZwpVirtualKeyboardV1, Data, Self>>::destroyed(
             state, client, keyboard, data,
         );
+        // (The shell makes one up for each text, and lets go of it then.)
+        state.text_came();
     }
 }

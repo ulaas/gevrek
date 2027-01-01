@@ -3,52 +3,10 @@
 //! Ctrl, Alt, Shift and the Windows key together; pressed alone it is itself
 //! still, another key, or nothing.
 //!
-//! Windows only. On Wayland the compositor has the keyboard (`caps:hyper`
-//! among the options of the keyboard's layout does the second there), and
+//! Windows only. On Wayland the compositor has the keyboard: it hears the
+//! first itself (`typed.rs`), and `caps:hyper` among the options of the
+//! keyboard's layout does the second. And
 //! macOS wants a permission gevrek does not ask for.
-
-use std::time::{Duration, Instant};
-
-/// How long a tap may take, and how long after one the next may come.
-const TAP: Duration = Duration::from_millis(250);
-const BETWEEN: Duration = Duration::from_millis(300);
-
-/// A key pressed and let go twice, with nothing else in between.
-#[derive(Debug, Default)]
-pub struct Taps {
-    pressed: Option<Instant>,
-    /// When the first tap ended.
-    once: Option<Instant>,
-}
-
-impl Taps {
-    /// The key went down or up. Says whether that was the second tap.
-    pub fn key(&mut self, down: bool, now: Instant) -> bool {
-        if down {
-            // (A key that is held is told again and again.)
-            self.pressed.get_or_insert(now);
-            return false;
-        }
-        let Some(pressed) = self.pressed.take() else {
-            return false;
-        };
-        let was_tap = now.duration_since(pressed) <= TAP;
-        let first = self.once.take();
-        if !was_tap {
-            return false;
-        }
-        if first.is_some_and(|first| pressed.duration_since(first) <= BETWEEN) {
-            return true;
-        }
-        self.once = Some(now);
-        false
-    }
-
-    /// Something else was pressed: what was begun does not count.
-    pub fn other(&mut self) {
-        *self = Self::default();
-    }
-}
 
 /// One key as four modifiers.
 #[derive(Debug, Default)]
@@ -144,8 +102,9 @@ pub use self::windows::{listen, Listening};
 
 #[cfg(windows)]
 mod windows {
-    use super::{Held, Hyper, Instead, Taps, Wanted};
+    use super::{Held, Hyper, Instead, Wanted};
     use crate::every_key::OWN_MARK;
+    use gevrek_model::typed::Taps;
     use std::cell::RefCell;
     use std::sync::mpsc;
     use std::time::Instant;
@@ -354,37 +313,6 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn two_quick_taps_are_a_key_and_nothing_else_is() {
-        let begun = Instant::now();
-        let run = |keys: &[(bool, u64)]| {
-            let mut taps = Taps::default();
-            keys.iter()
-                .map(|(down, at)| taps.key(*down, begun + Duration::from_millis(*at)))
-                .collect::<Vec<_>>()
-        };
-        let twice = [(true, 0), (false, 80), (true, 200), (false, 280)];
-        assert_eq!(run(&twice), [false, false, false, true]);
-        // (A third tap is the first of the next two.)
-        let more = [&twice[..], &[(true, 400), (false, 450)]].concat();
-        assert_eq!(run(&more).iter().filter(|one| **one).count(), 1);
-        // Held too long, or too far apart.
-        for keys in [
-            [(true, 0), (false, 80), (true, 200), (false, 700)],
-            [(true, 0), (false, 80), (true, 600), (false, 650)],
-            [(true, 0), (false, 400), (true, 500), (false, 550)],
-        ] {
-            assert!(!run(&keys).contains(&true), "{keys:?}");
-        }
-        // With another key in between.
-        let mut taps = Taps::default();
-        taps.key(true, begun);
-        taps.key(false, begun);
-        taps.other();
-        taps.key(true, begun);
-        assert!(!taps.key(false, begun));
-    }
 
     #[test]
     fn caps_lock_is_four_keys_while_it_is_held_and_itself_alone() {

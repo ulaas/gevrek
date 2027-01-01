@@ -1,10 +1,11 @@
-//! A snippet's word is replaced by its text while it is typed, in any
-//! program. Here is only when: the letters are handed in, and what is to
-//! be taken away and put in is told.
+//! What typing means besides letters: a snippet's word that is replaced by
+//! its text, and a modifier pressed twice. Here is only when: the letters and
+//! keys are handed in, and what is to be done is told. On Windows the shell
+//! hears them, on Linux the compositor, which hands none of them on.
 //!
 //! No more is remembered of what was typed than the longest word is long.
 
-use crate::snippets::Snippet;
+use std::time::{Duration, Instant};
 
 /// A word was typed: `erase` letters go, and the text of the snippet at
 /// `snippet` comes, with `after` behind it.
@@ -24,11 +25,12 @@ pub struct Expander {
 }
 
 impl Expander {
-    pub fn new(snippets: &[Snippet]) -> Self {
-        let words: Vec<(Vec<char>, usize)> = snippets
-            .iter()
+    /// The words of the snippets, in their order.
+    pub fn new<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
+        let words: Vec<(Vec<char>, usize)> = words
+            .into_iter()
             .enumerate()
-            .map(|(at, snippet)| (snippet.keyword.trim().chars().collect::<Vec<_>>(), at))
+            .map(|(at, word)| (word.trim().chars().collect::<Vec<_>>(), at))
             // (One letter alone, or a word with a blank in it, would be
             // replaced where nobody means it.)
             .filter(|(word, _)| word.len() > 1 && !word.iter().any(|c| c.is_whitespace()))
@@ -108,19 +110,53 @@ impl Expander {
     }
 }
 
+/// How long a tap may take, and how long after one the next may come.
+const TAP: Duration = Duration::from_millis(250);
+const BETWEEN: Duration = Duration::from_millis(300);
+
+/// A key pressed and let go twice, with nothing else in between.
+#[derive(Debug, Default)]
+pub struct Taps {
+    pressed: Option<Instant>,
+    /// When the first tap ended.
+    once: Option<Instant>,
+}
+
+impl Taps {
+    /// The key went down or up. Says whether that was the second tap.
+    pub fn key(&mut self, down: bool, now: Instant) -> bool {
+        if down {
+            // (A key that is held is told again and again.)
+            self.pressed.get_or_insert(now);
+            return false;
+        }
+        let Some(pressed) = self.pressed.take() else {
+            return false;
+        };
+        let was_tap = now.duration_since(pressed) <= TAP;
+        let first = self.once.take();
+        if !was_tap {
+            return false;
+        }
+        if first.is_some_and(|first| pressed.duration_since(first) <= BETWEEN) {
+            return true;
+        }
+        self.once = Some(now);
+        false
+    }
+
+    /// Something else was pressed: what was begun does not count.
+    pub fn other(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn of(words: &[&str]) -> Expander {
-        let snippets: Vec<Snippet> = words
-            .iter()
-            .map(|word| Snippet {
-                keyword: word.to_string(),
-                ..Default::default()
-            })
-            .collect();
-        Expander::new(&snippets)
+        Expander::new(words.iter().copied())
     }
 
     fn typed(expander: &mut Expander, text: &str) -> Vec<(usize, usize, &'static str)> {
@@ -177,5 +213,36 @@ mod tests {
         let mut none = of(&["a", "two words", ""]);
         assert_eq!(typed(&mut none, "a two words "), []);
         assert!(none.typed.len() <= 1);
+    }
+
+    #[test]
+    fn two_quick_taps_are_a_key_and_nothing_else_is() {
+        let begun = Instant::now();
+        let run = |keys: &[(bool, u64)]| {
+            let mut taps = Taps::default();
+            keys.iter()
+                .map(|(down, at)| taps.key(*down, begun + Duration::from_millis(*at)))
+                .collect::<Vec<_>>()
+        };
+        let twice = [(true, 0), (false, 80), (true, 200), (false, 280)];
+        assert_eq!(run(&twice), [false, false, false, true]);
+        // (A third tap is the first of the next two.)
+        let more = [&twice[..], &[(true, 400), (false, 450)]].concat();
+        assert_eq!(run(&more).iter().filter(|one| **one).count(), 1);
+        // Held too long, or too far apart.
+        for keys in [
+            [(true, 0), (false, 80), (true, 200), (false, 700)],
+            [(true, 0), (false, 80), (true, 600), (false, 650)],
+            [(true, 0), (false, 400), (true, 500), (false, 550)],
+        ] {
+            assert!(!run(&keys).contains(&true), "{keys:?}");
+        }
+        // With another key in between.
+        let mut taps = Taps::default();
+        taps.key(true, begun);
+        taps.key(false, begun);
+        taps.other();
+        taps.key(true, begun);
+        assert!(!taps.key(false, begun));
     }
 }
