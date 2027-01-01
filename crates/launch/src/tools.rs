@@ -123,6 +123,20 @@ pub struct Switched {
     pub by: Switch,
 }
 
+/// A session of the terminal beacon.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Session {
+    pub name: String,
+    /// The processes of the windows that show it.
+    pub windows: Vec<u32>,
+    /// What its shells are called, and what runs in them.
+    pub shells: Vec<String>,
+    /// One of them waits for the person, and what it says.
+    pub waits: Option<String>,
+    /// How many of them run something.
+    pub busy: usize,
+}
+
 /// What of the machine is not this crate's to ask: the shell hands it in.
 #[derive(Debug, Clone, Copy)]
 pub struct System {
@@ -144,6 +158,13 @@ pub struct System {
     pub press: fn(u64, &Pressed) -> Result<(), String>,
     /// The file of a program that runs.
     pub program: fn(u32) -> Option<PathBuf>,
+    /// Beacon's sessions. `None`: beacon does not say.
+    pub sessions: fn() -> Option<Vec<Session>>,
+    /// Whether a session can have this name.
+    pub is_session: fn(&str) -> bool,
+    /// Show a session, or make it. Tells the process of the window that
+    /// has it, where there is one already.
+    pub show_session: fn(&str) -> Result<Option<u32>, String>,
 }
 
 /// What [`Job::run`] does.
@@ -177,6 +198,8 @@ pub enum Job {
     LookAgain,
     /// A session with a machine, in the terminal.
     Connect(String),
+    /// A session of beacon's is shown, or made.
+    Session(String),
     KeepNote(String),
     ForgetNote(Note),
     /// The snippets of a file, to one's own.
@@ -203,6 +226,8 @@ pub enum Told {
     /// A title and a text.
     Say(String, String),
     Copy(String),
+    /// The window of this process is to have the keyboard.
+    Window(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -448,6 +473,12 @@ pub const TOOLS: &[Tool] = &[
         name: "Machines",
         detail: "Those of your ssh configuration, in the terminal",
         find: Tools::hosts,
+    },
+    Tool {
+        words: &["beacon", "session", "sessions"],
+        name: "Terminal sessions",
+        detail: "Beacon's: go to one, open it again, or make one",
+        find: Tools::sessions,
     },
     Tool {
         words: &["settings", "setting"],
@@ -905,6 +936,13 @@ impl Job {
             Job::StopTimer(id) => change_timers(|timers| timers.remove(id)),
             Job::LookAgain => look_for_files(&setting.places, true),
             Job::Connect(host) => spots::connect(&host)?,
+            Job::Session(name) => {
+                let system = setting.system.ok_or("The system cannot be asked")?;
+                return Ok(match (system.show_session)(&name)? {
+                    Some(process) => Told::Window(process),
+                    None => Told::Nothing,
+                });
+            }
             Job::KeepNote(text) => {
                 notes::add(&notes_file(&setting.config), &text)
                     .map_err(|error| error.to_string())?;
@@ -1032,6 +1070,7 @@ pub struct Tools {
     installed: Later<Vec<(String, String, String)>>,
     gifs: Later<Vec<web::Gif>>,
     shots: Later<Vec<files::Place>>,
+    sessions: Later<Vec<Session>>,
     /// What can be pressed in which window.
     pressed: Later<Vec<(u64, Pressed)>>,
     round: u64,
@@ -1092,6 +1131,7 @@ impl Tools {
             self.installed.hear(),
             self.gifs.hear(),
             self.shots.hear(),
+            self.sessions.hear(),
             self.pressed.hear(),
         ];
         files || heard.contains(&true)
@@ -1109,6 +1149,7 @@ impl Tools {
             || self.installed.waits()
             || self.gifs.waits()
             || self.shots.waits()
+            || self.sessions.waits()
             || self.pressed.waits()
             || held(&INDEX).walking
     }
@@ -2409,6 +2450,72 @@ impl Tools {
         found
     }
 
+    fn sessions(&mut self, typed: &str) -> Vec<Found> {
+        let Some(system) = self.setting.system else {
+            return Vec::new();
+        };
+        let lasts = Duration::from_secs(3);
+        let known = self.sessions.get("", Duration::ZERO, lasts, move || {
+            (system.sessions)().ok_or_else(|| "Beacon does not answer".to_string())
+        });
+        let known = match known {
+            // (The one of that very name needs no list: a key for it does
+            // not wait, and does not take another that begins so.)
+            None => {
+                let mut found = vec![asking("Beacon is asked for its sessions")];
+                if (system.is_session)(typed) {
+                    let act = Act::Do(Job::Session(typed.to_string()));
+                    let detail = "The session of this name, or a new one";
+                    found.insert(0, Found::new(typed, detail, Sign::Program, act));
+                }
+                return found;
+            }
+            Some(Err(why)) => {
+                return vec![Found::new(
+                    why.clone(),
+                    "Beacon 1.0.9 or later has to be installed, and on the PATH",
+                    Sign::Program,
+                    Act::Nothing,
+                )]
+            }
+            Some(Ok(known)) => known,
+        };
+        let known_none = known.is_empty();
+        let plain = gevrek_letters::plain(typed);
+        let mut all: Vec<&Session> = known
+            .iter()
+            .filter(|session| {
+                let named = format!("{} {}", session.name, session.shells.join(" "));
+                let named = gevrek_letters::plain(&named);
+                plain.split_whitespace().all(|word| named.contains(word))
+            })
+            .collect();
+        // (The one of that very name, those whose name begins so, and what
+        // waits before what does not.)
+        all.sort_by_key(|session| {
+            let begins = gevrek_letters::plain(&session.name).starts_with(&plain);
+            (session.name != typed, !begins, session.waits.is_none())
+        });
+        let mut found: Vec<Found> = all.into_iter().map(of_session).collect();
+        if (system.is_session)(typed) && !known.iter().any(|session| session.name == typed) {
+            found.push(Found::new(
+                format!("Make the session {typed}"),
+                "A window of Beacon, whose shells go on when it is closed",
+                Sign::Program,
+                Act::Do(Job::Session(typed.to_string())),
+            ));
+        }
+        if known_none && found.is_empty() {
+            found.push(Found::new(
+                "There are no sessions yet",
+                "Type a name to make one",
+                Sign::Program,
+                Act::Nothing,
+            ));
+        }
+        found
+    }
+
     fn settings(&mut self, typed: &str) -> Vec<Found> {
         let lower = typed.to_lowercase();
         spots::SETTINGS
@@ -3019,6 +3126,29 @@ fn frame_of(position: &Value, size: &Value) -> Option<Frame> {
     })
 }
 
+fn of_session(session: &Session) -> Found {
+    let mut detail = vec![match session.windows.is_empty() {
+        true => "Open it again".to_string(),
+        false => "Go to it".to_string(),
+    }];
+    detail.push(match session.shells.len() {
+        1 => "1 shell".to_string(),
+        count => format!("{count} shells"),
+    });
+    match &session.waits {
+        Some(says) if says.is_empty() => detail.push("waits for you".to_string()),
+        Some(says) => detail.push(format!("waits for you: {}", text::one_line(says))),
+        None if session.busy > 0 => detail.push(format!("{} at work", session.busy)),
+        None => {}
+    }
+    Found::new(
+        session.name.clone(),
+        detail.join(" \u{b7} "),
+        Sign::Program,
+        Act::Do(Job::Session(session.name.clone())),
+    )
+}
+
 fn asking(what: &str) -> Found {
     Found::new("One moment\u{2026}", what, Sign::Clock, Act::Nothing)
 }
@@ -3289,6 +3419,27 @@ mod tests {
             tabs: |_| Vec::new(),
             press: |_, _| Ok(()),
             program: |_| None,
+            sessions: || {
+                let one = |name: &str, windows: &[u32], shells: &[&str]| Session {
+                    name: name.to_string(),
+                    windows: windows.to_vec(),
+                    shells: shells.iter().map(|shell| shell.to_string()).collect(),
+                    ..Default::default()
+                };
+                Some(vec![
+                    one("homework", &[], &["pwsh"]),
+                    one("work", &[70], &["pwsh", "cargo test"]),
+                    Session {
+                        waits: Some("Deploy?".to_string()),
+                        ..one("site", &[], &["deploy"])
+                    },
+                ])
+            },
+            is_session: |name| !name.is_empty() && !name.starts_with('-'),
+            show_session: |name| match name {
+                "work" => Ok(Some(70)),
+                _ => Err(name.to_string()),
+            },
         });
         let found = waited(&mut tools, "sound ");
         assert_eq!(titles(&found), ["\u{2713} Speakers", "Kopfh\u{f6}rer"]);
@@ -3310,6 +3461,26 @@ mod tests {
         assert!(matches!(&acts[0], Act::Dispatch(all) if all[0]["command"] == "focus_window"));
         assert!(matches!(&acts[1], Act::Do(Job::Press(7, _))));
         assert!(tools.asked("menu nothing").unwrap().is_empty());
+        // Beacon's sessions: what waits first, then the one of that name.
+        let found = tools.asked("beacon work").unwrap();
+        assert_eq!(found[0].act, Act::Do(Job::Session("work".to_string())));
+        let found = waited(&mut tools, "beacon ");
+        assert_eq!(titles(&found), ["site", "homework", "work"]);
+        assert_eq!(
+            found[0].detail,
+            "Open it again \u{b7} 1 shell \u{b7} waits for you: Deploy?"
+        );
+        assert_eq!(found[0].act, Act::Do(Job::Session("site".to_string())));
+        let found = tools.asked("session work").unwrap();
+        assert_eq!(titles(&found), ["work", "homework"]);
+        // By what runs in it; and a name that is none yet makes one.
+        let found = tools.asked("beacon cargo").unwrap();
+        assert_eq!(titles(&found), ["work", "Make the session cargo"]);
+        assert!(tools.asked("beacon --daemon").unwrap().is_empty());
+        let made = Job::Session("cargo".to_string()).run(&tools.setting);
+        assert_eq!(made, Err("cargo".to_string()));
+        let shown = Job::Session("work".to_string()).run(&tools.setting);
+        assert_eq!(shown, Ok(Told::Window(70)));
         let read = Job::Read(vec![0; 3].into()).run(&tools.setting);
         assert_eq!(read, Ok(Told::Copy("3".to_string())));
     }

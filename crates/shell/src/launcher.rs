@@ -1458,6 +1458,8 @@ pub enum News {
     },
     /// A text for the clipboard.
     Copy(String),
+    /// A command for the window manager.
+    Dispatch(String),
     /// The notifications on the screen go.
     PutAway,
     Confetti,
@@ -1790,6 +1792,10 @@ fn system() -> tools::System {
             std::fs::read_link(format!("/proc/{process}/exe")).ok()
         }
     }
+    fn sessions() -> Option<Vec<tools::Session>> {
+        let state = gevrek_system::beacon::state_now()?;
+        Some(sessions_of(state))
+    }
     tools::System {
         devices,
         switch,
@@ -1801,7 +1807,30 @@ fn system() -> tools::System {
         tabs,
         press,
         program,
+        sessions,
+        is_session: gevrek_system::beacon::is_session,
+        show_session: gevrek_system::beacon::show,
     }
+}
+
+/// Beacon's sessions, each with what its panes say.
+fn sessions_of(state: gevrek_system::beacon::State) -> Vec<tools::Session> {
+    let panes = state.panes;
+    let of = |session: gevrek_system::beacon::Session| {
+        let own = || panes.iter().filter(|pane| pane.session == session.name);
+        tools::Session {
+            windows: session.pids.clone(),
+            shells: own()
+                .map(|pane| format!("{} {}", pane.title, pane.about).trim().to_string())
+                .collect(),
+            waits: own()
+                .find(|pane| pane.status == "waiting")
+                .map(|pane| pane.message.clone().unwrap_or_default()),
+            busy: own().filter(|pane| pane.status == "busy").count(),
+            name: session.name.clone(),
+        }
+    };
+    state.sessions.into_iter().map(of).collect()
 }
 
 /// Copy the words in the next picture that is copied: a part of the screen
@@ -1970,6 +1999,9 @@ pub fn work(job: tools::Job, setting: tools::Setting, tell: impl FnOnce(News) + 
             Ok(tools::Told::Nothing) => {}
             Ok(tools::Told::Say(title, text)) => tell(said(title, text)),
             Ok(tools::Told::Copy(text)) => tell(News::Copy(text)),
+            Ok(tools::Told::Window(process)) => {
+                tell(News::Dispatch(crate::panel::go_to_window_of(process)))
+            }
             Err(why) => {
                 log::warn!("the launcher's tools: {why}");
                 tell(said("That did not work".to_string(), why));

@@ -610,7 +610,9 @@ so each works without the other. Beacon's half is in beacon's own
       work on Linux, without a display; left: on Windows, and an answer by
       the keyboard.)*
 - [ ] **any** (S) 1.8 Beacon's sessions in the launcher: open, go to,
-      make one.
+      make one. *(Built 2027-01-01: the tool `beacon`. Seen to work on
+      Linux, without a display and with a stand-in for beacon; left: with
+      beacon's own windows, on Windows and on Linux.)*
 
 **Phase 2: small ones, in any order**
 
@@ -887,3 +889,4 @@ Nothing here is decided; move one up when it is wanted.
 | 2027-01-01 | Windows 11 | 2f, 1.6: `gevrek shell next_waiting`, Super+Shift+N | Its steps are tested; not seen on a running desktop |
 | 2027-01-01 | Windows 11 | 2f, 1.7: `gevrek confirm` | 1.4 to 1.7 were tried on Linux (WSL, `--backend headless`) with the real shell and terminals; that found a status of a workspace out of sight not asking for attention, mended. Not seen on Windows |
 | 2027-01-01 | Windows 11 | 2f's 1.4 to 1.7 and the launcher's tools are on `main` together (`d8ce360`); what is left of the launcher written down as section 2g, macOS' part of it in section 4 | Only this file changed |
+| 2027-01-01 | Windows 11 | 2f, 1.8: beacon's sessions in the launcher (`beacon work`), also by a key | Tests and clippy pass on Windows and in WSL; macOS type-checked. Tried on Linux (WSL, `--backend headless`) with a stand-in for beacon. Not seen with beacon's own windows |

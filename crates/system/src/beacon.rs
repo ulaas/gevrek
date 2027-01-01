@@ -187,9 +187,68 @@ pub fn go_to(pane: u64, session: &str, shown: bool) {
         });
 }
 
+/// Whether beacon can be asked for a session of this name: its own rule
+/// (not empty, no `+` before it, no control characters), and nothing it
+/// would take for an option.
+pub fn is_session(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && !name.starts_with(['+', '-']) && !name.chars().any(char::is_control)
+}
+
+/// Show a session: its window comes forward where it has one; else a window
+/// is opened on it, which makes the session where there is none. Tells the
+/// process of the window that was there, for who can bring it forward.
+pub fn show(name: &str) -> Result<Option<u32>, String> {
+    let name = name.trim();
+    if !is_session(name) {
+        return Err(format!("{name:?} cannot be a session's name"));
+    }
+    // (Asked anew: beacon, told to open a session that is on show, would
+    // open a window on a new one beside it.)
+    let state = state_now().ok_or("beacon does not answer")?;
+    let known = state.sessions.iter().find(|one| one.name == name);
+    if let Some(window) = known.and_then(|session| session.pids.first()) {
+        if let Some(pane) = state.panes.iter().find(|pane| pane.session == name) {
+            go_to(pane.id, name, true);
+        }
+        return Ok(Some(*window));
+    }
+    let mut command = beacon(&["--session", name]);
+    if let Some(home) = dirs::home_dir() {
+        command.current_dir(home);
+    }
+    let mut window = command
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("beacon did not start: {error}"))?;
+    // (Waited for, so that nothing of it stays behind on Linux.)
+    std::thread::spawn(move || {
+        let _ = window.wait();
+    });
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_not_named_as_an_option_or_as_beacon_refuses() {
+        assert!(is_session("work") && is_session(" my work ") && is_session("a-b+c"));
+        for bad in [
+            "",
+            "  ",
+            "+",
+            "+new",
+            "-",
+            "--daemon",
+            " --end-sessions",
+            "a\nb",
+        ] {
+            assert!(!is_session(bad), "{bad:?}");
+            assert!(show(bad).is_err());
+        }
+    }
 
     #[test]
     fn a_line_of_beacons_is_read_and_a_pane_leads_to_its_windows() {

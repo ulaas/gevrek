@@ -720,6 +720,9 @@ pub fn run() -> anyhow::Result<()> {
                 clipboard.put(&text);
             }
         }
+        Message::Tool(launcher::News::Dispatch(command)) => {
+            state.borrow().link.send(Request::Dispatch(command));
+        }
         Message::Tool(launcher::News::Confetti) => {
             let (accent, still) = {
                 let state = state.borrow();

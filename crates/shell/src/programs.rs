@@ -222,11 +222,7 @@ pub fn go(place: &Place, mut dispatch: impl FnMut(String)) {
             // (The window by gevrek, which knows on which workspace it is;
             // the tab in it by beacon.)
             if let Some(window) = windows.first() {
-                dispatch(
-                    serde_json::json!({"command": "focus_window",
-                        "selector": {"kind": "process_id", "value": window}})
-                    .to_string(),
-                );
+                dispatch(crate::panel::go_to_window_of(*window));
             }
             gevrek_system::beacon::go_to(*pane, session, !windows.is_empty());
         }

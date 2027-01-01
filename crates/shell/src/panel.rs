@@ -6502,6 +6502,13 @@ pub fn go_to_window(id: u64) -> String {
         .to_string()
 }
 
+/// The same, by the process a window is of.
+pub fn go_to_window_of(process: u32) -> String {
+    serde_json::json!({"command": "focus_window",
+        "selector": {"kind": "process_id", "value": process}})
+    .to_string()
+}
+
 /// The windows of a taskbar in the order the person put their buttons
 /// in: those `order` names first, in its order; the others after them,
 /// as they came.

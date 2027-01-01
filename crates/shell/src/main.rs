@@ -1057,6 +1057,9 @@ mod linux {
                             clipboard.put(&text);
                         }
                     }
+                    Message::Tool(crate::launcher::News::Dispatch(command)) => {
+                        listening.borrow().link.send(Request::Dispatch(command));
+                    }
                     Message::Tool(crate::launcher::News::Confetti) => {
                         throw_confetti(&listening, control)
                     }
