@@ -3,7 +3,7 @@
 For each thing a person can see or do: what it is, and a sentence or two. The studio shows this list
 ("What is new", under Advanced) and the launcher finds in it (`news`).
 
-## Not released yet
+## 0.9.1 (2027-01-01)
 
 - **A panel stays above the windows.** Going to the overview of a Space and
   back could leave the panel below them: Windows took the pictures the windows

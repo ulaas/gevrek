@@ -9,7 +9,7 @@ default-members = [".", "crates/studio", "crates/remote", "crates/remote-window"
 resolver = "2"
 
 [workspace.package]
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ulaas/gevrek"
