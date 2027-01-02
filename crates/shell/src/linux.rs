@@ -199,6 +199,8 @@ struct Share {
 struct Auth {
     surface: SurfaceId,
     ask: crate::polkit::Ask,
+    /// The checks that run for it, which end with it.
+    checks: crate::polkit::Checks,
     /// What is typed into the field.
     password: String,
     /// The system's check is at work and asks nothing at the moment.
@@ -223,15 +225,11 @@ struct Auth {
 }
 
 impl Auth {
-    /// The first check waits for something that is not typed (it
-    /// said so, and asked nothing yet): a password may be given
-    /// meanwhile, to a check beside it.
+    /// The first check is at something that is not typed (a finger, a
+    /// key to be touched, whether it says so or not) and asked nothing
+    /// yet: a password may be given meanwhile, to a check beside it.
     fn may_go_beside(&self) -> bool {
-        self.first
-            && !self.beside
-            && !self.was_asked
-            && self.asked.is_none()
-            && !self.said.is_empty()
+        self.first && !self.beside && !self.was_asked && self.asked.is_none()
     }
 }
 

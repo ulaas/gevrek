@@ -393,7 +393,8 @@ mod linux {
             .map_err(|error| format!("the system's check is not there: {error}"))?;
         client.conversation_mut().set_credentials(user, password);
         log::debug!("PAM checks the password of {user} through {}", service());
-        match client.authenticate() {
+        // (Not after a finger was waited for: that is asked for beside it.)
+        match gevrek_dm::finger::passed_over(|| client.authenticate()) {
             Ok(()) => {
                 log::debug!("PAM let {user} in");
                 Ok(())

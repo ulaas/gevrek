@@ -48,7 +48,8 @@ impl Words {
         }
     }
 
-    /// How large the box for it is.
+    /// How large the box for it opens (it is as tall as `draw_box` says
+    /// once it is drawn).
     pub fn box_size(&self) -> (u32, u32) {
         let lines = |text: &str| -> u32 {
             let of = |line: &str| (line.chars().count() / LINE_LETTERS + 1) as u32;
@@ -64,12 +65,13 @@ impl Words {
 /// from answer to answer, Enter gives the one that is marked, Escape leaves
 /// the question for later. `yes`: that one is marked. (It begins with the
 /// other: an Enter that was meant for something else starts nothing.)
+/// What was done, and how tall the box is to be for all it says.
 pub fn draw_box(
     ui: &mut egui::Ui,
     palette: &gevrek_ui::theme::Palette,
     words: &Words,
     yes: &mut bool,
-) -> Option<InBox> {
+) -> (Option<InBox>, u32) {
     use egui::{Key, Modifiers, RichText};
     let mut done = None;
     ui.ctx().input_mut(|input| {
@@ -93,43 +95,35 @@ pub fn draw_box(
             *yes = !*yes;
         }
     });
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .stroke(egui::Stroke::new(1.0, palette.border_strong()))
-                .corner_radius(14)
-                .inner_margin(18),
-        )
-        .show(ui, |ui| {
-            let question = RichText::new(Words::cut(&words.question));
-            ui.label(question.size(15.0).color(palette.text));
-            if !words.text.is_empty() {
-                let text = RichText::new(Words::cut(&words.text));
-                ui.label(text.size(12.5).color(palette.muted));
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                for (answer, word) in [(true, &words.yes), (false, &words.no)] {
-                    let marked = *yes == answer;
-                    let (fill, ink) = match marked {
-                        true => (palette.accent, palette.on_accent()),
-                        false => (palette.control_active(), palette.text),
-                    };
-                    let button = egui::Button::new(RichText::new(word).size(13.5).color(ink))
-                        .fill(fill)
-                        .corner_radius(8)
-                        .min_size(egui::vec2(84.0, 30.0));
-                    if ui.add(button).clicked() {
-                        done = Some(InBox::Answer(answer));
-                    }
+    let height = crate::dialog::card(ui, palette, |ui| {
+        let question = RichText::new(Words::cut(&words.question));
+        ui.label(question.size(15.0).color(palette.text));
+        if !words.text.is_empty() {
+            let text = RichText::new(Words::cut(&words.text));
+            ui.label(text.size(12.5).color(palette.muted));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            for (answer, word) in [(true, &words.yes), (false, &words.no)] {
+                let marked = *yes == answer;
+                let (fill, ink) = match marked {
+                    true => (palette.accent, palette.on_accent()),
+                    false => (palette.control_active(), palette.text),
+                };
+                let button = egui::Button::new(RichText::new(word).size(13.5).color(ink))
+                    .fill(fill)
+                    .corner_radius(8)
+                    .min_size(egui::vec2(84.0, 30.0));
+                if ui.add(button).clicked() {
+                    done = Some(InBox::Answer(answer));
                 }
-            });
-            ui.add_space(6.0);
-            let help = "Arrows and Enter answer it, Escape leaves it for later.";
-            ui.label(RichText::new(help).size(12.0).color(palette.muted));
+            }
         });
-    done
+        ui.add_space(6.0);
+        let help = "Arrows and Enter answer it, Escape leaves it for later.";
+        ui.label(RichText::new(help).size(12.0).color(palette.muted));
+    });
+    (done, height)
 }
 
 #[derive(Default)]
@@ -320,7 +314,7 @@ mod tests {
                 };
                 let mut done = None;
                 let mut output = context.run_ui(input, |ui| {
-                    done = done.or(draw_box(ui, &palette, &words, &mut yes));
+                    done = done.or(draw_box(ui, &palette, &words, &mut yes).0);
                 });
                 output.textures_delta.clear();
                 done
@@ -337,6 +331,14 @@ mod tests {
             ..words.clone()
         };
         assert!(long.box_size().1 > words.box_size().1 && long.box_size().1 <= 540);
+        // Nothing of a long one is cut: it is as tall as it says it has to be.
+        let settings = gevrek_ui::Settings::default();
+        let palette = settings.resolve(egui::Theme::Dark, egui::Color32::RED);
+        let of = |words: &Words| {
+            crate::dialog::settled(BOX_WIDTH, |ui| draw_box(ui, &palette, words, &mut false).1)
+        };
+        let (short, tall) = (of(&words), of(&long));
+        assert!(short.0 == short.1 && tall.0 == tall.1 && tall.1 > short.1);
     }
 
     /// Draw the cards of questions, to look at:

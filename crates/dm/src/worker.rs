@@ -198,7 +198,14 @@ pub fn run() -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("{error}"))?;
     log::debug!("PAM checks {} through {}", order.user, service_of(&order));
     let since = std::time::Instant::now();
-    if let Err(error) = client.authenticate() {
+    // (A login by a password does not wait for a finger first, which the
+    // system's shared stack may ask for.)
+    let checked = if order.fingerprint {
+        client.authenticate()
+    } else {
+        gevrek_dm::finger::passed_over(|| client.authenticate())
+    };
+    if let Err(error) = checked {
         // (Every half a minute at a login nobody is at: not worth a line.)
         if order.fingerprint
             && no_fingerprint_here(error)

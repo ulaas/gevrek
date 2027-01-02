@@ -79,6 +79,8 @@ mod power;
 // The menus a panel opens next to itself, the same on every system.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod canvas_map;
+/// The small dialogs' card, as tall as what it says.
+mod dialog;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod minimap;
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]

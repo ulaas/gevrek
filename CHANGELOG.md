@@ -11,6 +11,16 @@ For each thing a person can see or do: what it is, and a sentence or two. The st
   Windows, for one display at a time; it is off unless you switch it on.
 - **No window stays unseen.** A window whose picture was shown in the overview
   while gevrek was killed on Windows is seen again when gevrek is started.
+- **A password where there is a fingerprint reader.** The dialog that asks for
+  your word for the system gave an empty password once the reader had given up,
+  and took none after it. A password works there now, before, during and after the
+  wait for a finger, and a check that ended can be tried again.
+- **Login and lock do not wait for a finger first.** A password you type is
+  checked at once, also where the system's own logins ask the reader before it.
+- **Dialogs are as tall as what they say.** Those that ask for a password, for
+  control of the desktop or for an answer were cut at the bottom by a long text.
+- **The password dialog comes after an update of polkit too.** It was not shown
+  again until the next login.
 
 ## 0.9.1 (2027-01-01)
 

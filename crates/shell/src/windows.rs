@@ -1827,7 +1827,11 @@ fn answer_question(state: &Rc<RefCell<State>>, control: &mut Control) -> bool {
                 state.question_box = None;
                 return Flow::Close;
             }
-            match draw_box(ui, &palette, &words, &mut yes) {
+            let (done, height) = draw_box(ui, &palette, &words, &mut yes);
+            if let Some(id) = state.question_box {
+                control.resize(id, width, height);
+            }
+            match done {
                 Some(InBox::Answer(yes)) => {
                     state.notes.remove(card);
                     let told = state.questions.pressed(card, yes.then_some("yes"));

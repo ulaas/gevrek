@@ -662,6 +662,9 @@ pub(super) fn control_words(devices: u32) -> &'static str {
     }
 }
 
+/// How wide the question whether the desktop may be controlled is.
+const CONTROL_WIDTH: u32 = 460;
+
 /// An application asks (through the portal) to control the desktop:
 /// the user is asked, every time. One question at a time; a second
 /// one meanwhile is refused.
@@ -680,7 +683,8 @@ pub(super) fn open_control(
         name: "gevrek-control".to_string(),
         edge: Edge::Centre,
         level: Level::Overlay,
-        width: 460,
+        width: CONTROL_WIDTH,
+        // (As tall as what it says, once that is laid out.)
         height: 190,
         reserve: false,
         overhang: 0,
@@ -690,7 +694,9 @@ pub(super) fn open_control(
     };
     let drawn = Rc::clone(state);
     let mut fonts = false;
-    let surface = control.open(place, move |ui, _| draw_control(&drawn, ui, &mut fonts));
+    let surface = control.open(place, move |ui, control| {
+        draw_control(&drawn, ui, &mut fonts, control)
+    });
     state.borrow_mut().control_ask = Some((surface, ask));
 }
 
@@ -700,6 +706,7 @@ pub(super) fn draw_control(
     shared: &Rc<RefCell<State>>,
     ui: &mut egui::Ui,
     fonts: &mut bool,
+    control: &mut Control,
 ) -> Flow {
     let context = ui.ctx().clone();
     let mut state = shared.borrow_mut();
@@ -709,54 +716,47 @@ pub(super) fn draw_control(
     }
     let palette = state.settings.resolve(egui::Theme::Dark, state.accent);
     theme::apply(&context, &palette, &state.settings);
-    let Some((_, ask)) = state.control_ask.as_ref() else {
+    let Some((surface, ask)) = state.control_ask.as_ref() else {
         return Flow::Close;
     };
     let mut said: Option<bool> = context
         .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         .then_some(false);
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .stroke(egui::Stroke::new(1.0, palette.border_strong()))
-                .corner_radius(14)
-                .inner_margin(18),
-        )
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Control of the desktop")
-                    .size(17.0)
-                    .strong()
-                    .color(palette.text),
-            );
-            ui.add_space(6.0);
-            let who = if ask.app.is_empty() {
-                "An application".to_string()
-            } else {
-                ask.app.clone()
-            };
-            ui.label(
-                egui::RichText::new(format!(
-                    "{who} asks to {}, as if it sat at this machine.",
-                    control_words(ask.devices)
-                ))
+    let height = crate::dialog::card(ui, &palette, |ui| {
+        ui.label(
+            egui::RichText::new("Control of the desktop")
+                .size(17.0)
+                .strong()
                 .color(palette.text),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("It can do so until it ends, or is closed.")
-                    .color(palette.muted),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::BOTTOM), |ui| {
-                if ui.button("Allow").clicked() {
-                    said = Some(true);
-                }
-                if ui.button("Refuse").clicked() {
-                    said = Some(false);
-                }
-            });
+        );
+        ui.add_space(6.0);
+        let who = if ask.app.is_empty() {
+            "An application".to_string()
+        } else {
+            ask.app.clone()
+        };
+        ui.label(
+            egui::RichText::new(format!(
+                "{who} asks to {}, as if it sat at this machine.",
+                control_words(ask.devices)
+            ))
+            .color(palette.text),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("It can do so until it ends, or is closed.").color(palette.muted),
+        );
+        ui.add_space(10.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui.button("Allow").clicked() {
+                said = Some(true);
+            }
+            if ui.button("Refuse").clicked() {
+                said = Some(false);
+            }
         });
+    });
+    control.resize(*surface, CONTROL_WIDTH, height);
     let Some(said) = said else {
         return Flow::Continue;
     };

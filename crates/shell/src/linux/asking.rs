@@ -28,8 +28,18 @@ pub(super) fn from_agent(
             drop(shared);
             next_auth(state, control);
         }
+        crate::polkit::FromAgent::Gone => {
+            let mut shared = state.borrow_mut();
+            shared.auth_waiting.clear();
+            if let Some(auth) = shared.auth.take() {
+                control.close(auth.surface);
+            }
+        }
     }
 }
+
+/// How wide the dialog is.
+const WIDTH: u32 = 520;
 
 /// Show the next request that waits, when none is shown.
 pub(super) fn next_auth(state: &Rc<RefCell<State>>, control: &mut Control) {
@@ -43,7 +53,8 @@ pub(super) fn next_auth(state: &Rc<RefCell<State>>, control: &mut Control) {
         name: "gevrek-authentication".to_string(),
         edge: Edge::Centre,
         level: Level::Overlay,
-        width: 520,
+        width: WIDTH,
+        // (As tall as what it says, once that is laid out.)
         height: 236,
         reserve: false,
         overhang: 0,
@@ -53,11 +64,14 @@ pub(super) fn next_auth(state: &Rc<RefCell<State>>, control: &mut Control) {
     };
     let drawn = Rc::clone(state);
     let mut fonts = false;
-    let surface = control.open(place, move |ui, _| draw_auth(&drawn, ui, &mut fonts));
+    let surface = control.open(place, move |ui, control| {
+        draw_auth(&drawn, ui, &mut fonts, control)
+    });
     let (user, cookie) = (ask.user.clone(), ask.cookie.clone());
     shared.auth = Some(Auth {
         surface,
         ask,
+        checks: crate::polkit::Checks::default(),
         password: String::new(),
         checking: true,
         asked: None,
@@ -86,6 +100,15 @@ pub(super) fn auth_check(
     let Some(sender) = sender else {
         return;
     };
+    // (They end with the request.)
+    let Some(helpers) = state
+        .borrow()
+        .auth
+        .as_ref()
+        .map(|auth| auth.checks.helpers())
+    else {
+        return;
+    };
     let beside = typed.is_some();
     let (asks, says, ends) = (sender.clone(), sender.clone(), sender);
     let (asked_for, said_for, ended_for) = (cookie.clone(), cookie.clone(), cookie.clone());
@@ -111,9 +134,9 @@ pub(super) fn auth_check(
             let verdict = match typed {
                 Some(typed) => {
                     let ask = crate::polkit::typed_before(typed, ask);
-                    crate::polkit::check(&user, &cookie, ask, say)
+                    crate::polkit::check(&user, &cookie, &helpers, ask, say)
                 }
-                None => crate::polkit::check(&user, &cookie, ask, say),
+                None => crate::polkit::check(&user, &cookie, &helpers, ask, say),
             };
             ends.send(Message::Verdict(ended_for, beside, verdict));
         });
@@ -221,7 +244,128 @@ pub(super) fn auth_verdict(
     next_auth(state, control);
 }
 
-pub(super) fn draw_auth(shared: &Rc<RefCell<State>>, ui: &mut egui::Ui, fonts: &mut bool) -> Flow {
+/// What the dialog says.
+struct Asked<'a> {
+    message: &'a str,
+    action: &'a str,
+    /// What the system asks, in its words (its usual question for a
+    /// password is said with whose it is).
+    question: String,
+    /// What is typed may be seen.
+    seen: bool,
+    /// Something can be typed now.
+    asking: bool,
+    /// No check runs: the last ended without a yes.
+    idle: bool,
+    checking: bool,
+    said: &'a str,
+    problem: &'a str,
+}
+
+/// What was done in the dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Done {
+    Given,
+    Refused,
+    Again,
+}
+
+/// The dialog: what was done in it, and how tall it has to be.
+fn auth_card(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    asked: Asked,
+    password: &mut String,
+) -> (Option<Done>, u32) {
+    let mut done = None;
+    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        done = Some(Done::Refused);
+    }
+    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let height = crate::dialog::card(ui, palette, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(icons::SHIELD_CHECK)
+                    .size(22.0)
+                    .color(palette.accent_fg()),
+            );
+            ui.label(
+                egui::RichText::new("Your word is needed")
+                    .size(17.0)
+                    .strong()
+                    .color(palette.text),
+            );
+        });
+        ui.add_space(4.0);
+        // (A program says what it asks for, in as many words as it likes:
+        // the field and the buttons are there however many they are.)
+        egui::ScrollArea::vertical()
+            .max_height(220.0)
+            .min_scrolled_height(220.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let message = egui::RichText::new(asked.message).color(palette.text);
+                ui.add(egui::Label::new(message).wrap());
+                let action = egui::RichText::new(asked.action)
+                    .size(11.5)
+                    .monospace()
+                    .color(palette.faint);
+                ui.add(egui::Label::new(action).wrap());
+            });
+        ui.add_space(10.0);
+        // (A question of some length has a line of its own.)
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(&asked.question).color(palette.muted));
+            let field_id = egui::Id::unique("gevrek authentication password");
+            if asked.asking {
+                ui.memory_mut(|memory| memory.request_focus(field_id));
+            }
+            ui.add_enabled(
+                asked.asking,
+                egui::TextEdit::singleline(password)
+                    .id(field_id)
+                    .password(!asked.seen)
+                    .desired_width(220.0),
+            );
+        });
+        if enter && asked.asking && !password.is_empty() {
+            done = done.or(Some(Done::Given));
+        }
+        ui.add_space(6.0);
+        // (What went wrong, and what the system says meanwhile: a finger
+        // to be put on a reader.)
+        if !asked.problem.is_empty() {
+            ui.label(egui::RichText::new(asked.problem).color(palette.error));
+        }
+        if !asked.said.is_empty() && asked.said != asked.problem {
+            ui.label(egui::RichText::new(asked.said).color(palette.text));
+        }
+        let hint = if asked.checking {
+            "Checking\u{2026}"
+        } else if asked.idle {
+            "Enter tries again \u{b7} Esc refuses"
+        } else {
+            "Enter gives it \u{b7} Esc refuses"
+        };
+        ui.label(egui::RichText::new(hint).size(12.0).color(palette.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui.button("Refuse").clicked() {
+                done = Some(Done::Refused);
+            }
+            if asked.idle && (ui.button("Try again").clicked() || enter) {
+                done = done.or(Some(Done::Again));
+            }
+        });
+    });
+    (done, height)
+}
+
+pub(super) fn draw_auth(
+    shared: &Rc<RefCell<State>>,
+    ui: &mut egui::Ui,
+    fonts: &mut bool,
+    control: &mut Control,
+) -> Flow {
     let context = ui.ctx().clone();
     let mut state = shared.borrow_mut();
     if !*fonts {
@@ -233,103 +377,52 @@ pub(super) fn draw_auth(shared: &Rc<RefCell<State>>, ui: &mut egui::Ui, fonts: &
     let Some(auth) = state.auth.as_mut() else {
         return Flow::Close;
     };
-    let mut submit = false;
-    let mut dismiss =
-        context.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(palette.surface)
-                .stroke(egui::Stroke::new(1.0, palette.border_strong()))
-                .corner_radius(14)
-                .inner_margin(18),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(icons::SHIELD_CHECK)
-                        .size(22.0)
-                        .color(palette.accent_fg()),
-                );
-                ui.label(
-                    egui::RichText::new("Your word is needed")
-                        .size(17.0)
-                        .strong()
-                        .color(palette.text),
-                );
-            });
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(egui::RichText::new(&auth.ask.message).color(palette.text)).wrap(),
-            );
-            ui.label(
-                egui::RichText::new(&auth.ask.action)
-                    .size(11.5)
-                    .monospace()
-                    .color(palette.faint),
-            );
-            ui.add_space(10.0);
-            // What the system asks, in its words (its usual
-            // question for a password is said with whose it is).
-            let (question, seen) = match &auth.asked {
-                Some((question, seen, _)) => (
-                    crate::polkit::question_shown(question, &auth.ask.user),
-                    *seen,
-                ),
-                None => (format!("Password of {}", auth.ask.user), false),
-            };
+    let (question, seen) = match &auth.asked {
+        Some((question, seen, _)) => (
+            crate::polkit::question_shown(question, &auth.ask.user),
+            *seen,
+        ),
+        None => (format!("Password of {}", auth.ask.user), false),
+    };
+    let idle = !auth.first && !auth.beside;
+    let (done, height) = auth_card(
+        ui,
+        &palette,
+        Asked {
+            message: &auth.ask.message,
+            action: &auth.ask.action,
+            question,
+            seen,
             // (While a finger is waited for a password may be typed
             // all the same.)
-            let asking = auth.asked.is_some() || auth.may_go_beside();
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(question).color(palette.muted));
-                let field_id = egui::Id::unique("gevrek authentication password");
-                if asking {
-                    ui.memory_mut(|memory| memory.request_focus(field_id));
-                }
-                ui.add_enabled(
-                    asking,
-                    egui::TextEdit::singleline(&mut auth.password)
-                        .id(field_id)
-                        .password(!seen)
-                        .desired_width(220.0),
-                );
-            });
-            if asking
-                && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                && !auth.password.is_empty()
-            {
-                submit = true;
-            }
-            ui.add_space(6.0);
-            if auth.beside && auth.asked.is_none() {
-                ui.label(egui::RichText::new("Checking…").color(palette.muted));
-            } else if !auth.said.is_empty() || !auth.problem.is_empty() {
-                // (What went wrong, and what the system says
-                // meanwhile: a finger to be put on a reader.)
-                ui.horizontal_wrapped(|ui| {
-                    if !auth.problem.is_empty() {
-                        ui.label(egui::RichText::new(&auth.problem).color(palette.error));
-                    }
-                    if !auth.said.is_empty() && auth.said != auth.problem {
-                        ui.label(egui::RichText::new(&auth.said).color(palette.text));
-                    }
-                });
-            } else if auth.checking {
-                ui.label(egui::RichText::new("Checking…").color(palette.muted));
+            asking: auth.asked.is_some() || auth.may_go_beside(),
+            idle,
+            checking: if auth.beside {
+                auth.asked.is_none()
             } else {
-                ui.label(
-                    egui::RichText::new("Enter gives it · Esc refuses")
-                        .size(12.0)
-                        .color(palette.faint),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if ui.button("Refuse").clicked() {
-                    dismiss = true;
-                }
-            });
-        });
+                auth.checking && auth.said.is_empty() && auth.problem.is_empty()
+            },
+            said: &auth.said,
+            problem: &auth.problem,
+        },
+        &mut auth.password,
+    );
+    control.resize(auth.surface, WIDTH, height);
+    let submit = done == Some(Done::Given);
+    // No check runs any more, and the request still waits: one more.
+    if done == Some(Done::Again) {
+        log::debug!("the system is asked to check once more");
+        auth.first = true;
+        auth.checking = true;
+        auth.was_asked = false;
+        auth.problem.clear();
+        auth.said.clear();
+        let (user, cookie) = (auth.ask.user.clone(), auth.ask.cookie.clone());
+        let sender = state.verdicts.clone();
+        drop(state);
+        auth_check(shared, user, cookie, None, sender);
+        return Flow::Continue;
+    }
     // A password while the first check waits for a finger: to a check
     // beside it, begun once the state is free again.
     let mut beside = None;
@@ -353,7 +446,7 @@ pub(super) fn draw_auth(shared: &Rc<RefCell<State>>, ui: &mut egui::Ui, fonts: &
             let _ = answer.send(Some(std::mem::take(&mut auth.password)));
         }
     }
-    if dismiss {
+    if done == Some(Done::Refused) {
         // (Taken back, whatever the system's check is at: it is told
         // at its next question, and its verdict is nobody's.)
         log::debug!("the authentication dialog is dismissed");
@@ -373,4 +466,115 @@ pub(super) fn draw_auth(shared: &Rc<RefCell<State>>, ui: &mut egui::Ui, fonts: &
         auth_check(shared, user, cookie, Some(typed), sender);
     }
     Flow::Continue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked<'a>(message: &'a str, problem: &'a str) -> Asked<'a> {
+        Asked {
+            message,
+            action: "org.rpm.dnf.v0.rpm.execute_transaction",
+            question: "Password of ada".to_string(),
+            seen: false,
+            asking: true,
+            idle: false,
+            checking: false,
+            said: "Place your finger on the fingerprint reader",
+            problem,
+        }
+    }
+
+    fn palette() -> theme::Palette {
+        gevrek_ui::Settings::default().resolve(egui::Theme::Dark, egui::Color32::RED)
+    }
+
+    #[test]
+    fn the_dialog_is_as_tall_as_what_it_says() {
+        let palette = palette();
+        let of = |message: &str, problem: &str| {
+            crate::dialog::settled(WIDTH, |ui| {
+                auth_card(ui, &palette, asked(message, problem), &mut String::new()).1
+            })
+        };
+        let short = of("Authentication is needed.", "");
+        let usual = of(
+            "Authentication is required to install, remove or update packages on this system",
+            "That was not right.",
+        );
+        let endless = of(
+            &"Authentication is required to run a program. ".repeat(60),
+            "",
+        );
+        for (before, after) in [short, usual, endless] {
+            assert_eq!(before, after);
+        }
+        assert!(short.1 < usual.1 && usual.1 < endless.1);
+        // (Below the limit of a card: the buttons are always there.)
+        assert!(endless.1 < 600, "{}", endless.1);
+    }
+
+    #[test]
+    fn a_password_is_given_and_a_check_that_ended_is_tried_again() {
+        let palette = palette();
+        let after = |idle: bool, typed: &str, key: egui::Key| {
+            let context = egui::Context::default();
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let (mut done, mut typed) = (None, typed.to_string());
+            let mut output = context.run_ui(input, |ui| {
+                let asked = Asked {
+                    idle,
+                    asking: !idle,
+                    ..asked("It is needed.", "")
+                };
+                done = done.or(auth_card(ui, &palette, asked, &mut typed).0);
+            });
+            output.textures_delta.clear();
+            done
+        };
+        use egui::Key::{Enter, Escape};
+        assert_eq!(after(false, "secret", Enter), Some(Done::Given));
+        assert_eq!(after(false, "", Enter), None);
+        assert_eq!(after(true, "", Enter), Some(Done::Again));
+        assert_eq!(after(true, "", Escape), Some(Done::Refused));
+    }
+
+    /// Draw the dialog, to look at:
+    ///
+    ///     GEVREK_LOOK_OUT=auth.png cargo test -p gevrek-shell \
+    ///         the_dialog_is_drawn_to_be_looked_at -- --ignored
+    #[test]
+    #[ignore = "draws a picture to look at: GEVREK_LOOK_OUT=<file>"]
+    fn the_dialog_is_drawn_to_be_looked_at() {
+        let out = std::env::var("GEVREK_LOOK_OUT").expect("GEVREK_LOOK_OUT: a file");
+        let palette = palette();
+        let message =
+            "Authentication is required to install, remove or update packages on this system";
+        let problem = "That was not right.";
+        let (_, height) = crate::dialog::settled(WIDTH, |ui| {
+            auth_card(ui, &palette, asked(message, problem), &mut String::new()).1
+        });
+        let mut painter = gevrek_ui::picture::Painter::sized((WIDTH, height)).unwrap();
+        let context = egui::Context::default();
+        let settings = gevrek_ui::Settings::default();
+        theme::install_fonts(&context, false);
+        theme::apply(&context, &palette, &settings);
+        let (mut pixels, mut typed) = (Vec::new(), "secret".to_string());
+        for step in 0..4 {
+            pixels = painter.frame_of(&context, 10.0 + f64::from(step) * 0.4, Vec::new(), |ui| {
+                auth_card(ui, &palette, asked(message, problem), &mut typed);
+            });
+        }
+        painter.save(&pixels, std::path::Path::new(&out)).unwrap();
+    }
 }

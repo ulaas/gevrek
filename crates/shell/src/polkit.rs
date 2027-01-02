@@ -13,6 +13,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 const AGENT_PATH: &str = "/org/gevrek/PolicyKit1/AuthenticationAgent";
 
@@ -43,10 +44,13 @@ pub enum FromAgent {
     Begin(Ask),
     /// polkit took a request back.
     Cancel(String),
+    /// polkit is gone (ended, or started again), and every request it
+    /// made with it.
+    Gone,
 }
 
 struct Agent<F: Fn(FromAgent) + Send + Sync + 'static> {
-    tell: F,
+    tell: Arc<F>,
 }
 
 type Identity = (
@@ -197,17 +201,69 @@ async fn session_id(connection: &zbus::Connection) -> Option<String> {
 /// polkit asks. An error when the system's bus or polkit is not there, or
 /// the session already has an agent.
 pub fn serve(tell: impl Fn(FromAgent) + Send + Sync + 'static) -> anyhow::Result<zbus::Connection> {
-    zbus::block_on(register(Agent { tell }))
+    let tell = Arc::new(tell);
+    let agent = Agent {
+        tell: Arc::clone(&tell),
+    };
+    let connection = zbus::block_on(async {
+        zbus::connection::Builder::system()
+            .serve_at(AGENT_PATH, agent)
+            .build()
+            .await
+    })?;
+    zbus::block_on(register(&connection))?;
+    // (An agent all the same where this cannot be heard.)
+    if let Err(error) = stay_registered(&connection, tell) {
+        log::warn!("a polkit that is started again will not know the agent: {error}");
+    }
+    Ok(connection)
 }
 
-async fn register(
-    agent: Agent<impl Fn(FromAgent) + Send + Sync + 'static>,
-) -> anyhow::Result<zbus::Connection> {
-    let connection = zbus::connection::Builder::system()
-        .serve_at(AGENT_PATH, agent)
-        .build()
-        .await?;
-    let session = session_id(&connection)
+/// polkit forgets its agents when it ends (an update starts it again):
+/// without this, whatever needed the user's word after that was refused,
+/// and nothing was asked until the next login.
+fn stay_registered(
+    connection: &zbus::Connection,
+    tell: Arc<impl Fn(FromAgent) + Send + Sync + 'static>,
+) -> anyhow::Result<()> {
+    let owners = crate::bus::Messages::for_match_rule(
+        zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
+            .arg(0, AUTHORITY)
+            .build(),
+        connection,
+        16,
+    )?;
+    let connection = connection.clone();
+    std::thread::Builder::new()
+        .name("gevrek-polkit-owner".to_string())
+        .spawn(move || {
+            for message in owners.flatten() {
+                let Ok((_, old, new)) = message.body().deserialize::<(String, String, String)>()
+                else {
+                    continue;
+                };
+                if !old.is_empty() {
+                    log::debug!("polkit is gone from the bus");
+                    tell(FromAgent::Gone);
+                }
+                if !new.is_empty() {
+                    if let Err(error) = zbus::block_on(register(&connection)) {
+                        log::warn!("not the authentication agent any more: {error}");
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
+const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
+
+async fn register(connection: &zbus::Connection) -> anyhow::Result<()> {
+    let session = session_id(connection)
         .await
         .ok_or_else(|| anyhow::anyhow!("the login session is not known"))?;
     let mut details = std::collections::HashMap::new();
@@ -219,7 +275,7 @@ async fn register(
         .unwrap_or_else(|| "en_US.UTF-8".to_string());
     connection
         .call_method(
-            Some("org.freedesktop.PolicyKit1"),
+            Some(AUTHORITY),
             "/org/freedesktop/PolicyKit1/Authority",
             Some("org.freedesktop.PolicyKit1.Authority"),
             "RegisterAuthenticationAgent",
@@ -230,7 +286,7 @@ async fn register(
             anyhow::anyhow!("polkit did not take the agent for session {session}: {error}")
         })?;
     log::info!("Authentication agent for session {session}");
-    Ok(connection)
+    Ok(())
 }
 
 /// What the helper said at the end of its talk.
@@ -257,6 +313,88 @@ pub fn question_shown(question: &str, user: &str) -> String {
     }
 }
 
+/// What the helper of a check is, while it runs.
+enum Helper {
+    Program(std::process::Child),
+    Socket(std::os::unix::net::UnixStream),
+}
+
+#[derive(Default)]
+struct Running {
+    helpers: Vec<(u32, Helper)>,
+    /// The number the next helper gets.
+    next: u32,
+    ended: bool,
+}
+
+/// The checks of one request, which end with it. A helper that waits for
+/// a finger reads nothing, so it does not learn by itself that the
+/// request is over: it kept the reader (for as long as a minute and a
+/// half), and the next request found none. Dropped, whatever helper of
+/// the request still runs is ended.
+#[derive(Default)]
+pub struct Checks(Arc<Mutex<Running>>);
+
+/// What a check says its helper to ([`Checks`]).
+#[derive(Clone)]
+pub struct Helpers(Arc<Mutex<Running>>);
+
+impl Checks {
+    pub fn helpers(&self) -> Helpers {
+        Helpers(Arc::clone(&self.0))
+    }
+}
+
+impl Drop for Checks {
+    fn drop(&mut self) {
+        let mut running = lock(&self.0);
+        running.ended = true;
+        for (_, helper) in &mut running.helpers {
+            end(helper);
+        }
+    }
+}
+
+impl Helpers {
+    /// A helper runs: the number it is known by. (Ended at once where the
+    /// request is over already.)
+    fn begun(&self, mut helper: Helper) -> u32 {
+        let mut running = lock(&self.0);
+        if running.ended {
+            end(&mut helper);
+        }
+        running.next += 1;
+        let number = running.next;
+        running.helpers.push((number, helper));
+        number
+    }
+
+    /// A helper has said its last: it is nobody's to end any more.
+    fn done(&self, number: u32) -> Option<Helper> {
+        let mut running = lock(&self.0);
+        let at = running.helpers.iter().position(|(own, _)| *own == number)?;
+        Some(running.helpers.swap_remove(at).1)
+    }
+}
+
+fn lock(running: &Mutex<Running>) -> std::sync::MutexGuard<'_, Running> {
+    running
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn end(helper: &mut Helper) {
+    log::debug!("a helper of polkit's is ended: its request is over");
+    let ended = match helper {
+        // (It runs as root, but was started by this user, who may end it.)
+        Helper::Program(child) => child.kill(),
+        Helper::Socket(socket) => socket.shutdown(std::net::Shutdown::Both),
+    };
+    if let Err(error) = ended {
+        log::debug!("polkit's helper was not ended: {error}");
+    }
+}
+
 /// Where polkit's helper listens on systems that start it for whoever
 /// connects (the helper needs no special rights of its own there).
 pub const HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";
@@ -271,21 +409,23 @@ pub const HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";
 /// system and the user take: call it on a thread of its own.
 ///
 /// The helper is reached through its socket where the system has one,
-/// else by starting its program.
+/// else by starting its program. It is one of `helpers` while it runs.
 pub fn check(
     user: &str,
     cookie: &str,
+    helpers: &Helpers,
     ask: impl FnMut(&str, bool) -> Option<String>,
     say: impl FnMut(&str),
 ) -> Verdict {
     if let Ok(socket) = std::os::unix::net::UnixStream::connect(HELPER_SOCKET) {
         log::debug!("polkit's helper is asked through {HELPER_SOCKET}");
-        let Ok(mut to_helper) = socket.try_clone() else {
+        let (Ok(mut to_helper), Ok(own)) = (socket.try_clone(), socket.try_clone()) else {
             return Verdict::Broken("polkit's helper could not be spoken to".to_string());
         };
+        let number = helpers.begun(Helper::Socket(own));
         // (Through the socket the helper is told the user first: a
         // program that is started is told it as its argument.)
-        return converse(
+        let said = converse(
             &mut to_helper,
             BufReader::new(socket),
             Some(user),
@@ -293,6 +433,8 @@ pub fn check(
             ask,
             say,
         );
+        helpers.done(number);
+        return said;
     }
     let Some(helper) = HELPERS
         .iter()
@@ -314,6 +456,7 @@ pub fn check(
     let (Some(mut to_helper), Some(from_helper)) = (child.stdin.take(), child.stdout.take()) else {
         return Verdict::Broken("polkit's helper has no pipes".to_string());
     };
+    let number = helpers.begun(Helper::Program(child));
     let said = converse(
         &mut to_helper,
         BufReader::new(from_helper),
@@ -323,6 +466,9 @@ pub fn check(
         say,
     );
     drop(to_helper);
+    let Some(Helper::Program(mut child)) = helpers.done(number) else {
+        return said;
+    };
     // (Taken back in the middle: the helper is not waited for.)
     if said == Verdict::Refused {
         let _ = child.kill();
@@ -332,6 +478,48 @@ pub fn check(
         Err(error) => log::debug!("polkit's helper was not waited for: {error}"),
     }
     said
+}
+
+/// A line of the helper as it was before it was made fit for one line:
+/// the helper writes what is not plain ASCII, quotes and ends of lines as
+/// C does (GLib's `g_strescape`: `\n`, `\"`, and `\303\274` for an ü).
+fn unescaped(line: &str) -> String {
+    let mut bytes = Vec::with_capacity(line.len());
+    let mut rest = line.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        let digits = rest
+            .iter()
+            .take(3)
+            .take_while(|digit| (b'0'..=b'7').contains(digit))
+            .count();
+        if digits > 0 {
+            let value = rest[..digits]
+                .iter()
+                .fold(0u32, |value, digit| value * 8 + u32::from(digit - b'0'));
+            bytes.push(value as u8);
+            rest = &rest[digits..];
+            continue;
+        }
+        let Some((&escaped, after)) = rest.split_first() else {
+            break;
+        };
+        rest = after;
+        bytes.push(match escaped {
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'b' => 8,
+            b'f' => 12,
+            b'v' => 11,
+            other => other,
+        });
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The talk with the helper: the user (`Some`: through its socket) and
@@ -361,7 +549,8 @@ pub fn converse(
         let Ok(line) = line else {
             break;
         };
-        let line = line.trim_end();
+        let line = unescaped(line.trim_end());
+        let line = line.as_str();
         if line == "SUCCESS" {
             log::debug!("polkit's helper: the check held");
             return Verdict::Yes;
@@ -400,9 +589,12 @@ pub fn converse(
         {
             told = text.trim().to_string();
             log::debug!("the system's check says something to the person");
+            // (Nothing is sent back: the helper reads an answer to a
+            // question alone. An empty line sent here stayed in its pipe
+            // and was the answer to the next question: after "Place your
+            // finger on the reader" the password was given as an empty
+            // one before anybody could type it.)
             say(&told);
-            // It waits for an empty line before it goes on.
-            let _ = writeln!(to_helper).and_then(|()| to_helper.flush());
         }
     }
     Verdict::No(told)
@@ -466,8 +658,8 @@ mod tests {
         );
         assert_eq!(said, Verdict::No("Sorry, try again.".to_string()));
         assert_eq!(heard, ["Sorry, try again."]);
-        // The message is answered with an empty line.
-        assert_eq!(String::from_utf8(sent).expect("text"), "c\nwrong\n\n");
+        // The message is not answered.
+        assert_eq!(String::from_utf8(sent).expect("text"), "c\nwrong\n");
 
         // A helper that goes away without a word is a no.
         let mut sent = Vec::new();
@@ -521,7 +713,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(sent).expect("text"),
-            "ada\ncookie-7\n\nsecret\n123456\n"
+            "ada\ncookie-7\nsecret\n123456\n"
         );
         // Taken back at a question: nothing more is sent.
         let mut sent = Vec::new();
@@ -535,6 +727,50 @@ mod tests {
         );
         assert_eq!(said, Verdict::Refused);
         assert_eq!(String::from_utf8(sent).expect("text"), "c\n");
+    }
+
+    #[test]
+    fn what_the_system_says_is_read_as_it_was_written() {
+        assert_eq!(unescaped("Password: "), "Password: ");
+        assert_eq!(
+            unescaped(r#"Parma\304\237\304\261n\304\261z\304\261 \"okutun\"\nya da\\"#),
+            "Parma\u{11f}\u{131}n\u{131}z\u{131} \"okutun\"\nya da\\"
+        );
+        assert_eq!(unescaped("cut\\"), "cut");
+    }
+
+    /// A helper that waits for a finger is ended with its request, and one
+    /// that is begun after the request is over does not stay.
+    #[test]
+    fn a_helper_ends_with_its_request() {
+        let sleeper = || {
+            Command::new("sleep")
+                .arg("60")
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("a program")
+        };
+        let checks = Checks::default();
+        let helpers = checks.helpers();
+        let (before, other) = (
+            helpers.begun(Helper::Program(sleeper())),
+            helpers.begun(Helper::Program(sleeper())),
+        );
+        // (One that is done is not ended: it is waited for.)
+        let Some(Helper::Program(mut done)) = helpers.done(other) else {
+            panic!("the helper is known");
+        };
+        drop(checks);
+        assert!(done.try_wait().expect("its state").is_none());
+        let _ = done.kill();
+        let _ = done.wait();
+        let after = helpers.begun(Helper::Program(sleeper()));
+        for number in [before, after] {
+            let Some(Helper::Program(mut child)) = helpers.done(number) else {
+                panic!("the helper is known");
+            };
+            assert!(!child.wait().expect("its end").success());
+        }
     }
 
     #[test]
